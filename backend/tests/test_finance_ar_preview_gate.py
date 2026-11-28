@@ -340,3 +340,40 @@ def test_assessed_variance_evidence_accepts_consistent_source():
     assert valid.status == "variance_detected"
     assert valid.accounting_reconciled is False
     assert valid.financial_write_authorized is False
+
+
+@pytest.mark.asyncio
+async def test_failure_log_names_stage_and_class_but_never_provider_body(caplog):
+    qb = SimpleNamespace(
+        _config={"qbo_realm_id": "fixture-sandbox-realm"},
+        get_qbo_ar_payment_match_preview_read_only=AsyncMock(
+            side_effect=RuntimeError("SENSITIVE_PROVIDER_RESPONSE_CANARY realm=123")
+        ),
+    )
+    with patch("app.api.finance_ar_preview.get_settings", return_value=settings()), \
+         patch("app.api.finance_ar_preview._current_role", return_value="owner"), \
+         patch("app.api.finance_ar_preview.get_qbo_ar_preview_adapter", return_value=qb), \
+         caplog.at_level("WARNING", logger="app.api.finance_ar_preview"):
+        with pytest.raises(HTTPException):
+            await get_ar_payment_preview(Response(), user=user(), db=MagicMock())
+    text = caplog.text
+    assert "provider_read_or_comparison" in text and "RuntimeError" in text
+    assert "SENSITIVE" not in text and "realm" not in text
+
+
+@pytest.mark.asyncio
+async def test_failure_log_keeps_fixed_internal_evidence_message(caplog):
+    from app.connectors.qbo_ar_payment_evidence import QBOARSourceInvalid
+    qb = SimpleNamespace(
+        _config={"qbo_realm_id": "fixture-sandbox-realm"},
+        get_qbo_ar_payment_match_preview_read_only=AsyncMock(
+            side_effect=QBOARSourceInvalid("QBO invoice balance exceeds total")
+        ),
+    )
+    with patch("app.api.finance_ar_preview.get_settings", return_value=settings()), \
+         patch("app.api.finance_ar_preview._current_role", return_value="owner"), \
+         patch("app.api.finance_ar_preview.get_qbo_ar_preview_adapter", return_value=qb), \
+         caplog.at_level("WARNING", logger="app.api.finance_ar_preview"):
+        with pytest.raises(HTTPException):
+            await get_ar_payment_preview(Response(), user=user(), db=MagicMock())
+    assert "QBOARSourceInvalid: QBO invoice balance exceeds total" in caplog.text

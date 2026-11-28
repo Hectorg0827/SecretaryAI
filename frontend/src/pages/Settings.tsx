@@ -8,6 +8,7 @@ import { api, IntegrationsResponse } from '../lib/api';
 import { BillingStatus, type BillingReturn } from '../components/BillingStatus';
 import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
+import { ARPreviewCheck } from '../components/ARPreviewCheck';
 import toast from 'react-hot-toast';
 
 interface Section { id: string; label: string; icon: React.ElementType; }
@@ -722,6 +723,7 @@ export function Settings() {
                   reconnectLabel="Reconnect"
                   canManage={role === 'owner'}
                 />
+                {role === 'owner' && integrations?.quickbooks_online.connected && <ARPreviewCheck />}
 
                 {/* QB Desktop */}
                 <IntegrationRow

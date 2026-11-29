@@ -191,6 +191,11 @@ python3 scripts/check_function_search_paths.py --sql > /tmp/secretaryai-function
 psql -v ON_ERROR_STOP=1 -At -f /tmp/secretaryai-function-search-path-check.sql | grep -qx ok
 echo '✓ All migration-defined functions have a safe runtime search_path.'
 
+echo '── validating product brand overrides (sales report)'
+psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129130000_product_brand_overrides.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_product_brand_overrides.sql
+echo '✓ Product brand overrides are server-only, tenant-keyed and non-deletable.'
+
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql
 echo '✓ V1–V5 baseline verified.'

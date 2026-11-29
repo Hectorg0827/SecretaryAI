@@ -375,6 +375,38 @@ class UnifiedDataAdapter:
             credit_memos_complete=True,
         )
 
+    async def get_sales_report_inputs(
+        self, *, current: tuple[date, date], prior: tuple[date, date],
+    ) -> dict:
+        """Read-only inputs for the year-over-year sales report.
+
+        Invoices for both periods (with line items and the QBO 'Sales Rep'
+        invoice field), product names/SKUs with an auto brand hint, and
+        whether the Sales Rep field is configured. Nothing is written.
+        """
+        if not self._qb:
+            raise RuntimeError("No QB connector configured")
+        current_invoices = await self._qb.get_invoices(*current)
+        prior_invoices = await self._qb.get_invoices(*prior)
+        if isinstance(self._qb, QBOnlineAdapter):
+            items = await self._qb.get_item_brand_hints()
+            try:
+                rep_field = await self._qb.get_sales_rep_field_status()
+            except Exception:
+                rep_field = "unknown"
+        else:
+            items = {
+                str(i.qb_id): {"name": i.name, "sku": i.sku or "", "brand": None}
+                for i in await self._qb.get_inventory()
+            }
+            rep_field = "not_supported"
+        return {
+            "current_invoices": current_invoices,
+            "prior_invoices": prior_invoices,
+            "items": items,
+            "rep_field": rep_field,
+        }
+
     async def get_qbo_profit_loss_read_only(self, date_from: date, date_to: date) -> dict:
         """A sandbox-only, GET-only ledger report for the staging finance gate."""
         from app.config import get_settings

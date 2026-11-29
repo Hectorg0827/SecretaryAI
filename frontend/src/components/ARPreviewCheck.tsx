@@ -45,6 +45,7 @@ export function ARPreviewCheck() {
     ['Partially paid invoices', result.partially_paid_invoice_count],
     ['Invoices where payments do not add up', result.variance_invoice_count],
     ['Payments not applied to any invoice', result.unapplied_payment_count],
+    ['Credit memos in QuickBooks', result.credit_memo_count ?? null],
   ] : [];
 
   return (

@@ -174,6 +174,8 @@ export interface ARPaymentPreviewV1 {
   variance_invoice_count: number | null;
   partially_paid_invoice_count: number | null;
   unapplied_payment_count: number | null;
+  /** null when credit memos were not part of the evidence (never a guessed 0). */
+  credit_memo_count?: number | null;
   accounting_reconciled: false;
   financial_write_authorized: false;
 }

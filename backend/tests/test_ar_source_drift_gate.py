@@ -43,19 +43,22 @@ def _payment(identifier="payment-1", *, allocated="60.00"):
     }
 
 
-def _adapter(*, invoices=None, payments=None, prefs=None):
+def _adapter(*, invoices=None, payments=None, prefs=None, credit_memos=None):
     qb = QBOnlineAdapter.__new__(QBOnlineAdapter)
     invoice_passes = [[_invoice()], [_invoice()]] if invoices is None else invoices
     payment_passes = [[_payment()], [_payment()]] if payments is None else payments
+    credit_passes = [[], []] if credit_memos is None else credit_memos
     qb.get_ar_currency_context_read_only = AsyncMock(side_effect=(
         [CURRENCY, CURRENCY] if prefs is None else prefs
     ))
     qb.get_ar_source_count_read_only = AsyncMock(
         side_effect=lambda source: (
             len(invoice_passes[0]) if source == "Invoice"
+            else len(credit_passes[0]) if source == "CreditMemo"
             else len(payment_passes[0])
         )
     )
+    qb.get_ar_credit_memo_evidence_read_only = AsyncMock(side_effect=credit_passes)
     qb.get_ar_invoice_evidence_read_only = AsyncMock(side_effect=invoice_passes)
     qb.get_ar_payment_evidence_read_only = AsyncMock(side_effect=payment_passes)
     qb.create_payment = AsyncMock()
@@ -117,7 +120,7 @@ async def test_two_stable_source_reads_allow_only_noncertified_result():
     assert qb.get_ar_currency_context_read_only.await_count == 2
     assert [item.args[0] for item in
             qb.get_ar_source_count_read_only.await_args_list] == [
-        "Invoice", "Payment", "Invoice", "Payment",
+        "Invoice", "Payment", "CreditMemo", "Invoice", "Payment", "CreditMemo",
     ]
     assert qb.get_ar_invoice_evidence_read_only.await_count == 2
     assert qb.get_ar_payment_evidence_read_only.await_count == 2
@@ -195,7 +198,7 @@ async def test_cross_page_order_changes_do_not_invalidate_stable_ar_source():
 @pytest.mark.asyncio
 async def test_provider_count_disagreement_blocks_partial_invoices_even_if_two_reads_match():
     adapter, qb = _adapter()
-    qb.get_ar_source_count_read_only.side_effect = [2, 1, 2, 1]
+    qb.get_ar_source_count_read_only.side_effect = [2, 1, 0, 2, 1, 0]
     with pytest.raises(ARPaymentEvidenceInvalid, match="count changed or incomplete"):
         await _preview(adapter)
     qb.create_payment.assert_not_awaited()
@@ -204,7 +207,7 @@ async def test_provider_count_disagreement_blocks_partial_invoices_even_if_two_r
 @pytest.mark.asyncio
 async def test_source_count_mutates_even_when_records_returned_are_stable():
     adapter, qb = _adapter()
-    qb.get_ar_source_count_read_only.side_effect = [1, 1, 2, 1]
+    qb.get_ar_source_count_read_only.side_effect = [1, 1, 0, 2, 1, 0]
     with pytest.raises(ARPaymentEvidenceInvalid, match="count changed or incomplete"):
         await _preview(adapter)
     qb.create_payment.assert_not_awaited()
@@ -213,7 +216,7 @@ async def test_source_count_mutates_even_when_records_returned_are_stable():
 @pytest.mark.asyncio
 async def test_wrong_provider_payment_count_never_treated_as_zero_receipts():
     adapter, qb = _adapter()
-    qb.get_ar_source_count_read_only.side_effect = [1, 0, 1, 0]
+    qb.get_ar_source_count_read_only.side_effect = [1, 0, 0, 1, 0, 0]
     with pytest.raises(ARPaymentEvidenceInvalid, match="count changed or incomplete"):
         await _preview(adapter)
     qb.create_payment.assert_not_awaited()
@@ -273,3 +276,64 @@ def test_reordered_payment_allocations_with_changed_amount_are_still_drift():
     ]
     with pytest.raises(ARPaymentEvidenceInvalid, match="changed"):
         assert_stable_ar_source_view([first], [second], source="payment")
+
+
+# ── Credit memo feed ─────────────────────────────────────────────────────────
+
+def _memo(identifier="credit-1", *, total="20.00", remaining="0.00"):
+    return {"id": identifier, "customer_id": "customer-secret", "currency": "USD",
+            "txn_date": DAY, "total": total, "remaining": remaining}
+
+
+def _credit_payment():
+    # $40 cash + $20 credit settles $60 of the $100 invoice (balance $40).
+    row = _payment(allocated="60.00")
+    return {**row, "total": "40.00",
+            "credits": [{"credit_memo_id": "credit-1", "amount": "20.00"}]}
+
+
+@pytest.mark.asyncio
+async def test_payment_with_verified_credit_memo_is_assessed_end_to_end():
+    adapter, qb = _adapter(
+        payments=[[_credit_payment()], [_credit_payment()]],
+        credit_memos=[[_memo()], [_memo()]],
+    )
+    result = await _preview(adapter)
+    assert result["status"] == "aligned_not_certified"
+    assert result["credit_memo_count"] == 1
+    assert qb.get_ar_credit_memo_evidence_read_only.await_count == 2
+    assert "credit-1" not in str(result)
+    qb.create_payment.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_credit_memo_changed_between_reads_fails_closed():
+    adapter, qb = _adapter(
+        payments=[[_credit_payment()], [_credit_payment()]],
+        credit_memos=[[_memo()], [_memo(remaining="5.00")]],
+    )
+    with pytest.raises(ARPaymentEvidenceInvalid, match="changed during comparison"):
+        await _preview(adapter)
+
+
+@pytest.mark.asyncio
+async def test_credit_memo_count_mismatch_fails_closed():
+    adapter, qb = _adapter(
+        payments=[[_credit_payment()], [_credit_payment()]],
+        credit_memos=[[_memo()], [_memo()]],
+    )
+    qb.get_ar_source_count_read_only.side_effect = [1, 1, 2, 1, 1, 2]
+    with pytest.raises(ARPaymentEvidenceInvalid, match="count changed or incomplete"):
+        await _preview(adapter)
+
+
+@pytest.mark.asyncio
+async def test_payment_credit_lines_changed_between_reads_fails_closed():
+    changed = _credit_payment()
+    changed = {**changed, "credits": [{"credit_memo_id": "credit-1", "amount": "19.99"}]}
+    adapter, qb = _adapter(
+        payments=[[_credit_payment()], [changed]],
+        credit_memos=[[_memo()], [_memo()]],
+    )
+    with pytest.raises(ARPaymentEvidenceInvalid, match="changed during comparison"):
+        await _preview(adapter)

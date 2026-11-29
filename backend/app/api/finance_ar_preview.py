@@ -94,6 +94,8 @@ class ARPaymentPreviewResponse(BaseModel):
     variance_invoice_count: StrictCount | None
     partially_paid_invoice_count: StrictCount | None
     unapplied_payment_count: StrictCount | None
+    # None when credit memos were not part of the evidence (never a guessed 0).
+    credit_memo_count: StrictCount | None = None
     accounting_reconciled: Literal[False]
     financial_write_authorized: Literal[False]
 
@@ -111,7 +113,8 @@ class ARPaymentPreviewResponse(BaseModel):
         )
         if self.status == "not_assessed":
             if (self.reason != "complete_source_coverage_unverified"
-                    or any(value is not None for value in counts)):
+                    or any(value is not None for value in counts)
+                    or self.credit_memo_count is not None):
                 raise ValueError("AR unassessed evidence state inconsistent")
             return self
 

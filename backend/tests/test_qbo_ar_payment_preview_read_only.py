@@ -67,6 +67,7 @@ def test_qbo_invoice_and_payment_normalizers_preserve_only_necessary_evidence():
         "id": "pay-1", "customer_id": "customer-1", "currency": "USD",
         "txn_date": DAY, "total": "60.00", "unapplied": "0.00",
         "allocations": [{"invoice_id": "inv-1", "amount": "60.00"}],
+        "credits": [],
     }
     assert "SENSITIVE" not in str(inv) + str(pay)
 
@@ -164,7 +165,10 @@ def _adapter(*, company="tenant-a"):
     u._qb.get_ar_currency_context_read_only = AsyncMock(return_value={
         "multicurrency_enabled": False, "home_currency": "USD",
     })
-    u._qb.get_ar_source_count_read_only = AsyncMock(return_value=1)
+    u._qb.get_ar_source_count_read_only = AsyncMock(
+        side_effect=lambda entity: 0 if entity == "CreditMemo" else 1,
+    )
+    u._qb.get_ar_credit_memo_evidence_read_only = AsyncMock(return_value=[])
     u._qb.get_ar_invoice_evidence_read_only = AsyncMock(return_value=[
         normalize_invoice_for_ar(_invoice()),
     ])
@@ -191,7 +195,7 @@ async def test_staging_sandbox_preview_reads_both_complete_feeds_without_write()
     assert u._qb.get_ar_currency_context_read_only.await_count == 2
     assert [x.args[0] for x in
             u._qb.get_ar_source_count_read_only.await_args_list] == [
-        "Invoice", "Payment", "Invoice", "Payment",
+        "Invoice", "Payment", "CreditMemo", "Invoice", "Payment", "CreditMemo",
     ]
     assert u._qb.get_ar_invoice_evidence_read_only.await_count == 2
     assert all(
@@ -519,7 +523,9 @@ async def test_qbo_get_payment_reader_normalizes_optional_unapplied_without_fina
 def test_qbo_zero_cash_creditmemo_invoice_link_is_not_recognized_as_payment():
     # Intuit Payment examples include TotalAmt=0 while the line array
     # links a $300 Invoice and a $300 CreditMemo. The line amounts are not
-    # $600 of collected cash; classification requires credit memo evidence.
+    # $600 of collected cash: the invoice line is settlement, the credit
+    # line is non-cash credit, so cash = 300 - 300 = 0. The credit is only
+    # classified here; the comparator still requires credit memo evidence.
     link_only = _payment(
         TotalAmt=0,
         UnappliedAmt=0,
@@ -532,24 +538,71 @@ def test_qbo_zero_cash_creditmemo_invoice_link_is_not_recognized_as_payment():
             ]},
         ],
     )
-    with pytest.raises(QBOARSourceInvalid, match="adjustment unsupported"):
-        normalize_payment_for_ar(link_only)
+    pay = normalize_payment_for_ar(link_only)
+    assert pay["total"] == "0.00"
+    assert pay["allocations"] == [{"invoice_id": "inv-1", "amount": "300.00"}]
+    assert pay["credits"] == [{"credit_memo_id": "credit-1", "amount": "300.00"}]
 
 
-def test_zero_cash_creditmemo_cannot_resolve_missing_unapplied_amount():
-    link_only = _payment(
-        TotalAmt=0, UnappliedAmt=None,
-        Line=[
-            {"Amount": 300, "LinkedTxn": [
-                {"TxnId": "inv-1", "TxnType": "Invoice"},
-            ]},
-            {"Amount": 300, "LinkedTxn": [
-                {"TxnId": "credit-1", "TxnType": "CreditMemo"},
-            ]},
-        ],
-    )
-    with pytest.raises(QBOARSourceInvalid):
-        normalize_payment_for_ar(link_only)
+def test_zero_cash_creditmemo_resolves_unapplied_only_when_exactly_balanced():
+    def pay(total, inv_amount, credit_amount):
+        return _payment(
+            TotalAmt=total, UnappliedAmt=None,
+            Line=[
+                {"Amount": inv_amount, "LinkedTxn": [
+                    {"TxnId": "inv-1", "TxnType": "Invoice"},
+                ]},
+                {"Amount": credit_amount, "LinkedTxn": [
+                    {"TxnId": "credit-1", "TxnType": "CreditMemo"},
+                ]},
+            ],
+        )
+    assert normalize_payment_for_ar(pay(0, 300, 300))["unapplied"] == "0.00"
+    assert normalize_payment_for_ar(pay(50, 300, 250))["unapplied"] == "0.00"
+    for unbalanced in (pay(0, 300, 200), pay(100, 300, 250)):
+        with pytest.raises(QBOARSourceInvalid):
+            normalize_payment_for_ar(unbalanced)
+
+
+@pytest.mark.parametrize("lines,message", [
+    # Credit larger than the invoice settlement would mean negative cash.
+    ([({"TxnId": "inv-1", "TxnType": "Invoice"}, 100),
+      ({"TxnId": "credit-1", "TxnType": "CreditMemo"}, 150)], "exceeds invoice settlement"),
+    # Credit consumed without settling any invoice.
+    ([({"TxnId": "credit-1", "TxnType": "CreditMemo"}, 50)], "without an invoice"),
+    # Same credit memo twice in one payment.
+    ([({"TxnId": "inv-1", "TxnType": "Invoice"}, 100),
+      ({"TxnId": "credit-1", "TxnType": "CreditMemo"}, 20),
+      ({"TxnId": "credit-1", "TxnType": "CreditMemo"}, 20)], "duplicate credit memo"),
+    # Other adjustment types are still refused.
+    ([({"TxnId": "inv-1", "TxnType": "Invoice"}, 100),
+      ({"TxnId": "je-1", "TxnType": "JournalEntry"}, 20)], "adjustment unsupported"),
+])
+def test_creditmemo_line_shapes_that_must_fail_closed(lines, message):
+    raw = _payment(TotalAmt=0, UnappliedAmt=0, Line=[
+        {"Amount": amount, "LinkedTxn": [link]} for link, amount in lines
+    ])
+    with pytest.raises(QBOARSourceInvalid, match=message):
+        normalize_payment_for_ar(raw)
+
+
+def test_credit_memo_normalizer_keeps_only_necessary_evidence():
+    from app.connectors.qbo_ar_payment_evidence import normalize_credit_memo_for_ar
+    memo = normalize_credit_memo_for_ar({
+        "Id": "credit-1", "CustomerRef": {"value": "customer-1", "name": "SECRET NAME"},
+        "CurrencyRef": {"value": "USD"}, "TxnDate": DAY.isoformat(),
+        "TotalAmt": 90.0, "RemainingCredit": 15.5, "PrivateNote": "SENSITIVE",
+    })
+    assert memo == {
+        "id": "credit-1", "customer_id": "customer-1", "currency": "USD",
+        "txn_date": DAY, "total": "90.00", "remaining": "15.50",
+    }
+    for bad in ({"RemainingCredit": 120.0}, {"RemainingCredit": None}, {"TotalAmt": -1}):
+        raw = {"Id": "credit-1", "CustomerRef": {"value": "customer-1"},
+               "CurrencyRef": {"value": "USD"}, "TxnDate": DAY.isoformat(),
+               "TotalAmt": 90.0, "RemainingCredit": 0.0, **bad}
+        with pytest.raises(QBOARSourceInvalid):
+            normalize_credit_memo_for_ar(raw)
 
 
 @pytest.mark.asyncio
@@ -560,11 +613,13 @@ async def test_qbo_count_query_is_read_only_not_page_total_and_restricted_to_ar(
     with patch("app.config.get_settings", return_value=_settings()):
         assert await qb.get_ar_source_count_read_only("Invoice") == 3
         assert await qb.get_ar_source_count_read_only("Payment") == 3
+        assert await qb.get_ar_source_count_read_only("CreditMemo") == 3
         with pytest.raises(QBOARSourceInvalid):
             await qb.get_ar_source_count_read_only("Customer")
     assert [x.args[0] for x in qb._query.await_args_list] == [
         "SELECT COUNT(*) FROM Invoice",
         "SELECT COUNT(*) FROM Payment",
+        "SELECT COUNT(*) FROM CreditMemo",
     ]
     qb._post.assert_not_awaited()
 

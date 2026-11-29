@@ -518,6 +518,18 @@ class QBOnlineAdapter(QuickBooksAdapter):
         return [normalize_payment_for_ar(row, currency_context=currency_context)
                 for row in rows]
 
+    async def get_ar_credit_memo_evidence_read_only(
+        self, *, currency_context: dict | None = None,
+    ) -> list[dict]:
+        """GET and normalize all bounded QBO sandbox CreditMemos, never post."""
+        from app.config import get_settings
+        from app.connectors.qbo_ar_payment_evidence import normalize_credit_memo_for_ar
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("AR credit memo evidence requires QuickBooks sandbox")
+        rows = await self._query_all("CreditMemo", record_limit=5000)
+        return [normalize_credit_memo_for_ar(row, currency_context=currency_context)
+                for row in rows]
+
     async def get_ar_source_count_read_only(self, entity: str) -> int:
         """GET-only QBO COUNT check for bounded AR sandbox comparison.
 
@@ -529,7 +541,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
 
         if get_settings().intuit_environment != "sandbox":
             raise RuntimeError("AR source count requires QuickBooks sandbox")
-        if entity not in {"Invoice", "Payment"}:
+        if entity not in {"Invoice", "Payment", "CreditMemo"}:
             raise QBOARSourceInvalid("Unsupported AR count entity")
         data = await self._query(f"SELECT COUNT(*) FROM {entity}")
         if not isinstance(data, dict) or "Fault" in data:

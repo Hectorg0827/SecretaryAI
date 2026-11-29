@@ -28,6 +28,8 @@ jobs:
         run: python -m compileall -q backend scripts/check_lionbi_change_hygiene.py
       - name: Run focused guard regression tests
         run: python -m unittest discover -s scripts -p test_check_lionbi_change_hygiene.py -v
+      - name: Guard against one migration version used by different files in both roots
+        run: python -m unittest discover -s scripts -p test_check_migration_source_parity.py -v
       - name: Validate complete migration tree in PR or merge-queue checkout
         run: python scripts/check_lionbi_change_hygiene.py --check-tree --root .
       - name: Check historical migration edits on PR and merge-group deltas

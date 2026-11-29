@@ -32,8 +32,55 @@ MANUAL_TO_SUPABASE = {
 }
 
 
+# Versions that already exist in BOTH supabase/migrations and
+# backend/supabase/migrations as DIFFERENT files. They predate this guard and are
+# referenced by audited staging evidence, so they are frozen here instead of
+# renamed. This list may only shrink: a new cross-root collision fails.
+KNOWN_LEGACY_CROSS_ROOT_COLLISIONS = frozenset({
+    ("20250325000000", "20250325000000_report_snapshots.sql", "20250325000000_core_schema.sql"),
+    ("20250325000001", "20250325000001_memory.sql", "20250325000001_billing.sql"),
+    ("20250325000003", "20250325000003_workflows.sql", "20250325000003_compliance.sql"),
+})
+
+
 def file_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def cross_root_version_collisions(primary: Path, secondary: Path) -> list[str]:
+    """Report versions used by different SQL files in the two migration roots.
+
+    If both roots are ever merged into one Supabase ledger, one version must
+    mean one migration. A byte-identical mirror (same file name, same SHA-256)
+    collapses to a single entry and is allowed; anything else is a collision.
+    """
+    def by_version(root: Path) -> dict[str, list[Path]]:
+        found: dict[str, list[Path]] = {}
+        for path in sorted(root.glob("*.sql")):
+            found.setdefault(path.name.split("_", 1)[0], []).append(path)
+        return found
+
+    left, right = by_version(primary), by_version(secondary)
+    errors: list[str] = []
+    for version in sorted(left.keys() & right.keys()):
+        a_files, b_files = left[version], right[version]
+        if (
+            len(a_files) == len(b_files) == 1
+            and a_files[0].name == b_files[0].name
+            and file_hash(a_files[0]) == file_hash(b_files[0])
+        ):
+            continue
+        if len(a_files) == len(b_files) == 1 and (
+            version, a_files[0].name, b_files[0].name
+        ) in KNOWN_LEGACY_CROSS_ROOT_COLLISIONS:
+            continue
+        errors.append(
+            f"Version {version} used by different migrations in both roots: "
+            + ", ".join(f"supabase/migrations/{p.name}" for p in a_files)
+            + " vs "
+            + ", ".join(f"backend/supabase/migrations/{p.name}" for p in b_files)
+        )
+    return errors
 
 
 def main() -> int:
@@ -70,6 +117,7 @@ def main() -> int:
         versions = [name.split("_", 1)[0] for name in names]
         if len(set(versions)) != len(versions):
             errors.append(f"Duplicate migration version in {location}")
+    errors.extend(cross_root_version_collisions(primary, secondary))
 
     if errors:
         for error in errors:

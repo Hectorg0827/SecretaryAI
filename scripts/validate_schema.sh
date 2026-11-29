@@ -43,7 +43,7 @@ done
 # before auditing all functions defined by supabase/migrations.
 psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261108034956_provisional_purchasing_cost_assessments.sql
 # Only the new additive migration follows the legacy V1–V16 mirrored baseline.
-psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261115030000_lock_trigger_function_search_path.sql
+psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261115030500_lock_trigger_function_search_path.sql
 echo "✓ All schema files applied cleanly."
 echo '── testing legacy core RLS and no unsafe client grants'
 psql -v ON_ERROR_STOP=1 -f scripts/test_legacy_core_security.sql

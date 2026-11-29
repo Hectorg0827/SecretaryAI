@@ -229,3 +229,14 @@ def test_global_app_runs_rate_limiter_before_session_lookup():
     assert order.index("FinanceRoleBoundaryMiddleware") < order.index("TenantMiddleware")
     assert order.index("TenantMiddleware") < order.index("RateLimitMiddleware")
     assert order.index("RateLimitMiddleware") < order.index("ActiveSessionBoundaryMiddleware")
+
+
+def test_revocation_outage_logs_stage_and_type_only(setup, monkeypatch, caplog):
+    client, _, _ = setup
+    def offline(_jti):
+        raise RuntimeError("Redis unavailable at redis://secret-host:6379")
+    monkeypatch.setattr(gate6c, "is_token_revoked", offline)
+    with caplog.at_level("WARNING", logger=gate6c.__name__):
+        assert _get(client, _token()).status_code == 503
+    assert "revocation_store (RuntimeError)" in caplog.text
+    assert "secret-host" not in caplog.text

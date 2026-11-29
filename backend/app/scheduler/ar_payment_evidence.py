@@ -69,6 +69,7 @@ def _unassessed() -> dict:
         "variance_invoice_count": None,
         "partially_paid_invoice_count": None,
         "unapplied_payment_count": None,
+        "credit_memo_count": None,
         "accounting_reconciled": False,
         "financial_write_authorized": False,
     }
@@ -84,7 +85,7 @@ def assert_stable_ar_source_view(
     Compare normalized records by unique ID, ignoring harmless page order.
     Never print provider identifiers, customer data or financial amounts.
     """
-    if source not in {"invoice", "payment"}:
+    if source not in {"invoice", "payment", "credit_memo"}:
         raise ARPaymentEvidenceInvalid("Unsupported AR source comparison")
 
     def index(rows: list[dict]) -> dict[str, dict]:
@@ -113,8 +114,21 @@ def assert_stable_ar_source_view(
                 # QBO does not guarantee Line order across independent reads;
                 # changed amounts/IDs must still be detected, but permutation
                 # of the same linked payments is not source drift.
+                canonical_credits = []
+                credit_lines = row.get("credits", [])
+                if not isinstance(credit_lines, list) or len(credit_lines) > MAX_DOCUMENTS:
+                    raise ARPaymentEvidenceInvalid("AR source credits invalid")
+                for credit in credit_lines:
+                    if (not isinstance(credit, dict)
+                            or set(credit) != {"credit_memo_id", "amount"}):
+                        raise ARPaymentEvidenceInvalid("AR source credit malformed")
+                    canonical_credits.append((
+                        _identifier(credit["credit_memo_id"], "linked credit memo ID"),
+                        _money(credit["amount"], "linked credit"),
+                    ))
                 keyed[record_id] = {
                     **row, "allocations": tuple(sorted(canonical)),
+                    "credits": tuple(sorted(canonical_credits)),
                 }
             else:
                 keyed[record_id] = row
@@ -134,6 +148,8 @@ def compare_ar_payment_allocations(
     as_of: date,
     invoices_complete: bool,
     payments_complete: bool,
+    credit_memos: list[dict] | None = None,
+    credit_memos_complete: bool = False,
 ) -> dict:
     """Compare exact cent allocations with observed invoice balance deltas.
 
@@ -146,6 +162,11 @@ def compare_ar_payment_allocations(
     Caller must prove *both* pagination streams complete and scoped to this
     company before passing True for coverage. In particular, a missing payment
     feed is not evidence that an unpaid invoice has received zero payments.
+    Optional per-payment ``credits: [{credit_memo_id, amount}]`` are non-cash
+    credits applied in the same payment: cash total = sum(allocations) -
+    sum(credits) + unapplied. Any credit requires the complete credit memo
+    feed (id, company_id, customer_id, currency, total, remaining, txn_date);
+    a credit is never accepted on the payment's word alone.
     No identifiers, financial amounts or customer names leave this function.
     """
     _identifier(company_id, "company identifier")
@@ -173,6 +194,31 @@ def compare_ar_payment_allocations(
         if balance > total:
             raise ARPaymentEvidenceInvalid("Invoice balance exceeds total")
         invoice_by_id[identifier] = (customer, currency, total, balance)
+
+    credit_by_id: dict[str, tuple[str, str, Decimal]] | None = None
+    if credit_memos is not None:
+        if credit_memos_complete is not True:
+            return _unassessed()
+        if not isinstance(credit_memos, list) or len(credit_memos) > MAX_DOCUMENTS:
+            raise ARPaymentEvidenceInvalid("Credit memo source is missing or unbounded")
+        credit_by_id = {}
+        for memo in credit_memos:
+            if not isinstance(memo, dict):
+                raise ARPaymentEvidenceInvalid("Credit memo header malformed")
+            _company(memo, company_id)
+            memo_id = _identifier(memo.get("id"), "credit memo ID")
+            if memo_id in credit_by_id:
+                raise ARPaymentEvidenceInvalid("Duplicate credit memo ID")
+            memo_customer = _identifier(memo.get("customer_id"), "customer ID")
+            memo_currency = _currency(memo.get("currency"))
+            memo_total = _money(memo.get("total"), "credit memo total")
+            memo_remaining = _money(memo.get("remaining"), "credit memo remaining")
+            _transaction_date(memo.get("txn_date"), as_of)
+            if memo_remaining > memo_total:
+                raise ARPaymentEvidenceInvalid("Credit memo remaining exceeds total")
+            # The most credit any payments can have consumed.
+            credit_by_id[memo_id] = (memo_customer, memo_currency, memo_total - memo_remaining)
+    credit_applied: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
 
     allocations: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
     linked_ids: set[str] = set()
@@ -218,10 +264,41 @@ def compare_ar_payment_allocations(
             allocated += amount
             allocations[invoice_id] += amount
             linked_ids.add(invoice_id)
-        if allocated + unapplied != total:
+        raw_credits = payment.get("credits", [])
+        if not isinstance(raw_credits, list) or len(raw_credits) > MAX_DOCUMENTS:
+            raise ARPaymentEvidenceInvalid("Payment credits unobserved")
+        credited = Decimal("0")
+        seen_credits: set[str] = set()
+        for credit in raw_credits:
+            if not isinstance(credit, dict):
+                raise ARPaymentEvidenceInvalid("Payment credit malformed")
+            if credit_by_id is None:
+                raise ARPaymentEvidenceInvalid("Credit applied without credit memo evidence")
+            memo_id = _identifier(credit.get("credit_memo_id"), "linked credit memo")
+            if memo_id in seen_credits:
+                raise ARPaymentEvidenceInvalid("Duplicate payment-to-credit link")
+            seen_credits.add(memo_id)
+            if memo_id not in credit_by_id:
+                raise ARPaymentEvidenceInvalid("Payment links to unknown credit memo")
+            memo_customer, memo_currency, _ = credit_by_id[memo_id]
+            if customer != memo_customer or currency != memo_currency:
+                raise ARPaymentEvidenceInvalid("Credit memo customer or currency mismatch")
+            amount = _money(credit.get("amount"), "applied credit amount")
+            if amount == 0:
+                raise ARPaymentEvidenceInvalid("Zero credit link not verified")
+            credited += amount
+            credit_applied[memo_id] += amount
+        if credited and not raw_links:
+            raise ARPaymentEvidenceInvalid("Credit applied without an invoice")
+        if allocated - credited + unapplied != total:
             raise ARPaymentEvidenceInvalid("Payment allocations do not balance")
         if unapplied > 0:
             unapplied_payment_count += 1
+
+    if credit_by_id is not None:
+        for memo_id, applied in credit_applied.items():
+            if applied > credit_by_id[memo_id][2]:
+                raise ARPaymentEvidenceInvalid("Credit applications exceed used credit")
 
     differences = 0
     partial = 0
@@ -245,6 +322,7 @@ def compare_ar_payment_allocations(
         "variance_invoice_count": differences,
         "partially_paid_invoice_count": partial,
         "unapplied_payment_count": unapplied_payment_count,
+        "credit_memo_count": None if credit_by_id is None else len(credit_by_id),
         "accounting_reconciled": False,
         "financial_write_authorized": False,
     }

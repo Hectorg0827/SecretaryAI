@@ -55,7 +55,7 @@ def test_partial_payment_matches_observed_balance_without_claiming_reconciliatio
         "status": "aligned_not_certified", "reason": None,
         "invoice_count": 1, "linked_invoice_count": 1,
         "variance_invoice_count": 0, "partially_paid_invoice_count": 1,
-        "unapplied_payment_count": 0,
+        "unapplied_payment_count": 0, "credit_memo_count": None,
         "accounting_reconciled": False, "financial_write_authorized": False,
     }
     assert "tenant-fixture" not in str(result)
@@ -208,3 +208,100 @@ def test_unverified_sources_do_not_resolve_a_partial_ledger_without_evidence():
     result = compare([invoice()], [], payments_complete=False)
     assert result["status"] == "not_assessed"
     assert result["unapplied_payment_count"] is None
+
+
+# ── Credit memos applied inside payments ────────────────────────────────────
+
+def memo(identifier="credit-1", *, total="50.00", remaining="0.00",
+         company=COMPANY, customer="customer-1", currency="USD", day=DAY):
+    return {
+        "id": identifier, "company_id": company, "customer_id": customer,
+        "currency": currency, "total": total, "remaining": remaining, "txn_date": day,
+    }
+
+
+def credit_payment(*, cash="40.00", invoice_amount="60.00", credit_amount="20.00",
+                   unapplied="0.00", memo_id="credit-1", **kwargs):
+    value = payment(amount=cash, unapplied=unapplied,
+                    links=[{"invoice_id": "inv-a", "amount": invoice_amount}], **kwargs)
+    value["credits"] = [{"credit_memo_id": memo_id, "amount": credit_amount}]
+    return value
+
+
+def test_credit_applied_in_payment_settles_invoice_without_being_counted_as_cash():
+    # $100 invoice, balance $40: settled by $40 cash + $20 credit = $60.
+    result = compare(
+        payments=[credit_payment()],
+        credit_memos=[memo(total="20.00")], credit_memos_complete=True,
+    )
+    assert result["status"] == "aligned_not_certified"
+    assert result["variance_invoice_count"] == 0
+    assert result["credit_memo_count"] == 1
+    assert "credit-1" not in str(result) and "20.00" not in str(result)
+
+
+def test_zero_cash_payment_that_only_applies_credit_is_valid():
+    result = compare(
+        invoices=[invoice(balance="80.00")],
+        payments=[credit_payment(cash="0.00", invoice_amount="20.00", credit_amount="20.00")],
+        credit_memos=[memo(total="20.00")], credit_memos_complete=True,
+    )
+    assert result["status"] == "aligned_not_certified"
+
+
+def test_partly_used_credit_memo_is_accepted_within_its_used_amount():
+    result = compare(
+        payments=[credit_payment()],
+        credit_memos=[memo(total="50.00", remaining="30.00")], credit_memos_complete=True,
+    )
+    assert result["status"] == "aligned_not_certified"
+
+
+def test_unused_credit_memos_are_counted_but_change_nothing():
+    result = compare(credit_memos=[memo(remaining="50.00")], credit_memos_complete=True)
+    assert result["status"] == "aligned_not_certified"
+    assert result["credit_memo_count"] == 1
+
+
+def test_credit_without_credit_memo_evidence_is_refused():
+    with pytest.raises(ARPaymentEvidenceInvalid, match="without credit memo evidence"):
+        compare(payments=[credit_payment()])
+
+
+def test_incomplete_credit_memo_feed_is_not_assessed_not_zero():
+    result = compare(payments=[credit_payment()],
+                     credit_memos=[memo(total="20.00")], credit_memos_complete=False)
+    assert result["status"] == "not_assessed"
+    assert result["invoice_count"] is None and result["credit_memo_count"] is None
+
+
+@pytest.mark.parametrize("memos,pay,message", [
+    ([memo("other")], credit_payment(), "unknown credit memo"),
+    ([memo(customer="customer-2", total="20.00")], credit_payment(), "customer or currency"),
+    ([memo(currency="CAD", total="20.00")], credit_payment(), "customer or currency"),
+    # Payment says $20 of credit was used but the memo shows only $10 used.
+    ([memo(total="50.00", remaining="40.00")], credit_payment(), "exceed used credit"),
+    # Cash does not equal invoice settlement minus credit.
+    ([memo(total="20.00")], credit_payment(cash="60.00"), "do not balance"),
+    ([memo(total="20.00"), memo(total="20.00")], credit_payment(), "Duplicate credit memo ID"),
+    ([memo(total="20.00", remaining="30.00")], credit_payment(), "remaining exceeds total"),
+    ([memo(total="20.00", company="tenant-other")], credit_payment(), "tenant mismatch"),
+    ([memo(total="20.00", day=date(2026, 12, 1))], credit_payment(), "future-dated"),
+])
+def test_untrustworthy_credit_evidence_fails_closed(memos, pay, message):
+    with pytest.raises(ARPaymentEvidenceInvalid, match=message):
+        compare(payments=[pay], credit_memos=memos, credit_memos_complete=True)
+
+
+def test_one_credit_memo_split_across_payments_cannot_exceed_used_credit():
+    p1 = credit_payment(credit_amount="20.00")
+    p2 = credit_payment(credit_amount="20.00", identifier="payment-b")
+    docs = [invoice(balance="0.00", total="120.00")]
+    p1["allocations"][0]["amount"] = "60.00"
+    p2["allocations"][0]["amount"] = "60.00"
+    with pytest.raises(ARPaymentEvidenceInvalid, match="exceed used credit"):
+        compare(invoices=docs, payments=[p1, p2],
+                credit_memos=[memo(total="30.00")], credit_memos_complete=True)
+    assert compare(invoices=docs, payments=[p1, p2],
+                   credit_memos=[memo(total="40.00")],
+                   credit_memos_complete=True)["status"] == "aligned_not_certified"

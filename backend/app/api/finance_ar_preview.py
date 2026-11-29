@@ -10,6 +10,7 @@ READ request; this is credential housekeeping, not a financial transaction.
 from __future__ import annotations
 
 import asyncio
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from threading import BoundedSemaphore
@@ -29,6 +30,20 @@ from app.auth.rbac import require_permission
 from app.config import get_settings
 
 router = APIRouter()
+log = logging.getLogger(__name__)
+
+# Internal exception types whose messages are fixed, code-defined text (field
+# names only, never provider bodies, identifiers or amounts). Only these may
+# have their message logged; every other exception logs its class name only.
+_SAFE_MESSAGE_TYPES = ("ARPaymentEvidenceInvalid", "QBOARSourceInvalid", "PermissionError")
+
+
+def _log_preview_failure(stage: str, exc: BaseException) -> None:
+    name = type(exc).__name__
+    if name in _SAFE_MESSAGE_TYPES:
+        log.warning("AR preview failed at %s (%s: %s)", stage, name, str(exc)[:120])
+    else:
+        log.warning("AR preview failed at %s (%s)", stage, name)
 NO_STORE = {"Cache-Control": "private, no-store"}
 
 # Redis hostname resolution occurs before the socket connection deadline.
@@ -79,6 +94,8 @@ class ARPaymentPreviewResponse(BaseModel):
     variance_invoice_count: StrictCount | None
     partially_paid_invoice_count: StrictCount | None
     unapplied_payment_count: StrictCount | None
+    # None when credit memos were not part of the evidence (never a guessed 0).
+    credit_memo_count: StrictCount | None = None
     accounting_reconciled: Literal[False]
     financial_write_authorized: Literal[False]
 
@@ -96,7 +113,8 @@ class ARPaymentPreviewResponse(BaseModel):
         )
         if self.status == "not_assessed":
             if (self.reason != "complete_source_coverage_unverified"
-                    or any(value is not None for value in counts)):
+                    or any(value is not None for value in counts)
+                    or self.credit_memo_count is not None):
                 raise ValueError("AR unassessed evidence state inconsistent")
             return self
 
@@ -151,6 +169,8 @@ async def get_ar_payment_preview(
     try:
         current_role = await asyncio.to_thread(_current_role, db, user)
     except HTTPException as exc:
+        if exc.status_code == 503:
+            log.warning("AR preview failed at authorization (role lookup unavailable)")
         raise HTTPException(
             status_code=exc.status_code,
             detail=("Finance preview authorization unavailable"
@@ -173,7 +193,8 @@ async def get_ar_payment_preview(
             ),
             timeout=3,
         )
-    except Exception:
+    except Exception as exc:
+        _log_preview_failure("cooldown", exc)
         raise HTTPException(
             status_code=503, detail="AR preview cooldown unavailable",
             headers=NO_STORE,
@@ -211,7 +232,8 @@ async def get_ar_payment_preview(
             "source_quality": "partial",
             "as_of": as_of.isoformat(),
         })
-    except Exception:
+    except Exception as exc:
+        _log_preview_failure("provider_read_or_comparison", exc)
         # Never leak raw provider bodies, OAuth failures, source IDs or amounts
         # in responses (or emit the exception body into application logs).
         raise HTTPException(

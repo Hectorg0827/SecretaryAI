@@ -162,6 +162,24 @@ export interface BriefingTodayResponseV1 {
   snapshot_age_seconds: number;
 }
 
+/** Staging-only, owner-only read-only QBO sandbox AR count check (GET /api/finance/ar-payment-preview). */
+export interface ARPaymentPreviewV1 {
+  source_system: 'qbo_sandbox';
+  source_quality: 'partial';
+  as_of: string;
+  status: 'aligned_not_certified' | 'variance_detected' | 'not_assessed';
+  reason: 'other_adjustments_or_missing_links_possible' | 'complete_source_coverage_unverified' | null;
+  invoice_count: number | null;
+  linked_invoice_count: number | null;
+  variance_invoice_count: number | null;
+  partially_paid_invoice_count: number | null;
+  unapplied_payment_count: number | null;
+  /** null when credit memos were not part of the evidence (never a guessed 0). */
+  credit_memo_count?: number | null;
+  accounting_reconciled: false;
+  financial_write_authorized: false;
+}
+
 /** Source figures the weekly report was written from (GET /api/briefing/weekly). */
 export interface WeeklyReportFiguresV1 {
   sales_this_week: number;
@@ -291,6 +309,7 @@ export interface FollowUpNote {
 
 export interface IntegrationStatus {
   connected: boolean;
+  needs_reconnect?: boolean;
   connected_at?: string | null;
   realm_id?: string | null;
   end_user_id?: string | null;
@@ -680,6 +699,10 @@ export const api = {
     saveQBD: (endUserId: string) =>
       api.post<{ status: string; end_user_id: string }>('/api/settings/integrations/qbd', { end_user_id: endUserId }),
     disconnectQBD: () => api.delete<{ status: string }>('/api/settings/integrations/qbd'),
+  },
+
+  finance: {
+    arPaymentPreview: () => api.get<ARPaymentPreviewV1>('/api/finance/ar-payment-preview'),
   },
 
   setup: {

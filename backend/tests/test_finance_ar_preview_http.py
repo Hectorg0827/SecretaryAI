@@ -129,7 +129,7 @@ def test_signed_owner_get_receives_only_aggregate_evidence(http_route):
     assert response.status_code == 200, response.text
     assert response.headers.get("cache-control") == "private, no-store"
     assert response.json() == {
-        **sample_result(),
+        **sample_result(), "credit_memo_count": None,
         "source_system": "qbo_sandbox", "source_quality": "partial",
         "as_of": response.json()["as_of"],
     }

@@ -64,6 +64,9 @@ class UnifiedDataAdapter:
                 realm_id=cfg["qbo_realm_id"],
                 on_token_refresh=self._persist_qbo_tokens,
             )
+            # Share the ciphertext generation with this request's connector.
+            # The connector re-reads the row only while holding the Redis lease.
+            self._qb._qbo_refresh_config = cfg
 
         # An internal staging acceptance fixture may be limited to QBO only.
         # Do not initialize Anthropic Computer Use, carrier tracking, email,
@@ -312,13 +315,20 @@ class UnifiedDataAdapter:
         currency_context = await self._qb.get_ar_currency_context_read_only()
         invoice_count_before = await self._qb.get_ar_source_count_read_only("Invoice")
         payment_count_before = await self._qb.get_ar_source_count_read_only("Payment")
+        credit_count_before = await self._qb.get_ar_source_count_read_only("CreditMemo")
         invoices = await self._qb.get_ar_invoice_evidence_read_only(
             currency_context=currency_context,
         )
         payments = await self._qb.get_ar_payment_evidence_read_only(
             currency_context=currency_context,
         )
+        credit_memos = await self._qb.get_ar_credit_memo_evidence_read_only(
+            currency_context=currency_context,
+        )
         # Reverse read order to bracket the cross-source reconciliation.
+        credit_memos_check = await self._qb.get_ar_credit_memo_evidence_read_only(
+            currency_context=currency_context,
+        )
         payments_check = await self._qb.get_ar_payment_evidence_read_only(
             currency_context=currency_context,
         )
@@ -328,6 +338,7 @@ class UnifiedDataAdapter:
         currency_context_check = await self._qb.get_ar_currency_context_read_only()
         invoice_count_after = await self._qb.get_ar_source_count_read_only("Invoice")
         payment_count_after = await self._qb.get_ar_source_count_read_only("Payment")
+        credit_count_after = await self._qb.get_ar_source_count_read_only("CreditMemo")
         if (not isinstance(currency_context, dict)
                 or currency_context_check != currency_context):
             raise ARPaymentEvidenceInvalid("AR currency preferences changed during comparison")
@@ -343,10 +354,16 @@ class UnifiedDataAdapter:
                 or len(invoices) != invoice_count_before
                 or len(invoices_check) != invoice_count_after
                 or len(payments) != payment_count_before
-                or len(payments_check) != payment_count_after):
+                or len(payments_check) != payment_count_after
+                or type(credit_count_before) is not int
+                or type(credit_count_after) is not int
+                or credit_count_before != credit_count_after
+                or len(credit_memos) != credit_count_before
+                or len(credit_memos_check) != credit_count_after):
             raise ARPaymentEvidenceInvalid("AR provider document count changed or incomplete")
         assert_stable_ar_source_view(invoices, invoices_check, source="invoice")
         assert_stable_ar_source_view(payments, payments_check, source="payment")
+        assert_stable_ar_source_view(credit_memos, credit_memos_check, source="credit_memo")
         # Stamp the tenant only *after* validating the adapter's configuration,
         # not from client-supplied provider rows.
         return compare_ar_payment_allocations(
@@ -354,6 +371,8 @@ class UnifiedDataAdapter:
             [{**item, "company_id": company_id} for item in payments],
             company_id=company_id, as_of=as_of,
             invoices_complete=True, payments_complete=True,
+            credit_memos=[{**item, "company_id": company_id} for item in credit_memos],
+            credit_memos_complete=True,
         )
 
     async def get_qbo_profit_loss_read_only(self, date_from: date, date_to: date) -> dict:

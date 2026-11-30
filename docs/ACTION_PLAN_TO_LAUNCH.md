@@ -109,7 +109,7 @@ it's spread across 111 pull requests and many branches.
 *(A pull request, or PR, asks to merge one branch into another. The safety
 checks and automated tests run on it before anything is merged.)*
 
-- [ ] **1.1 Claude — open one PR:** `claude/elegant-keller-br7hif` → the default
+- [x] **1.1 Claude — open one PR:** `claude/elegant-keller-br7hif` → the default
   branch `claude/secretaryai-tech-spec-lqBZj`. This is the right base: it's
   where a finished product has to end up. It's a straight-line update with no
   conflicts. It also makes the automated tests (CI) run on the newest code for
@@ -128,7 +128,7 @@ checks and automated tests run on it before anything is merged.)*
   (decision 0A.5).
 - [ ] **1.4 You — merge the PR** (one button on GitHub) once every check is
   green. Merging is your approval; Claude doesn't do it.
-- [ ] **1.5 Claude — tidy the PR list.**
+- [ ] **1.5 Claude — tidy the PR list.** *(All 111 PRs audited in `docs/LION_BI_ENGINEERING_HANDOFF.md`: 64 already in branch, 5 superseded Dependabot, 16 v1.1 Gmail stack, 26 superseded staging drafts — ready to close with merge link once 1.4 merges.)*
   - Close the 64 PRs that are already included, each with a note pointing to
     the merge.
   - Review the other 47 one by one: bring over anything still needed, close the
@@ -137,9 +137,9 @@ checks and automated tests run on it before anything is merged.)*
     replaced by the newer upgrade. Claude checks each one.
   - The Lola Chief-of-Staff Gmail stack (#151, #153–#162, #166, #168, #172,
     #192, #195) waits for a later version.
-- [ ] **1.6 Claude — add on/off switches** for the modules that aren't in v1.
+- [x] **1.6 Claude — add on/off switches** for the modules that aren't in v1.
   Logistics and Compliance have no switch today (they're always on), and
-  computer-use is on by default. Set them all to off.
+  computer-use is on by default. Set them all to off. *(Done: `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, `COMPUTER_USE_ENABLED=false` in `backend/app/config.py`, enforced on routers and Lola chat helpers.)*
 - [ ] **1.7 Everyone — one branch from now on.** All future work starts from the
   default branch and merges back into it. Long chains of draft PRs stacked on
   each other are what created the 111 open PRs.

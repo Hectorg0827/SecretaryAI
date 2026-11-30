@@ -249,6 +249,9 @@ async def _verified_compliance_context(user: dict, db) -> dict:
     registry remains unverified when onboarding is incomplete; zero records
     must never become a statement of regulatory approval.
     """
+    from app.config import get_settings
+    if not get_settings().compliance_enabled:
+        raise HTTPException(status_code=403, detail="Compliance is disabled on this server")
     if user.get("role") not in {"owner", "manager"}:
         raise HTTPException(status_code=403, detail="Compliance intelligence requires owner or manager access")
 
@@ -460,6 +463,10 @@ def _verified_logistics_chat_context(user: dict, db, question: str) -> str:
     Missing or inaccessible source data fails closed rather than becoming an
     empty shipment list or an invented ETA.
     """
+    from app.config import get_settings
+    if not get_settings().logistics_enabled:
+        raise HTTPException(status_code=403, detail="Logistics is disabled on this server")
+
     from app.intelligence.wholesale_distribution.logistics.assistant import LogisticsAssistant
     from app.intelligence.wholesale_distribution.logistics.journey import ShipmentLedger
     from app.intelligence.wholesale_distribution.logistics.store import SupabaseEventStore

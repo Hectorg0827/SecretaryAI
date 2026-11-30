@@ -35,6 +35,12 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 # explicitly in tests/test_paywall.py, which builds Settings with a cleared
 # environment so both branches are exercised.
 os.environ.setdefault("DEBUG", "true")
+# Logistics and Compliance default to off in v1 (see app/config.py and
+# tests/test_v1_module_switches.py, which tests the clean default environment
+# directly). Enable them here so the domain, RBAC, and validation suites for
+# those routers continue running in CI without skipping coverage.
+os.environ.setdefault("LOGISTICS_ENABLED", "true")
+os.environ.setdefault("COMPLIANCE_ENABLED", "true")
 
 
 # ─── Paywall ──────────────────────────────────────────────────────────────────

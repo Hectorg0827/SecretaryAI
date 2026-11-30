@@ -101,8 +101,12 @@ class Settings(BaseSettings):
     ms_redirect_uri: str = ""
     ms_tenant: str = "common"
 
-    # Computer Use safety
-    computer_use_enabled: bool = True
+    # v1 module switches — off by default until module-specific launch gates pass
+    logistics_enabled: bool = False
+    compliance_enabled: bool = False
+
+    # Computer Use safety (off by default in v1; see issue #53)
+    computer_use_enabled: bool = False
     computer_use_max_steps: int = 50
     computer_use_screenshot_width: int = 1280
     computer_use_screenshot_height: int = 720

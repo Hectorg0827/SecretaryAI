@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 
+from app.middleware.module_guard import require_module_enabled
 from app.middleware.subscription_guard import require_active_subscription
 from app.config import get_settings
 from app.api import chat, dashboard, accounts, inventory, settings as settings_router, webhooks, actions, auth, agent, notifications, inbox, workflows, feed, setup, computer_use as computer_use_router, billing
@@ -325,7 +326,12 @@ app.include_router(notifications.router,    prefix="/api/notifications", tags=["
 app.include_router(inbox.router,            prefix="/api/inbox",         tags=["inbox"],         dependencies=_PAID)
 app.include_router(workflows.router,        prefix="/api/workflows",     tags=["workflows"],     dependencies=_PAID)
 app.include_router(feed.router,             prefix="/api/feed",          tags=["feed"],          dependencies=_PAID)
-app.include_router(computer_use_router.router, prefix="/api/computer-use", tags=["computer-use"], dependencies=_PAID)
+app.include_router(
+    computer_use_router.router,
+    prefix="/api/computer-use",
+    tags=["computer-use"],
+    dependencies=[*_PAID, Depends(require_module_enabled("computer_use_enabled", "Computer Use"))],
+)
 
 # Free — see the note above for why each one is not gated.
 app.include_router(settings_router.router,  prefix="/api/settings",      tags=["settings"])
@@ -337,9 +343,19 @@ app.include_router(setup.router,            prefix="/api/setup",         tags=["
 app.include_router(billing.router,          prefix="/api/billing",       tags=["billing"])
 
 from app.api import logistics as logistics_router
-app.include_router(logistics_router.router,    prefix="/api/logistics",      tags=["logistics"],  dependencies=_PAID)
+app.include_router(
+    logistics_router.router,
+    prefix="/api/logistics",
+    tags=["logistics"],
+    dependencies=[*_PAID, Depends(require_module_enabled("logistics_enabled", "Logistics"))],
+)
 from app.api import compliance as compliance_router
-app.include_router(compliance_router.router,   prefix="/api/compliance",     tags=["compliance"], dependencies=_PAID)
+app.include_router(
+    compliance_router.router,
+    prefix="/api/compliance",
+    tags=["compliance"],
+    dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance"))],
+)
 from app.api import insights as insights_router
 app.include_router(insights_router.router,     prefix="/api/insights",       tags=["insights"],   dependencies=_PAID)
 # connectors is NOT gated at the router level: /heartbeat, /tasks, /task-result,

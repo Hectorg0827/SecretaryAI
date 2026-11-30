@@ -34,6 +34,77 @@ class QBOReportAuthenticationUnavailable(RuntimeError):
     """The read-only sandbox report could not obtain valid OAuth credentials."""
 
 
+_SALES_REP_FIELD_NAMES = frozenset({
+    "sales rep", "salesrep", "sales representative", "rep", "salesperson", "sales person",
+})
+
+
+def _is_sales_rep_field(name: object) -> bool:
+    return isinstance(name, str) and " ".join(name.casefold().split()) in _SALES_REP_FIELD_NAMES
+
+
+def _invoice_sales_rep(raw: dict) -> str | None:
+    """Value of the invoice's 'Sales Rep' custom field, or None when blank/absent."""
+    fields = raw.get("CustomField")
+    if not isinstance(fields, list):
+        return None
+    for field in fields:
+        if not isinstance(field, dict) or not _is_sales_rep_field(field.get("Name")):
+            continue
+        value = field.get("StringValue")
+        if isinstance(value, str):
+            cleaned = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+            if cleaned:
+                return cleaned[:80]
+    return None
+
+
+def sales_rep_field_status_from_preferences(prefs: object) -> str:
+    """'configured' when an enabled sales-form custom field is named Sales Rep,
+    'missing' when sales-form custom fields are readable but none is, else 'unknown'."""
+    if not isinstance(prefs, dict):
+        return "unknown"
+    sales_forms = prefs.get("SalesFormsPrefs")
+    groups = sales_forms.get("CustomField") if isinstance(sales_forms, dict) else None
+    if not isinstance(groups, list):
+        return "unknown"
+    names: dict[str, str] = {}
+    enabled: dict[str, bool] = {}
+    for group in groups:
+        entries = group.get("CustomField") if isinstance(group, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("Name"), str):
+                continue
+            key = entry["Name"]
+            suffix = key[-1:] if key[-1:].isdigit() else ""
+            if "UseSalesCustom" in key and suffix:
+                enabled[suffix] = entry.get("BooleanValue") is True
+            elif "SalesCustomName" in key and suffix:
+                names[suffix] = entry.get("StringValue") or ""
+    if not names and not enabled:
+        return "unknown"
+    for slot, name in names.items():
+        if _is_sales_rep_field(name) and enabled.get(slot, True):
+            return "configured"
+    return "missing"
+
+
+def item_brand_hint(raw: dict) -> str | None:
+    """Auto brand for a QBO item: its parent item / category name, if any."""
+    if not isinstance(raw, dict):
+        return None
+    parent = raw.get("ParentRef")
+    name = parent.get("name") if isinstance(parent, dict) else None
+    if not (isinstance(name, str) and name.strip()):
+        full = raw.get("FullyQualifiedName")
+        if isinstance(full, str) and ":" in full:
+            name = full.split(":", 1)[0]
+    if isinstance(name, str):
+        name = " ".join(name.split())[:80]
+        return name or None
+    return None
+
+
 class QBOnlineAdapter(QuickBooksAdapter):
     def __init__(
         self,
@@ -377,6 +448,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             balance=balance,
             status=self._invoice_status(raw, total, balance),
             line_items=line_items,
+            sales_rep=_invoice_sales_rep(raw),
         )
 
     def _normalize_invoice_summary(self, raw: dict) -> Invoice:
@@ -569,6 +641,30 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 raise ValueError("QBO bill header has invalid dates") from exc
             results.append({"id": item["Id"], "balance": balance, "due_date": due})
         return results
+
+    async def get_item_brand_hints(self) -> dict[str, dict]:
+        """GET every item's name/SKU and auto brand (parent item or category)."""
+        raw = await self._query_all("Item", record_limit=20000)
+        result: dict[str, dict] = {}
+        for item in raw:
+            item_id = item.get("Id")
+            if not isinstance(item_id, str) or item.get("Type") == "Category":
+                continue
+            result[item_id] = {
+                "name": " ".join(str(item.get("Name") or "").split())[:120],
+                "sku": " ".join(str(item.get("Sku") or "").split())[:60],
+                "brand": item_brand_hint(item),
+            }
+        return result
+
+    async def get_sales_rep_field_status(self) -> str:
+        """Whether a 'Sales Rep' custom field is set up on QBO sales forms."""
+        response = await self._query("select * from Preferences")
+        envelope = response.get("QueryResponse") if isinstance(response, dict) else None
+        records = envelope.get("Preferences") if isinstance(envelope, dict) else None
+        if not isinstance(records, list) or len(records) != 1:
+            return "unknown"
+        return sales_rep_field_status_from_preferences(records[0])
 
     async def get_inventory(self) -> list[InventoryItem]:
         raw = await self._query_all("Item", "Type = 'Inventory'")

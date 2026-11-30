@@ -29,7 +29,7 @@ export function FinanceWorkspace() {
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
-    api.get<FinanceWorkspaceData>('/finance/workspace')
+    api.get<FinanceWorkspaceData>('/api/finance/workspace')
       .then((result) => { if (active) setData(result); })
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };

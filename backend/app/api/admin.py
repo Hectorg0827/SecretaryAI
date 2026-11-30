@@ -154,7 +154,7 @@ def _workflow_health(db, company_id: str, since: str) -> dict:
             db.table("workflow_runs")
             .select("status")
             .eq("company_id", company_id)
-            .gte("created_at", since)
+            .gte("started_at", since)
             .execute()
         )
         rows = result.data or []
@@ -265,7 +265,7 @@ async def get_workflow_runs(
             db.table("workflow_runs")
             .select("*", count="exact")
             .eq("company_id", company_id)
-            .order("created_at", desc=True)
+            .order("started_at", desc=True)
         )
         if status:
             q = q.eq("status", status)

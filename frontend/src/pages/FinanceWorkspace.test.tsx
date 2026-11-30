@@ -39,7 +39,7 @@ describe('finance workspace server-scoped rendering', () => {
         note: 'Sandbox counts only' } },
     });
     const node = await render();
-    expect(mocks.get).toHaveBeenCalledWith('/finance/workspace');
+    expect(mocks.get).toHaveBeenCalledWith('/api/finance/workspace');
     expect(node.textContent).toContain('Accounts Receivable');
     expect(node.textContent).toContain('Open');
     expect(node.textContent).not.toContain('Accounts Payable');

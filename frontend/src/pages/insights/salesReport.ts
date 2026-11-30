@@ -1,0 +1,176 @@
+/**
+ * Pure helpers for the year-over-year sales report. The backend sends one
+ * compact fact per invoice line for the chosen period (p=0) and the same
+ * period last year (p=1); everything here runs in the browser so changing a
+ * grouping or filter is instant and never re-reads QuickBooks.
+ */
+
+export type GroupBy = 'customer' | 'brand' | 'rep' | 'product';
+export type Preset = 'mtd' | 'last_month' | 'qtd' | 'last_quarter' | 'ytd' | 'last_12m' | 'custom';
+
+/** [period, invoice, customer, product, rep, sales_cents, qty] */
+export type Fact = [number, number, number, number, number, number, number];
+
+export interface ReportProduct {
+  id: string; name: string; sku: string; brand: string;
+  brand_source: 'override' | 'quickbooks' | 'none'; auto_brand: string | null;
+}
+
+export interface ReportData {
+  period: { start: string; end: string };
+  prior_period: { start: string; end: string };
+  facts: Fact[];
+  customers: { id: string; name: string }[];
+  products: ReportProduct[];
+  reps: string[];
+}
+
+export interface Filters {
+  customer: string; brand: string; rep: string; product: string; search: string;
+}
+
+export const EMPTY_FILTERS: Filters = { customer: '', brand: '', rep: '', product: '', search: '' };
+export const NO_BRAND = 'No brand';
+export const NO_REP = 'No rep on invoice';
+
+export interface Row {
+  key: string; label: string;
+  sales: number; priorSales: number; change: number; changePct: number | null;
+  qty: number; orders: number; priorOrders: number;
+}
+
+const iso = (d: Date) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+/** [start, end] ISO dates for a preset, using the viewer's local "today". */
+export function presetRange(preset: Exclude<Preset, 'custom'>, today = new Date()): [string, string] {
+  const y = today.getFullYear();
+  const m = today.getMonth();
+  const q = Math.floor(m / 3) * 3;
+  switch (preset) {
+    case 'mtd': return [iso(new Date(y, m, 1)), iso(today)];
+    case 'last_month': return [iso(new Date(y, m - 1, 1)), iso(new Date(y, m, 0))];
+    case 'qtd': return [iso(new Date(y, q, 1)), iso(today)];
+    case 'last_quarter': return [iso(new Date(y, q - 3, 1)), iso(new Date(y, q, 0))];
+    case 'ytd': return [iso(new Date(y, 0, 1)), iso(today)];
+    case 'last_12m': {
+      const start = new Date(y, m, today.getDate());
+      start.setDate(start.getDate() - 364);
+      return [iso(start), iso(today)];
+    }
+  }
+}
+
+export const PRESET_LABELS: Record<Preset, string> = {
+  mtd: 'Month to date', last_month: 'Last month', qtd: 'Quarter to date',
+  last_quarter: 'Last quarter', ytd: 'Year to date', last_12m: 'Last 12 months', custom: 'Custom',
+};
+
+function keyFor(data: ReportData, fact: Fact, group: GroupBy): [string, string] {
+  switch (group) {
+    case 'customer': {
+      const c = data.customers[fact[2]];
+      return [c?.id ?? String(fact[2]), c?.name ?? '?'];
+    }
+    case 'product': {
+      const p = data.products[fact[3]];
+      return [p?.id ?? String(fact[3]), p ? (p.sku ? `${p.name} (${p.sku})` : p.name) : '?'];
+    }
+    case 'brand': {
+      const brand = data.products[fact[3]]?.brand || '';
+      return [brand, brand || NO_BRAND];
+    }
+    case 'rep': {
+      const rep = data.reps[fact[4]] || '';
+      return [rep, rep || NO_REP];
+    }
+  }
+}
+
+export function matches(data: ReportData, fact: Fact, f: Filters): boolean {
+  if (f.customer && data.customers[fact[2]]?.id !== f.customer) return false;
+  if (f.product && data.products[fact[3]]?.id !== f.product) return false;
+  if (f.brand && (data.products[fact[3]]?.brand || '') !== f.brand) return false;
+  if (f.rep && (data.reps[fact[4]] || '') !== f.rep) return false;
+  return true;
+}
+
+const pct = (now: number, before: number): number | null =>
+  before === 0 ? null : ((now - before) / Math.abs(before)) * 100;
+
+/** Group filtered facts; rows sorted by this period's sales, largest first. */
+export function groupRows(data: ReportData, group: GroupBy, f: Filters): Row[] {
+  const acc = new Map<string, { label: string; cur: number; pri: number; qty: number; o: Set<number>; po: Set<number> }>();
+  for (const fact of data.facts) {
+    if (!matches(data, fact, f)) continue;
+    const [key, label] = keyFor(data, fact, group);
+    let row = acc.get(key);
+    if (!row) { row = { label, cur: 0, pri: 0, qty: 0, o: new Set(), po: new Set() }; acc.set(key, row); }
+    if (fact[0] === 0) { row.cur += fact[5]; row.qty += fact[6]; row.o.add(fact[1]); }
+    else { row.pri += fact[5]; row.po.add(fact[1]); }
+  }
+  const search = f.search.trim().toLowerCase();
+  const rows: Row[] = [];
+  for (const [key, r] of acc) {
+    if (search && !r.label.toLowerCase().includes(search)) continue;
+    rows.push({
+      key, label: r.label, sales: r.cur / 100, priorSales: r.pri / 100,
+      change: (r.cur - r.pri) / 100, changePct: pct(r.cur, r.pri),
+      qty: Math.round(r.qty * 100) / 100, orders: r.o.size, priorOrders: r.po.size,
+    });
+  }
+  return rows.sort((a, b) => b.sales - a.sales || a.label.localeCompare(b.label));
+}
+
+export interface Highlights {
+  sales: number; priorSales: number; changePct: number | null;
+  orders: number; priorOrders: number;
+  customers: number; priorCustomers: number;
+  avgOrder: number | null; priorAvgOrder: number | null;
+  newCustomers: string[]; lostCustomers: string[];
+  topGrowers: Row[]; topDecliners: Row[];
+  brandGrowers: Row[]; brandDecliners: Row[];
+}
+
+export function highlights(data: ReportData, f: Filters): Highlights {
+  let cur = 0; let pri = 0;
+  const o = new Set<number>(); const po = new Set<number>();
+  const c = new Set<number>(); const pc = new Set<number>();
+  for (const fact of data.facts) {
+    if (!matches(data, fact, f)) continue;
+    if (fact[0] === 0) { cur += fact[5]; o.add(fact[1]); c.add(fact[2]); }
+    else { pri += fact[5]; po.add(fact[1]); pc.add(fact[2]); }
+  }
+  const noSearch = { ...f, search: '' };
+  const byCustomer = groupRows(data, 'customer', noSearch);
+  const byBrand = groupRows(data, 'brand', noSearch);
+  const up = (rows: Row[]) => rows.filter((r) => r.change > 0).sort((a, b) => b.change - a.change).slice(0, 3);
+  const down = (rows: Row[]) => rows.filter((r) => r.change < 0).sort((a, b) => a.change - b.change).slice(0, 3);
+  return {
+    sales: cur / 100, priorSales: pri / 100, changePct: pct(cur, pri),
+    orders: o.size, priorOrders: po.size,
+    customers: c.size, priorCustomers: pc.size,
+    avgOrder: o.size ? cur / 100 / o.size : null,
+    priorAvgOrder: po.size ? pri / 100 / po.size : null,
+    newCustomers: byCustomer.filter((r) => r.sales > 0 && r.priorSales === 0).map((r) => r.label),
+    lostCustomers: byCustomer.filter((r) => r.priorSales > 0 && r.sales === 0).map((r) => r.label),
+    topGrowers: up(byCustomer), topDecliners: down(byCustomer),
+    brandGrowers: up(byBrand), brandDecliners: down(byBrand),
+  };
+}
+
+export function toCsv(rows: Row[], groupLabel: string): string {
+  const quote = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  // Names come from QuickBooks: neutralise spreadsheet formula injection.
+  const text = (s: string) => quote(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s);
+  const head = [groupLabel, 'This period', 'Same period last year', 'Change', 'Change %', 'Qty', 'Orders'];
+  const body = rows.map((r) => [
+    text(r.label), r.sales.toFixed(2), r.priorSales.toFixed(2), r.change.toFixed(2),
+    r.changePct === null ? '' : r.changePct.toFixed(1), String(r.qty), String(r.orders),
+  ].join(','));
+  return [head.map(text).join(','), ...body].join('\n');
+}

@@ -33,6 +33,8 @@ class Invoice:
     status: str
     line_items: list[dict]
     line_items_observed: bool = True
+    # QuickBooks 'Sales Rep' invoice custom field, when the company uses one.
+    sales_rep: Optional[str] = None
 
 
 @dataclass

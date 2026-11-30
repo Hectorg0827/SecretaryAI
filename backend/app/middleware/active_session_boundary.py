@@ -6,6 +6,7 @@ active database row on every request; no cache may preserve removed privileges.
 Connector tokens are separate machine credentials, permitted only on their
 exact connector endpoints and validated there by get_connector_identity.
 """
+import logging
 from fastapi.security.utils import get_authorization_scheme_param
 from hmac import compare_digest
 from starlette.concurrency import run_in_threadpool
@@ -37,6 +38,9 @@ _CONNECTOR_MACHINE_ROUTES = frozenset({
 })
 
 
+log = logging.getLogger(__name__)
+
+
 def _reject(status: int, message: str) -> JSONResponse:
     return JSONResponse({"detail": message}, status_code=status,
                         headers={"Cache-Control": "no-store"})
@@ -54,7 +58,8 @@ def _session_check(payload: dict) -> tuple[int, str] | None:
     try:
         if is_token_revoked(jti):
             return 401, "Session revoked"
-    except Exception:
+    except Exception as exc:
+        log.warning("Session check unavailable at revocation_store (%s)", type(exc).__name__)
         return 503, "Session verification unavailable"
     try:
         result = (
@@ -64,7 +69,8 @@ def _session_check(payload: dict) -> tuple[int, str] | None:
             .limit(2).execute()
         )
         rows = result.data
-    except Exception:
+    except Exception as exc:
+        log.warning("Session check unavailable at user_lookup (%s)", type(exc).__name__)
         return 503, "Session verification unavailable"
     if (not isinstance(rows, list) or len(rows) != 1
             or not isinstance(rows[0], dict)
@@ -78,7 +84,8 @@ def _session_check(payload: dict) -> tuple[int, str] | None:
     fingerprint = payload.get("pwd")
     try:
         expected = password_session_version(user_id, rows[0].get("hashed_password"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        log.warning("Session check unavailable at credential_fingerprint (%s)", type(exc).__name__)
         return 503, "Session credential verification unavailable"
     if not isinstance(fingerprint, str) or not compare_digest(fingerprint, expected):
         return 401, "Session credentials changed; sign in again"

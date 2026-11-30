@@ -43,8 +43,16 @@ All active engineering lineages (`rc/lionbi-unified-foundation-20261127`, `claud
    - Replaced by the newer zero-advisory lockfile upgrades (`fastapi==0.143.3`, `PyJWT==2.15.1`, `bcrypt==5.0.0`, Vite 8, Tailwind v4, `typescript-eslint` 8.74.0). `CI / Dependency audit` runs fail-closed with `0` advisories across backend, web, and desktop. Safe to close after Step 1.4.
 3. **16 Lola Chief-of-Staff Gmail / Graph / WhatsApp Continuity PRs — Deferred to Post-Launch v1.1:**
    - `#151, #153, #154, #155, #156, #157, #158, #159, #160, #161, #162, #166, #168, #172, #192, #195`. Hold/close for `v1.1` per `docs/ACTION_PLAN_TO_LAUNCH.md`.
-4. **26 Historical / Cherry-Picked Staging Drafts — Superseded by Unified Lineage:**
-   - `#220` (calendar timestamp check already in `scripts/check_lionbi_change_hygiene.py`), `#216, #212, #207` (superseded by `#208/#217/#233`), `#178, #177, #150, #149, #148, #147, #146, #145, #139, #133, #132, #127, #126, #125, #124, #123, #121, #113, #108, #105, #103` (superseded/ported into `65751b10` and `elegant-keller`), and `#81` (optional solo-founder governance doc).
+4. **26 Historical / Cherry-Picked Staging Drafts — re-checked 2026-11-30, NOT all superseded:**
+   - **10 effectively contained** (≥95% of their added lines already present in `claude/elegant-keller-br7hif`): `#103, #113, #121, #123, #125, #127, #132, #139, #148, #207`. Safe to close with a link to the merge after Step 1.4.
+   - **16 need a per-PR review before closing.** Most of the lines they add, and most of the functions/tests they introduce, do not exist anywhere in the newest code. A different re-implementation is possible but unproven. Measured by added-line presence:
+     - **0%:** `#212, #216, #150, #147, #146, #145, #81`
+     - **0–10%:** `#105, #133, #177, #108, #149, #178`
+     - **34%:** `#220`
+     - **53%:** `#126`
+     - **62%:** `#124`
+   - Small security or accuracy fixes in this group: `#150` (log sanitising / OCR bound), `#126` (provider errors never logged), `#177` (unread count shown as lower bound), `#178` (finance source-date integrity), `#149` (Lola compliance-claim guard, inventory UoM), `#146`/`#147` (Pricing & Billbacks role access). Port these as small separate PRs to the default branch after Step 1.4. `#108` (7.2k lines, "launch-readiness fixes" incl. cross-company access) needs a security read before any decision.
+   - `#81` is an optional governance document.
 
 ---
 

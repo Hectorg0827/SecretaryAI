@@ -134,7 +134,7 @@ checks and automated tests run on it before anything is merged.)*
   files at their current fingerprint and still blocks everything else.)*
 - [ ] **1.4 You — merge the PR** (one button on GitHub) once every check is
   green. Merging is your approval; Claude doesn't do it.
-- [ ] **1.5 Claude — tidy the PR list.** *(All 111 PRs audited in `docs/LION_BI_ENGINEERING_HANDOFF.md`: 64 already in branch, 5 superseded Dependabot, 16 v1.1 Gmail stack, 26 superseded staging drafts — ready to close with merge link once 1.4 merges.)*
+- [ ] **1.5 Claude — tidy the PR list.** *(All 111 PRs audited in `docs/LION_BI_ENGINEERING_HANDOFF.md`: 64 already in the branch, 5 superseded Dependabot, 16 v1.1 Gmail stack, 26 older staging drafts. **Re-check 30 Nov:** only 10 of those 26 are really contained. The other 16 add code and tests that the newest code doesn't have, including several small security and accuracy fixes, so they get a short review each and are not closed blindly. Nothing is closed before 1.4.)*
   - Close the 64 PRs that are already included, each with a note pointing to
     the merge.
   - Review the other 47 one by one: bring over anything still needed, close the

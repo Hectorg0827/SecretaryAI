@@ -56,12 +56,22 @@ def _measure(page, label: str):
     )
 
 
-def _mock_internal_api(context):
+# Staging-like switches: this smoke exercises the Logistics and Compliance pages.
+MODULES_ON = {"logistics": True, "compliance": True, "computer_use": False}
+# v1 production default (docs/ACTION_PLAN_TO_LAUNCH.md step 1.6).
+MODULES_OFF = {"logistics": False, "compliance": False, "computer_use": False}
+
+
+def _mock_internal_api(context, modules=None):
     # No actual backend/API/credentials; static UI and CSS only.
     # Supply the minimal correct contracts for modules exercised by this smoke.
+    module_switches = MODULES_ON if modules is None else modules
+
     def respond(route):
         path = route.request.url.split("?", 1)[0]
-        if path.endswith("/api/compliance/setup-status"):
+        if path.endswith("/api/settings/modules"):
+            payload = module_switches
+        elif path.endswith("/api/compliance/setup-status"):
             payload = {
                 "is_setup": False, "missing": ["federal_permit", "state_license"],
                 "products_count": 0, "licenses_count": 0, "federal_permits_count": 0,
@@ -274,6 +284,27 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
     context.close()
 
 
+def _switched_off_modules_are_hidden(browser, base: str, width: int, height: int):
+    """v1 default: Logistics and Compliance are hidden and old bookmarks go home."""
+    context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
+    context.add_init_script(
+        "localStorage.setItem('secretary_token', " + json.dumps(_fake_user_role("owner")) + ");"
+    )
+    _mock_internal_api(context, modules=MODULES_OFF)
+    page = context.new_page()
+    for path in ("/logistics", "/compliance"):
+        page.goto(base + path, wait_until="networkidle")
+        page.wait_for_function("window.location.pathname === '/'", timeout=5000)
+    aside = page.locator("#secretaryai-sidebar")
+    assert aside.count() == 1
+    for label in ("Logistics", "Compliance"):
+        assert aside.get_by_role("link", name=label, exact=True).count() == 0, (
+            label + " must be hidden from the menu when the server switches it off"
+        )
+    assert aside.get_by_role("link", name="Insights", exact=True).count() == 1
+    context.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://127.0.0.1:4173")
@@ -292,11 +323,13 @@ def main():
                 for width, height in ((390, 844), (1440, 900)):
                     _login_and_register(browser, engine, base, artifacts, width, height)
                     _authenticated_navigation(browser, engine, base, artifacts, width, height)
+                    _switched_off_modules_are_hidden(browser, base, width, height)
                 print("PASS: " + engine + " mobile/desktop, keyboard and layout checks")
             finally:
                 browser.close()
     print("PASS: local Chromium, Firefox and WebKit browser acceptance (6 viewports), "
-          "login/register, modal keyboard focus, protected navigation, CSS and overflow")
+          "login/register, modal keyboard focus, protected navigation, switched-off module hiding, "
+          "CSS and overflow")
     print("Screenshots are evidence for manual comparison, NOT approved visual baselines")
 
 

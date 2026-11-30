@@ -32,7 +32,7 @@ function normalize(raw: unknown): ServerModules {
 export function loadServerModules(): Promise<ServerModules> {
   if (!pending) {
     pending = api
-      .get<unknown>('/settings/modules')
+      .get<unknown>('/api/settings/modules')
       .then(normalize)
       .catch(() => {
         pending = null;

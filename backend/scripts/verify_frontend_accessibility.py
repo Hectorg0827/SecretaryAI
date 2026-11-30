@@ -42,8 +42,15 @@ def _ui_only_owner_token() -> str:
 
 
 def _mock_backend(context) -> None:
+    # Staging-like module switches: this audit covers the Logistics page, which
+    # the web app hides when the server switches the module off (plan step 1.6).
+    modules = json.dumps({"logistics": True, "compliance": True, "computer_use": False})
+
     def reply(route):
         # No outbound user services: synthetic GET success with empty payload.
+        if route.request.url.split("?", 1)[0].endswith("/api/settings/modules"):
+            route.fulfill(status=200, content_type="application/json", body=modules)
+            return
         route.fulfill(status=200, content_type="application/json", body="{}")
     context.route(re.compile(r"/api/|/auth/me(?:[/?]|$)"), reply)
 

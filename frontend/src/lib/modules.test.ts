@@ -16,7 +16,7 @@ describe('server module switches (plan step 1.6)', () => {
     await expect(loadServerModules()).resolves.toEqual({
       logistics: true, compliance: false, computer_use: true,
     });
-    expect(mocks.get).toHaveBeenCalledWith('/settings/modules');
+    expect(mocks.get).toHaveBeenCalledWith('/api/settings/modules');
   });
 
   it('treats anything but an explicit true as off', async () => {

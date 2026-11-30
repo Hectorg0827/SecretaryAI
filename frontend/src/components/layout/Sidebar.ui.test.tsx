@@ -90,7 +90,7 @@ describe('switched-off modules are hidden from the menu (plan step 1.6)', () => 
 
   function serveModules(modules: unknown) {
     mocks.get.mockImplementation((path: string) => (
-      path === '/settings/modules'
+      path === '/api/settings/modules'
         ? Promise.resolve(modules)
         : Promise.resolve({ name: 'Synthetic owner' })));
   }
@@ -114,7 +114,7 @@ describe('switched-off modules are hidden from the menu (plan step 1.6)', () => 
 
   it('keeps them hidden when the module check fails', async () => {
     mocks.get.mockImplementation((path: string) => (
-      path === '/settings/modules'
+      path === '/api/settings/modules'
         ? Promise.reject(new Error('503'))
         : Promise.resolve({ name: 'Synthetic owner' })));
     await renderSidebar();

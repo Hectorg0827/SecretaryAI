@@ -122,14 +122,16 @@ checks and automated tests run on it before anything is merged.)*
   pins in `desktop-lockfile-candidate.yml` and `frontend-lockfile-candidate.yml`.
   Only Step 1.3 (`Lion BI PR fast feedback` on the 11 legacy migrations) remains
   awaiting your `0A.5` approval.
-- [ ] **1.3 You decide, Claude does — the 11 old database files.** The merge
+- [x] **1.3 You decide, Claude does — the 11 old database files.** The merge
   guard blocks the PR because 11 database setup files from early 2025 were
   edited on 24 Oct, to tighten who can read and change data. In practice this is
   safe: staging recorded the tightened versions under new numbers, and no
   production database exists yet. *Recommendation:* Claude adds a narrow
   exception for exactly these 11 files, locked to their current content with a
   fingerprint, so any other or future edit is still blocked. Needs your "yes"
-  (decision 0A.5).
+  (decision 0A.5). *(Done 30 Nov after your yes: the exception lives in
+  `scripts/check_lionbi_change_hygiene.py`. Tests prove it only accepts these 11
+  files at their current fingerprint and still blocks everything else.)*
 - [ ] **1.4 You — merge the PR** (one button on GitHub) once every check is
   green. Merging is your approval; Claude doesn't do it.
 - [ ] **1.5 Claude — tidy the PR list.** *(All 111 PRs audited in `docs/LION_BI_ENGINEERING_HANDOFF.md`: 64 already in branch, 5 superseded Dependabot, 16 v1.1 Gmail stack, 26 superseded staging drafts — ready to close with merge link once 1.4 merges.)*
@@ -143,10 +145,18 @@ checks and automated tests run on it before anything is merged.)*
     #192, #195) waits for a later version.
 - [x] **1.6 Claude — add on/off switches** for the modules that aren't in v1.
   Logistics and Compliance have no switch today (they're always on), and
-  computer-use is on by default. Set them all to off. *(Done: `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, `COMPUTER_USE_ENABLED=false` in `backend/app/config.py`, enforced on routers and Lola chat helpers.)*
-- [ ] **1.7 Everyone — one branch from now on.** All future work starts from the
+  computer-use is on by default. Set them all to off. *(Done: `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, `COMPUTER_USE_ENABLED=false` in `backend/app/config.py`, enforced on routers and Lola chat helpers. The website now also hides the Logistics and Compliance menu entries and Lola home shortcuts when they're off, and sends old bookmarks home.)*
+  - **Staging note:** staging still runs `claude/charming-pasteur-lcflqm`, which
+    has no switches. When staging moves to this code, set
+    `LOGISTICS_ENABLED=true` and `COMPLIANCE_ENABLED=true` on staging's Railway
+    services if you still want to test those modules there. Production leaves
+    them off.
+- [x] **1.7 Everyone — one branch from now on.** All future work starts from the
   default branch and merges back into it. Long chains of draft PRs stacked on
-  each other are what created the 111 open PRs.
+  each other are what created the 111 open PRs. *(Written into `GEMINI.md` and
+  a new `CLAUDE.md`, the rule files AI sessions read at the start. After 1.4, you
+  or Claude, with your OK, also point staging's Railway deploys at the default
+  branch, so what gets tested is what ships.)*
 
 **Phase 1 is done when:** the default branch has all the work, CI is green on
 it, fewer than ~10 PRs are open, and the v1-off modules are switched off.

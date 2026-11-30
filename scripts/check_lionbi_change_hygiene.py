@@ -9,11 +9,43 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
+import hashlib
 import re
 from pathlib import Path
 
 ACTIVE_ROOTS = ("supabase/migrations/", "backend/supabase/migrations/", "staging_supabase/supabase/migrations/")
 MIGRATION_NAME = re.compile(r"^(?P<version>[0-9]{14})_[a-z0-9_]+\.sql$")
+
+# One-time, owner-approved exception (2026-11-30; docs/ACTION_PLAN_TO_LAUNCH.md
+# step 1.3). These 11 legacy migrations were hardened in place on 2026-10-24,
+# before this guard existed. Each file's current bytes are the recorded source
+# of a migration applied on SecretaryAI staging (staging_supabase/manifest.json,
+# kind "remote_applied_verified"), so reverting them would contradict that
+# evidence and break check_staging_migration_bundle.py. The exception covers
+# only an in-place modification ("M") whose resulting bytes equal the pinned
+# SHA-256; any other edit, deletion, rename or type change stays blocked.
+# Never extend this list: new schema changes need a new versioned migration.
+REVIEWED_HISTORICAL_EDITS = {
+    "backend/supabase/migrations/20250325000001_billing.sql": "2e6984cc642307f383d79bef9504508dd661a5297764983060bc1f441b72d824",
+    "backend/supabase/migrations/20250325000003_compliance.sql": "6778354073247c505b96d6fbefcc4f00e2a525e443f971d4e7eaebf5bd4cbef4",
+    "backend/supabase/migrations/20250327000005_procurement_cycles.sql": "eb0ec0f420ecb1e46ae7f0e0652793bd191edd84715572743c7aab53af50fb2f",
+    "backend/supabase/migrations/20250328000007_phase1_schema.sql": "e79dbf6eff80627a9f154d022202f76a77cb15c5c147971b9ee7636eb31c7421",
+    "backend/supabase/migrations/20250331000009_phase6_ingestion.sql": "ccf0485e9b67fdc2b762a5d2fa50120aa970427bece739587c3ad92a52028b8f",
+    "backend/supabase/migrations/20250331000010_phase7_cu.sql": "70afa7ad5e440ea593dbb826c67b076874e53c09c3d38fdaeab6533b4d37118a",
+    "supabase/migrations/20250322000000_draft_expiry.sql": "079bc9a57285846097733116fcde72fc4594bd6f45cf16bf8e8d9523cd34a5b0",
+    "supabase/migrations/20250325000000_report_snapshots.sql": "1b45d4f8a2f38e543ce2edd6361cc1b6462171877a50027ac83921cf0b1c44f3",
+    "supabase/migrations/20250325000001_memory.sql": "c3df7d1e6c2f28e926e8325df2132fa515785db54f28c5b425ac1b12d5fac230",
+    "supabase/migrations/20250325000002_feed_events.sql": "b4574c3cc8586a5aea86cc027d3bed21872d2ccf745306307d0fc5fba0aea644",
+    "supabase/migrations/20250325000003_workflows.sql": "ccaad1697459f7296fcdcb127ac6d496e640d84df1f3e3720a7087c542f7fb84",
+}
+
+
+def _is_reviewed_historical_edit(operation: str, path: str, root: Path) -> bool:
+    pinned = REVIEWED_HISTORICAL_EDITS.get(path)
+    if operation != "M" or pinned is None:
+        return False
+    target = root / path
+    return target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == pinned
 
 
 def check_changes(changes: list[tuple[str, str]], root: Path) -> tuple[list[str], set[str]]:
@@ -36,6 +68,9 @@ def check_changes(changes: list[tuple[str, str]], root: Path) -> tuple[list[str]
             continue
         touched.add("active-migrations")
         operation = status[0].upper() if status else "?"
+        if _is_reviewed_historical_edit(operation, path, root):
+            touched.add("owner-approved-pinned-historical-edit")
+            continue
         if operation in {"M", "D", "R", "T"}:
             errors.append(
                 f"{path}: historical migration modified/deleted/renamed; "

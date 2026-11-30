@@ -302,5 +302,81 @@ class FastGateTests(unittest.TestCase):
             parse_change_list("bad input")
 
 
+class ReviewedHistoricalEditExceptionTests(unittest.TestCase):
+    """The owner-approved exception (plan step 1.3) must stay this narrow."""
+
+    REPO = Path(__file__).resolve().parent.parent
+
+    def _root_with(self, path: str, content: bytes) -> Path:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        target = Path(temp.name) / path
+        target.parent.mkdir(parents=True)
+        target.write_bytes(content)
+        return Path(temp.name)
+
+    def test_exception_is_exactly_the_eleven_reviewed_files(self):
+        from check_lionbi_change_hygiene import REVIEWED_HISTORICAL_EDITS
+        self.assertEqual(len(REVIEWED_HISTORICAL_EDITS), 11)
+
+    def test_pins_match_the_repository_files(self):
+        import hashlib
+        from check_lionbi_change_hygiene import REVIEWED_HISTORICAL_EDITS
+        for path, pinned in REVIEWED_HISTORICAL_EDITS.items():
+            with self.subTest(path=path):
+                actual = hashlib.sha256((self.REPO / path).read_bytes()).hexdigest()
+                self.assertEqual(actual, pinned, "edit a pinned file? add a new migration instead")
+
+    def test_pins_are_recorded_staging_sources(self):
+        import json
+        from check_lionbi_change_hygiene import REVIEWED_HISTORICAL_EDITS
+        manifest = json.loads((self.REPO / "staging_supabase" / "manifest.json").read_text())
+        recorded = {
+            entry["source"]: entry["sha256"]
+            for entry in manifest["entries"]
+            if entry["kind"] == "remote_applied_verified"
+        }
+        for path, pinned in REVIEWED_HISTORICAL_EDITS.items():
+            with self.subTest(path=path):
+                self.assertEqual(recorded.get(path), pinned)
+
+    def test_pinned_modification_is_allowed(self):
+        from check_lionbi_change_hygiene import REVIEWED_HISTORICAL_EDITS
+        path = "supabase/migrations/20250325000003_workflows.sql"
+        root = self._root_with(path, (self.REPO / path).read_bytes())
+        errors, surfaces = check_changes([("M", path)], root)
+        self.assertIn(path, REVIEWED_HISTORICAL_EDITS)
+        self.assertEqual(errors, [])
+        self.assertIn("owner-approved-pinned-historical-edit", surfaces)
+
+    def test_further_edit_to_a_pinned_file_is_blocked(self):
+        path = "backend/supabase/migrations/20250325000001_billing.sql"
+        root = self._root_with(path, (self.REPO / path).read_bytes() + b"\n-- later edit\n")
+        errors, _ = check_changes([("M", path)], root)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("historical migration modified", errors[0])
+
+    def test_deleting_or_retyping_a_pinned_file_is_blocked(self):
+        path = "supabase/migrations/20250325000001_memory.sql"
+        root = self._root_with(path, (self.REPO / path).read_bytes())
+        for operation in ("D", "T", "R100"):
+            with self.subTest(operation=operation):
+                errors, _ = check_changes([(operation, path)], root)
+                self.assertEqual(len(errors), 1)
+
+    def test_unpinned_historical_edit_is_still_blocked(self):
+        path = "supabase/migrations/20250325000004_connector_fields.sql"
+        root = self._root_with(path, (self.REPO / path).read_bytes())
+        errors, _ = check_changes([("M", path)], root)
+        self.assertEqual(len(errors), 1)
+
+    def test_pinned_content_under_another_path_is_blocked(self):
+        source = "supabase/migrations/20250325000002_feed_events.sql"
+        moved = "staging_supabase/supabase/migrations/20250325000002_feed_events.sql"
+        root = self._root_with(moved, (self.REPO / source).read_bytes())
+        errors, _ = check_changes([("M", moved)], root)
+        self.assertEqual(len(errors), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

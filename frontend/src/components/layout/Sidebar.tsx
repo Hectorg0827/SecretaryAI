@@ -8,6 +8,7 @@ import { LionBrand } from '../lola/LionBrand';
 import { LionUIIcon } from '../lola/LionUIIcon';
 import './lion-sidebar.css';
 import { BRAND_LABELS } from '../../lib/brand';
+import { useServerModules } from '../../lib/modules';
 
 const ROLE_LABELS: Record<Role, string> = {
   owner:       'Owner',
@@ -32,8 +33,8 @@ const ALL_NAV_ITEMS = [
   { to: '/accounts',  label: 'Accounts',  icon: 'accounts',         exact: false, roles: ['owner', 'manager', 'back_office'], badge: null        },
   { to: '/inventory', label: 'Inventory', icon: 'inventory',       exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: null        },
   { to: '/insights',  label: 'Insights',  icon: 'insights',     exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks'], badge: null        },
-  { to: '/logistics',   label: 'Logistics',   icon: 'logistics',     exact: false, roles: ['owner', 'manager', 'back_office'],             badge: null        },
-  { to: '/compliance',  label: 'Compliance',  icon: 'compliance',     exact: false, roles: ['owner', 'manager'],                            badge: null        },
+  { to: '/logistics',   label: 'Logistics',   icon: 'logistics',     exact: false, roles: ['owner', 'manager', 'back_office'],             badge: null, module: 'logistics'  },
+  { to: '/compliance',  label: 'Compliance',  icon: 'compliance',     exact: false, roles: ['owner', 'manager'],                            badge: null, module: 'compliance' },
   { to: '/connectors', label: 'Connectors', icon: 'connectors',     exact: false, roles: ['owner', 'manager'],                            badge: null        },
   { to: '/audit-log',  label: 'Audit Log',  icon: 'audit',    exact: false, roles: ['owner', 'manager'],                            badge: null        },
   { to: '/admin',      label: 'Diagnostics', icon: 'diagnostics',  exact: false, roles: ['owner', 'manager'],                            badge: null        },
@@ -49,6 +50,7 @@ export function Sidebar({
   onMobileClose?: () => void;
 }) {
   const { role } = useAuth();
+  const { modules } = useServerModules();
   const [agent, setAgent] = useState<AgentStatus | null>(null);
   const [userName, setUserName] = useState<string | null>(null);
   const inboxUnread = useInboxStore((s) => s.unread_count);
@@ -94,7 +96,10 @@ export function Sidebar({
 
   const connected = agent?.connected ?? false;
   const agentConfigured = Boolean(agent?.last_seen);
-  const visibleItems = ALL_NAV_ITEMS.filter((item) => (item.roles as readonly string[]).includes(role));
+  // Switched-off modules (server setting) are hidden, not shown as broken links.
+  const visibleItems = ALL_NAV_ITEMS.filter((item) =>
+    (item.roles as readonly string[]).includes(role)
+    && (!('module' in item) || modules[item.module]));
 
   return (
     <>

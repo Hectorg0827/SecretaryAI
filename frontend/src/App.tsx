@@ -23,7 +23,7 @@ import { AuditLog } from './pages/AuditLog';
 import { AdminDiag } from './pages/AdminDiag';
 import { Insights } from './pages/Insights';
 import { FinanceWorkspace } from './pages/FinanceWorkspace';
-import { PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
+import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 
 function RoleHome() {
   // The new Lion BI entry point is Lola. Sensitive data remains guarded by
@@ -162,17 +162,21 @@ function AppShell() {
             element={
               // Back office runs purchasing and receiving; approvals stay owner/manager
               // inside the page and on the server.
-              <RoleGuard roles={['owner', 'manager', 'back_office']}>
-                <Logistics />
-              </RoleGuard>
+              <ModuleGuard module="logistics">
+                <RoleGuard roles={['owner', 'manager', 'back_office']}>
+                  <Logistics />
+                </RoleGuard>
+              </ModuleGuard>
             }
           />
           <Route
             path="/compliance"
             element={
-              <RoleGuard roles={['owner', 'manager']}>
-                <Compliance />
-              </RoleGuard>
+              <ModuleGuard module="compliance">
+                <RoleGuard roles={['owner', 'manager']}>
+                  <Compliance />
+                </RoleGuard>
+              </ModuleGuard>
             }
           />
           <Route

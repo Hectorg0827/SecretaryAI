@@ -12,6 +12,7 @@ vi.mock('../../lib/api', () => ({
 vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ role: 'owner' }) }));
 
 import { useInboxStore } from '../../stores/inboxStore';
+import { resetServerModulesCache } from '../../lib/modules';
 import { Sidebar } from './Sidebar';
 
 let root: Root | undefined;
@@ -34,6 +35,7 @@ function inboxBadge() {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
+  resetServerModulesCache();
   mocks.status.mockResolvedValue({ connected: false });
   mocks.get.mockResolvedValue({ name: 'Synthetic owner' });
   vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
@@ -78,5 +80,46 @@ describe('sidebar badge source integrity (synthetic only)', () => {
     expect(inboxBadge()).toBeNull();
     await act(async () => { useInboxStore.setState({ filter: 'all', unread_count: null }); });
     expect(inboxBadge()).toBeNull();
+  });
+});
+
+describe('switched-off modules are hidden from the menu (plan step 1.6)', () => {
+  function navLabels() {
+    return Array.from(container?.querySelectorAll('nav a') ?? []).map((a) => a.textContent ?? '');
+  }
+
+  function serveModules(modules: unknown) {
+    mocks.get.mockImplementation((path: string) => (
+      path === '/settings/modules'
+        ? Promise.resolve(modules)
+        : Promise.resolve({ name: 'Synthetic owner' })));
+  }
+
+  it('hides Logistics and Compliance when the server has them off', async () => {
+    serveModules({ logistics: false, compliance: false, computer_use: false });
+    await renderSidebar();
+    const labels = navLabels().join('|');
+    expect(labels).not.toContain('Logistics');
+    expect(labels).not.toContain('Compliance');
+    expect(labels).toContain('Insights');
+  });
+
+  it('shows only the modules the server has switched on', async () => {
+    serveModules({ logistics: true, compliance: false, computer_use: false });
+    await renderSidebar();
+    const labels = navLabels().join('|');
+    expect(labels).toContain('Logistics');
+    expect(labels).not.toContain('Compliance');
+  });
+
+  it('keeps them hidden when the module check fails', async () => {
+    mocks.get.mockImplementation((path: string) => (
+      path === '/settings/modules'
+        ? Promise.reject(new Error('503'))
+        : Promise.resolve({ name: 'Synthetic owner' })));
+    await renderSidebar();
+    const labels = navLabels().join('|');
+    expect(labels).not.toContain('Logistics');
+    expect(labels).not.toContain('Compliance');
   });
 });

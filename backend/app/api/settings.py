@@ -63,6 +63,22 @@ async def update_settings(
     return {"status": "updated", "settings": updates}
 
 
+@router.get("/modules")
+async def get_enabled_modules(user: dict = Depends(get_current_user)):
+    """Which optional modules this server has switched on (v1 launch scope).
+
+    The web app uses this only to hide menu entries and routes for modules that
+    are off. It is not an authorization decision: the module routers refuse
+    requests themselves (app.middleware.module_guard) whatever this returns.
+    """
+    cfg = get_settings()
+    return {
+        "logistics": bool(cfg.logistics_enabled),
+        "compliance": bool(cfg.compliance_enabled),
+        "computer_use": bool(cfg.computer_use_enabled),
+    }
+
+
 # ─── Integrations ─────────────────────────────────────────────────────────────
 
 @router.get("/integrations")

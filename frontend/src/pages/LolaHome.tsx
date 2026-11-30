@@ -11,6 +11,7 @@ import { useLolaVoiceStore } from '../stores/lolaVoiceStore';
 import { api, type DashboardSummary } from '../lib/api';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
+import { useServerModules } from '../lib/modules';
 import './lola-home.css';
 
 type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
@@ -47,13 +48,14 @@ const workspaces = [
   { label: 'Finance', to: '/finance', roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks'] },
   { label: 'Sales & accounts', to: '/accounts', roles: ['owner', 'manager', 'back_office'] },
   { label: 'Inventory', to: '/inventory', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
-  { label: 'Logistics', to: '/logistics', roles: ['owner', 'manager', 'back_office'] },
-  { label: 'Compliance', to: '/compliance', roles: ['owner', 'manager'] },
+  { label: 'Logistics', to: '/logistics', roles: ['owner', 'manager', 'back_office'], module: 'logistics' },
+  { label: 'Compliance', to: '/compliance', roles: ['owner', 'manager'], module: 'compliance' },
   { label: 'Insights', to: '/insights', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
 ] as const;
 
 export function LolaHome() {
   const { role, hasPermission, canAccessChat, canApprove } = useAuth();
+  const { modules } = useServerModules();
   const canReadSnapshot = hasPermission('view_dashboard');
   const canSeeInventory = hasPermission('view_inventory') || hasPermission('view_all');
   const canSeeAccounts = hasPermission('view_customers') || hasPermission('view_all');
@@ -184,7 +186,9 @@ export function LolaHome() {
 
   const freshness = summary?.generated_at ? new Date(summary.generated_at).toLocaleString() : null;
   const stale = summary?.snapshot_stale !== false;
-  const availableWorkspaces = workspaces.filter((item) => (item.roles as readonly string[]).includes(role));
+  const availableWorkspaces = workspaces.filter((item) =>
+    (item.roles as readonly string[]).includes(role)
+    && (!('module' in item) || modules[item.module]));
   const firstName = name?.split(/\s+/)[0];
 
   const tiles: Array<{ label: string; value: string; detail: string; link: string }> = [];

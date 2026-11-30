@@ -1,7 +1,7 @@
 # Lion BI (SecretaryAI) — Engineering Baseline & Live Handoff
 
 **Last updated:** 2026-11-30 (Cycle 5 — Launch Action Plan Phase 1 Consolidation, v1 Module Switches & 111-PR Audit)  
-**Active consolidation branch:** `claude/elegant-keller-br7hif` → PR targeting default branch `claude/secretaryai-tech-spec-lqBZj` (`79b05284`)  
+**Active consolidation branch:** `claude/elegant-keller-br7hif` → **PR #235** targeting default branch `claude/secretaryai-tech-spec-lqBZj` (`79b05284`)  
 **Authoritative Launch Plan:** `docs/ACTION_PLAN_TO_LAUNCH.md` (15 GA finish-line checks: `0/15` complete in production, `3/15` partial)  
 **Release Status:** **`NO-GO`** (No production infrastructure, domain, signed desktop installers, live Stripe charge, or published legal terms exist yet)
 
@@ -58,7 +58,8 @@ All active engineering lineages (`rc/lionbi-unified-foundation-20261127`, `claud
 | **DB-234-1** | **P1** | `config.py`, `main.py`, `runtime_role_audit.py` | Fixed staging `secretary_runtime.<ref>` pooler validation and wired opt-in fail-closed `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` into FastAPI startup. | **VERIFIED IN CI** |
 | **AI-234-1 / SEC-234-1** | **P2** | Lola Eval, Briefing Dedup, Error Leaks (`#57`) | Exact-`Decimal` money formatting, AR collections prioritization (`collections.py`), 6-category `$0.00` offline Lola COO eval suite (incl. morning-briefing proactive alert dedup), bilingual `/transcribe`, and `admin.py`/`agent.py` raw-exception scrubbing (`4,030+` pytest passing). | **VERIFIED IN CI** |
 | **MIG-152-1** | **P1** | Cross-Root Migration Version Collision | Renumbered `#152` trigger search-path lock off `20261115030000` to `20261115030500_lock_trigger_function_search_path.sql` and added cross-root guard in `scripts/test_check_migration_source_parity.py`. | **VERIFIED IN CI** |
-| **MOD-V1-1** | **P1** | Non-v1 Module Switches (Action Plan `1.6`) | Added `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, and switched `COMPUTER_USE_ENABLED=false` by default in `config.py`, enforced across `/api/logistics`, `/api/compliance`, `/api/computer-use`, and Lola chat helpers (`test_v1_module_switches.py`). | **IMPLEMENTED (Cycle 5)** |
+| **MOD-V1-1** | **P1** | Non-v1 Module Switches (Action Plan `1.6`) | Added `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, and switched `COMPUTER_USE_ENABLED=false` by default in `config.py`, enforced across `/api/logistics`, `/api/compliance`, `/api/computer-use`, and Lola chat helpers (`test_v1_module_switches.py`). | **VERIFIED IN PR #235 (`4,032` pytest)** |
+| **CI-LOCK-235** | **P2** | `desktop-lockfile-candidate.yml`, `frontend-lockfile-candidate.yml` | Merging Stack 2 (`#228–#232`) preserved Vite 8 / Tailwind v4 `1.0.6` manifests while leaving Stack 2's pre-Vite-8 SHA-256 checksums in both candidate workflows. Updated to the exact `1.0.6` zero-advisory SHA-256s (`Step 1.2`). | **FIXED IN PR #235** |
 | **MIG-LEG-11** | **P1** | 11 Oct-24 Legacy Migration Modifications (Step `1.3`) | Comparing `claude/elegant-keller-br7hif` against `79b05284` shows `M` on 11 early-2025 SQL files (`6` in `backend/supabase/migrations/202503*`, `5` in `supabase/migrations/202503*`) edited on 24 Oct to tighten RLS/grants. Blocked intentionally by `check_lionbi_change_hygiene.py` pending explicit Owner Decision `0A.5` (`Step 1.3`) to add a SHA-256 fingerprint-pinned allowlist for those exact 11 files. | **AWAITING OWNER `0A.5`** |
 | **SEC-206-1** | **P0** | Production Least-Privilege DB Login | Shared staging still uses privileged `service_role`/`postgres`. Fresh production (`Phase 2`) must boot from day one with `secretary_runtime` (`SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT=true`) and `secretary_registrar`. | **PHASE 2 REQUIREMENT** |
 

@@ -110,14 +110,18 @@ it's spread across 111 pull requests and many branches.
 checks and automated tests run on it before anything is merged.)*
 
 - [x] **1.1 Claude — open one PR:** `claude/elegant-keller-br7hif` → the default
-  branch `claude/secretaryai-tech-spec-lqBZj`. This is the right base: it's
+  branch `claude/secretaryai-tech-spec-lqBZj` (**PR #235**). This is the right base: it's
   where a finished product has to end up. It's a straight-line update with no
   conflicts. It also makes the automated tests (CI) run on the newest code for
   the first time; until now they only ran on PRs and the default branch.
-- [ ] **1.2 Claude — fix anything the tests show red.** On the default branch
+- [x] **1.2 Claude — fix anything the tests show red.** On the default branch
   (17 Oct), the last known failures were the desktop code check ("clippy") and
-  the dependency security audit. The newest code says both are fixed; the CI
-  run will confirm it.
+  the dependency security audit. Verified on PR #235: `Desktop native (fmt / clippy / test)`,
+  `Dependency audit` (`0` advisories), `Backend (pytest)` (`4,032` passed), and
+  `Finance canonical 46-migration replay` all pass; updated stale pre-Vite-8 SHA-256
+  pins in `desktop-lockfile-candidate.yml` and `frontend-lockfile-candidate.yml`.
+  Only Step 1.3 (`Lion BI PR fast feedback` on the 11 legacy migrations) remains
+  awaiting your `0A.5` approval.
 - [ ] **1.3 You decide, Claude does — the 11 old database files.** The merge
   guard blocks the PR because 11 database setup files from early 2025 were
   edited on 24 Oct, to tighten who can read and change data. In practice this is

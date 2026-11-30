@@ -153,10 +153,20 @@ class VendorResponseParser:
             if len(dates_found) > 1:
                 result.arrival_date = dates_found[1]
 
-        # ── Supplier reference ────────────────────────────────────────────────
-        ref_match = re.search(r"\b(?:ref|reference|our\s+order|pedido)\s*[:#]?\s*([\w\-]+)", text, re.I)
-        if ref_match:
-            result.supplier_ref = ref_match.group(1)
+        # ── Supplier reference (linear scan after keyword; no polynomial regex) ─
+        for kw_match in re.finditer(r"\b(?:reference|ref|pedido)\b|\bour[ \t]+order\b", text, re.I):
+            tail = text[kw_match.end():kw_match.end() + 80].lstrip(" \t\r\n")
+            if tail[:1] in (":", "#"):
+                tail = tail[1:].lstrip(" \t\r\n")
+            token_chars: list[str] = []
+            for ch in tail:
+                if ch.isalnum() or ch in ("_", "-"):
+                    token_chars.append(ch)
+                else:
+                    break
+            if token_chars:
+                result.supplier_ref = "".join(token_chars)
+                break
 
         # ── Price change detection ────────────────────────────────────────────
         price_mentions = re.findall(r"\$[\d,]+\.?\d*", body)

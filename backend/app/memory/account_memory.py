@@ -91,7 +91,8 @@ def extract_and_save_memory(db, company_id: str, account_name: str, ai_response:
                 on_conflict="company_id,account_name",
             ).execute()
         except Exception as exc:
-            log.warning("Memory extraction failed for %s: %s", account_name, exc)
+            from app.utils.log_safety import sanitize_log_value
+            log.warning("Memory extraction failed for %s: %s", sanitize_log_value(account_name), type(exc).__name__)
 
     # The chat endpoint already runs inside an async event loop. Never call
     # run_until_complete() or asyncio.run() inside that loop: both raise and

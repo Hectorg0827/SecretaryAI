@@ -165,12 +165,14 @@ async def approve_draft(
                 edited_content=body.edited_content,
             )
         except ExecutionDatabaseUnavailable as exc:
-            log.error("Durable approval unavailable for draft %s", draft_id)
+            from app.utils.log_safety import sanitize_log_value
+            log.error("Durable approval unavailable for draft %s", sanitize_log_value(draft_id))
             raise HTTPException(
                 status_code=503, detail="Durable approval unavailable; action not sent"
             ) from exc
         except Exception as exc:
-            log.exception("Durable approval rejected for draft %s", draft_id)
+            from app.utils.log_safety import sanitize_log_value
+            log.exception("Durable approval rejected for draft %s", sanitize_log_value(draft_id))
             raise HTTPException(
                 status_code=409, detail="Draft could not be durably approved"
             ) from exc

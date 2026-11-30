@@ -87,10 +87,11 @@ def write_audit_event(
         return event_id
 
     except Exception as exc:
+        from app.utils.log_safety import sanitize_log_value
         log.warning(
             "audit_events write failed (non-fatal): event_type=%s company=%s error=%s",
-            event_type,
-            company_id,
-            exc,
+            sanitize_log_value(event_type),
+            sanitize_log_value(company_id),
+            type(exc).__name__,
         )
         return None

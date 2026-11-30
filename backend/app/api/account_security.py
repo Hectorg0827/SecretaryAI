@@ -31,10 +31,21 @@ router = APIRouter()
 log = logging.getLogger(__name__)
 _RESET_SECONDS = 30 * 60
 _RESET_PREFIX = "lionbi_password_reset:"
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_KDF_ITERATIONS = 100_000
 _IP_LIMITER = RedisRateLimiter(max_calls=10, window_seconds=60, prefix="rl:account-recovery")
 _EMAIL_LIMITER = RedisRateLimiter(max_calls=3, window_seconds=60 * 60, prefix="rl:password-reset-email")
 _CHANGE_LIMITER = RedisRateLimiter(max_calls=5, window_seconds=15 * 60, prefix="rl:change-password")
+
+
+def _is_plausible_email(value: str) -> bool:
+    """Linear-time email syntax check immune to regex backtracking."""
+    if not value or len(value) > 254 or any(ch.isspace() for ch in value):
+        return False
+    local, sep, domain = value.partition("@")
+    if not sep or not local or "@" in domain:
+        return False
+    host, dot, tld = domain.rpartition(".")
+    return bool(dot and host and tld and not host.startswith(".") and ".." not in domain)
 
 
 def _settings():
@@ -54,11 +65,22 @@ def _redis():
 
 
 def _fingerprint(password_hash: str) -> str:
-    return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        password_hash.encode("utf-8"),
+        b"lionbi-pw-fingerprint-v1",
+        _KDF_ITERATIONS,
+    ).hex()
 
 
 def _reset_key(token: str) -> str:
-    return f"{_RESET_PREFIX}{hashlib.sha256(token.encode('utf-8')).hexdigest()}"
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        token.encode("utf-8"),
+        b"lionbi-reset-token-v1",
+        _KDF_ITERATIONS,
+    ).hex()
+    return f"{_RESET_PREFIX}{digest}"
 
 
 def _reset_url(token: str, settings) -> str:
@@ -160,7 +182,7 @@ async def forgot_password(body: ForgotPasswordRequest):
     generic = {"status": "ok", "message": "If that email has an account, a reset link is on its way."}
     email = body.email.strip().lower()
     # Staging: never email an unapproved test mailbox or reveal whether it exists.
-    if (not _EMAIL_RE.fullmatch(email) or not settings.secretaryai_invite_delivery_enabled
+    if (not _is_plausible_email(email) or not settings.secretaryai_invite_delivery_enabled
             or email != settings.secretaryai_invite_email_recipient.strip().lower()):
         return generic
     if not _EMAIL_LIMITER.is_allowed(email):

@@ -98,9 +98,10 @@ def get_adapter(
                 }).eq("id", user["company_id"]).execute()
                 cfg["google_access_token"] = updated_creds["token"]
                 google_creds["token"] = updated_creds["token"]
-                log.info("Google access token refreshed for company %s", user["company_id"])
+                from app.utils.log_safety import sanitize_log_value
+                log.info("Google access token refreshed for company %s", sanitize_log_value(user["company_id"]))
         except Exception as exc:
-            log.warning("Google token refresh failed (continuing with existing token): %s", exc)
+            log.warning("Google token refresh failed (continuing with existing token): %s", type(exc).__name__)
 
         cfg["gmail_credentials"] = google_creds
 

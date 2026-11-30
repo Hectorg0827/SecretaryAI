@@ -829,7 +829,8 @@ async def list_purchasing_evidence_metadata(
                 raise ValueError("Invalid evidence money")
             totals[currency] = totals.get(currency, Decimal("0")) + qty
     except (InvalidOperation, ValueError, TypeError) as exc:
-        log.error("Evidence claims invalid for company %s (%s)", cid, type(exc).__name__)
+        from app.utils.log_safety import sanitize_log_value
+        log.error("Evidence claims invalid for company %s (%s)", sanitize_log_value(cid), type(exc).__name__)
         raise HTTPException(status_code=503, detail="Purchasing evidence unavailable") from exc
     return {
         "po_number": po_number,
@@ -1188,8 +1189,9 @@ async def preview_stock_reconciliation(
                 raise ValueError("Invalid ledger amount")
             totals[row["bucket"]] += qty
     except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+        from app.utils.log_safety import sanitize_log_value
         log.error("Stock-ledger consistency failure for tenant %s (%s)",
-                  company_id, type(exc).__name__)
+                  sanitize_log_value(company_id), type(exc).__name__)
         raise HTTPException(status_code=503, detail="Stock ledger snapshot invalid") from exc
 
     def _number(qty: Decimal) -> float:
@@ -1231,8 +1233,9 @@ async def preview_stock_reconciliation(
     try:
         qb_items = await adapter.get_inventory_qb()
     except Exception as exc:
+        from app.utils.log_safety import sanitize_log_value
         log.warning("QB reconciliation read failed for tenant %s: %s",
-                    company_id, type(exc).__name__)
+                    sanitize_log_value(company_id), type(exc).__name__)
         raise HTTPException(status_code=503, detail="QuickBooks inventory unavailable") from exc
     matches = [row for row in qb_items if str(row.qb_id) == qb_id]
     if len(matches) != 1:
@@ -1921,7 +1924,8 @@ def _load_ledger(user: dict, db) -> ShipmentLedger:
     try:
         return ShipmentLedger.load(user["company_id"], SupabaseEventStore(db))
     except Exception as exc:  # noqa: BLE001
-        log.error("logistics ledger load failed for %s: %s", user.get("company_id"), exc)
+        from app.utils.log_safety import sanitize_log_value
+        log.error("logistics ledger load failed for %s: %s", sanitize_log_value(user.get("company_id")), type(exc).__name__)
         raise HTTPException(status_code=503, detail="Logistics data temporarily unavailable")
 
 
@@ -1964,7 +1968,8 @@ def _record_email_evidence(user: dict, db, shipment_id: str, code: str, occurred
             payload=payload or {},
         )).to_dict()
     except Exception as exc:  # noqa: BLE001
-        log.warning("could not record email evidence on %s: %s", shipment_id, exc)
+        from app.utils.log_safety import sanitize_log_value
+        log.warning("could not record email evidence on %s: %s", sanitize_log_value(shipment_id), type(exc).__name__)
         return None
 
 

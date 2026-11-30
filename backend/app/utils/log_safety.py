@@ -3,6 +3,14 @@
 import logging
 
 
+def sanitize_log_value(value: object, *, max_len: int = 200) -> str:
+    """Strip CR/LF control characters from untrusted values before logging."""
+    if value is None:
+        return "none"
+    cleaned = str(value).replace("\r", "").replace("\n", "")
+    return cleaned[:max_len]
+
+
 def configure_safe_transport_logging() -> None:
     """Keep HTTP transport failures without logging full success request URLs.
 

@@ -222,7 +222,8 @@ async def _decide(req: ApprovalRequest, user: dict, decision: str) -> dict:
     if outcome != "ok":
         status, detail = errors.get(outcome, (503, "Session store unavailable"))
         raise HTTPException(status_code=status, detail=detail)
-    log.info("CU session %s decision %s", req.session_id, decision)
+    from app.utils.log_safety import sanitize_log_value
+    log.info("CU session %s decision %s", sanitize_log_value(req.session_id), sanitize_log_value(decision))
     return {"status": "approved" if decision == "approve" else "rejected"}
 
 

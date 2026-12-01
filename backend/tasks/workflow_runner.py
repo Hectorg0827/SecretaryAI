@@ -21,7 +21,7 @@ def run_all(self):
         try:
             _process_company(db, company)
         except Exception as e:
-            log.error("Workflow runner failed for %s: %s", company["id"], e)
+            log.error("Workflow runner failed for %s: %s", company["id"], type(e).__name__)
 
     return {"companies": len(companies)}
 
@@ -71,7 +71,7 @@ def _process_company(db, company: dict) -> None:
                 engine.advance(run_id, {"auto_started": True}, awaiting_entity_id=event["id"])
                 log.info("Auto-started workflow %s (run %s) for event %s", wf_name, run_id, event["id"])
             except Exception as exc:
-                log.warning("Failed to start workflow %s: %s", wf_name, exc)
+                log.warning("Failed to start workflow %s: %s", wf_name, type(exc).__name__)
 
     # Expire timed-out awaiting-approval runs (default 48h)
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat()

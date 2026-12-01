@@ -84,7 +84,12 @@ class ApprovalQueue:
 
     async def reject(self, draft_id: str, reviewed_by: str, company_id: str,
                      reason: Optional[str] = None) -> dict:
-        """Mark a draft as rejected (scoped to company_id)."""
+        """Mark a draft as rejected (scoped to company_id, and only while pending).
+
+        The "still pending" check is part of the UPDATE itself, like approve():
+        a draft that an approval claimed in the meantime is never overwritten
+        with "rejected" while its approved action is already queued.
+        """
         update = {
             "status": "rejected",
             "reviewed_by": reviewed_by,
@@ -94,7 +99,11 @@ class ApprovalQueue:
             update["rejection_reason"] = reason
 
         if hasattr(self._db, "table"):
-            self._db.table("drafts").update(update).eq("id", draft_id).eq("company_id", company_id).execute()
+            changed = self._db.table("drafts").update(update).eq("id", draft_id).eq(
+                "company_id", company_id
+            ).eq("status", "pending").execute()
+            if not changed.data:
+                return {"draft_id": draft_id, "status": "not_pending"}
         return {"draft_id": draft_id, "status": "rejected"}
 
     async def edit_and_approve(self, draft_id: str, edited_content: dict, reviewed_by: str,

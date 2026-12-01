@@ -14,7 +14,8 @@ GET  /api/connectors/status/{id}    — Single connector detail
 
 Authentication
 --------------
-- /register: requires a valid user JWT + install_secret (pre-shared per company)
+- /register: requires a valid user JWT + install_secret (pre-shared per company,
+  single use: the registration that uses it clears it)
 - All other endpoints: require a connector_token (JWT issued at registration)
   with scope="connector"
 """
@@ -30,6 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.api.deps import get_db, get_current_user
+from app.middleware.module_guard import require_module_enabled
 from app.middleware.subscription_guard import require_active_subscription
 from app.auth.jwt import create_access_token
 from app.config import get_settings
@@ -76,6 +78,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 _bearer = HTTPBearer(auto_error=False)
 
+# The local connector holds the operator's Conductor key, so it is OFF unless
+# the operator sets LOCAL_CONNECTOR_ENABLED=true. When off, nothing can set up
+# or feed a connector: install secrets, registration, task dispatch and
+# connector tokens are all refused with 403. The status pages stay readable.
+_local_connector_enabled = require_module_enabled(
+    "local_connector_enabled", "The local QuickBooks Desktop connector"
+)
+
 
 # NOTE on the paywall: the endpoints below that a *person* calls
 # (/register, /status, /status/{id}, /generate-install-secret,
@@ -93,8 +103,10 @@ def get_connector_identity(
 ) -> dict:
     """
     Validates the connector JWT and returns the connector registration row.
-    Raises 401 if invalid or registration not found.
+    Raises 401 if invalid or registration not found, and 403 for every
+    connector while the local connector is switched off.
     """
+    _local_connector_enabled()
     if not creds:
         raise HTTPException(status_code=401, detail="Missing connector token")
 
@@ -146,7 +158,10 @@ def _mark_stale_connectors(db, company_id: str) -> None:
 
 # ─── Registration ─────────────────────────────────────────────────────────────
 
-@router.post("/register", response_model=RegisterResponse)
+@router.post(
+    "/register", response_model=RegisterResponse,
+    dependencies=[Depends(_local_connector_enabled)],
+)
 async def register_connector(
     req: RegisterRequest,
     user: dict = Depends(get_current_user),
@@ -186,6 +201,24 @@ async def register_connector(
     if not stored_secret or not stored_secret.startswith("sha256:") or not secrets.compare_digest(
         supplied_digest, stored_secret
     ):
+        raise HTTPException(status_code=403, detail="Invalid install secret")
+
+    # The secret works once. Claim it atomically BEFORE registering: the
+    # conditional update only matches while the stored digest is still the one
+    # just checked, so two registrations racing with one secret cannot both
+    # succeed, and a newer secret generated meanwhile is never wiped.
+    try:
+        claimed = (
+            db.table("companies")
+            .update({"connector_install_secret": None})
+            .eq("id", req.company_id)
+            .eq("connector_install_secret", supplied_digest)
+            .execute()
+        )
+    except Exception as exc:
+        log.error("Register: install secret claim failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+    if not getattr(claimed, "data", None):
         raise HTTPException(status_code=403, detail="Invalid install secret")
 
     now = datetime.now(timezone.utc).isoformat()
@@ -626,7 +659,7 @@ async def get_single_connector_status(
 
 # ─── Install secret generation (owner-only) ───────────────────────────────────
 
-@router.post("/generate-install-secret")
+@router.post("/generate-install-secret", dependencies=[Depends(_local_connector_enabled)])
 async def generate_install_secret(
     user: dict = Depends(get_current_user),
     _sub=Depends(require_active_subscription()),
@@ -653,7 +686,7 @@ async def generate_install_secret(
     return {
         "install_secret": raw_secret,
         "warning": "Copy this secret now — it will not be shown again. "
-                   "Use it during connector installation.",
+                   "Use it during connector installation; it works for one installation.",
     }
 
 
@@ -667,7 +700,7 @@ class DispatchTaskRequest(BaseModel):
     correlation_id: str | None = None
 
 
-@router.post("/dispatch-task")
+@router.post("/dispatch-task", dependencies=[Depends(_local_connector_enabled)])
 async def dispatch_task(
     body: DispatchTaskRequest,
     user: dict = Depends(get_current_user),

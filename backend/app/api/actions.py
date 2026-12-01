@@ -244,6 +244,10 @@ async def reject_draft(
         company_id=user["company_id"],
         reason=body.reason,
     )
+    # Someone approved it between our read and our update: report that, and
+    # record no rejection and cancel nothing (its approved action stands).
+    if result.get("status") != "rejected":
+        return {"draft_id": draft_id, "status": "not_pending", "already_processed": True}
 
     write_audit_event(
         db,

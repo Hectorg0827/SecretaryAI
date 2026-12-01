@@ -1,9 +1,9 @@
 """
 JWT session token management with JTI-based revocation.
 
-On logout, the token's JTI (unique ID) is written to Redis with a TTL equal
-to the token's remaining lifetime. get_current_user checks the blacklist on
-every request.
+On logout, the token's JTI (unique ID) is written to Redis for as long as the
+token could still be used OR refreshed: its remaining lifetime plus the
+refresh window. get_current_user and /auth/refresh check the blacklist.
 """
 import uuid
 import logging
@@ -96,8 +96,12 @@ def decode_refresh_candidate(token: str) -> Optional[dict]:
 
 def revoke_token(token: str) -> None:
     """
-    Add the token's JTI to the Redis revocation blacklist.
-    TTL is set to the token's remaining lifetime so the key auto-expires.
+    Add the token's JTI to the Redis revocation blacklist (logout).
+
+    The entry must outlive the token itself: /auth/refresh accepts a token
+    that expired up to `refresh_token_expire_days` ago, so a blacklist entry
+    that lapsed at the token's expiry would let a logged-out token be
+    exchanged for a fresh session. TTL = remaining lifetime + refresh window.
     """
     payload = decode_access_token(token)
     if not payload:
@@ -108,7 +112,8 @@ def revoke_token(token: str) -> None:
     if not jti or not exp:
         return
 
-    ttl = max(1, int(exp - datetime.now(timezone.utc).timestamp()))
+    remaining = max(1, int(exp - datetime.now(timezone.utc).timestamp()))
+    ttl = remaining + int(settings.refresh_token_expire_days * 86400)
     try:
         import redis as redis_lib
         r = redis_lib.from_url(settings.redis_url, decode_responses=True)

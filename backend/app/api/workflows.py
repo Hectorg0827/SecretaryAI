@@ -2,7 +2,7 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException
 from app.api.deps import get_db
-from app.auth.rbac import get_current_user
+from app.auth.rbac import get_current_user, require_permission
 from app.workflows.engine import WorkflowEngine
 from app.workflows.state import get_workflow_progress
 
@@ -38,7 +38,8 @@ async def list_workflows(
 @router.post("/{run_id}/cancel")
 async def cancel_workflow(
     run_id: str,
-    user: dict = Depends(get_current_user),
+    # Cancelling a run is an approval decision: owner / manager only.
+    user: dict = Depends(require_permission("approve_actions")),
     db=Depends(get_db),
 ):
     # Ownership check — a run belonging to another tenant must 404 (IDOR fix).

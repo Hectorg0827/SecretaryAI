@@ -26,7 +26,7 @@ def generate_all(self):
             total_events += len(events)
             log.info("Proactive insights: %d events for company %s", len(events), company["id"])
         except Exception as e:
-            log.error("Proactive insights failed for %s: %s", company["id"], e)
+            log.error("Proactive insights failed for %s: %s", company["id"], type(e).__name__)
 
     return {"companies": len(companies), "total_events": total_events}
 

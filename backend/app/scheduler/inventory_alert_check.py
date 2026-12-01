@@ -19,7 +19,7 @@ async def check_and_alert_inventory(company_id: str, adapter, action_engine, use
     try:
         inventory = await adapter.get_inventory_merged()
     except Exception as e:
-        log.error("Inventory alert check: fetch failed: %s", e)
+        log.error("Inventory alert check: fetch failed: %s", type(e).__name__)
         return results
 
     for item in inventory:
@@ -63,6 +63,6 @@ async def check_and_alert_inventory(company_id: str, adapter, action_engine, use
             )
             results["alerts_fired"] += 1
         except Exception as e:
-            log.error("Inventory alert: failed to fire alert: %s", e)
+            log.error("Inventory alert: failed to fire alert: %s", type(e).__name__)
 
     return results

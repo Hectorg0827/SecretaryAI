@@ -35,7 +35,7 @@ def run_overnight_scan_all_companies(self):
 
             results.append({"company_id": company["id"], "ok": True, **result})
         except Exception as e:
-            log.error("Overnight scan failed for %s: %s", company["id"], e)
-            results.append({"company_id": company["id"], "ok": False, "error": str(e)})
+            log.error("Overnight scan failed for %s: %s", company["id"], type(e).__name__)
+            results.append({"company_id": company["id"], "ok": False, "error": type(e).__name__})
 
     return results

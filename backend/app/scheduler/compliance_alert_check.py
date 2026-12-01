@@ -24,7 +24,8 @@ async def check_compliance_alerts(company_id: str, db) -> dict:
 
     Returns
     -------
-    dict with keys: critical, warning, info, deadlines, stored
+    dict with keys: critical, warning, info, deadlines, stored, error
+    (error is the exception class name only, never its message)
     """
     from app.api.compliance import _get_compliance_module
 
@@ -124,8 +125,8 @@ async def check_compliance_alerts(company_id: str, db) -> dict:
         )
 
     except Exception as exc:
-        result["error"] = str(exc)
-        log.error("Compliance alert check failed for %s: %s", company_id, exc)
+        result["error"] = type(exc).__name__
+        log.error("Compliance alert check failed for %s: %s", company_id, type(exc).__name__)
 
     return result
 

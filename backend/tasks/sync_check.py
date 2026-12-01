@@ -25,4 +25,4 @@ def run_sync_check_all(self):
                 len(result.get("discrepancies", [])),
             )
         except Exception as e:
-            log.error("Sync check failed for %s: %s", company["id"], e)
+            log.error("Sync check failed for %s: %s", company["id"], type(e).__name__)

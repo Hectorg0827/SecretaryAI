@@ -9,6 +9,12 @@ from app.utils.encryption import encrypt
 log = logging.getLogger(__name__)
 router = APIRouter()
 
+
+def _sanitize_for_log(value: object) -> str:
+    """Neutralize control characters to prevent log injection/forgery."""
+    text = str(value)
+    return "".join(ch for ch in text if ch == "\t" or ord(ch) >= 32)
+
 # Settings columns stored in the `companies` table
 _ALLOWED_COLUMNS = {
     "timezone",
@@ -195,7 +201,11 @@ async def save_qbd(
             .eq("conductor_end_user_id", end_user_id).neq("id", company_id).execute()
         )
     except Exception as exc:
-        log.error("QB Desktop ownership lookup failed for company %s (%s)", company_id, type(exc).__name__)
+        log.error(
+            "QB Desktop ownership lookup failed for company %s (%s)",
+            _sanitize_for_log(company_id),
+            _sanitize_for_log(type(exc).__name__),
+        )
         raise HTTPException(status_code=503, detail="Could not verify the QuickBooks Desktop connection")
     if clash.data:
         raise HTTPException(status_code=403, detail="That QuickBooks Desktop connection is already in use.")
@@ -207,7 +217,11 @@ async def save_qbd(
             "qb_connection_status": "connected",
         }).eq("id", company_id).execute()
     except Exception as exc:
-        log.error("QB Desktop save failed for company %s: %s", company_id, exc)
+        log.error(
+            "QB Desktop save failed for company %s: %s",
+            _sanitize_for_log(company_id),
+            _sanitize_for_log(exc),
+        )
         raise HTTPException(status_code=500, detail="Failed to save QB Desktop configuration")
 
     return {"status": "connected", "end_user_id": end_user_id}
@@ -226,7 +240,11 @@ async def disconnect_qbd(
             "qb_connection_status": "disconnected",
         }).eq("id", company_id).execute()
     except Exception as exc:
-        log.error("QB Desktop disconnect failed for company %s: %s", company_id, exc)
+        log.error(
+            "QB Desktop disconnect failed for company %s: %s",
+            _sanitize_for_log(company_id),
+            _sanitize_for_log(exc),
+        )
         raise HTTPException(status_code=500, detail="Failed to disconnect QB Desktop")
 
     return {"status": "disconnected"}

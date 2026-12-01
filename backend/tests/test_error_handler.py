@@ -14,7 +14,9 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from decimal import Decimal
+
+from pydantic import BaseModel, Field, field_validator
 
 
 def _make_app():
@@ -30,6 +32,20 @@ def _make_app():
     def validate_item(item: Item):
         return item
 
+    class Priced(BaseModel):
+        price: Decimal = Field(gt=0)
+
+        @field_validator("price")
+        @classmethod
+        def whole_cents(cls, value):
+            if value != value.quantize(Decimal("0.01")):
+                raise ValueError("price must be whole cents")
+            return value
+
+    @app.post("/priced")
+    def priced(item: Priced):
+        return {"ok": True}
+
     @app.get("/value-error")
     def raise_value():
         raise ValueError("bad value here")
@@ -41,6 +57,11 @@ def _make_app():
     @app.get("/generic-error")
     def raise_generic():
         raise RuntimeError("unexpected crash")
+
+    @app.get("/qbo-reconnect")
+    def raise_qbo_reconnect():
+        from app.utils.qbo_token_store import QBOReconnectRequired
+        raise QBOReconnectRequired("secret-ciphertext-would-be-dangerous")
 
     @app.get("/ok")
     def ok():
@@ -66,6 +87,13 @@ class TestErrorHandlers:
         assert "detail" in body
         assert body["message"] == "Request validation failed"
 
+    @pytest.mark.parametrize("price", ["0", "1.234"])
+    def test_validation_errors_with_decimal_or_exception_context_are_422(self, price):
+        # Decimal limits and validator exceptions used to crash the JSON encoder.
+        resp = self.client.post("/priced", json={"price": price})
+        assert resp.status_code == 422
+        assert resp.json()["error"] == "validation_error"
+
     def test_value_error_returns_400(self):
         resp = self.client.get("/value-error")
         assert resp.status_code == 400
@@ -79,6 +107,16 @@ class TestErrorHandlers:
         body = resp.json()
         assert body["error"] == "forbidden"
         assert "not allowed here" in body["message"]
+
+    def test_qbo_reconnect_returns_fixed_503_without_secret_leak(self):
+        resp = self.client.get("/qbo-reconnect")
+        assert resp.status_code == 503
+        assert resp.json() == {
+            "error": "qbo_reconnect_required",
+            "message": "QuickBooks needs to be reconnected",
+        }
+        assert resp.headers["cache-control"] == "no-store"
+        assert "secret-ciphertext" not in resp.text
 
     def test_generic_exception_returns_500(self):
         resp = self.client.get("/generic-error")

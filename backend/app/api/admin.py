@@ -49,7 +49,7 @@ async def get_audit_log(
       event_type — exact match on event_type column
       actor_id   — exact match on actor_id column
       since      — only events created_at >= since (ISO 8601)
-      until      — only events created_at <= until (ISO 8601)
+      until      — only events occurred_at <= until (ISO 8601)
     """
     _require_admin(user)
     company_id = user["company_id"]
@@ -60,16 +60,16 @@ async def get_audit_log(
             db.table("audit_events")
             .select("*", count="exact")
             .eq("company_id", company_id)
-            .order("created_at", desc=True)
+            .order("occurred_at", desc=True)
         )
         if event_type:
             q = q.eq("event_type", event_type)
         if actor_id:
             q = q.eq("actor_id", actor_id)
         if since:
-            q = q.gte("created_at", since)
+            q = q.gte("occurred_at", since)
         if until:
-            q = q.lte("created_at", until)
+            q = q.lte("occurred_at", until)
 
         result = q.range(offset, offset + page_size - 1).execute()
     except Exception as exc:
@@ -77,7 +77,10 @@ async def get_audit_log(
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")
 
     total = result.count or 0
-    events = result.data or []
+    events = [
+        {**event, "created_at": event.get("occurred_at", event.get("created_at"))}
+        for event in (result.data or [])
+    ]
 
     return {
         "events": events,
@@ -141,8 +144,8 @@ def _connector_health(db, company_id: str) -> dict:
             "total":     len(rows),
         }
     except Exception as exc:
-        log.warning("connector_health query failed: %s", exc)
-        return {"error": str(exc)}
+        log.warning("connector_health query failed: %s", type(exc).__name__)
+        return {"error": "unavailable"}
 
 
 def _workflow_health(db, company_id: str, since: str) -> dict:
@@ -151,7 +154,7 @@ def _workflow_health(db, company_id: str, since: str) -> dict:
             db.table("workflow_runs")
             .select("status")
             .eq("company_id", company_id)
-            .gte("created_at", since)
+            .gte("started_at", since)
             .execute()
         )
         rows = result.data or []
@@ -167,8 +170,8 @@ def _workflow_health(db, company_id: str, since: str) -> dict:
             "total_24h":          len(rows),
         }
     except Exception as exc:
-        log.warning("workflow_health query failed: %s", exc)
-        return {"error": str(exc)}
+        log.warning("workflow_health query failed: %s", type(exc).__name__)
+        return {"error": "unavailable"}
 
 
 def _cu_health(db, company_id: str, since: str) -> dict:
@@ -193,8 +196,8 @@ def _cu_health(db, company_id: str, since: str) -> dict:
             "total_24h": len(rows),
         }
     except Exception as exc:
-        log.warning("cu_health query failed: %s", exc)
-        return {"error": str(exc)}
+        log.warning("cu_health query failed: %s", type(exc).__name__)
+        return {"error": "unavailable"}
 
 
 def _ingestion_health(db, company_id: str, since: str) -> dict:
@@ -219,8 +222,8 @@ def _ingestion_health(db, company_id: str, since: str) -> dict:
             "total_24h":  len(rows),
         }
     except Exception as exc:
-        log.warning("ingestion_health query failed: %s", exc)
-        return {"error": str(exc)}
+        log.warning("ingestion_health query failed: %s", type(exc).__name__)
+        return {"error": "unavailable"}
 
 
 def _audit_count(db, company_id: str, since: str) -> int:
@@ -229,7 +232,7 @@ def _audit_count(db, company_id: str, since: str) -> int:
             db.table("audit_events")
             .select("id", count="exact")
             .eq("company_id", company_id)
-            .gte("created_at", since)
+            .gte("occurred_at", since)
             .execute()
         )
         return result.count or 0
@@ -262,7 +265,7 @@ async def get_workflow_runs(
             db.table("workflow_runs")
             .select("*", count="exact")
             .eq("company_id", company_id)
-            .order("created_at", desc=True)
+            .order("started_at", desc=True)
         )
         if status:
             q = q.eq("status", status)

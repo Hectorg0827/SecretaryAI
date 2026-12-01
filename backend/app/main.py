@@ -3,19 +3,29 @@ import logging.config
 
 import redis as redis_lib
 import sentry_sdk
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 
+from app.middleware.module_guard import require_module_enabled
+from app.middleware.subscription_guard import require_active_subscription
 from app.config import get_settings
 from app.api import chat, dashboard, accounts, inventory, settings as settings_router, webhooks, actions, auth, agent, notifications, inbox, workflows, feed, setup, computer_use as computer_use_router, billing
 from app.api import docs as docs_router
+from app.api import briefing as briefing_router
+from app.api import finance_workspace as finance_workspace_router
+from app.api import finance_ar_preview as finance_ar_preview_router
+from app.api import account_security as account_security_router
+from app.api import outlook_oauth as outlook_oauth_router
 from app.utils.error_handler import register_error_handlers
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.middleware.request_id import RequestIDMiddleware
 from app.middleware.tenant import TenantMiddleware
+from app.middleware.finance_role_boundary import FinanceRoleBoundaryMiddleware
+from app.middleware.active_session_boundary import ActiveSessionBoundaryMiddleware
 from app.middleware.rate_limit import RateLimitMiddleware
+from app.utils.log_safety import configure_safe_transport_logging
 
 settings = get_settings()
 
@@ -47,6 +57,9 @@ if _LOG_FORMAT == "json":
         logging.basicConfig(level=logging.INFO)
 else:
     logging.basicConfig(level=logging.DEBUG, format="%(levelname)s %(name)s: %(message)s")
+
+# Keep token-bearing outbound transport URLs out of Railway's retained logs.
+configure_safe_transport_logging()
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +133,17 @@ def _scrub_sentry_event(event: dict) -> dict:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log.info("SecretaryAI API starting up")
+    current_settings = get_settings()
+    if current_settings.secretaryai_enforce_runtime_db_role_audit:
+        from app.auth.runtime_role_audit import require_safe_runtime_database_role
+        evidence = await require_safe_runtime_database_role(
+            database_url=current_settings.database_url,
+            expected_project_ref=current_settings.secretaryai_expected_supabase_project_ref.strip(),
+        )
+        log.info(
+            "Runtime database identity audit passed for role=%s",
+            evidence.current_role,
+        )
     yield
     log.info("SecretaryAI API shut down")
 
@@ -151,48 +175,90 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 
 def _docs_key_ok(request: Request) -> bool:
+    """Accept a header or browser HTTP Basic auth, never a URL query key."""
+    import base64
+    import binascii
     import hmac
+
     expected = getattr(settings, "docs_api_key", "") or ""
-    provided = request.headers.get("x-docs-key", "") or request.query_params.get("docs_key", "")
-    # Constant-time compare so the key can't be recovered byte-by-byte via timing.
-    return bool(expected) and hmac.compare_digest(provided, expected)
+    if not expected:
+        return False
+
+    provided = request.headers.get("x-docs-key", "") or ""
+    if not provided:
+        authorization = request.headers.get("authorization", "")
+        if authorization.lower().startswith("basic "):
+            try:
+                raw = base64.b64decode(
+                    authorization.split(" ", 1)[1], validate=True
+                ).decode("utf-8")
+                username, separator, password = raw.partition(":")
+                if separator and username == "docs":
+                    provided = password
+            except (binascii.Error, UnicodeDecodeError, ValueError):
+                pass
+
+    # No docs key is ever accepted from, or copied into, a query string.
+    return hmac.compare_digest(provided, expected)
+
+
+def _docs_unauthorized() -> JSONResponse:
+    return JSONResponse(
+        {"detail": "Not authorized. Supply X-Docs-Key or HTTP Basic auth."},
+        status_code=401,
+        headers={
+            "WWW-Authenticate": 'Basic realm="SecretaryAI Docs"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 if not _EXPOSE_OPENAPI:
     @app.get("/openapi.json", include_in_schema=False)
     async def guarded_openapi(request: Request):
-        """Production OpenAPI schema — only for callers with a valid X-Docs-Key."""
+        """Production OpenAPI schema — gated without URL-based credentials."""
         if not _docs_key_ok(request):
-            return JSONResponse({"detail": "Not authorized."}, status_code=401)
-        return JSONResponse(app.openapi())
+            return _docs_unauthorized()
+        return JSONResponse(app.openapi(), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/docs", include_in_schema=False)
 async def custom_docs(request: Request):
-    """API docs — accessible with X-Docs-Key header (value from DOCS_API_KEY env var)."""
+    """API docs — use X-Docs-Key or browser Basic auth, never a query secret."""
     if not _docs_key_ok(request):
-        return JSONResponse({"detail": "Not authorized. Include X-Docs-Key header."}, status_code=401)
-    # Pass the key through so the browser can fetch the guarded schema.
-    schema_url = "/openapi.json?docs_key=" + (getattr(settings, "docs_api_key", "") or "")
-    return get_swagger_ui_html(openapi_url=schema_url, title="SecretaryAI API")
+        return _docs_unauthorized()
+    # The browser reuses its HTTP Basic credentials for /openapi.json.
+    # Do not place DOCS_API_KEY in HTML, schema URLs, or query strings.
+    response = get_swagger_ui_html(
+        openapi_url="/openapi.json", title="SecretaryAI API"
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # ── Middleware ─────────────────────────────────────────────────────────────────
 # Starlette wraps in reverse: the LAST add_middleware call is the OUTERMOST.
 # Resulting request order (outer → inner):
-#   CORS → Timeout → Tenant → RateLimit → RequestID → SecurityHeaders → routes
+#   CORS → SecurityHeaders → RequestID → Timeout → FinanceBoundary → Tenant → RateLimit → ActiveSessionBoundary → routes
 # Tenant MUST run before RateLimit so request.state.company_id exists when the
 # limiter builds its key — otherwise every tenant shared one "anonymous" bucket
 # and a single client could 429 the whole user base.
 from app.middleware.timeout import TimeoutMiddleware
 
-app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(RequestIDMiddleware)
+# Staging-only live DB/JTI validation runs after rate limiting and before
+# legacy route handlers; floods cannot perform an unbounded DB lookup first.
+app.add_middleware(ActiveSessionBoundaryMiddleware)
 app.add_middleware(RateLimitMiddleware, redis_url=settings.redis_url)
 app.add_middleware(TenantMiddleware)
+app.add_middleware(FinanceRoleBoundaryMiddleware)
 # Hard wall-clock guard against hung upstreams (DB/LLM). Generous on purpose:
 # it is a hang guard, not a latency budget — long LLM turns must not be cut.
 app.add_middleware(TimeoutMiddleware, timeout_seconds=120)
+# These wrappers must be OUTSIDE every middleware that can reject a request:
+# stale/revoked identities, finance boundaries, rate limits and timeouts must
+# retain request correlation and security headers even when routes never run.
+app.add_middleware(RequestIDMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 _cors_origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
 _allow_all = "*" in _cors_origins
@@ -206,31 +272,104 @@ app.add_middleware(
 )
 
 # ── Routers ────────────────────────────────────────────────────────────────────
-app.include_router(chat.router,             prefix="/api/chat",          tags=["chat"])
-app.include_router(dashboard.router,        prefix="/api/dashboard",     tags=["dashboard"])
-app.include_router(accounts.router,         prefix="/api/accounts",      tags=["accounts"])
-app.include_router(inventory.router,        prefix="/api/inventory",     tags=["inventory"])
+#
+# The paywall is applied HERE, at the router level, rather than endpoint by
+# endpoint. `require_active_subscription` existed but was wired to zero routes,
+# so every account got the whole product for nothing. Listing it once per
+# router means the paid/free boundary is auditable by reading this block, and a
+# newly added endpoint inside a paid router is covered by default — the failure
+# mode is "accidentally gated" (a 402 someone reports) rather than
+# "accidentally free" (revenue lost silently).
+#
+# PAID: the product itself.
+# FREE, and deliberately so:
+#   auth      — you cannot sign up or sign in to pay if signing in is paywalled
+#   billing    — the subscribe/checkout routes; gating them locks out the very
+#                customer who is trying to start paying
+#   setup      — onboarding runs before a subscription exists
+#   settings   — an unpaid or lapsed account must still be able to see and
+#                change its own configuration, and cancel
+#   webhooks   — called by Stripe and Intuit, which hold no user JWT
+#   admin      — internal; protected by RBAC, not by subscription
+#   docs       — the OpenAPI/ReDoc reference, gated by X-Docs-Key (see
+#                app/api/docs.py). It is developer documentation, not a
+#                customer feature, and it holds no user session to check.
+#
+# The grace period (7 days after canceled/past_due) and `trialing` status are
+# handled inside the dependency, so a lapsed customer is not cut off instantly.
+#
+# The gate is tied to BILLING_ENABLED. Gating routes while billing is switched
+# off would produce a product nobody can use and nobody can buy: every paid
+# route 402s and checkout hands back a mock URL. A production start with
+# billing enabled but Stripe unconfigured is refused outright in app/config.py,
+# so these two cannot drift apart silently.
+if settings.billing_enabled:
+    _PAID = [Depends(require_active_subscription())]
+else:
+    _PAID = []
+    log.warning(
+        "BILLING_ENABLED is false — the subscription paywall is OFF and every "
+        "signup gets the full product for free. This is only correct for an "
+        "internal or pilot deployment."
+    )
+
+app.include_router(chat.router,             prefix="/api/chat",          tags=["chat"],          dependencies=_PAID)
+app.include_router(dashboard.router,        prefix="/api/dashboard",     tags=["dashboard"],     dependencies=_PAID)
+app.include_router(briefing_router.router,  prefix="/api/briefing",      tags=["briefing"],      dependencies=_PAID)
+app.include_router(finance_workspace_router.router, prefix="/api/finance", tags=["finance-workspace"], dependencies=_PAID)
+app.include_router(finance_ar_preview_router.router, prefix="/api/finance", tags=["finance-ar-acceptance"], dependencies=_PAID)
+app.include_router(accounts.router,         prefix="/api/accounts",      tags=["accounts"],      dependencies=_PAID)
+app.include_router(inventory.router,        prefix="/api/inventory",     tags=["inventory"],     dependencies=_PAID)
+app.include_router(actions.router,          prefix="/api/actions",       tags=["actions"],       dependencies=_PAID)
+app.include_router(agent.router,            prefix="/api/agent",         tags=["agent"],         dependencies=_PAID)
+app.include_router(notifications.router,    prefix="/api/notifications", tags=["notifications"], dependencies=_PAID)
+app.include_router(inbox.router,            prefix="/api/inbox",         tags=["inbox"],         dependencies=_PAID)
+app.include_router(workflows.router,        prefix="/api/workflows",     tags=["workflows"],     dependencies=_PAID)
+app.include_router(feed.router,             prefix="/api/feed",          tags=["feed"],          dependencies=_PAID)
+app.include_router(
+    computer_use_router.router,
+    prefix="/api/computer-use",
+    tags=["computer-use"],
+    dependencies=[*_PAID, Depends(require_module_enabled("computer_use_enabled", "Computer Use"))],
+)
+
+# Free — see the note above for why each one is not gated.
 app.include_router(settings_router.router,  prefix="/api/settings",      tags=["settings"])
 app.include_router(webhooks.router,         prefix="/webhooks",          tags=["webhooks"])
-app.include_router(actions.router,          prefix="/api/actions",       tags=["actions"])
 app.include_router(auth.router,             prefix="/auth",              tags=["auth"])
-app.include_router(agent.router,            prefix="/api/agent",         tags=["agent"])
-app.include_router(notifications.router,    prefix="/api/notifications", tags=["notifications"])
-app.include_router(inbox.router,            prefix="/api/inbox",         tags=["inbox"])
-app.include_router(workflows.router,        prefix="/api/workflows",      tags=["workflows"])
-app.include_router(feed.router,             prefix="/api/feed",          tags=["feed"])
+app.include_router(outlook_oauth_router.router, prefix="/auth/outlook", tags=["auth"])
+app.include_router(account_security_router.router, prefix="/auth",          tags=["account-security"])
 app.include_router(setup.router,            prefix="/api/setup",         tags=["setup"])
-app.include_router(computer_use_router.router, prefix="/api/computer-use", tags=["computer-use"])
-app.include_router(billing.router,             prefix="/api/billing",       tags=["billing"])
+app.include_router(billing.router,          prefix="/api/billing",       tags=["billing"])
+
 from app.api import logistics as logistics_router
-app.include_router(logistics_router.router,    prefix="/api/logistics",      tags=["logistics"])
+app.include_router(
+    logistics_router.router,
+    prefix="/api/logistics",
+    tags=["logistics"],
+    dependencies=[*_PAID, Depends(require_module_enabled("logistics_enabled", "Logistics"))],
+)
 from app.api import compliance as compliance_router
-app.include_router(compliance_router.router,   prefix="/api/compliance",     tags=["compliance"])
+app.include_router(
+    compliance_router.router,
+    prefix="/api/compliance",
+    tags=["compliance"],
+    dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance"))],
+)
+from app.api import insights as insights_router
+app.include_router(insights_router.router,     prefix="/api/insights",       tags=["insights"],   dependencies=_PAID)
+# connectors is NOT gated at the router level: /heartbeat, /tasks, /task-result,
+# /sync-status and /error authenticate with a *connector* token via
+# get_connector_identity, not a user JWT. A router-wide user-subscription check
+# would reject the agent with a 401 it can do nothing about. Its user-facing
+# endpoints carry the dependency individually — see app/api/connectors.py.
 from app.api import connectors as connectors_router
 app.include_router(connectors_router.router,   prefix="/api/connectors",     tags=["connectors"])
 app.include_router(docs_router.router,         prefix="/api/docs",           tags=["docs"])
 from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])
+from app.api import team as team_router
+app.include_router(team_router.router,          prefix="/api/team",           tags=["team"])
 
 register_error_handlers(app)
 

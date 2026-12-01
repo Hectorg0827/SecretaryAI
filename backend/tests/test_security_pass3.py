@@ -38,7 +38,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from jose import jwt as jose_jwt
+import jwt as jose_jwt
 
 from app.config import get_settings
 from app.main import app
@@ -122,12 +122,15 @@ class TestRefreshHardening:
 
     def test_refresh_reloads_role_and_company_from_db(self):
         """A demoted user must not keep the old role for the refresh window."""
+        from app.auth.jwt import password_session_version
         client = TestClient(app)
-        tok = _raw_token(sub="u1", company_id="c-old", role="owner", scope="access")
+        tok = _raw_token(sub="u1", company_id="c-old", role="owner", scope="access",
+                         pwd=password_session_version("u1", "synthetic-password-hash"))
 
         db = MagicMock()
         db.table.return_value.select.return_value.eq.return_value.execute.return_value = MagicMock(
-            data=[{"is_active": True, "role": "viewer", "company_id": "c-new"}]
+            data=[{"is_active": True, "role": "viewer", "company_id": "c-new",
+                   "hashed_password": "synthetic-password-hash"}]
         )
         with patch("supabase.create_client", return_value=db):
             r = client.post("/auth/refresh", json={"access_token": tok})
@@ -198,16 +201,23 @@ class TestDispatchTaskGate:
         assert exc.value.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_every_protocol_task_type_is_accepted_for_owner(self):
+    async def test_protocol_reads_allowed_and_unapproved_writes_blocked_for_owner(self):
+        """Ownership is not a substitute for a durable PolicyEngine approval."""
         from app.api.connectors import dispatch_task, DispatchTaskRequest
         from app.domain.connector_protocol import TaskType
+        write_types = {"create_invoice", "create_po", "update_item"}
         for t in TaskType:
-            out = await dispatch_task(
-                body=DispatchTaskRequest(task_type=t.value),
-                user={"sub": "u1", "role": "owner", "company_id": "c1"},
-                db=self._db_with_connector(),
-            )
-            assert out["status"] == "pending"
+            db = self._db_with_connector()
+            request = DispatchTaskRequest(task_type=t.value)
+            user = {"sub": "u1", "role": "owner", "company_id": "c1"}
+            if t.value in write_types:
+                with pytest.raises(HTTPException) as err:
+                    await dispatch_task(body=request, user=user, db=db)
+                assert err.value.status_code == 403
+                db.table.assert_not_called()  # No queued unauthorized write.
+            else:
+                out = await dispatch_task(body=request, user=user, db=db)
+                assert out["status"] == "pending"
 
     @pytest.mark.asyncio
     async def test_manager_can_dispatch(self):
@@ -267,13 +277,24 @@ class TestTaskResultTenantScope:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestChatHistoryScope:
-    def test_load_history_filters_by_company(self):
+    def test_load_history_filters_by_tenant_and_user(self):
         from app.api.chat import _load_history
         db = MagicMock()
-        _load_history(db, "conv-123", "co-1")
+        db.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+            {"messages": [{"role": "user", "content": "hello"}]}
+        ]
+        history = _load_history(db, "conv-123", "co-1", "user-1")
+        assert history == [{"role": "user", "content": "hello"}]
         sel = db.table.return_value.select.return_value
-        sel.eq.assert_called_with("conversation_id", "conv-123")
-        sel.eq.return_value.eq.assert_called_with("company_id", "co-1")
+        sel.eq.assert_called_once_with("id", "conv-123")
+        sel.eq.return_value.eq.assert_called_once_with("company_id", "co-1")
+        sel.eq.return_value.eq.return_value.eq.assert_called_once_with("user_id", "user-1")
+
+    def test_missing_history_returns_empty(self):
+        from app.api.chat import _load_history
+        db = MagicMock()
+        db.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
+        assert _load_history(db, "missing", "co-1", "user-1") == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────

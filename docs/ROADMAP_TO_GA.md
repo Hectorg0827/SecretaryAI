@@ -1,5 +1,10 @@
 # SecretaryAI — Road to GA
 
+> **Superseded for step order (2026-11-30):** follow
+> `docs/ACTION_PLAN_TO_LAUNCH.md`. The 15 exit criteria below still define
+> "done"; the verified state and the agent prompt in this file are from
+> 2026-10-17 and are out of date.
+
 Two things live here: a **definition of done** that is actually measurable, and a
 **prompt** to hand an agent so it works the right problems in the right order.
 

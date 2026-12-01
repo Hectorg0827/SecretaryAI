@@ -9,7 +9,7 @@ Decision logic:
   Google Sheets   → Sheets connector
   Portals/files   → AccessRouter selects least-fragile path automatically
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from app.connectors.base import Customer, Invoice, InventoryItem, Payment, PurchaseOrder, QuickBooksAdapter
@@ -64,6 +64,18 @@ class UnifiedDataAdapter:
                 realm_id=cfg["qbo_realm_id"],
                 on_token_refresh=self._persist_qbo_tokens,
             )
+            # Share the ciphertext generation with this request's connector.
+            # The connector re-reads the row only while holding the Redis lease.
+            self._qb._qbo_refresh_config = cfg
+
+        # An internal staging acceptance fixture may be limited to QBO only.
+        # Do not initialize Anthropic Computer Use, carrier tracking, email,
+        # other connectors, or the AccessRouter on this restricted path.
+        # All normal application adapters keep their original setup behavior.
+        if cfg.get("_qbo_only") is True:
+            self._router = None
+            self._db = None
+            return
 
         # Gmail
         if cfg.get("gmail_credentials"):
@@ -81,6 +93,7 @@ class UnifiedDataAdapter:
                 client_secret=cfg.get("ms_client_secret", ""),
                 access_token=cfg["ms_access_token"],
                 refresh_token=cfg.get("ms_refresh_token", ""),
+                on_token_refresh=self._persist_outlook_tokens,
             )
 
         # Shopify connector
@@ -114,30 +127,81 @@ class UnifiedDataAdapter:
     async def _persist_qbo_tokens(
         self, access_token: str, refresh_token: str, expires_in: int = 3600
     ) -> None:
-        """Encrypt and save refreshed QBO tokens back to Supabase."""
+        """Durably persist rotating tokens or fail the refresh as incomplete."""
         import logging
-        from datetime import datetime, timezone
         log = logging.getLogger(__name__)
 
         company_id = self._config.get("id")
         if not company_id:
-            return
+            raise RuntimeError("Cannot persist QBO token refresh without a company identifier")
 
         try:
-            from supabase import create_client
+            from starlette.concurrency import run_in_threadpool
             from app.config import get_settings
-            from app.utils.encryption import encrypt
+            from app.utils.qbo_token_store import create_qbo_client, persist_rotated_qbo_tokens
 
             settings = get_settings()
-            db = create_client(settings.supabase_url, settings.supabase_service_role_key)
-            db.table("companies").update({
-                "qbo_access_token": encrypt(access_token, settings.secret_key),
-                "qbo_refresh_token": encrypt(refresh_token, settings.secret_key),
-                "qbo_token_refreshed_at": datetime.now(timezone.utc).isoformat(),
-            }).eq("id", company_id).execute()
+            expected = self._config.get("_qbo_expected_refresh_ciphertext")
+            realm_id = self._config.get("qbo_realm_id")
+
+            def persist() -> str:
+                # Supabase's pinned client is synchronous: keep it off the
+                # async worker's event loop and bound by the QBO DB timeout.
+                return persist_rotated_qbo_tokens(
+                    create_qbo_client(settings),
+                    company_id=company_id,
+                    expected_refresh_ciphertext=expected,
+                    realm_id=realm_id,
+                    access_token=access_token,
+                    refresh_token=refresh_token,
+                    expires_in=expires_in,
+                    secret_key=settings.secret_key,
+                )
+
+            encrypted_refresh = await run_in_threadpool(persist)
+            self._config["_qbo_expected_refresh_ciphertext"] = encrypted_refresh
             log.info("QBO tokens refreshed and persisted for company %s", company_id)
         except Exception as exc:
-            log.error("Failed to persist refreshed QBO tokens for %s: %s", company_id, exc)
+            log.error("Failed to persist refreshed QBO tokens for company %s", company_id)
+            raise RuntimeError("QBO token refresh could not be persisted") from exc
+
+    async def _persist_outlook_tokens(self, access_token: str, refresh_token: str) -> None:
+        """Persist Microsoft rotation only for the currently connected generation."""
+        import logging
+
+        log = logging.getLogger(__name__)
+        company_id = self._config.get("id")
+        if not company_id:
+            raise RuntimeError("Cannot persist Outlook token refresh without a company identifier")
+        prior_ciphertext = self._config.get("_ms_expected_refresh_ciphertext")
+        if not prior_ciphertext:
+            raise RuntimeError("Cannot rotate Outlook tokens without a persisted refresh generation")
+        try:
+            from starlette.concurrency import run_in_threadpool
+            from app.config import get_settings
+            from app.utils.encryption import encrypt
+            from app.utils.qbo_token_store import create_qbo_client
+
+            settings = get_settings()
+            next_refresh = encrypt(refresh_token, settings.secret_key)
+            next_access = encrypt(access_token, settings.secret_key)
+
+            def persist() -> None:
+                result = create_qbo_client(settings).table("companies").update({
+                    "ms_access_token": next_access,
+                    "ms_refresh_token": next_refresh,
+                }).eq("id", company_id).eq(
+                    "ms_refresh_token", prior_ciphertext
+                ).execute()
+                if len(getattr(result, "data", None) or []) != 1:
+                    raise RuntimeError("Outlook token generation changed")
+
+            await run_in_threadpool(persist)
+            self._config["_ms_expected_refresh_ciphertext"] = next_refresh
+            log.info("Outlook tokens refreshed and persisted for a company")
+        except Exception as exc:
+            log.error("Outlook token refresh could not be persisted")
+            raise RuntimeError("Outlook token refresh could not be persisted") from exc
 
     def set_db(self, db) -> None:
         """Attach a DB client so the AccessRouter can log path decisions."""
@@ -168,10 +232,189 @@ class UnifiedDataAdapter:
         date_from = date_to - timedelta(days=days)
         return await self._qb.get_invoices(date_from, date_to)
 
+    async def get_invoice_summaries_last_n_days(self, days: int = 30) -> list[Invoice]:
+        """Read financial invoice headers when line-level detail is unnecessary.
+
+        QBO validates date, identity, amount and balance independently from
+        product line detail. Desktop still uses its existing strict source.
+        """
+        if not self._qb:
+            raise RuntimeError("No QB connector configured")
+        date_to = date.today()
+        date_from = date_to - timedelta(days=days)
+        if isinstance(self._qb, QBOnlineAdapter):
+            return await self._qb.get_invoice_summaries(date_from, date_to)
+        return await self._qb.get_invoices(date_from, date_to)
+
+
     async def get_inventory_qb(self) -> list[InventoryItem]:
         if not self._qb:
             raise RuntimeError("No QB connector configured")
         return await self._qb.get_inventory()
+
+    async def get_qbo_bill_read_only(self, bill_id: str) -> dict:
+        """Sandbox-only candidate match data; accounting entries stay untouched."""
+        from app.config import get_settings
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("QuickBooks Bill comparison requires sandbox")
+        if not isinstance(self._qb, QBOnlineAdapter):
+            raise RuntimeError("QuickBooks Online sandbox connection unavailable")
+        return await self._qb.get_bill_read_only(bill_id)
+
+    async def get_qbo_finance_document_headers_read_only(self, entity: str) -> list:
+        """Staging sandbox only; QBO invoice/bill headers for aggregate counts."""
+        from app.config import get_settings
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("Finance document coverage requires QuickBooks sandbox")
+        if not isinstance(self._qb, QBOnlineAdapter):
+            raise RuntimeError("QuickBooks Online sandbox connection unavailable")
+        if entity == "ar":
+            return await self._qb.get_invoice_headers_read_only()
+        if entity == "ap":
+            return await self._qb.get_bill_headers_read_only()
+        raise ValueError("Unsupported finance document source")
+
+    async def get_qbo_ar_payment_match_preview_read_only(
+        self, *, company_id: str, as_of: date,
+    ) -> dict:
+        """Read-only staging cash application preview; no payment writes.
+
+        This is deliberately not an API route or a Lola business-data tool.
+        Both provider feeds must finish completely before source coverage is
+        declared. Comparison never certifies books or authorizes payment.
+        """
+        from app.config import get_settings
+        from app.scheduler.ar_payment_evidence import (
+            ARPaymentEvidenceInvalid,
+            assert_stable_ar_source_view,
+            compare_ar_payment_allocations,
+        )
+
+        settings = get_settings()
+        if (settings.secretaryai_deployment_env.strip().lower() != "staging"
+                or settings.intuit_environment != "sandbox"):
+            raise RuntimeError("AR payment preview is staging sandbox only")
+        config = getattr(self, "_config", None)
+        if not isinstance(config, dict):
+            raise PermissionError("AR payment preview tenant not verified")
+        configured = config.get("company_id", config.get("id"))
+        if (not isinstance(company_id, str) or not company_id
+                or configured != company_id
+                or (config.get("company_id") and config.get("id")
+                    and config["company_id"] != config["id"])):
+            raise PermissionError("AR payment preview tenant not verified")
+        if not isinstance(self._qb, QBOnlineAdapter):
+            raise RuntimeError("QuickBooks Online sandbox connection unavailable")
+        if not isinstance(as_of, date) or isinstance(as_of, datetime):
+            raise ValueError("AR payment preview requires an as-of date")
+
+        # QBO query pagination and successive Invoice/Payment reads do NOT
+        # provide a transactionally consistent snapshot. Two independently
+        # complete, bounded source reads can at least detect observed drift.
+        # This remains a manual staging-only, non-certified preview.
+        currency_context = await self._qb.get_ar_currency_context_read_only()
+        invoice_count_before = await self._qb.get_ar_source_count_read_only("Invoice")
+        payment_count_before = await self._qb.get_ar_source_count_read_only("Payment")
+        credit_count_before = await self._qb.get_ar_source_count_read_only("CreditMemo")
+        invoices = await self._qb.get_ar_invoice_evidence_read_only(
+            currency_context=currency_context,
+        )
+        payments = await self._qb.get_ar_payment_evidence_read_only(
+            currency_context=currency_context,
+        )
+        credit_memos = await self._qb.get_ar_credit_memo_evidence_read_only(
+            currency_context=currency_context,
+        )
+        # Reverse read order to bracket the cross-source reconciliation.
+        credit_memos_check = await self._qb.get_ar_credit_memo_evidence_read_only(
+            currency_context=currency_context,
+        )
+        payments_check = await self._qb.get_ar_payment_evidence_read_only(
+            currency_context=currency_context,
+        )
+        invoices_check = await self._qb.get_ar_invoice_evidence_read_only(
+            currency_context=currency_context,
+        )
+        currency_context_check = await self._qb.get_ar_currency_context_read_only()
+        invoice_count_after = await self._qb.get_ar_source_count_read_only("Invoice")
+        payment_count_after = await self._qb.get_ar_source_count_read_only("Payment")
+        credit_count_after = await self._qb.get_ar_source_count_read_only("CreditMemo")
+        if (not isinstance(currency_context, dict)
+                or currency_context_check != currency_context):
+            raise ARPaymentEvidenceInvalid("AR currency preferences changed during comparison")
+        # Pagination may end cleanly but silently miss a moving page. Compare
+        # both passes against QBO's independent entity COUNT query; a
+        # QueryResponse.totalCount on SELECT * only counts that page.
+        if (type(invoice_count_before) is not int
+                or type(invoice_count_after) is not int
+                or type(payment_count_before) is not int
+                or type(payment_count_after) is not int
+                or invoice_count_before != invoice_count_after
+                or payment_count_before != payment_count_after
+                or len(invoices) != invoice_count_before
+                or len(invoices_check) != invoice_count_after
+                or len(payments) != payment_count_before
+                or len(payments_check) != payment_count_after
+                or type(credit_count_before) is not int
+                or type(credit_count_after) is not int
+                or credit_count_before != credit_count_after
+                or len(credit_memos) != credit_count_before
+                or len(credit_memos_check) != credit_count_after):
+            raise ARPaymentEvidenceInvalid("AR provider document count changed or incomplete")
+        assert_stable_ar_source_view(invoices, invoices_check, source="invoice")
+        assert_stable_ar_source_view(payments, payments_check, source="payment")
+        assert_stable_ar_source_view(credit_memos, credit_memos_check, source="credit_memo")
+        # Stamp the tenant only *after* validating the adapter's configuration,
+        # not from client-supplied provider rows.
+        return compare_ar_payment_allocations(
+            [{**item, "company_id": company_id} for item in invoices],
+            [{**item, "company_id": company_id} for item in payments],
+            company_id=company_id, as_of=as_of,
+            invoices_complete=True, payments_complete=True,
+            credit_memos=[{**item, "company_id": company_id} for item in credit_memos],
+            credit_memos_complete=True,
+        )
+
+    async def get_sales_report_inputs(
+        self, *, current: tuple[date, date], prior: tuple[date, date],
+    ) -> dict:
+        """Read-only inputs for the year-over-year sales report.
+
+        Invoices for both periods (with line items and the QBO 'Sales Rep'
+        invoice field), product names/SKUs with an auto brand hint, and
+        whether the Sales Rep field is configured. Nothing is written.
+        """
+        if not self._qb:
+            raise RuntimeError("No QB connector configured")
+        current_invoices = await self._qb.get_invoices(*current)
+        prior_invoices = await self._qb.get_invoices(*prior)
+        if isinstance(self._qb, QBOnlineAdapter):
+            items = await self._qb.get_item_brand_hints()
+            try:
+                rep_field = await self._qb.get_sales_rep_field_status()
+            except Exception:
+                rep_field = "unknown"
+        else:
+            items = {
+                str(i.qb_id): {"name": i.name, "sku": i.sku or "", "brand": None}
+                for i in await self._qb.get_inventory()
+            }
+            rep_field = "not_supported"
+        return {
+            "current_invoices": current_invoices,
+            "prior_invoices": prior_invoices,
+            "items": items,
+            "rep_field": rep_field,
+        }
+
+    async def get_qbo_profit_loss_read_only(self, date_from: date, date_to: date) -> dict:
+        """A sandbox-only, GET-only ledger report for the staging finance gate."""
+        from app.config import get_settings
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("Finance comparison requires QuickBooks sandbox")
+        if not isinstance(self._qb, QBOnlineAdapter):
+            raise RuntimeError("QuickBooks Online sandbox connection unavailable")
+        return await self._qb.get_profit_loss_report_read_only(date_from, date_to)
 
     async def get_purchase_orders(self) -> list[PurchaseOrder]:
         if not self._qb:
@@ -238,28 +481,68 @@ class UnifiedDataAdapter:
         """
         qb_items = await self.get_inventory_qb()
 
+        policy = self._config.get("inventory_quantity_policy", "qb_authoritative")
+        if policy not in ("qb_authoritative", "warehouse_authoritative"):
+            raise ValueError("Unknown inventory quantity authority policy")
+
         router = self._get_router()
         warehouse_data: list[dict] = []
+        warehouse_source_status = "unavailable"
+        warehouse_source_path = None
+        warehouse_fetched_at = None
         try:
             result = await router.route("inventory", {})
-            # Router returns raw items; we need only the warehouse quantities
-            warehouse_data = result.data.get("rows", result.data.get("items", []))
+            if getattr(result, "is_ok", True) is False:
+                raise RuntimeError("Warehouse read returned a source error")
+            source = getattr(result, "source", None)
+            warehouse_source_path = getattr(source, "value", None)
+            fetched_at = getattr(result, "fetched_at", None)
+            warehouse_fetched_at = fetched_at.isoformat() if fetched_at else None
+            # AccessRouter's default inventory API path queries QuickBooks
+            # again. It is NOT an independent warehouse observation.
+            if warehouse_source_path == "api":
+                warehouse_source_status = "not_independent"
+            else:
+                payload = result.data
+                if isinstance(payload, list):
+                    warehouse_data = payload
+                elif isinstance(payload, dict):
+                    warehouse_data = payload.get("rows", payload.get("items", []))
+                else:
+                    raise ValueError("Warehouse response lacks item data")
+                if not isinstance(warehouse_data, list):
+                    raise ValueError("Warehouse response is not a list of items")
+                file_is_outdated = (
+                    warehouse_source_path == "file"
+                    and getattr(result, "confidence", 100) <= 45
+                )
+                if getattr(result, "is_stale", False) or file_is_outdated:
+                    warehouse_source_status = "stale"
+                else:
+                    warehouse_source_status = "available" if warehouse_data else "missing"
         except Exception:
-            pass  # QB data stands alone if no warehouse source available
+            warehouse_source_status = "unavailable"
+        if policy == "warehouse_authoritative" and warehouse_source_status in (
+            "unavailable", "not_independent", "missing", "stale"
+        ):
+            raise RuntimeError("Required independent warehouse source unavailable or stale")
 
         # Load weekly_sell_rate from Supabase inventory table (populated by Celery sync)
         sell_rate_by_qb_id: dict[str, float] = {}
+        sell_rate_source_status = "missing"
         if self._db:
             try:
                 company_id = self._config.get("id")
-                result = self._db.table("inventory").select("qb_id,weekly_sell_rate").eq(
+                result = self._db.table("inventory").select("qb_item_id,weekly_sell_rate").eq(
                     "company_id", company_id
                 ).execute()
                 for row in (result.data or []):
-                    if row.get("qb_id") and row.get("weekly_sell_rate") is not None:
-                        sell_rate_by_qb_id[row["qb_id"]] = float(row["weekly_sell_rate"])
+                    if row.get("qb_item_id") and row.get("weekly_sell_rate") is not None:
+                        value = float(row["weekly_sell_rate"])
+                        if 0 <= value < float("inf"):
+                            sell_rate_by_qb_id[str(row["qb_item_id"])] = value
             except Exception:
-                pass
+                sell_rate_source_status = "unavailable"
 
         merged: list[dict] = []
         for item in qb_items:
@@ -274,21 +557,61 @@ class UnifiedDataAdapter:
                 "unit_price": float(item.unit_price),
                 "purchase_cost": float(item.purchase_cost),
                 "weekly_sell_rate": sell_rate_by_qb_id.get(item.qb_id, 0.0),
+                # Legacy numeric fields remain compatible, but are not proof of
+                # a real zero unless the corresponding observed flag is true.
+                "weekly_sell_rate_observed": item.qb_id in sell_rate_by_qb_id,
+                "weekly_sell_rate_source_status": (
+                    "observed" if item.qb_id in sell_rate_by_qb_id else sell_rate_source_status
+                ),
+                "warehouse_qty_observed": False,
+                "warehouse_source_status": warehouse_source_status,
+                "warehouse_source_path": warehouse_source_path,
+                "warehouse_fetched_at": warehouse_fetched_at,
+                "source_quality": "partial",
                 "source": "qb",
             }
 
+            # Do not add QB and warehouse counts together: they normally
+            # describe the *same* physical stock. No additive policy is
+            # supported until locations and lot ownership are reconciled.
+            entry["quantity_source"] = "quickbooks"
+            entry["reconciliation_required"] = False
+            entry["inventory_quantity_policy"] = policy
             for w in warehouse_data:
-                wname = w.get("product_name", "")
-                if wname.lower() in item.name.lower() or item.name.lower() in wname.lower():
-                    qty = w.get("quantity", 0)
+                if not isinstance(w, dict):
+                    continue
+                wsku = str(w.get("sku") or "").strip().casefold()
+                is_same_sku = bool(item.sku and wsku and item.sku.strip().casefold() == wsku)
+                is_same_name = (
+                    not wsku
+                    and str(w.get("product_name") or "").strip().casefold()
+                    == item.name.strip().casefold()
+                )
+                if is_same_sku or is_same_name:
                     try:
-                        qty = float(qty)
+                        qty = float(w.get("quantity", 0))
                     except (TypeError, ValueError):
-                        qty = 0
+                        continue
+                    if not 0 <= qty < float("inf"):
+                        continue
                     entry["warehouse_qty"] = qty
-                    entry["total_qty"] = entry["qb_qty"] + qty
+                    entry["warehouse_qty_observed"] = True
+                    entry["warehouse_source_status"] = (
+                        "stale" if warehouse_source_status == "stale" else "observed"
+                    )
                     entry["source"] = "qb+warehouse"
+                    entry["reconciliation_required"] = qty != entry["qb_qty"]
+                    if policy == "warehouse_authoritative":
+                        entry["total_qty"] = qty
+                        entry["quantity_source"] = "warehouse"
+                    # Default: QB stays authoritative until the business
+                    # explicitly selects an authoritative warehouse source.
                     break
+
+            if not entry["warehouse_qty_observed"] and warehouse_source_status == "available":
+                entry["warehouse_source_status"] = "missing"
+            if policy == "warehouse_authoritative" and not entry["warehouse_qty_observed"]:
+                raise RuntimeError("Required warehouse quantity missing or invalid")
 
             merged.append(entry)
 
@@ -326,7 +649,7 @@ class UnifiedDataAdapter:
             return await self._gmail.get_recent_emails(query=query, max_results=max_results)
         if self._outlook:
             return await self._outlook.get_emails(query=query, max_results=max_results)
-        return []
+        raise RuntimeError("No email connector configured")
 
     async def send_email_reply(self, to: str, subject: str, body: str) -> dict:
         """Send an email reply — routes to Gmail or Outlook."""
@@ -377,23 +700,40 @@ class UnifiedDataAdapter:
             results["quickbooks"] = await self._qb.test_connection()
         if self._gmail:
             try:
-                async with __import__("httpx").AsyncClient(timeout=5) as client:
-                    r = await client.get(
-                        "https://gmail.googleapis.com/gmail/v1/users/me/profile",
-                        headers={"Authorization": f"Bearer {self._gmail._token}"},
-                    )
-                    results["gmail"] = r.status_code == 200
+                credentials = getattr(self._gmail, "_creds_dict", None)
+                token = credentials.get("token") if isinstance(credentials, dict) else getattr(self._gmail, "_token", None)
+                if not isinstance(token, str) or not token:
+                    results["gmail"] = False
+                else:
+                    async with __import__("httpx").AsyncClient(timeout=5) as client:
+                        r = await client.get(
+                            "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+                            headers={"Authorization": f"Bearer {token}"},
+                        )
+                        results["gmail"] = r.status_code == 200
             except Exception:
                 results["gmail"] = False
         if self._outlook:
-            results["outlook"] = True
+            health_check = getattr(self._outlook, "test_connection", None)
+            try:
+                results["outlook"] = bool(await health_check()) if callable(health_check) else False
+            except Exception:
+                results["outlook"] = False
         if self._sheets:
-            results["google_sheets"] = True
+            results["google_sheets"] = False  # no probe implemented; unverified is not healthy
         if self._shopify:
-            results["shopify"] = True
+            results["shopify"] = False  # no probe implemented; unverified is not healthy
         if self._shiptrack:
-            results["shiptrack"] = True
+            results["shiptrack"] = False  # carrier configuration does not establish connectivity
         return results
+
+
+async def read_invoice_summaries(adapter, days: int) -> list[Invoice]:
+    """Use header-only reads where supported; keep existing test/legacy adapters."""
+    summary_method = getattr(type(adapter), "get_invoice_summaries_last_n_days", None)
+    if summary_method is not None:
+        return await summary_method(adapter, days)
+    return await adapter.get_orders_last_n_days(days)
 
 
 class _NoopDB:

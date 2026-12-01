@@ -1,6 +1,7 @@
 """
 Role-Based Access Control.
-Roles: owner, manager, sales_rep, back_office, viewer
+Departmental finance roles are staging-invitable with exact read-only scopes;
+the database role constraint and owner-verified invite flow gate assignment.
 """
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
@@ -12,21 +13,32 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 ROLE_PERMISSIONS: dict[str, set[str]] = {
     "owner": {
         "view_all", "manage_users", "approve_actions", "manage_billing",
-        "view_financials", "trigger_actions", "run_reports",
+        "view_financials", "trigger_actions", "run_reports", "draft_purchase_orders",
+        "view_inventory", "view_orders", "view_customers", "view_own_accounts",
+        "view_dashboard", "manage_inventory", "view_finance_workspace", "view_pricing",
     },
     "manager": {
         "view_all", "approve_actions", "trigger_actions", "view_financials",
-        "run_reports",
+        "run_reports", "draft_purchase_orders", "view_inventory", "view_orders",
+        "view_customers", "view_own_accounts", "view_dashboard", "manage_inventory",
+        "view_finance_workspace", "view_pricing",
     },
     "sales_rep": {
         "view_own_accounts", "view_inventory",
     },
     "back_office": {
         "view_inventory", "view_orders", "run_reports", "view_customers",
+        "draft_purchase_orders",
     },
     "viewer": {
         "view_dashboard",
     },
+    # Deliberately no view_all, view_financials, action or connector rights.
+    # These identities must not inherit the broad back_office permissions.
+    "finance_controller": {"view_finance_workspace"},
+    "ar_specialist": {"view_finance_workspace"},
+    "ap_specialist": {"view_finance_workspace"},
+    "pricing_billbacks": {"view_finance_workspace", "view_pricing"},
 }
 
 
@@ -52,7 +64,17 @@ def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
             headers={"WWW-Authenticate": "Bearer"},
         )
     jti = payload.get("jti")
-    if jti and is_token_revoked(jti):
+    try:
+        revoked = bool(jti and is_token_revoked(jti))
+        # Legacy user JWTs without a JTI cannot be safely checked.
+        if not jti:
+            revoked = True
+    except Exception as exc:
+        from app.auth.jwt import RevocationStoreUnavailable
+        if not isinstance(exc, RevocationStoreUnavailable):
+            raise
+        raise HTTPException(status_code=503, detail="Authentication temporarily unavailable") from exc
+    if revoked:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token has been revoked",
@@ -65,8 +87,11 @@ def require_permission(permission: str):
     def checker(user: dict = Depends(get_current_user)) -> dict:
         role = user.get("role", "viewer")
         allowed = ROLE_PERMISSIONS.get(role, set())
-        # "view_all" is a super-permission — owner/manager can access everything
-        if permission not in allowed and "view_all" not in allowed:
+        # Permission checks are exact. "view_all" describes the user's read
+        # scope within their tenant, not a wildcard for administrative writes.
+        # In particular, managers must never inherit owner-only permissions
+        # such as manage_users or manage_billing through "view_all".
+        if permission not in allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Role '{role}' does not have permission: {permission}",

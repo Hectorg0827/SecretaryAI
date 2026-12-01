@@ -114,7 +114,8 @@ def _refresh_qbo_if_needed(company: dict, cfg: dict, db) -> None:
     """
     import asyncio
     from datetime import datetime, timezone, timedelta
-    from app.utils.encryption import encrypt
+    from app.utils.qbo_refresh_coordination import refresh_qbo_task
+    from app.utils.qbo_token_store import QBOReconnectRequired
 
     expires_at_str = company.get("qbo_token_expires_at")
     if not expires_at_str:
@@ -136,24 +137,16 @@ def _refresh_qbo_if_needed(company: dict, cfg: dict, db) -> None:
 
     try:
         from app.auth.oauth import refresh_qbo_token
-        new_tokens = asyncio.run(refresh_qbo_token(refresh_token))
-
-        new_expires_at = (
-            datetime.now(timezone.utc) + timedelta(seconds=new_tokens.get("expires_in", 3600))
-        ).isoformat()
-
-        cfg["qbo_access_token"] = new_tokens["access_token"]
-        cfg["qbo_refresh_token"] = new_tokens["refresh_token"]
-
-        db.table("companies").update({
-            "qbo_access_token":    encrypt(new_tokens["access_token"], settings.secret_key),
-            "qbo_refresh_token":   encrypt(new_tokens["refresh_token"], settings.secret_key),
-            "qbo_token_expires_at": new_expires_at,
-        }).eq("id", company["id"]).execute()
-
-        log.info("QBO access token refreshed for company %s", company["id"])
-    except Exception as exc:
-        log.warning("QBO token refresh failed for company %s: %s", company["id"], exc)
+        rotated = refresh_qbo_task(company, cfg, db, refresh_qbo_token)
+        if rotated:
+            log.info("QBO access token refreshed for company %s", company["id"])
+    except QBOReconnectRequired:
+        log.warning("QBO needs reconnect for company %s", company["id"])
+        raise
+    except Exception:
+        # Never log provider messages: HTTP exceptions can contain credentials.
+        log.warning("QBO token refresh failed for company %s", company["id"])
+        raise RuntimeError("QBO proactive token refresh failed") from None
 
 
 def build_adapter(company: dict) -> UnifiedDataAdapter:
@@ -165,11 +158,23 @@ def build_adapter(company: dict) -> UnifiedDataAdapter:
     if cfg.get("qbo_access_token"):
         cfg["qbo_access_token"] = decrypt(cfg["qbo_access_token"], settings.secret_key)
     if cfg.get("qbo_refresh_token"):
+        cfg["_qbo_expected_refresh_ciphertext"] = cfg["qbo_refresh_token"]
         cfg["qbo_refresh_token"] = decrypt(cfg["qbo_refresh_token"], settings.secret_key)
     if cfg.get("google_access_token"):
         cfg["google_access_token"] = decrypt(cfg["google_access_token"], settings.secret_key)
     if cfg.get("google_refresh_token"):
         cfg["google_refresh_token"] = decrypt(cfg["google_refresh_token"], settings.secret_key)
+    # Match the request adapter: Outlook's persisted rotated tokens and client
+    # secret are ciphertext.
+    if cfg.get("ms_access_token"):
+        cfg["ms_access_token"] = decrypt(cfg["ms_access_token"], settings.secret_key)
+    if cfg.get("ms_refresh_token"):
+        cfg["_ms_expected_refresh_ciphertext"] = cfg["ms_refresh_token"]
+        cfg["ms_refresh_token"] = decrypt(cfg["ms_refresh_token"], settings.secret_key)
+    if cfg.get("ms_client_secret"):
+        cfg["ms_client_secret"] = decrypt(cfg["ms_client_secret"], settings.secret_key)
+    cfg["ms_client_id"] = cfg.get("ms_client_id") or getattr(settings, "ms_client_id", "")
+    cfg["ms_client_secret"] = cfg.get("ms_client_secret") or getattr(settings, "ms_client_secret", "")
 
     # Proactively refresh QBO access token if close to expiry
     if cfg.get("qbo_access_token") and cfg.get("qbo_refresh_token"):

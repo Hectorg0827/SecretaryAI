@@ -53,16 +53,6 @@ class TestJWT:
         assert decoded["sub"] == "user-999"
 
 
-def _bcrypt_available():
-    """Check if bcrypt is functional in this environment."""
-    try:
-        hash_password("probe")
-        return True
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(not _bcrypt_available(), reason="bcrypt not functional in this environment")
 class TestPasswordHashing:
     def test_hash_password_not_plaintext(self):
         hashed = hash_password("mysecretpassword")
@@ -81,6 +71,27 @@ class TestPasswordHashing:
         h2 = hash_password("password1")
         # bcrypt uses random salt, so hashes differ
         assert h1 != h2
+
+    def test_bcrypt_utf8_byte_limit_is_explicit(self):
+        password = "é" * 36
+        assert verify_password(password, hash_password(password)) is True
+        with pytest.raises(ValueError):
+            hash_password(password + "a")
+        assert verify_password(password + "a", hash_password(password)) is False
+
+    def test_malformed_hash_and_null_password_fail_closed(self):
+        assert verify_password("valid-password", "not-a-password-hash") is False
+        assert verify_password("a\x00b", hash_password("ab")) is False
+        with pytest.raises(ValueError):
+            hash_password("a\x00b")
+
+    def test_existing_bcrypt_prefixes_still_verify(self):
+        import bcrypt
+        # Existing Passlib rows use standard bcrypt 2b; older 2a rows also work.
+        for prefix in (b"2a", b"2b"):
+            hashed = bcrypt.hashpw(b"Legacy-password1!", bcrypt.gensalt(prefix=prefix)).decode()
+            assert verify_password("Legacy-password1!", hashed) is True
+            assert verify_password("Wrong-password1!", hashed) is False
 
 
 # ─── RBAC Tests ────────────────────────────────────────────────────────────────
@@ -107,6 +118,13 @@ class TestRBACPermissions:
     def test_manager_cannot_manage_users(self):
         assert "manage_users" not in self.perms["manager"]
 
+    def test_manager_cannot_manage_billing(self):
+        assert "manage_billing" not in self.perms["manager"]
+
+    def test_owner_and_manager_can_still_manage_inventory(self):
+        assert "manage_inventory" in self.perms["owner"]
+        assert "manage_inventory" in self.perms["manager"]
+
     def test_sales_rep_limited_permissions(self):
         perms = self.perms["sales_rep"]
         assert "view_own_accounts" in perms
@@ -129,6 +147,12 @@ class TestRBACPermissions:
 
 
 class TestGetCurrentUser:
+    @pytest.fixture(autouse=True)
+    def _available_revocation_store(self, monkeypatch):
+        # Authentication tests do not need a live Redis server; exercise the
+        # user token and permission paths with a non-revoked test JTI.
+        monkeypatch.setattr("app.auth.jwt.is_token_revoked", lambda _jti: False)
+
     def test_valid_token_returns_payload(self):
         from fastapi.testclient import TestClient
         from fastapi import FastAPI, Depends
@@ -165,6 +189,10 @@ class TestGetCurrentUser:
 
 
 class TestRequirePermission:
+    @pytest.fixture(autouse=True)
+    def _available_revocation_store(self, monkeypatch):
+        monkeypatch.setattr("app.auth.jwt.is_token_revoked", lambda _jti: False)
+
     def _make_app(self, permission: str):
         from fastapi import FastAPI, Depends
         from app.auth.rbac import require_permission
@@ -196,6 +224,43 @@ class TestRequirePermission:
         token = self._token_for_role("viewer")
         resp = client.get("/protected", headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 403
+
+    @pytest.mark.parametrize("permission", ["manage_users", "manage_billing"])
+    def test_manager_blocked_from_owner_only_permissions(self, permission):
+        from fastapi.testclient import TestClient
+        client = TestClient(self._make_app(permission), raise_server_exceptions=False)
+        token = self._token_for_role("manager")
+        resp = client.get("/protected", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == f"Role 'manager' does not have permission: {permission}"
+
+    @pytest.mark.parametrize("permission", [
+        "view_inventory", "view_orders", "view_customers", "view_own_accounts",
+        "view_financials", "manage_inventory", "draft_purchase_orders",
+        "approve_actions", "run_reports", "trigger_actions",
+    ])
+    def test_manager_preserves_operational_permissions(self, permission):
+        from fastapi.testclient import TestClient
+        client = TestClient(self._make_app(permission), raise_server_exceptions=False)
+        token = self._token_for_role("manager")
+        resp = client.get("/protected", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 200
+
+    @pytest.mark.parametrize("permission", ["manage_users", "manage_billing", "manage_inventory"])
+    def test_owner_preserves_administrative_permissions(self, permission):
+        from fastapi.testclient import TestClient
+        client = TestClient(self._make_app(permission), raise_server_exceptions=False)
+        token = self._token_for_role("owner")
+        resp = client.get("/protected", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 200
+
+    def test_view_all_is_not_an_unknown_permission_wildcard(self):
+        from fastapi.testclient import TestClient
+        client = TestClient(self._make_app("manage_sensitive_future_feature"), raise_server_exceptions=False)
+        for role in ("owner", "manager"):
+            token = self._token_for_role(role)
+            resp = client.get("/protected", headers={"Authorization": f"Bearer {token}"})
+            assert resp.status_code == 403
 
     def test_manager_can_approve_actions(self):
         from fastapi.testclient import TestClient

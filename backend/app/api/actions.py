@@ -4,12 +4,13 @@ After approval, actions are executed immediately for email_reply type
 and dispatched as Celery tasks for heavier operations.
 """
 import logging
+import os
 import uuid
 from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.deps import get_db, get_adapter
 from app.auth.rbac import get_current_user, require_permission
@@ -17,6 +18,9 @@ from app.actions.approval_queue import ApprovalQueue
 from app.domain.contracts import ActionClass, ActionProposal
 from app.domain.policy import PolicyEngine
 from app.utils.audit import write_audit_event
+from app.workflows.execution_gateway import (
+    ExecutionDatabaseUnavailable, PostgresDurableGateway,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -40,10 +44,8 @@ async def _execution_policy_effect(db, company_id: str, requested_by: str,
     Evaluate the tenant PolicyEngine for a COMMIT action about to execute.
     Returns the effect ('allow' | 'require_approval' | 'deny').
 
-    On an evaluation error we fail OPEN ('allow') and log loudly: the action has
-    ALREADY been through human approval and the static autonomy rules, so a
-    policy-infra hiccup should not block a legitimately-approved action — but an
-    explicit 'deny' (e.g. amount over a hard ceiling) is always honored.
+    On policy evaluation failure, fail CLOSED ('deny'). Human approval cannot
+    override an unavailable policy system or a company hard limit.
     """
     try:
         proposal = ActionProposal(
@@ -57,38 +59,22 @@ async def _execution_policy_effect(db, company_id: str, requested_by: str,
         decision = await PolicyEngine(company_id, db).evaluate(proposal)
         return decision.effect
     except Exception as exc:
-        log.error("Policy evaluation errored for draft %s (failing open): %s",
+        log.error("Policy evaluation errored for draft %s (failing closed): %s",
                   draft.get("id"), exc)
-        return "allow"
+        return "deny"
 
 
-async def _execute_approved_draft(draft: dict, adapter) -> None:
-    """Execute a draft action after it has been approved."""
-    action_type = draft.get("action_type", "")
-    content = draft.get("content", {})
+async def _execute_approved_draft(draft: dict, adapter) -> str:
+    """Permanent compatibility tombstone for the retired inline executor.
 
-    if action_type == "email_reply":
-        to = content.get("to", "")
-        subject = content.get("subject", "")
-        body = content.get("body", "")
-        if to and body:
-            try:
-                await adapter.send_email_reply(to=to, subject=subject, body=body)
-                log.info("Executed approved email_reply draft %s to %s", draft.get("id"), to)
-            except Exception as exc:
-                log.error("Failed to execute email_reply draft %s: %s", draft.get("id"), exc)
-
-    elif action_type == "purchase_order":
-        # Dispatch to Celery for async processing (vendor integration required)
-        try:
-            from celery_app import celery_app
-            celery_app.send_task(
-                "tasks.actions.process_approved_po",
-                kwargs={"draft_id": draft.get("id"), "content": content},
-            )
-            log.info("Dispatched approved PO draft %s to Celery", draft.get("id"))
-        except Exception as exc:
-            log.warning("Could not dispatch PO task (non-fatal): %s", exc)
+    This function intentionally NEVER invokes a provider or queue. Legacy
+    callers cannot bypass the tenant-scoped PostgreSQL approval + claim +
+    receipt gateway by importing a private helper. Remove only after all
+    downstream imports/tests have migrated.
+    """
+    raise RuntimeError(
+        "Legacy inline action execution is disabled; use the durable gateway"
+    )
 
 
 @router.get("/pending")
@@ -119,7 +105,7 @@ async def approve_draft(
     db=Depends(get_db),
     adapter=Depends(get_adapter),
 ):
-    """Approve a pending draft action and execute it."""
+    """Atomically authorize and queue an approved email; never send inline."""
     queue = ApprovalQueue(db)
 
     # Fetch the draft — SCOPED TO THE CALLER'S COMPANY. A draft belonging to
@@ -149,48 +135,80 @@ async def approve_draft(
     if await _execution_policy_effect(db, user["company_id"], user["sub"], draft, content_for_policy) == "deny":
         raise HTTPException(status_code=403, detail="This action is blocked by your company's action policy")
 
-    if body.edited_content:
-        result = await queue.edit_and_approve(
-            draft_id=draft_id,
-            edited_content=body.edited_content,
-            reviewed_by=user["sub"],
-            company_id=user["company_id"],
-        )
-        draft["content"] = body.edited_content
-    else:
-        result = await queue.approve(
-            draft_id=draft_id, reviewed_by=user["sub"], company_id=user["company_id"]
+    # No legacy inline email send or PO dispatch after review: those effects
+    # cannot atomically bind approval, idempotency, claim and provider receipt.
+    # Enabling the durable approval gateway queues immutable approved email
+    # actions only. It does NOT itself grant delivery/worker authorization.
+    if os.getenv("SECRETARYAI_DURABLE_APPROVAL_ENABLED") != "1":
+        raise HTTPException(
+            status_code=409,
+            detail="Durable approval is required; no external action was executed",
         )
 
-    # Execute the approved action
-    if draft:
-        await _execute_approved_draft(draft, adapter)
-
-    # Write audit event
-    write_audit_event(
-        db,
-        company_id=user["company_id"],
-        event_type="draft_approved",
-        actor_id=user["sub"],
-        approved_by=user["sub"],
-        action_class=draft.get("action_type"),
-        metadata={"draft_id": draft_id, "action_type": draft.get("action_type")},
-    )
-
-    # Resume linked workflow run if present
-    workflow_run_id = draft.get("workflow_run_id")
-    if workflow_run_id:
-        try:
-            from app.workflows.engine import WorkflowEngine
-            wf_engine = WorkflowEngine(db, user["company_id"])
-            wf_engine.resume_after_approval(
-                workflow_run_id, approved=True, approved_by=user["sub"]
+    # Dark-launch durable mode. One PostgreSQL transaction must approve and
+    # enqueue together; never approve via PostgREST and enqueue afterward.
+    # This mode queues approved email only. No live send or worker dispatch.
+    if os.getenv("SECRETARYAI_DURABLE_APPROVAL_ENABLED") == "1":
+        if draft.get("action_type") != "email_reply":
+            raise HTTPException(
+                status_code=409,
+                detail="Durable approval is not enabled for this action type",
             )
-            log.info("Resumed workflow run %s after draft %s approved", workflow_run_id, draft_id)
+        try:
+            gateway = PostgresDurableGateway.from_environment()
+            durable = await gateway.approve_and_enqueue(
+                company_id=user["company_id"],
+                draft_id=draft_id,
+                actor_id=user["sub"],
+                expected_content=draft.get("content", {}) or {},
+                idempotency_key=f"approved-draft:{draft_id}",
+                edited_content=body.edited_content,
+            )
+        except ExecutionDatabaseUnavailable as exc:
+            from app.utils.log_safety import sanitize_log_value
+            log.error("Durable approval unavailable for draft %s", sanitize_log_value(draft_id))
+            raise HTTPException(
+                status_code=503, detail="Durable approval unavailable; action not sent"
+            ) from exc
         except Exception as exc:
-            log.warning("Failed to resume workflow %s after approval: %s", workflow_run_id, exc)
+            from app.utils.log_safety import sanitize_log_value
+            log.exception("Durable approval rejected for draft %s", sanitize_log_value(draft_id))
+            raise HTTPException(
+                status_code=409, detail="Draft could not be durably approved"
+            ) from exc
 
-    return result
+        # A duplicate idempotent approval is not a *new* queue event.
+        # Never claim a new dispatch or write a second "approved" audit row.
+        if durable.get("queued") is not True:
+            if durable.get("already_processed") is True:
+                return {
+                    "draft_id": draft_id,
+                    "status": durable.get("status", "already_processed"),
+                    "execution_status": "already_processed",
+                    "execution_id": durable["execution_id"],
+                    "already_processed": True,
+                }
+            raise HTTPException(
+                status_code=409,
+                detail="Durable approval was not queued; no action executed",
+            )
+
+        write_audit_event(
+            db, company_id=user["company_id"],
+            event_type="draft_approved", actor_id=user["sub"],
+            approved_by=user["sub"], action_class=draft.get("action_type"),
+            metadata={"draft_id": draft_id, "action_type": "email_reply",
+                      "execution_status": "queued",
+                      "execution_id": durable["execution_id"]},
+        )
+        return {
+            "draft_id": draft_id,
+            "status": durable.get("status", "approved"),
+            "execution_status": "queued",
+            "execution_id": durable["execution_id"],
+            "already_processed": durable.get("already_processed", False),
+        }
+
 
 
 @router.post("/reject/{draft_id}")
@@ -251,16 +269,16 @@ async def reject_draft(
 
 
 class DraftPORequest(BaseModel):
-    item_id: str
-    product_name: str
-    qty: Optional[int] = None
-    notes: Optional[str] = None
+    item_id: str = Field(min_length=1, max_length=128)
+    product_name: str = Field(min_length=1, max_length=255)
+    qty: Optional[int] = Field(default=None, ge=1)
+    notes: Optional[str] = Field(default=None, max_length=4000)
 
 
 @router.post("/draft-po")
 async def draft_purchase_order(
     body: DraftPORequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("draft_purchase_orders")),
     db=Depends(get_db),
 ):
     """

@@ -14,7 +14,7 @@ const HEALTH_CFG = {
   unknown: { label: 'Unknown', icon: Users,            color: 'text-slate-500',   bg: 'bg-slate-50'   },
 } as const;
 
-const FILTERS = ['all', 'healthy', 'slowing', 'at_risk', 'dormant'] as const;
+const FILTERS = ['all', 'healthy', 'slowing', 'at_risk', 'dormant', 'unknown'] as const;
 
 function fmt(n: number): string {
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
@@ -60,17 +60,38 @@ function AccountRow({ account, onClick }: { account: Account; onClick: () => voi
 export function Accounts() {
   const [accounts, setAccounts]           = useState<Account[]>([]);
   const [loading,  setLoading]            = useState(true);
+  const [loadError, setLoadError]          = useState(false);
+  const [reload, setReload]               = useState(0);
+  const [total, setTotal]                 = useState<number | null>(null);
   const [search,   setSearch]             = useState('');
   const [selectedAccount, setSelected]    = useState<Account | null>(null);
   const [params, setParams]               = useSearchParams();
   const filter = (params.get('filter') ?? 'all') as typeof FILTERS[number];
 
   useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setLoadError(false);
     api.accounts.list()
-      .then((r) => setAccounts(r.accounts ?? []))
-      .catch(() => setAccounts([]))
-      .finally(() => setLoading(false));
-  }, []);
+      .then((r) => {
+        if (!r || !Array.isArray(r.accounts) || !Number.isSafeInteger(r.total) || r.total < r.accounts.length) {
+          throw new Error('Incomplete account list');
+        }
+        if (current) {
+          setAccounts(r.accounts);
+          setTotal(r.total);
+        }
+      })
+      .catch(() => {
+        if (current) {
+          setAccounts([]);
+          setTotal(null);
+          setLoadError(true);
+        }
+      })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [reload]);
 
   const filtered = accounts.filter((a) => {
     const matchFilter = filter === 'all' || a.health_status === filter;
@@ -84,14 +105,14 @@ export function Accounts() {
   }), {} as Record<string, number>);
 
   return (
-    <div className="flex h-screen bg-slate-50 overflow-hidden">
+    <div className="flex h-full bg-slate-50 overflow-hidden">
     <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
       {/* Header */}
-      <div className="bg-white border-b border-slate-100 px-6 py-4">
-        <div className="flex items-center justify-between">
+      <div className="border-b border-[#34405d] bg-[#121a2f] px-4 py-5 sm:px-7">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Accounts</h1>
-            <p className="text-sm text-slate-400 mt-0.5">{accounts.length} total accounts</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-[#f6f0ff]">Accounts</h1>
+            <p className="mt-1 text-sm text-[#aab8d0]">{loading ? "Loading accounts…" : loadError ? "Account count unavailable" : `${total ?? accounts.length} total accounts${total !== null && total > accounts.length ? ` (showing first ${accounts.length})` : ""}`}</p>
           </div>
           {/* Search */}
           <div className="relative">
@@ -100,13 +121,13 @@ export function Accounts() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search accounts…"
-              className="pl-8 pr-4 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white w-56"
+              className="w-full rounded-xl border border-[#475574] bg-[#1c2941] py-2.5 pl-9 pr-4 text-sm text-white outline-none placeholder:text-[#98a6be] focus:border-[#dfc18e] sm:w-64"
             />
           </div>
         </div>
 
         {/* Filter tabs */}
-        <div className="flex gap-1 mt-4">
+        <div className="mt-5 flex gap-2 overflow-x-auto whitespace-nowrap pb-2">
           {FILTERS.map((f) => (
             <button
               key={f}
@@ -114,8 +135,8 @@ export function Accounts() {
               className={clsx(
                 'px-3 py-1.5 text-xs font-medium rounded-lg transition-colors capitalize',
                 filter === f
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-500 hover:bg-slate-100',
+                  ? 'border border-[#e0bf88] bg-[#342f45] text-[#f0d4a1]'
+                  : 'border border-[#35405b] bg-[#1a253c] text-[#bac7dc] hover:bg-[#2c3851]',
               )}
             >
               {f === 'all' ? 'All' : f.replace('_', ' ')} ({counts[f] ?? 0})
@@ -128,6 +149,11 @@ export function Accounts() {
       <div className="flex-1 overflow-auto">
         {loading ? (
           <div className="flex items-center justify-center h-40 text-slate-400 text-sm">Loading…</div>
+        ) : loadError ? (
+          <div role="alert" className="flex flex-col items-center justify-center h-40 gap-3 text-sm text-slate-600">
+            <p>Accounts could not be loaded. Please try again.</p>
+            <button type="button" onClick={() => setReload((n) => n + 1)} className="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-100">Try again</button>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-40 text-slate-400">
             <Users size={24} className="mb-2 opacity-40" />
@@ -154,7 +180,7 @@ export function Accounts() {
 
       {/* Account detail drawer */}
       {selectedAccount && (
-        <div className="w-96 flex-shrink-0 border-l border-slate-200 overflow-hidden">
+        <div className="fixed inset-y-0 right-0 z-30 w-full max-w-sm overflow-hidden border-l border-[#37435e] bg-[#182238] shadow-2xl sm:w-96 lg:static lg:z-auto lg:flex-shrink-0">
           <AccountDetail
             account={selectedAccount}
             onClose={() => setSelected(null)}

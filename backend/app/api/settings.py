@@ -63,6 +63,22 @@ async def update_settings(
     return {"status": "updated", "settings": updates}
 
 
+@router.get("/modules")
+async def get_enabled_modules(user: dict = Depends(get_current_user)):
+    """Which optional modules this server has switched on (v1 launch scope).
+
+    The web app uses this only to hide menu entries and routes for modules that
+    are off. It is not an authorization decision: the module routers refuse
+    requests themselves (app.middleware.module_guard) whatever this returns.
+    """
+    cfg = get_settings()
+    return {
+        "logistics": bool(cfg.logistics_enabled),
+        "compliance": bool(cfg.compliance_enabled),
+        "computer_use": bool(cfg.computer_use_enabled),
+    }
+
+
 # ─── Integrations ─────────────────────────────────────────────────────────────
 
 @router.get("/integrations")
@@ -81,7 +97,7 @@ async def get_integrations(
             .select(
                 "qb_type, qb_connection_status, qbo_realm_id, qbo_connected_at, "
                 "conductor_end_user_id, "
-                "google_access_token, google_connected_at"
+                "google_access_token, google_connected_at, ms_access_token, ms_refresh_token"
             )
             .eq("id", company_id)
             .execute()
@@ -96,12 +112,21 @@ async def get_integrations(
         and row.get("qb_connection_status") == "connected"
         and bool(row.get("qbo_realm_id"))
     )
+    # Revoked-token path deliberately retains realm_id but clears credentials;
+    # an ordinary explicit disconnect clears realm_id as well.
+    qbo_needs_reconnect = (
+        row.get("qb_type") == "online"
+        and row.get("qb_connection_status") == "disconnected"
+        and bool(row.get("qbo_realm_id"))
+    )
     qbd_connected = bool(row.get("conductor_end_user_id"))
     google_connected = bool(row.get("google_access_token"))
+    outlook_connected = bool(row.get("ms_access_token") and row.get("ms_refresh_token"))
 
     return {
         "quickbooks_online": {
             "connected": qbo_connected,
+            "needs_reconnect": qbo_needs_reconnect,
             "connected_at": row.get("qbo_connected_at"),
             "realm_id": row.get("qbo_realm_id") if qbo_connected else None,
         },
@@ -113,6 +138,7 @@ async def get_integrations(
             "connected": google_connected,
             "connected_at": row.get("google_connected_at"),
         },
+        "outlook": {"connected": outlook_connected},
         # Google Sheets reuses the same Google OAuth token as Gmail
         "google_sheets": {
             "connected": google_connected,

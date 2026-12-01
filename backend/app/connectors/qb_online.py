@@ -16,9 +16,93 @@ from app.connectors.base import (
     PurchaseOrder,
     QuickBooksAdapter,
 )
+from app.utils.qbo_token_store import QBOReconnectRequired
+from app.connectors.invoice_integrity import (
+    decimal_field,
+    invoice_balance,
+    optional_decimal_field,
+    require_invoice_lines,
+    unique_line_id,
+)
 
-QBO_BASE = "https://quickbooks.api.intuit.com/v3/company"
+QBO_PRODUCTION_BASE = "https://quickbooks.api.intuit.com/v3/company"
+QBO_SANDBOX_BASE = "https://sandbox-quickbooks.api.intuit.com/v3/company"
 QBO_OAUTH_TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
+
+
+class QBOReportAuthenticationUnavailable(RuntimeError):
+    """The read-only sandbox report could not obtain valid OAuth credentials."""
+
+
+_SALES_REP_FIELD_NAMES = frozenset({
+    "sales rep", "salesrep", "sales representative", "rep", "salesperson", "sales person",
+})
+
+
+def _is_sales_rep_field(name: object) -> bool:
+    return isinstance(name, str) and " ".join(name.casefold().split()) in _SALES_REP_FIELD_NAMES
+
+
+def _invoice_sales_rep(raw: dict) -> str | None:
+    """Value of the invoice's 'Sales Rep' custom field, or None when blank/absent."""
+    fields = raw.get("CustomField")
+    if not isinstance(fields, list):
+        return None
+    for field in fields:
+        if not isinstance(field, dict) or not _is_sales_rep_field(field.get("Name")):
+            continue
+        value = field.get("StringValue")
+        if isinstance(value, str):
+            cleaned = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+            if cleaned:
+                return cleaned[:80]
+    return None
+
+
+def sales_rep_field_status_from_preferences(prefs: object) -> str:
+    """'configured' when an enabled sales-form custom field is named Sales Rep,
+    'missing' when sales-form custom fields are readable but none is, else 'unknown'."""
+    if not isinstance(prefs, dict):
+        return "unknown"
+    sales_forms = prefs.get("SalesFormsPrefs")
+    groups = sales_forms.get("CustomField") if isinstance(sales_forms, dict) else None
+    if not isinstance(groups, list):
+        return "unknown"
+    names: dict[str, str] = {}
+    enabled: dict[str, bool] = {}
+    for group in groups:
+        entries = group.get("CustomField") if isinstance(group, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("Name"), str):
+                continue
+            key = entry["Name"]
+            suffix = key[-1:] if key[-1:].isdigit() else ""
+            if "UseSalesCustom" in key and suffix:
+                enabled[suffix] = entry.get("BooleanValue") is True
+            elif "SalesCustomName" in key and suffix:
+                names[suffix] = entry.get("StringValue") or ""
+    if not names and not enabled:
+        return "unknown"
+    for slot, name in names.items():
+        if _is_sales_rep_field(name) and enabled.get(slot, True):
+            return "configured"
+    return "missing"
+
+
+def item_brand_hint(raw: dict) -> str | None:
+    """Auto brand for a QBO item: its parent item / category name, if any."""
+    if not isinstance(raw, dict):
+        return None
+    parent = raw.get("ParentRef")
+    name = parent.get("name") if isinstance(parent, dict) else None
+    if not (isinstance(name, str) and name.strip()):
+        full = raw.get("FullyQualifiedName")
+        if isinstance(full, str) and ":" in full:
+            name = full.split(":", 1)[0]
+    if isinstance(name, str):
+        name = " ".join(name.split())[:80]
+        return name or None
+    return None
 
 
 class QBOnlineAdapter(QuickBooksAdapter):
@@ -31,6 +115,16 @@ class QBOnlineAdapter(QuickBooksAdapter):
         realm_id: str,
         on_token_refresh=None,
     ):
+        # Never accept a caller-supplied environment override: a staging caller
+        # must not be able to send OAuth-bearing requests to a production API.
+        # The deployment setting is validated at startup and is authoritative.
+        from app.config import get_settings
+        environment = get_settings().intuit_environment
+        if environment not in ("sandbox", "production"):
+            raise ValueError("Unsupported Intuit environment")
+        self._base_url = (
+            QBO_SANDBOX_BASE if environment == "sandbox" else QBO_PRODUCTION_BASE
+        )
         self._client_id = client_id
         self._client_secret = client_secret
         self._access_token = access_token
@@ -43,29 +137,67 @@ class QBOnlineAdapter(QuickBooksAdapter):
     # ------------------------------------------------------------------
 
     async def _refresh_access_token(self) -> None:
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                QBO_OAUTH_TOKEN_URL,
-                data={
-                    "grant_type": "refresh_token",
-                    "refresh_token": self._refresh_token,
-                },
-                auth=(self._client_id, self._client_secret),
-                headers={"Accept": "application/json"},
-            )
-            response.raise_for_status()
-            tokens = response.json()
-            self._access_token = tokens["access_token"]
-            self._refresh_token = tokens["refresh_token"]
+        from app.utils.qbo_token_store import QBOInvalidGrant, QBOReconnectRequired
 
+        cfg = getattr(self, "_qbo_refresh_config", None)
+        if (not self._refresh_token
+                or (cfg and cfg.get("qb_connection_status") == "disconnected")):
+            # A revoked connection must never send null/cleared credentials
+            # to Intuit; the user must complete OAuth again.
+            raise QBOReconnectRequired("QuickBooks needs to be reconnected")
+
+        async def request_tokens() -> dict:
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.post(
+                    QBO_OAUTH_TOKEN_URL,
+                    data={
+                        "grant_type": "refresh_token",
+                        "refresh_token": self._refresh_token,
+                    },
+                    auth=(self._client_id, self._client_secret),
+                    headers={"Accept": "application/json"},
+                )
+                if response.status_code == 400:
+                    # Never include the Intuit response in an exception or log.
+                    try:
+                        invalid = response.json().get("error") == "invalid_grant"
+                    except (ValueError, AttributeError):
+                        invalid = False
+                    if invalid:
+                        raise QBOInvalidGrant("QuickBooks needs to be reconnected")
+                response.raise_for_status()
+                return response.json()
+
+        async def persist_tokens(tokens: dict) -> None:
             if self._on_token_refresh:
                 await self._on_token_refresh(
-                    access_token=self._access_token,
-                    refresh_token=self._refresh_token,
+                    access_token=tokens["access_token"],
+                    refresh_token=tokens["refresh_token"],
                     expires_in=tokens.get("expires_in", 3600),
                 )
 
+        cfg = getattr(self, "_qbo_refresh_config", None)
+        if cfg and cfg.get("id") and cfg.get("_qbo_expected_refresh_ciphertext"):
+            from app.utils.qbo_refresh_coordination import refresh_qbo_web
+            access, refresh = await refresh_qbo_web(cfg, request_tokens, persist_tokens)
+            self._access_token, self._refresh_token = access, refresh
+            return
+
+        # Direct standalone adapters have no company row to coordinate. Keep
+        # the existing callback-before-in-memory contract, failing closed.
+        try:
+            tokens = await request_tokens()
+        except QBOInvalidGrant:
+            raise QBOReconnectRequired("QuickBooks needs to be reconnected") from None
+        await persist_tokens(tokens)
+        self._access_token = tokens["access_token"]
+        self._refresh_token = tokens["refresh_token"]
+
     def _headers(self) -> dict:
+        cfg = getattr(self, "_qbo_refresh_config", None)
+        if (not self._access_token
+                or (cfg and cfg.get("qb_connection_status") == "disconnected")):
+            raise QBOReconnectRequired("QuickBooks needs to be reconnected")
         return {
             "Authorization": f"Bearer {self._access_token}",
             "Accept": "application/json",
@@ -74,7 +206,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
 
     async def _post(self, entity: str, payload: dict) -> dict:
         """POST (create) a QBO entity."""
-        url = f"{QBO_BASE}/{self._realm_id}/{entity}"
+        url = f"{self._base_url}/{self._realm_id}/{entity}"
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.post(
                 url,
@@ -95,7 +227,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
 
     async def _get_entity(self, entity: str, entity_id: str) -> dict:
         """GET a single QBO entity by ID (needed to obtain SyncToken for updates)."""
-        url = f"{QBO_BASE}/{self._realm_id}/{entity}/{entity_id}"
+        url = f"{self._base_url}/{self._realm_id}/{entity}/{entity_id}"
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.get(
                 url,
@@ -114,7 +246,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
 
     async def _query(self, sql: str) -> dict:
         """Execute a QBO query using Intuit's SQL-like query language."""
-        url = f"{QBO_BASE}/{self._realm_id}/query"
+        url = f"{self._base_url}/{self._realm_id}/query"
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.get(
                 url,
@@ -133,9 +265,50 @@ class QBOnlineAdapter(QuickBooksAdapter):
             response.raise_for_status()
             return response.json()
 
-    async def _query_all(self, entity: str, where: str = "") -> list[dict]:
+    async def get_profit_loss_report_read_only(
+        self, date_from: date, date_to: date,
+    ) -> dict:
+        """GET the QBO accrual Profit & Loss report; never issue an entity POST.
+
+        The report is an independent ledger-oriented comparison source, not a
+        certification that invoice headers and recognized revenue must match.
+        """
+        if not isinstance(date_from, date) or not isinstance(date_to, date) or date_from >= date_to:
+            raise ValueError("Profit and Loss requires an increasing date window")
+        url = f"{self._base_url}/{self._realm_id}/reports/ProfitAndLoss"
+        params = {
+            "start_date": date_from.isoformat(),
+            "end_date": date_to.isoformat(),
+            "accounting_method": "Accrual",
+            "summarize_column_by": "Total",
+            "minorversion": "70",
+        }
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.get(url, params=params, headers=self._headers())
+            if response.status_code == 401:
+                try:
+                    await self._refresh_access_token()
+                except QBOReconnectRequired:
+                    raise
+                except Exception:
+                    # Report diagnostics must distinguish an OAuth refresh
+                    # failure from a bad P&L query without exposing token data.
+                    raise QBOReportAuthenticationUnavailable(
+                        "QuickBooks sandbox authorization unavailable"
+                    ) from None
+                response = await client.get(url, params=params, headers=self._headers())
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or "Fault" in payload:
+                raise ValueError("QBO Profit and Loss report envelope invalid")
+            return payload
+
+    async def _query_all(
+        self, entity: str, where: str = "", *, record_limit: int | None = None,
+    ) -> list[dict]:
         """Paginate through all results for a QBO entity."""
         results: list[dict] = []
+        seen_ids: set[str] = set()
         page_size = 1000
         start = 1
 
@@ -144,9 +317,39 @@ class QBOnlineAdapter(QuickBooksAdapter):
             sql = f"SELECT * FROM {entity} {where_clause}STARTPOSITION {start} MAXRESULTS {page_size}"
             data = await self._query(sql)
 
-            query_response = data.get("QueryResponse", {})
-            items = query_response.get(entity, [])
+            if isinstance(data, dict) and "Fault" in data:
+                raise ValueError("QBO provider returned a Fault")
+            query_response = data.get("QueryResponse") if isinstance(data, dict) else None
+            if not isinstance(query_response, dict):
+                raise ValueError("QBO source response missing valid QueryResponse")
+            if entity not in query_response:
+                # Intuit also returns {"QueryResponse": {}, "time": ...}
+                # for a successful empty page, including after a full page.
+                # Require the provider response timestamp for that otherwise
+                # ambiguous representation; faults and malformed envelopes fail.
+                provider_empty = (
+                    not query_response
+                    and isinstance(data.get("time"), str)
+                    and bool(data["time"].strip())
+                )
+                if query_response.get("totalCount") == 0 or provider_empty:
+                    items = []
+                else:
+                    raise ValueError(f"QBO QueryResponse missing {entity} results")
+            else:
+                items = query_response[entity]
+            if not isinstance(items, list):
+                raise ValueError(f"QBO {entity} source results must be a list")
+            for item in items:
+                entity_id = item.get("Id") if isinstance(item, dict) else None
+                if not entity_id:
+                    raise ValueError(f"QBO {entity} record missing Id")
+                if entity_id in seen_ids:
+                    raise ValueError(f"QBO {entity} pagination returned duplicate Id")
+                seen_ids.add(entity_id)
             results.extend(items)
+            if record_limit is not None and len(results) > record_limit:
+                raise ValueError("QBO paginated read exceeds bounded document coverage")
 
             if len(items) < page_size:
                 break
@@ -168,43 +371,139 @@ class QBOnlineAdapter(QuickBooksAdapter):
             phone=raw.get("PrimaryPhone", {}).get("FreeFormNumber"),
             state=billing.get("CountrySubDivisionCode"),
             balance=Decimal(str(raw.get("Balance", 0))),
-            total_sales=Decimal(str(raw.get("BalanceWithJobs", 0))),
+            # BalanceWithJobs is the open balance including sub-customers,
+            # not sales. QBO customer records carry no sales total.
+            total_sales=None,
         )
 
+    @staticmethod
+    def _invoice_status(raw: dict, total: Decimal, balance: Decimal) -> str:
+        """Preserve Intuit's void signal before deriving payment status.
+
+        The QBO void operation retains an active invoice, zeros its amounts,
+        and prepends "Voided" to PrivateNote (Intuit Invoice API reference).
+        Zero-valued non-void invoices must not be mislabeled as void.
+        """
+        note = raw.get("PrivateNote")
+        if (
+            total == 0 and balance == 0
+            and isinstance(note, str)
+            and note.lstrip().casefold().startswith("voided")
+        ):
+            return "void"
+        return "open" if balance > 0 else "paid"
+
     def _normalize_invoice(self, raw: dict) -> Invoice:
-        line_items = [
-            {
-                "description": li.get("Description", ""),
-                "quantity": li.get("SalesItemLineDetail", {}).get("Qty", 0),
-                "unit_price": li.get("SalesItemLineDetail", {}).get("UnitPrice", 0),
-                "amount": li.get("Amount", 0),
-            }
-            for li in raw.get("Line", [])
-            if li.get("DetailType") == "SalesItemLineDetail"
-        ]
+        # Missing financial source fields cannot be interpreted as paid/zero.
+        for required in ("Id", "TxnDate", "TotalAmt", "Balance"):
+            if raw.get(required) is None or raw.get(required) == "":
+                raise ValueError(f"QBO invoice missing {required}")
+        total = decimal_field(raw["TotalAmt"], "QBO TotalAmt")
+        balance = decimal_field(raw["Balance"], "QBO Balance")
+        invoice_balance(total, balance, "QBO Balance")
+
+        raw_lines = require_invoice_lines(raw.get("Line"), total, "QBO")
+        line_items: list[dict] = []
+        seen_line_ids: set[str] = set()
+        non_sales_types = {
+            "TaxLineDetail", "DiscountLineDetail", "SubTotalLineDetail",
+            "DescriptionOnly", "GroupLineDetail",
+        }
+        for line in raw_lines:
+            kind = line.get("DetailType")
+            if kind in non_sales_types:
+                # Invoice total includes tax/discount/subtotal adjustments;
+                # these are not sold inventory units and must not be counted.
+                if "Amount" in line:
+                    decimal_field(line["Amount"], "QBO invoice line adjustment Amount", signed=True)
+                continue
+            if kind != "SalesItemLineDetail":
+                raise ValueError("QBO invoice line has unknown or missing DetailType")
+            # QBO-generated subtotal/discount/description lines can omit Id;
+            # sold-item identities still must be present and unique.
+            line_id = unique_line_id(line, seen_line_ids, "QBO", key="Id")
+            detail = line.get("SalesItemLineDetail")
+            if not isinstance(detail, dict):
+                raise ValueError("QBO invoice line missing SalesItemLineDetail")
+            item_ref = detail.get("ItemRef")
+            if not isinstance(item_ref, dict) or not isinstance(item_ref.get("value"), str) or not item_ref["value"].strip():
+                raise ValueError("QBO invoice line missing ItemRef.value")
+            line_items.append({
+                "line_id": line_id,
+                "item_id": item_ref["value"],
+                "name": item_ref.get("name") or "",
+                "description": line.get("Description") or "",
+                "quantity": decimal_field(detail.get("Qty"), "QBO invoice line Qty", signed=True),
+                "unit_price": optional_decimal_field(detail.get("UnitPrice"), "QBO invoice line UnitPrice"),
+                "amount": decimal_field(line.get("Amount"), "QBO invoice line Amount", signed=True),
+            })
         return Invoice(
             id=raw["Id"],
             qb_id=raw["Id"],
             customer_id=raw.get("CustomerRef", {}).get("value", ""),
             customer_name=raw.get("CustomerRef", {}).get("name", ""),
-            date=date.fromisoformat(raw["TxnDate"]) if raw.get("TxnDate") else date.today(),
+            date=date.fromisoformat(raw["TxnDate"]),
             due_date=date.fromisoformat(raw["DueDate"]) if raw.get("DueDate") else None,
-            total=Decimal(str(raw.get("TotalAmt", 0))),
-            balance=Decimal(str(raw.get("Balance", 0))),
-            status="open" if Decimal(str(raw.get("Balance", 0))) > 0 else "paid",
+            total=total,
+            balance=balance,
+            status=self._invoice_status(raw, total, balance),
             line_items=line_items,
+            sales_rep=_invoice_sales_rep(raw),
+        )
+
+    def _normalize_invoice_summary(self, raw: dict) -> Invoice:
+        """Validate invoice *headers* for account and revenue summaries.
+
+        QBO's Line collection may contain incomplete item-level projections or
+        unsupported line types. Those must still fail full item-level reads,
+        but they do not invalidate a separately observed QBO invoice total.
+        Never manufacture a missing header, customer, or financial amount.
+        """
+        for required in ("Id", "TxnDate", "TotalAmt", "Balance"):
+            if not isinstance(raw.get(required), (str, int, float, Decimal)) or raw[required] == "":
+                raise ValueError(f"QBO invoice summary missing {required}")
+        invoice_id = raw["Id"]
+        if not isinstance(invoice_id, str) or not invoice_id.strip():
+            raise ValueError("QBO invoice summary has invalid Id")
+        customer_ref = raw.get("CustomerRef")
+        customer_id = customer_ref.get("value") if isinstance(customer_ref, dict) else None
+        if not isinstance(customer_id, str) or not customer_id.strip():
+            raise ValueError("QBO invoice summary missing CustomerRef.value")
+        try:
+            issued = date.fromisoformat(raw["TxnDate"])
+            due = date.fromisoformat(raw["DueDate"]) if raw.get("DueDate") else None
+        except (TypeError, ValueError) as exc:
+            raise ValueError("QBO invoice summary has invalid date") from exc
+        total = decimal_field(raw["TotalAmt"], "QBO summary TotalAmt")
+        balance = decimal_field(raw["Balance"], "QBO summary Balance")
+        invoice_balance(total, balance, "QBO summary Balance")
+        return Invoice(
+            id=invoice_id, qb_id=invoice_id,
+            customer_id=customer_id, customer_name=customer_ref.get("name") or "",
+            date=issued, due_date=due, total=total, balance=balance,
+            status=self._invoice_status(raw, total, balance),
+            line_items=[],  # Not loaded by this explicitly header-only method.
+            line_items_observed=False,
         )
 
     def _normalize_inventory_item(self, raw: dict) -> InventoryItem:
+        if raw.get("QtyOnHand") is None or raw.get("QtyOnHand") == "":
+            raise ValueError("QBO inventory missing quantity_on_hand QtyOnHand")
+        try:
+            quantity_on_hand = Decimal(str(raw["QtyOnHand"]))
+        except Exception as exc:
+            raise ValueError("QBO inventory has invalid quantity_on_hand QtyOnHand") from exc
+        if not quantity_on_hand.is_finite():
+            raise ValueError("QBO inventory has invalid quantity_on_hand QtyOnHand")
         return InventoryItem(
             id=raw["Id"],
             qb_id=raw["Id"],
             name=raw.get("Name", ""),
             sku=raw.get("Sku"),
-            quantity_on_hand=Decimal(str(raw.get("QtyOnHand", 0))),
+            quantity_on_hand=quantity_on_hand,
             unit_price=Decimal(str(raw.get("UnitPrice", 0))),
             purchase_cost=Decimal(str(raw.get("PurchaseCost", 0))),
-            reorder_point=Decimal(str(raw["ReorderPoint"])) if raw.get("ReorderPoint") else None,
+            reorder_point=Decimal(str(raw["ReorderPoint"])) if raw.get("ReorderPoint") is not None else None,
         )
 
     def _normalize_purchase_order(self, raw: dict) -> PurchaseOrder:
@@ -233,6 +532,140 @@ class QBOnlineAdapter(QuickBooksAdapter):
         raw = await self._query_all("Invoice", where)
         return [self._normalize_invoice(i) for i in raw]
 
+    async def get_invoice_summaries(self, date_from: date, date_to: date) -> list[Invoice]:
+        """Read verified invoice headers without implying item-line completeness."""
+        where = f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'"
+        raw = await self._query_all("Invoice", where)
+        return [self._normalize_invoice_summary(i) for i in raw]
+
+    async def get_invoice_headers_read_only(self) -> list[Invoice]:
+        """Bounded QBO sandbox invoice headers for count-only AR visibility."""
+        raw = await self._query_all("Invoice", record_limit=5000)
+        return [self._normalize_invoice_summary(item) for item in raw]
+
+    async def get_ar_currency_context_read_only(self) -> dict:
+        """GET one verified sandbox Preferences currency context; never assume USD."""
+        from app.config import get_settings
+        from app.connectors.qbo_ar_payment_evidence import (
+            QBOARSourceInvalid, normalize_currency_preferences,
+        )
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("AR currency evidence requires QuickBooks sandbox")
+        # Intuit Preferences supports a read-only query; pagination does not
+        # apply to this singleton resource.
+        response = await self._query("select * from Preferences")
+        if not isinstance(response, dict) or "Fault" in response:
+            raise QBOARSourceInvalid("QBO preferences response unverified")
+        envelope = response.get("QueryResponse")
+        records = envelope.get("Preferences") if isinstance(envelope, dict) else None
+        if not isinstance(records, list) or len(records) != 1:
+            raise QBOARSourceInvalid("QBO preferences source incomplete")
+        return normalize_currency_preferences(records[0])
+
+    async def get_ar_invoice_evidence_read_only(
+        self, *, currency_context: dict | None = None,
+    ) -> list[dict]:
+        """Complete bounded QBO sandbox invoice headers for AR payment evidence.
+
+        This intentionally uses the payment-evidence normalizer, not the
+        operational Invoice model (which has no verified currency field).
+        """
+        from app.config import get_settings
+        from app.connectors.qbo_ar_payment_evidence import normalize_invoice_for_ar
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("AR invoice evidence requires QuickBooks sandbox")
+        rows = await self._query_all("Invoice", record_limit=5000)
+        return [normalize_invoice_for_ar(row, currency_context=currency_context)
+                for row in rows]
+
+    async def get_ar_payment_evidence_read_only(
+        self, *, currency_context: dict | None = None,
+    ) -> list[dict]:
+        """GET and normalize all bounded QBO sandbox Payments, never post."""
+        from app.config import get_settings
+        from app.connectors.qbo_ar_payment_evidence import normalize_payment_for_ar
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("AR payment evidence requires QuickBooks sandbox")
+        rows = await self._query_all("Payment", record_limit=5000)
+        return [normalize_payment_for_ar(row, currency_context=currency_context)
+                for row in rows]
+
+    async def get_ar_credit_memo_evidence_read_only(
+        self, *, currency_context: dict | None = None,
+    ) -> list[dict]:
+        """GET and normalize all bounded QBO sandbox CreditMemos, never post."""
+        from app.config import get_settings
+        from app.connectors.qbo_ar_payment_evidence import normalize_credit_memo_for_ar
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("AR credit memo evidence requires QuickBooks sandbox")
+        rows = await self._query_all("CreditMemo", record_limit=5000)
+        return [normalize_credit_memo_for_ar(row, currency_context=currency_context)
+                for row in rows]
+
+    async def get_ar_source_count_read_only(self, entity: str) -> int:
+        """GET-only QBO COUNT check for bounded AR sandbox comparison.
+
+        A page's QueryResponse.totalCount means page count, not the number of
+        all records. The separate SELECT COUNT(*) query supplies that bound.
+        """
+        from app.config import get_settings
+        from app.connectors.qbo_ar_payment_evidence import QBOARSourceInvalid
+
+        if get_settings().intuit_environment != "sandbox":
+            raise RuntimeError("AR source count requires QuickBooks sandbox")
+        if entity not in {"Invoice", "Payment", "CreditMemo"}:
+            raise QBOARSourceInvalid("Unsupported AR count entity")
+        data = await self._query(f"SELECT COUNT(*) FROM {entity}")
+        if not isinstance(data, dict) or "Fault" in data:
+            raise QBOARSourceInvalid("QBO AR source count unavailable")
+        envelope = data.get("QueryResponse")
+        count = envelope.get("totalCount") if isinstance(envelope, dict) else None
+        if type(count) is not int or not 0 <= count <= 5000:
+            raise QBOARSourceInvalid("QBO AR source count invalid or unbounded")
+        return count
+
+    async def get_bill_headers_read_only(self) -> list[dict]:
+        """Bounded QBO sandbox bill headers; never fetch details or issue writes."""
+        raw = await self._query_all("Bill", record_limit=5000)
+        results: list[dict] = []
+        for item in raw:
+            if any(item.get(k) in (None, "") for k in ("Id", "TxnDate", "TotalAmt", "Balance")):
+                raise ValueError("QBO bill header missing required financial fields")
+            total = decimal_field(item["TotalAmt"], "QBO Bill TotalAmt")
+            balance = decimal_field(item["Balance"], "QBO Bill Balance")
+            invoice_balance(total, balance, "QBO Bill Balance")
+            try:
+                date.fromisoformat(item["TxnDate"])
+                due = date.fromisoformat(item["DueDate"]) if item.get("DueDate") else None
+            except (TypeError, ValueError) as exc:
+                raise ValueError("QBO bill header has invalid dates") from exc
+            results.append({"id": item["Id"], "balance": balance, "due_date": due})
+        return results
+
+    async def get_item_brand_hints(self) -> dict[str, dict]:
+        """GET every item's name/SKU and auto brand (parent item or category)."""
+        raw = await self._query_all("Item", record_limit=20000)
+        result: dict[str, dict] = {}
+        for item in raw:
+            item_id = item.get("Id")
+            if not isinstance(item_id, str) or item.get("Type") == "Category":
+                continue
+            result[item_id] = {
+                "name": " ".join(str(item.get("Name") or "").split())[:120],
+                "sku": " ".join(str(item.get("Sku") or "").split())[:60],
+                "brand": item_brand_hint(item),
+            }
+        return result
+
+    async def get_sales_rep_field_status(self) -> str:
+        """Whether a 'Sales Rep' custom field is set up on QBO sales forms."""
+        response = await self._query("select * from Preferences")
+        envelope = response.get("QueryResponse") if isinstance(response, dict) else None
+        records = envelope.get("Preferences") if isinstance(envelope, dict) else None
+        if not isinstance(records, list) or len(records) != 1:
+            return "unknown"
+        return sales_rep_field_status_from_preferences(records[0])
+
     async def get_inventory(self) -> list[InventoryItem]:
         raw = await self._query_all("Item", "Type = 'Inventory'")
         return [self._normalize_inventory_item(i) for i in raw]
@@ -240,6 +673,18 @@ class QBOnlineAdapter(QuickBooksAdapter):
     async def get_purchase_orders(self) -> list[PurchaseOrder]:
         raw = await self._query_all("PurchaseOrder")
         return [self._normalize_purchase_order(p) for p in raw]
+
+    async def get_bill_read_only(self, bill_id: str) -> dict:
+        """Fetch one QBO Bill. Never invokes create/update/delete endpoints."""
+        if not isinstance(bill_id, str) or not bill_id.isascii() or not bill_id.isdigit():
+            raise ValueError("QBO Bill ID must be numeric")
+        result = await self._get_entity("bill", bill_id)
+        if not isinstance(result, dict) or not isinstance(result.get("Bill"), dict):
+            raise ValueError("QBO Bill response missing Bill")
+        bill = result["Bill"]
+        if str(bill.get("Id")) != bill_id:
+            raise ValueError("QBO Bill identifier mismatch")
+        return bill
 
     async def test_connection(self) -> bool:
         try:
@@ -316,7 +761,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             "SyncToken": sync_token,
             "sparse": True,
         }
-        url = f"{QBO_BASE}/{self._realm_id}/invoice"
+        url = f"{self._base_url}/{self._realm_id}/invoice"
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.post(
                 url,

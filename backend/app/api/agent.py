@@ -141,8 +141,9 @@ async def trigger_sync(
             "counts": counts,
         }
     except Exception as exc:
-        log.error("QB sync failed for %s: %s", company_id, exc)
-        raise HTTPException(status_code=502, detail=f"QB sync failed: {exc}")
+        from app.utils.log_safety import sanitize_log_value
+        log.error("QB sync failed for %s: %s", sanitize_log_value(company_id), type(exc).__name__)
+        raise HTTPException(status_code=502, detail="QuickBooks sync failed. Please try again.")
 
 
 # ── Report upload — desktop file watcher calls this when a new file is detected ─

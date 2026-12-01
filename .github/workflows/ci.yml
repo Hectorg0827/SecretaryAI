@@ -6,8 +6,10 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   push:
-    branches: [claude/secretaryai-tech-spec-lqBZj, main]
+    branches: [claude/secretaryai-tech-spec-lqBZj, main, feat/staging-secure-manager-invites-20261108]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -20,20 +22,58 @@ jobs:
   backend:
     name: Backend (pytest)
     runs-on: ubuntu-latest
+    # Authentication now correctly rejects an unavailable revocation store.
+    # Run an actual Redis service for tests that authenticate normally; outage
+    # regression tests deliberately replace the client with a failing one.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s
+          --health-timeout 2s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-      - name: Install deps
+      - name: Install deps in fresh virtualenv
         working-directory: backend
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-test.txt
-      - name: Run tests
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt
+      - name: Run QBO refresh regression tests first
         working-directory: backend
-        run: python -m pytest -q
+        run: .venv/bin/python -m pytest -q tests/test_connectors/test_qbo_refresh_coordination.py tests/test_connectors/test_qbo_refresh_persistence.py
+      - name: Run full backend suite
+        working-directory: backend
+        run: .venv/bin/python -m pytest -q
+      - name: Mutation-test Phase 4 security guards
+        run: backend/.venv/bin/python scripts/mutation_phase4.py
+
+  backend-browser-container:
+    name: Backend Chromium container (non-root smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build actual staging backend image and launch Chromium as appuser
+        run: |
+          docker build --progress=plain \
+            -f backend/Dockerfile \
+            -t lionbi-backend-browser-qa:${{ github.sha }} \
+            backend
+      - name: Verify runtime browser in finished container
+        run: |
+          docker run --rm \
+            --entrypoint python \
+            lionbi-backend-browser-qa:${{ github.sha }} \
+            scripts/verify_playwright_runtime.py
 
   frontend:
     name: Web frontend (lint / typecheck / build)
@@ -42,9 +82,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Match the vetted frontend lockfile npm resolver
+        run: npm install --global npm@11.19.1
       - run: npm ci
         working-directory: frontend
       - run: npm run lint
@@ -55,6 +97,97 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - name: Verify compiled Tailwind utilities and design tokens
+        run: npm run test:css
+        working-directory: frontend
+
+  frontend-container:
+    name: Web container routing and auth proxy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/test_web_container.sh
+
+  frontend-browser:
+    name: Web browser responsive acceptance (3 engines)
+    needs: frontend
+    runs-on: ubuntu-latest
+    # The matching official image includes all three browsers and OS packages.
+    # Installing 173 Ubuntu packages from the hosted runner's slow apt mirror
+    # previously exhausted this job's 20-minute timeout before tests could run.
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.48.0-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Match tested npm resolver
+        run: npm install --global npm@11.19.1
+      - name: Build the actual web artifact
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          npm run test:css
+      # The official browser image already supplies Python with SSL support.
+      # setup-python can inject a host-toolcache Python into this container
+      # without the SSL module, making pip incorrectly report no Playwright.
+      - name: Verify preinstalled Chromium Firefox and WebKit
+        run: |
+          python3 -m pip install --no-cache-dir playwright==1.48.0
+          python - <<'PY'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              for browser in (p.chromium, p.firefox, p.webkit):
+                  executable = Path(browser.executable_path)
+                  assert executable.is_file(), f"Missing preinstalled {browser.name}: {executable}"
+                  print(f"READY: {browser.name}")
+          PY
+      - name: Match disposable container home ownership for Firefox
+        # GitHub mounts /github/home owned by pwuser while this job runs as
+        # root. Firefox refuses to start in a mismatched-owner home directory.
+        # This changes only the temporary CI container's home directory owner.
+        run: |
+          test -d /github/home
+          chown root:root /github/home
+      - name: Install pinned axe-core in isolated audit directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/secretaryai-axe
+          npm --prefix /tmp/secretaryai-axe install --no-save --ignore-scripts --no-audit --no-fund axe-core@4.10.3
+          test -f /tmp/secretaryai-axe/node_modules/axe-core/axe.min.js
+      - name: Run Chromium Firefox WebKit mobile and desktop smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd frontend
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/secretaryai-preview.log 2>&1 &
+          cd ..
+          python backend/scripts/verify_frontend_browser.py --screenshots frontend/browser-artifacts
+      - name: Block WCAG 2.2 A/AA violations in core screens
+        shell: bash
+        run: |
+          set -euo pipefail
+          python backend/scripts/verify_frontend_accessibility.py \
+            --axe-script /tmp/secretaryai-axe/node_modules/axe-core/axe.min.js \
+            --reports frontend/browser-artifacts/accessibility
+      - name: Preserve non-sensitive screenshots for visual inspection
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: secretaryai-frontend-browser-evidence
+          path: |
+            frontend/browser-artifacts/*.png
+            frontend/browser-artifacts/accessibility/*.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   mobile:
     name: Mobile (typecheck)
@@ -78,9 +211,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - name: Match the vetted desktop lockfile npm resolver
+        run: npm install --global npm@11.19.1
       - run: npm ci
         working-directory: desktop
       - run: npm run lint
@@ -106,6 +241,26 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+      # `tauri::generate_context!()` reads `frontendDist` ("../dist") at COMPILE
+      # time and panics if the directory is absent, so clippy and test cannot
+      # build the crate at all without it. `dist/` is a build output (gitignored)
+      # so CI must produce it. Build in development mode on purpose: the
+      # fail-closed guard in desktop/vite.config.ts refuses a production build
+      # without a real VITE_API_URL, and this job ships nothing — it only checks
+      # Rust. The shippable build is release-desktop.yml, which sets a real URL.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Match the vetted desktop lockfile npm resolver
+        run: npm install --global npm@11.19.1
+      - name: Build desktop UI (dist/ must exist to compile the Rust crate)
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run build -- --mode development
+          test -f dist/index.html
       - name: rustfmt
         working-directory: desktop/src-tauri
         run: cargo fmt --all --check
@@ -118,6 +273,36 @@ jobs:
       - name: test
         working-directory: desktop/src-tauri
         run: cargo test
+
+  connector:
+    name: QB Desktop connector (package + selfcheck)
+    runs-on: ubuntu-latest
+    # The connector is NOT bundled into installers. Keep its packaging and
+    # regression tests maintained in case the product strategy changes.
+    #
+    # It matters more than it looks: the Conductor adapter lives in the backend
+    # and is loaded by a dynamic import, so PyInstaller cannot see it without
+    # the hidden imports in connector/connector.spec. Get that wrong and the
+    # executable builds perfectly and then fails every QuickBooks task at
+    # runtime with "No module named 'app'" — which is exactly the state this
+    # repository was in. --selfcheck loads the adapter from inside the frozen
+    # bundle, so that cannot regress unnoticed.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install build deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller pytest -r connector/requirements.txt
+      - name: Connector unit tests
+        run: python -m pytest connector/tests -q
+      - name: Package the connector
+        run: pyinstaller --clean --noconfirm connector/connector.spec
+      - name: Selfcheck the packaged executable
+        run: ./dist/SecretaryAIConnector --selfcheck
 
   versions:
     name: Version consistency
@@ -132,7 +317,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:15
+        # Match isolated SecretaryAI-Staging's PostgreSQL major version.
+        image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: sai
@@ -152,8 +338,74 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install psql client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Compliance migration source preflight (read only, NO-GO)
+        run: |
+          python3 -m unittest discover -s scripts -p test_compliance_migration_release_preflight.py -v
+          python3 scripts/compliance_migration_release_preflight.py --report compliance-release-preflight.json
+          echo "::warning::Compliance Phase 1 is not cleared for staging; see compliance-release-preflight.json. A green CI run is not migration authorization."
+      - name: Verify staging history snapshot and pending SQL sources (read only)
+        run: |
+          python3 -m unittest discover -s scripts -p test_verify_compliance_staging_snapshot.py -v
+          python3 scripts/verify_compliance_staging_snapshot.py --report compliance-staging-snapshot-check.json
+          echo "::warning::Staging Compliance release remains NO-GO. Historical evidence is a point-in-time read-only snapshot, not a live clearance."
       - name: Validate schema applies cleanly
         run: bash scripts/validate_schema.sh
+      - name: Export disposable schema for read-only staging comparison
+        run: |
+          psql -X -A -t -v ON_ERROR_STOP=1 -f scripts/staging_schema_manifest.sql > schema-manifest.json
+          python3 -c 'import json; d=json.load(open("schema-manifest.json")); print("Schema manifest objects:", len(d["objects"]))'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: disposable-schema-manifest
+          path: |
+            schema-manifest.json
+            compliance-release-preflight.json
+            compliance-staging-snapshot-check.json
+          retention-days: 14
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Exercise private registrar review-only SQL in disposable PostgreSQL
+        run: |
+          psql -v ON_ERROR_STOP=1 -f docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/test_registrar_privileges.sql
+          # CI fixture ONLY. The reviewed proposal deliberately creates a
+          # NOLOGIN role; no real staging credential is provisioned here.
+          psql -v ON_ERROR_STOP=1 -c "ALTER ROLE secretary_registrar LOGIN PASSWORD 'CI_local_registrar_only_20261116'"
+      - name: Install pinned PostgreSQL integration driver
+        run: python -m pip install asyncpg==0.29.0
+      - name: Verify dedicated registrar and atomic owner registration in disposable PostgreSQL
+        env:
+          SECRETARYAI_TEST_DATABASE_ONLY: "1"
+          PYTHONPATH: backend
+        run: |
+          python scripts/test_registrar_rpc_integration.py
+          python scripts/test_atomic_owner_registration_integration.py
+      - name: Exercise parent-company cascade revocation in isolated PostgreSQL
+        run: |
+          # Applies ONLY to the GitHub Actions disposable PostgreSQL 17.
+          # No Supabase staging or production connection is available here.
+          psql -v ON_ERROR_STOP=1 -f docs/compliance/sql-proposals/parent_company_runtime_revoke_REVIEW_ONLY.sql
+          psql -v ON_ERROR_STOP=1 -c "ALTER ROLE service_role LOGIN PASSWORD 'CI_local_service_role_only_20261116'"
+      - name: Verify registrar + ordinary-service principal against live CI privileges
+        env:
+          SECRETARYAI_TEST_DATABASE_ONLY: "1"
+          PYTHONPATH: backend
+        run: python scripts/test_registrar_and_runtime_parent_delete_integration.py
+      - name: Prove authenticated runtime DB identity lacks destructive/elevated grants
+        env:
+          SECRETARYAI_TEST_DATABASE_ONLY: "1"
+          PYTHONPATH: backend
+        run: python scripts/test_runtime_db_role_audit_integration.py
+      - name: Run V13 disposable PostgreSQL execution integration
+        env:
+          SECRETARYAI_TEST_DATABASE_ONLY: "1"
+          SECRETARYAI_EMAIL_WORKER_MODE: simulate
+          SECRETARYAI_EXECUTION_DATABASE_URL: postgresql://secretary_executor:ci-execution-only@localhost:5432/sai
+          PYTHONPATH: backend
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "ALTER ROLE secretary_executor LOGIN PASSWORD 'ci-execution-only'"
+          python scripts/test_execution_integration.py
 
   secret-scan:
     name: Secret scan (gitleaks)
@@ -169,25 +421,50 @@ jobs:
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest
-    # Report-mode until the current advisory backlog is triaged, then flip to a
-    # hard gate (tracked in docs/PRODUCTION_READINESS.md). Never merge a NEW
-    # critical/high advisory once enforcement is on.
-    continue-on-error: true
+    # Mandatory fail-closed security gate across web runtime, web dev, desktop, and backend.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: npm audit (frontend)
+      - name: Audit runtime frontend dependencies separately
+        id: frontend_runtime
         working-directory: frontend
-        run: npm audit --audit-level=high
-      - name: npm audit (desktop)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=low
+      - name: Audit full frontend dependencies
+        id: frontend_all
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --audit-level=low
+      - name: Audit desktop dependencies
+        id: desktop_all
         working-directory: desktop
-        run: npm audit --audit-level=high
+        continue-on-error: true
+        run: npm audit --audit-level=low
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: pip-audit (backend)
+      - name: Audit backend requirements
+        id: backend_all
+        continue-on-error: true
         run: |
           python -m pip install pip-audit
-          pip-audit -r backend/requirements.txt
+          python -m pip_audit -r backend/requirements.txt
+      - name: Keep the audit job visibly red if any scan failed
+        if: always()
+        env:
+          FRONTEND_RUNTIME: ${{ steps.frontend_runtime.outcome }}
+          FRONTEND_ALL: ${{ steps.frontend_all.outcome }}
+          DESKTOP_ALL: ${{ steps.desktop_all.outcome }}
+          BACKEND_ALL: ${{ steps.backend_all.outcome }}
+        run: |
+          set -euo pipefail
+          printf 'frontend runtime: %s\nfrontend all: %s\ndesktop: %s\nbackend: %s\n' \
+            "$FRONTEND_RUNTIME" "$FRONTEND_ALL" "$DESKTOP_ALL" "$BACKEND_ALL"
+          for status in "$FRONTEND_RUNTIME" "$FRONTEND_ALL" "$DESKTOP_ALL" "$BACKEND_ALL"; do
+            if [ "$status" != success ]; then
+              echo "::error::Security advisory audit is not clean; release remains blocked."
+              exit 1
+            fi
+          done

@@ -1,10 +1,12 @@
 /// <reference types="vite/client" />
+import type { LolaContext } from './lolaContext';
 /**
  * API client for the SecretaryAI backend.
  * All requests are authenticated via JWT Bearer token.
  */
 
-const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+// Both Vite dev and the deployed web server proxy these same-origin routes.
+const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 
 function getToken(): string | null {
   return localStorage.getItem('secretary_token');
@@ -33,18 +35,39 @@ async function _tryRefresh(): Promise<string | null> {
   return null;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const token = getToken();
-  const response = await fetch(`${API_BASE}${path}`, {
+async function responseError(response: Response): Promise<Error> {
+  const payload = await response.json().catch(() => null);
+  const detail = payload?.detail;
+  if (typeof detail === 'string') return new Error(detail);
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item: { msg?: unknown }) => item.msg)
+      .filter((message: unknown): message is string => typeof message === 'string');
+    if (messages.length) return new Error(messages.join('; '));
+  }
+  return new Error(`Request failed (HTTP ${response.status}). Please try again.`);
+}
+
+/**
+ * Fetch options for one attempt. A FormData body is sent as-is with no
+ * Content-Type header, so the browser adds the multipart boundary itself.
+ */
+function requestInit(method: string, token: string | null, body?: unknown): RequestInit {
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+  return {
     method,
     headers: {
-      'Content-Type': 'application/json',
+      ...(isForm ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+    body: isForm ? body : body ? JSON.stringify(body) : undefined,
+  };
+}
 
-  if (response.status === 401) {
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const token = getToken();
+  const response = await fetch(`${API_BASE}${path}`, requestInit(method, token, body));
+
+  if (response.status === 401 && path !== '/auth/login' && path !== '/auth/register') {
     // Attempt a silent token refresh once
     if (!_refreshing) {
       _refreshing = _tryRefresh().finally(() => { _refreshing = null; });
@@ -52,25 +75,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     const newToken = await _refreshing;
     if (newToken) {
       // Retry the original request with the new token
-      const retry = await fetch(`${API_BASE}${path}`, {
-        method,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${newToken}` },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      if (retry.ok) return retry.json();
+      const retry = await fetch(`${API_BASE}${path}`, requestInit(method, newToken, body));
+      if (retry.ok) return retry.status === 204 ? undefined as T : retry.json();
+      // A valid refreshed session can still lack permissions or a subscription.
+      if (retry.status !== 401) throw await responseError(retry);
     }
     // Refresh failed — redirect to login
     localStorage.removeItem('secretary_token');
+    localStorage.removeItem('secretary_company_id');
+    localStorage.removeItem('secretary_role');
     window.location.href = '/login';
     throw new Error('Session expired');
   }
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
-    throw new Error(error.detail ?? `HTTP ${response.status}`);
+    throw await responseError(response);
   }
 
-  return response.json();
+  return response.status === 204 ? undefined as T : response.json();
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -90,14 +112,115 @@ export interface FeedEvent {
 }
 
 export interface DashboardSummary {
-  accounts: { healthy: number; slowing: number; at_risk: number; dormant: number };
+  accounts: { healthy: number; slowing: number; at_risk: number; dormant: number; unknown: number } | null;
   inventory_alerts: InventoryAlert[];
-  pending_actions: number;
-  unread_emails: number;
+  /** Products with stock on hand but no verified sell rate; null means coverage is unknown or access is masked. */
+  inventory_unassessed: number | null;
+  pending_actions: number | null;
+  unread_emails: number | null;
   /** ISO timestamp of when the QB-derived data was last computed by the scheduler */
   generated_at: string | null;
   /** true when data came from the shared snapshot cache (not recomputed live) */
   cached: boolean;
+  /** Backend freshness check; null means the field was missing or untrusted. */
+  snapshot_stale: boolean | null;
+}
+
+export type BriefingSectionV1 = 'red_alerts' | 'yellow_alerts' | 'opportunities'
+  | 'scoreboard' | 'todays_priorities' | 'actions_taken';
+
+export interface BriefingEvidenceV1 {
+  source_system: string;
+  source_record_id: string;
+  fetched_at: string;
+  quality: 'verified' | 'partial' | 'unavailable';
+  confidence: number;
+}
+
+export interface BriefingEntryV1 {
+  entry_id: string;
+  section: BriefingSectionV1;
+  title: string;
+  status: 'open' | 'resolved' | 'needs_review' | 'source_unavailable';
+  detected_at: string;
+  proposed_action_id: string | null;
+  evidence: BriefingEvidenceV1[];
+}
+
+export interface BriefingTodayResponseV1 {
+  contract_version: '1.0';
+  company_id: string;
+  audience_role: 'owner' | 'manager';
+  created_at: string;
+  sections: Record<BriefingSectionV1, BriefingEntryV1[]>;
+  source_coverage: 'dashboard_snapshot_only' | 'dashboard_snapshot_plus_purchasing'
+    | 'dashboard_snapshot_plus_finance_docs'
+    | 'dashboard_snapshot_plus_purchasing_and_finance_docs';
+  complete_digest: false;
+  source_quality: 'partial';
+  snapshot_generated_at: string;
+  snapshot_age_seconds: number;
+}
+
+/** Staging-only, owner-only read-only QBO sandbox AR count check (GET /api/finance/ar-payment-preview). */
+export interface ARPaymentPreviewV1 {
+  source_system: 'qbo_sandbox';
+  source_quality: 'partial';
+  as_of: string;
+  status: 'aligned_not_certified' | 'variance_detected' | 'not_assessed';
+  reason: 'other_adjustments_or_missing_links_possible' | 'complete_source_coverage_unverified' | null;
+  invoice_count: number | null;
+  linked_invoice_count: number | null;
+  variance_invoice_count: number | null;
+  partially_paid_invoice_count: number | null;
+  unapplied_payment_count: number | null;
+  /** null when credit memos were not part of the evidence (never a guessed 0). */
+  credit_memo_count?: number | null;
+  accounting_reconciled: false;
+  financial_write_authorized: false;
+}
+
+/** Source figures the weekly report was written from (GET /api/briefing/weekly). */
+export interface WeeklyReportFiguresV1 {
+  sales_this_week: number;
+  invoices_this_week: number;
+  sales_prior_week: number;
+  invoices_prior_week: number;
+  sales_30d: number;
+  accounts_total: number;
+  accounts_slowing: number;
+  accounts_at_risk: number;
+  accounts_dormant: number;
+  accounts_unscored: number;
+  inventory_critical: number;
+  inventory_low: number;
+  inventory_unassessed: number;
+}
+
+export interface WeeklyReportV1 {
+  status: 'ready';
+  report_text: string;
+  /** Calendar dates (YYYY-MM-DD), inclusive */
+  period_start: string;
+  period_end: string;
+  language: string;
+  source_quality: 'partial';
+  figures: WeeklyReportFiguresV1;
+  generated_at: string | null;
+}
+
+export interface WeeklyReportRunV1 {
+  status: 'succeeded' | 'failed';
+  reason: 'source_unavailable' | 'generation_failed' | 'storage_failed' | null;
+  period_start: string;
+  period_end: string;
+  attempted_at: string | null;
+}
+
+/** Latest stored weekly report and the outcome of the latest run; either may be null. */
+export interface WeeklyReportResponseV1 {
+  report: WeeklyReportV1 | null;
+  last_run: WeeklyReportRunV1 | null;
 }
 
 export interface InventoryAlert {
@@ -161,6 +284,13 @@ export interface Draft {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+export interface ActionApprovalResult {
+  draft_id: string;
+  status: string;
+  execution_status?: string;
+  already_processed?: boolean;
+}
+
 export interface AgentStatus {
   connected: boolean;
   last_seen: string | null;
@@ -179,6 +309,7 @@ export interface FollowUpNote {
 
 export interface IntegrationStatus {
   connected: boolean;
+  needs_reconnect?: boolean;
   connected_at?: string | null;
   realm_id?: string | null;
   end_user_id?: string | null;
@@ -188,6 +319,7 @@ export interface IntegrationsResponse {
   quickbooks_online:  IntegrationStatus;
   quickbooks_desktop: IntegrationStatus;
   gmail:              IntegrationStatus;
+  outlook:            IntegrationStatus;
   google_sheets:      IntegrationStatus;
 }
 
@@ -222,6 +354,245 @@ export interface StateLicense { id: string; state_code: string; license_type: st
 export interface BrandRegistration { id: string; product_id: string; state_code: string; registration_number: string; expiration_date: string; status: string }
 export interface FederalPermit { id: string; permit_type: string; permit_number: string; expiration_date: string; status: string }
 
+export interface PricePostingRuleProgram {
+  id: string;
+  program_key: string;
+  version: number;
+  country_code: string;
+  region_code: string;
+  program_name: string;
+  authority_title: string;
+  authority_url: string;
+  applicability_note: string;
+  official_template_url: string | null;
+  filing_deadline_rule: Record<string, unknown> | null;
+  human_verified_for_tenant: boolean;
+  submission_permitted: false;
+}
+export interface PricePostingRuleProgramsResponse {
+  programs: PricePostingRuleProgram[];
+  count: number;
+  notice: string;
+  agency_submission_enabled: false;
+}
+export interface PricePostingHumanReviewInput {
+  rule_id: string;
+  version: number;
+  evidence_ref: string;
+  review_note: string;
+  checked_current_official_source: boolean;
+  checked_tenant_license_applicability: boolean;
+  acknowledged_no_filing_authority: boolean;
+}
+export interface PriceBookSourceItem {
+  id: string;
+  sku: string;
+  package_label: string;
+  market_code: string;
+  channel: string;
+  currency: string;
+  list_price_per_case: string;
+  effective_from: string;
+  effective_to: string | null;
+  revision: number;
+  status: string;
+  cost_snapshot_id: string | null;
+  evidence_ref: string;
+  approved_at: string | null;
+}
+export interface PriceBookSourceList {
+  company_id: string;
+  items: PriceBookSourceItem[];
+  count_returned: number;
+  next_offset: number | null;
+  status: 'analysis_only';
+  source: 'connected_data';
+  price_changes_allowed: false;
+  cost_source_certified: false;
+}
+export interface PricePostingReadinessRequest {
+  program_key: string;
+  price_book_ids: string[];
+  effective_date: string;
+}
+export interface PricePostingSourceEvidence {
+  price_book_id: string;
+  sku: string;
+  cost_snapshot_id: string | null;
+  cost_basis_recorded_as_reconciled: boolean;
+  matching_license_record_count: number;
+  product_type_from_internal_registry: string | null;
+  source_blockers: string[];
+  independent_qbo_qbd_reconciliation_confirmed: false;
+  license_authority_verified_by_regulator: false;
+  warehouse_cost_coverage_certified: false;
+}
+export interface PricePostingCaptureReadinessResult {
+  status: 'capture_prerequisites_only';
+  provider_requested: 'qbo' | 'qbd';
+  effective_date: string;
+  items: Array<{
+    price_book_id: string;
+    sku: string;
+    provider: 'qbo' | 'qbd';
+    candidate_binding_count: number;
+    candidate_provider_item_id_present: boolean;
+    candidate_unit_basis: 'case' | 'single_unit' | 'unknown' | null;
+    candidate_units_per_case: number | null;
+    state: 'needs_human_source_mapping';
+    blockers: string[];
+  }>;
+  not_mapped: number;
+  ambiguous: number;
+  real_provider_connection_verified: false;
+  source_items_observed_live: false;
+  provider_api_called: false;
+  item_identity_certified: false;
+  case_pack_verified: false;
+  accounting_reconciled: false;
+  safe_to_capture_live: false;
+  observation_saved: false;
+  ready_to_file: false;
+  submission_permitted: false;
+  price_published: false;
+}
+
+export interface PricePostingAccountingComparisonResult {
+  status: 'internal_numeric_comparison_only';
+  checks: Array<{
+    price_book_id: string;
+    sku: string;
+    accounting_observation_id: string | null;
+    provider: 'qbo' | 'qbd' | null;
+    observed_amount_per_case: string | null;
+    book_amount_per_case: string;
+    numeric_comparison:
+      | 'numeric_match_unverified' | 'numeric_difference' | 'not_comparable';
+    blockers: string[];
+  }>;
+  numeric_matches_unverified: number;
+  numeric_differences: number;
+  uncomparable: number;
+  independent_qbo_qbd_reconciliation_confirmed: false;
+  warehouse_cost_coverage_verified: false;
+  regulatory_requirements_verified: false;
+  qbo_qbd_live_data_accessed: false;
+  ready_to_file: false;
+  submission_permitted: false;
+  agency_template_generated: false;
+  live_price_changed: false;
+}
+
+export interface PricePostingReadinessResult {
+  program_key: string;
+  region_code: string;
+  human_rule_review_recorded: boolean;
+  preliminary_state: 'blocked_for_review';
+  blockers: string[];
+  lines: Array<{
+    price_book_id: string;
+    sku: string;
+    list_price_per_case: string | null;
+    package_label: string | null;
+    blockers: string[];
+  }>;
+  source_evidence: PricePostingSourceEvidence[];
+  source_consistency: string;
+  ready_to_file: false;
+  submission_permitted: false;
+  agency_template_generated: false;
+  live_price_changed: false;
+  qbo_qbd_live_data_accessed: false;
+}
+
+export interface InternalPricePostingCase {
+  id: string;
+  company_id: string;
+  rule_id: string;
+  rule_version: number;
+  created_by: string;
+  effective_date: string;
+  price_book_snapshot: Array<{
+    price_book_id: string;
+    sku: string;
+    list_price_per_case: string;
+    status: string;
+    revision: number;
+    market_code: string;
+  }>;
+  source_fingerprint: string;
+  state: 'internal_preparation_only';
+  created_at: string;
+}
+export interface InternalPricePostingCaseList {
+  items: InternalPricePostingCase[];
+  next_offset: number | null;
+  submission_permitted: false;
+  agency_confirmation: false;
+}
+export interface InternalPreparationInput {
+  program_key: string;
+  rule_id: string;
+  version: number;
+  effective_date: string;
+  price_book_ids: string[];
+  acknowledged_no_filing_authority: boolean;
+}
+export interface InternalPreparationReceipt {
+  preparation_id: string;
+  audit_event_id: string;
+  source_fingerprint: string;
+  source_count: number;
+  state: 'internal_preparation_only';
+  submission_permitted: false;
+  agency_confirmation: false;
+  price_publication_permitted: false;
+}
+export type ExternalReferenceKind =
+  | 'external_document_reference'
+  | 'agency_message_reference'
+  | 'rejection_reference';
+export interface HumanExternalReferenceInput {
+  kind: ExternalReferenceKind;
+  external_reference: string;
+  claimed_event_date: string | null;
+  note: string;
+  acknowledged_unverified: boolean;
+}
+export interface HumanExternalReference {
+  id: string;
+  preparation_id: string;
+  reference_kind: ExternalReferenceKind;
+  external_reference: string;
+  claimed_event_date: string | null;
+  note: string;
+  provenance_status: 'human_reported_unverified';
+}
+export interface HumanExternalReferenceList {
+  items: HumanExternalReference[];
+  agency_confirmation: false;
+  submission_permitted: false;
+}
+export interface HumanExternalReferenceReceipt {
+  reference_id: string;
+  audit_event_id: string;
+  provenance_status: 'human_reported_unverified';
+  agency_confirmation: false;
+  submission_permitted: false;
+}
+
+export interface PricePostingRuleReviewReceipt {
+  rule_id: string;
+  version: number;
+  review_id: string;
+  audit_event_id: string;
+  state: 'documentary_review_recorded';
+  submission_permitted: false;
+  price_publication_permitted: false;
+  regulatory_deadlines_verified_by_this_action: false;
+}
+
+
 // ─── API surface ──────────────────────────────────────────────────────────────
 
 export interface ConnectorRegistration {
@@ -254,6 +625,8 @@ export const api = {
   put:    <T>(path: string, body: unknown) => request<T>('PUT',    path, body),
   delete:         <T>(path: string)               => request<T>('DELETE', path),
   deleteWithBody: <T>(path: string, body: unknown) => request<T>('DELETE', path, body),
+  /** Multipart file upload; the browser sets the Content-Type boundary. */
+  upload: <T>(path: string, form: FormData) => request<T>('POST', path, form),
 
   connectors: {
     status:              () => api.get<{ connectors: ConnectorRegistration[] }>('/api/connectors/status'),
@@ -275,19 +648,22 @@ export const api = {
       api.patch<FollowUpNote>(`/api/dashboard/notes/${id}`, { done: true }),
   },
 
+  briefing: {
+    today: () => api.get<BriefingTodayResponseV1>('/api/briefing/today'),
+    weekly: () => api.get<WeeklyReportResponseV1>('/api/briefing/weekly'),
+  },
+
   emails: {
     draftReply: (emailId: string) =>
       api.post<{ draft: string; subject: string }>('/api/dashboard/emails/draft-reply', { email_id: emailId }),
     markRead: (emailId: string) =>
       api.post<void>(`/api/dashboard/emails/${emailId}/mark-read`, {}),
-    sendReply: (emailId: string, draft: string, subject: string, to: string) =>
-      api.post<void>('/api/dashboard/emails/send-reply', { email_id: emailId, body: draft, subject, to }),
   },
 
   actions: {
     pending: () => api.get<{ drafts: Draft[] }>('/api/actions/pending'),
     approve: (id: string, edits?: Record<string, unknown>) =>
-      api.post<void>(`/api/actions/approve/${id}`, edits ?? {}),
+      api.post<ActionApprovalResult>(`/api/actions/approve/${id}`, edits ?? {}),
     reject:  (id: string, reason?: string) =>
       api.post<void>(`/api/actions/reject/${id}`, { reason: reason ?? 'Rejected by user' }),
   },
@@ -301,7 +677,7 @@ export const api = {
   },
 
   accounts: {
-    list: () => api.get<{ accounts: Account[] }>('/api/accounts'),
+    list: () => api.get<{ accounts: Account[]; total: number }>('/api/accounts/'),
   },
 
   inventory: {
@@ -318,9 +694,15 @@ export const api = {
     qboDisconnect: () => api.delete<{ status: string }>('/auth/qbo/disconnect'),
     gmailConnectUrl: () => api.get<{ url: string }>('/auth/gmail/connect-url'),
     gmailDisconnect: () => api.delete<{ status: string }>('/auth/gmail/disconnect'),
+    outlookConnectUrl: () => api.get<{ url: string }>('/auth/outlook/connect-url'),
+    outlookDisconnect: () => api.delete<{ status: string }>('/auth/outlook/disconnect'),
     saveQBD: (endUserId: string) =>
       api.post<{ status: string; end_user_id: string }>('/api/settings/integrations/qbd', { end_user_id: endUserId }),
     disconnectQBD: () => api.delete<{ status: string }>('/api/settings/integrations/qbd'),
+  },
+
+  finance: {
+    arPaymentPreview: () => api.get<ARPaymentPreviewV1>('/api/finance/ar-payment-preview'),
   },
 
   setup: {
@@ -341,11 +723,15 @@ export const api = {
   },
 
   auth: {
-    login: (email: string, password: string, totp_code?: string) =>
+    login: (email: string, password: string) =>
       api.post<
         | { access_token: string; token_type: string; company_id: string; role: string; requires_2fa?: false }
         | { requires_2fa: true; pre_auth_token: string }
-      >('/auth/login', { email, password, ...(totp_code ? { totp_code } : {}) }),
+      >('/auth/login', { email, password }),
+    verify2fa: (pre_auth_token: string, totp_code: string) =>
+      api.post<{ access_token: string; token_type: string; company_id: string; role: string }>(
+        '/auth/login', { pre_auth_token, totp_code },
+      ),
   },
 
   // ── Compliance types ──────────────────────────────────────────────────────────
@@ -404,6 +790,43 @@ export const api = {
     importRows: (body: {entity_type: string; rows: object[]}) => api.post<{imported: number; errors: object[]; total_rows: number}>('/api/compliance/import', body),
   },
 
+  pricePreparations: {
+    list: () =>
+      api.get<InternalPricePostingCaseList>('/api/insights/price-preparations?limit=50'),
+    create: (body: InternalPreparationInput) =>
+      api.post<InternalPreparationReceipt>('/api/insights/price-preparations', body),
+    listReferences: (id: string) =>
+      api.get<HumanExternalReferenceList>(
+        `/api/insights/price-preparations/${encodeURIComponent(id)}/references`,
+      ),
+    addReference: (id: string, body: HumanExternalReferenceInput) =>
+      api.post<HumanExternalReferenceReceipt>(
+        `/api/insights/price-preparations/${encodeURIComponent(id)}/references`, body,
+      ),
+  },
+
+  pricePosting: {
+    listPrograms: () =>
+      api.get<PricePostingRuleProgramsResponse>('/api/insights/price-posting/programs'),
+    listSourcePrices: () =>
+      api.get<PriceBookSourceList>('/api/insights/price-book?limit=100'),
+    previewReadiness: (body: PricePostingReadinessRequest) =>
+      api.post<PricePostingReadinessResult>('/api/insights/price-posting/readiness', body),
+    compareAccounting: (body: { price_book_ids: string[] }) =>
+      api.post<PricePostingAccountingComparisonResult>(
+        '/api/insights/price-posting-accounting/compare', body,
+      ),
+    previewCaptureReadiness: (body: {
+      provider: 'qbo' | 'qbd'; effective_date: string; price_book_ids: string[];
+    }) => api.post<PricePostingCaptureReadinessResult>(
+      '/api/insights/price-posting-capture/readiness', body,
+    ),
+    recordHumanReview: (programKey: string, body: PricePostingHumanReviewInput) =>
+      api.post<PricePostingRuleReviewReceipt>(
+        `/api/insights/price-posting/programs/${encodeURIComponent(programKey)}/review`, body,
+      ),
+  },
+
   logistics: {
     reorderQueue: (skuData: unknown[]) =>
       api.post('/api/logistics/reorder/evaluate', { skus: skuData }),
@@ -427,48 +850,90 @@ export const api = {
       api.get('/api/logistics/describe'),
   },
 
-  /** Streaming chat — async generator of SSE events with text and conversationId */
+  /** SSE conversation stream: token refresh, complete-frame parsing and fail-closed completion. */
   async *streamChat(
     message: string,
     conversationId?: string,
+    context?: LolaContext,
   ): AsyncGenerator<{ text: string; conversationId?: string }> {
-    const token = getToken();
-    const response = await fetch(`${API_BASE}/api/chat/message`, {
+    const body = JSON.stringify({ message, conversation_id: conversationId, ...(context ? { context } : {}) });
+    const call = (token: string | null) => fetch(`${API_BASE}/api/chat/message`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ message, conversation_id: conversationId }),
+      body,
     });
 
-    if (!response.ok || !response.body) {
-      throw new Error(`Chat request failed: ${response.status}`);
+    let response = await call(getToken());
+    if (response.status === 401) {
+      if (!_refreshing) {
+        _refreshing = _tryRefresh().finally(() => { _refreshing = null; });
+      }
+      const newToken = await _refreshing;
+      if (!newToken) {
+        localStorage.removeItem('secretary_token');
+        localStorage.removeItem('secretary_company_id');
+        localStorage.removeItem('secretary_role');
+        window.location.href = '/login';
+        throw new Error('Session expired. Please sign in again.');
+      }
+      response = await call(newToken);
     }
+    if (!response.ok) throw await responseError(response);
+    if (!response.body) throw new Error('Lola response has no stream.');
 
-    const reader  = response.body.getReader();
+    const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let completed = false;
+    let hasText = false;
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';   // keep incomplete last line
-      for (const line of lines) {
-        if (line.startsWith('data: ') && !line.includes('[DONE]')) {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value) buffer += decoder.decode(value, { stream: true });
+        if (done) buffer += decoder.decode();
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        if (done && buffer) {
+          lines.push(buffer);
+          buffer = '';
+        }
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const data = line.slice(6).trim();
+          if (!data || data === '[DONE]') continue;
+          let payload: Record<string, unknown>;
           try {
-            const payload = JSON.parse(line.slice(6));
-            yield {
-              text: payload.text ?? '',
-              conversationId: payload.conversation_id,
-            };
+            const value = JSON.parse(data) as unknown;
+            if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+            payload = value as Record<string, unknown>;
           } catch {
-            // non-JSON line — skip
+            continue;
+          }
+          if (typeof payload.error === 'string') {
+            throw new Error('Lola could not complete the response.');
+          }
+          if (payload.done === true) completed = true;
+          const conversationId = typeof payload.conversation_id === 'string'
+            ? payload.conversation_id : undefined;
+          if (typeof payload.text === 'string' && payload.text.length > 0) {
+            hasText = true;
+            yield { text: payload.text, conversationId };
+          } else if (conversationId) {
+            yield { text: '', conversationId };
           }
         }
+        if (done) break;
       }
+    } finally {
+      reader.releaseLock();
+    }
+    if (!completed || !hasText) {
+      throw new Error('Lola response was incomplete. Please try again.');
     }
   },
+
 };

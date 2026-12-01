@@ -1,14 +1,19 @@
-import React, { useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { LionUIIcon } from './components/lola/LionUIIcon';
+import './lion-workspace.css';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { Sidebar } from './components/layout/Sidebar';
+import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
 import { Dashboard } from './pages/Dashboard';
-import { Chat } from './pages/Chat';
+import { LolaHome } from './pages/LolaHome';
 import { Accounts } from './pages/Accounts';
 import { Inventory } from './pages/Inventory';
 import { Settings } from './pages/Settings';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
+import { AcceptInvite } from './pages/AcceptInvite';
+import { ChangePassword, ForgotPassword, ResetPassword } from './pages/PasswordSecurity';
 import Inbox from './pages/Inbox';
 import Work from './pages/Work';
 import { Logistics } from './pages/Logistics';
@@ -16,40 +21,99 @@ import { Compliance } from './pages/Compliance';
 import { Connectors } from './pages/Connectors';
 import { AuditLog } from './pages/AuditLog';
 import { AdminDiag } from './pages/AdminDiag';
-import { useAuth, Role } from './hooks/useAuth';
+import { Insights } from './pages/Insights';
+import { FinanceWorkspace } from './pages/FinanceWorkspace';
+import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 
-/** Guard: redirects to /login if no JWT is stored. */
-function PrivateRoute({ children }: { children: React.ReactNode }) {
-  const location = useLocation();
-  const token = localStorage.getItem('secretary_token');
-  if (!token) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
-  }
-  return <>{children}</>;
-}
-
-/**
- * Role guard: redirects to / if the user's role is not in the allowed list.
- * Must be used inside PrivateRoute (token already confirmed).
- */
-function RoleGuard({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
-  const { role } = useAuth();
-  if (!roles.includes(role)) {
-    return <Navigate to="/" replace />;
-  }
-  return <>{children}</>;
+function RoleHome() {
+  // The new Lion BI entry point is Lola. Sensitive data remains guarded by
+  // the existing backend scopes; legacy operational screens are untouched.
+  return <LolaHome />;
 }
 
 /** Shell with sidebar + main area — only shown for authenticated routes. */
 function AppShell() {
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const openedRef = useRef(false);
+
+  // Keyboard focus must stay inside the mobile modal navigation. Closing it
+  // restores focus to the opener, rather than stranding it on an inert link.
+  useEffect(() => {
+    if (!mobileMenuOpen) {
+      if (openedRef.current) menuButtonRef.current?.focus();
+      openedRef.current = false;
+      return;
+    }
+    openedRef.current = true;
+    const sidebar = document.getElementById('secretaryai-sidebar');
+    const closeButton = sidebar?.querySelector<HTMLButtonElement>('[data-mobile-close]');
+    closeButton?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMobileMenuOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab' || !sidebar) return;
+      const focusable = Array.from(
+        sidebar.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]'),
+      ).filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const dismissOnDesktop = () => {
+      if (desktop.matches) setMobileMenuOpen(false);
+    };
+    desktop.addEventListener('change', dismissOnDesktop);
+    return () => desktop.removeEventListener('change', dismissOnDesktop);
+  }, []);
 
   return (
-    <div className="flex h-screen bg-slate-50 overflow-hidden">
-      <Sidebar unreadCount={unreadCount} />
-      <main className="flex-1 overflow-hidden">
+    <div className="flex h-dvh flex-col bg-[#090e1c] overflow-hidden md:flex-row">
+      {/* Navigation stays a real landmark on mobile; drawer is closed by default. */}
+      <header className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-[#343a54] bg-[#0b1122] px-4 md:hidden">
+        <button
+          type="button"
+          aria-label="Open navigation"
+          aria-expanded={mobileMenuOpen}
+          aria-controls="secretaryai-sidebar"
+          ref={menuButtonRef}
+          onClick={() => setMobileMenuOpen(true)}
+          className="rounded-lg p-2 text-[#e9d29b] hover:bg-[#202b45] focus-visible:outline-2 focus-visible:outline-[#e9d29b]"
+        >
+          <LionUIIcon kind="menu" size={20} />
+        </button>
+        <span className="font-semibold text-[#e9c787] tracking-wider">LION BI</span>
+      </header>
+      <Sidebar mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} />
+      <main className="lion-workspace min-h-0 min-w-0 flex-1 overflow-hidden">
         <Routes>
-          <Route path="/" element={<Dashboard onUnreadChange={setUnreadCount} />} />
+          <Route path="/" element={<RoleHome />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/finance" element={
+            <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}>
+              <FinanceWorkspace />
+            </RoleGuard>
+          } />
           <Route
             path="/inbox"
             element={
@@ -66,18 +130,12 @@ function AppShell() {
               </RoleGuard>
             }
           />
-          <Route
-            path="/chat"
-            element={
-              <RoleGuard roles={['owner', 'manager', 'sales_rep']}>
-                <Chat />
-              </RoleGuard>
-            }
-          />
+          {/* Legacy bookmarks converge on the single Lola Home entry point. */}
+          <Route path="/chat" element={<Navigate to="/" replace />} />
           <Route
             path="/accounts"
             element={
-              <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office']}>
+              <RoleGuard roles={['owner', 'manager', 'back_office']}>
                 <Accounts />
               </RoleGuard>
             }
@@ -98,20 +156,27 @@ function AppShell() {
               </RoleGuard>
             }
           />
+          <Route path="/account-security" element={<ChangePassword />} />
           <Route
             path="/logistics"
             element={
-              <RoleGuard roles={['owner', 'manager']}>
-                <Logistics />
-              </RoleGuard>
+              // Back office runs purchasing and receiving; approvals stay owner/manager
+              // inside the page and on the server.
+              <ModuleGuard module="logistics">
+                <RoleGuard roles={['owner', 'manager', 'back_office']}>
+                  <Logistics />
+                </RoleGuard>
+              </ModuleGuard>
             }
           />
           <Route
             path="/compliance"
             element={
-              <RoleGuard roles={['owner', 'manager']}>
-                <Compliance />
-              </RoleGuard>
+              <ModuleGuard module="compliance">
+                <RoleGuard roles={['owner', 'manager']}>
+                  <Compliance />
+                </RoleGuard>
+              </ModuleGuard>
             }
           />
           <Route
@@ -138,10 +203,22 @@ function AppShell() {
               </RoleGuard>
             }
           />
+          {['/insights', '/insights/:slug'].map((path) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks']}>
+                  <Insights />
+                </RoleGuard>
+              }
+            />
+          ))}
           {/* Catch-all → dashboard */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+      <LolaFloatingAssistant />
     </div>
   );
 }
@@ -153,6 +230,9 @@ export function App() {
         {/* Public */}
         <Route path="/login"    element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/accept-invite" element={<AcceptInvite />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
 
         {/* Private — everything else goes through PrivateRoute */}
         <Route

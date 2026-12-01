@@ -56,10 +56,16 @@ def write_audit_event(
             "id": event_id,
             "company_id": company_id,
             "event_type": event_type,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "description": event_type.replace("_", " "),
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
         }
         if actor_id is not None:
             row["actor_id"] = actor_id
+            try:
+                row["user_id"] = str(uuid.UUID(str(actor_id)))
+            except (ValueError, AttributeError, TypeError):
+                # Background/system actors are not UUID users.
+                pass
         if action_class is not None:
             row["action_class"] = action_class
         if capability is not None:
@@ -81,10 +87,11 @@ def write_audit_event(
         return event_id
 
     except Exception as exc:
+        from app.utils.log_safety import sanitize_log_value
         log.warning(
             "audit_events write failed (non-fatal): event_type=%s company=%s error=%s",
-            event_type,
-            company_id,
-            exc,
+            sanitize_log_value(event_type),
+            sanitize_log_value(company_id),
+            type(exc).__name__,
         )
         return None

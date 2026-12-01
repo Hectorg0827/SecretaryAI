@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { TopBar } from '../components/layout/TopBar';
 import { StatStrip } from '../components/dashboard/StatStrip';
 import { EmailInbox } from '../components/dashboard/EmailInbox';
@@ -9,42 +9,58 @@ import { InventoryPanel } from '../components/dashboard/InventoryPanel';
 import { PendingApprovals } from '../components/dashboard/PendingApprovals';
 import { WorkflowStatusPanel } from '../components/dashboard/WorkflowStatusPanel';
 import { ProactiveFeed } from '../components/dashboard/ProactiveFeed';
+import { MorningBriefing } from '../components/dashboard/MorningBriefing';
+import { WeeklyReport } from '../components/dashboard/WeeklyReport';
 import { ChatDrawer } from '../components/chat/ChatDrawer';
 import { SkeletonCard } from '../components/ui/Skeleton';
 import { api, DashboardSummary } from '../lib/api';
+import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useAuth } from '../hooks/useAuth';
 
-export function Dashboard({ onUnreadChange }: { onUnreadChange?: (n: number) => void }) {
+export function Dashboard() {
   const [summary, setSummary]       = useState<DashboardSummary | null>(null);
   const [loading, setLoading]       = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const { hasPermission, canApprove, canAccessChat } = useAuth();
+  const [loadError, setLoadError]   = useState(false);
+  const summaryRequest = useRef(0);
+  const { role, hasPermission, canApprove, canAccessChat } = useAuth();
 
-  const loadSummary = () => {
+  const loadSummary = useCallback(async () => {
+    const requestId = ++summaryRequest.current;
     setLoading(true);
-    api.dashboard.summary()
-      .then((s) => {
-        setSummary(s);
-        onUnreadChange?.(s.unread_emails ?? 0);
-      })
-      .catch(() => setSummary(null))
-      .finally(() => setLoading(false));
-  };
+    setLoadError(false);
+    try {
+      const s = verifiedDashboardSummary(await api.dashboard.summary());
+      if (requestId !== summaryRequest.current) return;
+      if (!s) throw new Error('Dashboard summary response is incomplete');
+      setSummary(s);
+    } catch {
+      if (requestId === summaryRequest.current) {
+        setSummary(null);
+        setLoadError(true);
+      }
+    } finally {
+      if (requestId === summaryRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
 
-  useEffect(() => { loadSummary(); }, []);
+  useEffect(() => {
+    void loadSummary();
+    const requestTracker = summaryRequest;
+    return () => { requestTracker.current++; };
+  }, [loadSummary]);
 
   const handleRefresh = () => {
+    // This is intentionally a READ ONLY reload. POST /dashboard/refresh
+    // queues a dedicated snapshot worker which may not be provisioned.
     setRefreshing(true);
-    api.dashboard.refresh()
-      .then(() => {
-        // Re-fetch after a short delay so the worker has time to store the snapshot
-        setTimeout(loadSummary, 3000);
-      })
-      .catch(() => {})
-      .finally(() => setRefreshing(false));
+    void loadSummary();
   };
 
-  const accounts = summary?.accounts  ?? { healthy: 0, slowing: 0, at_risk: 0, dormant: 0 };
+  const accounts = summary?.accounts ?? null;
   const alerts   = summary?.inventory_alerts ?? [];
 
   const showEmailInbox    = hasPermission('trigger_actions');   // owner, manager
@@ -52,13 +68,13 @@ export function Dashboard({ onUnreadChange }: { onUnreadChange?: (n: number) => 
   const showAccountHealth = hasPermission('view_all') || hasPermission('view_customers'); // owner, manager, back_office
   const showInventory     = hasPermission('view_inventory') || hasPermission('view_all'); // all except viewer
   const showApprovals     = canApprove;                         // owner, manager
-  const showNotes         = hasPermission('view_own_accounts') || hasPermission('view_all'); // owner, manager, sales_rep
+  const showNotes         = hasPermission('view_all'); // per-rep notes lack a scoped backend contract
 
   // Build stat tiles based on what this role can see
   const statItems = summary ? [
-    ...(showEmailInbox    ? [{ label: 'Unread Emails',    value: summary.unread_emails,                    accent: 'blue'    as const }] : []),
-    ...(showApprovals     ? [{ label: 'Pending Approvals',value: summary.pending_actions,                  accent: 'amber'   as const }] : []),
-    ...(showAccountHealth ? [{ label: 'Accounts At Risk', value: accounts.at_risk + accounts.dormant,      accent: 'red'     as const }] : []),
+    ...(showEmailInbox    ? [{ label: 'Unread Emails',    value: summary.unread_emails ?? 'Unavailable',     accent: 'blue'    as const }] : []),
+    ...(showApprovals     ? [{ label: 'Pending Approvals',value: summary.pending_actions ?? 'Unavailable',   accent: 'amber'   as const }] : []),
+    ...(showAccountHealth && accounts ? [{ label: 'Accounts At Risk', value: accounts.at_risk + accounts.dormant, accent: 'red' as const }] : []),
     ...(showInventory     ? [{ label: 'Inventory Alerts', value: alerts.length,                            accent: 'amber'   as const }] : []),
   ] : [];
 
@@ -66,30 +82,31 @@ export function Dashboard({ onUnreadChange }: { onUnreadChange?: (n: number) => 
   const hasLeftColumn = showEmailInbox || showSalesChart;
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden bg-slate-50">
+    <div className="flex flex-col h-full overflow-hidden bg-slate-50">
       {/* Top bar */}
       <TopBar />
 
       {/* Cache freshness banner */}
       {!loading && summary && (
-        <div className="px-6 pt-3 flex items-center gap-2 text-xs text-slate-400">
+        <div className="px-6 pt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           {summary.generated_at ? (
             <span>
               Data as of{' '}
-              {new Date(summary.generated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {new Date(summary.generated_at).toLocaleString()}
             </span>
           ) : (
-            <span>Live data</span>
+            <span>Snapshot timestamp unavailable — freshness unverified</span>
           )}
-          {hasPermission('run_reports') && (
-            <button
-              onClick={handleRefresh}
-              disabled={refreshing}
-              className="ml-1 underline hover:text-slate-600 disabled:opacity-50"
-            >
-              {refreshing ? 'Refreshing…' : 'Refresh'}
-            </button>
-          )}
+          {summary.snapshot_stale !== false && <span className="font-semibold text-amber-800" role="alert">
+            {summary.snapshot_stale ? 'Stale accounting snapshot' : 'Snapshot freshness unverified'} — figures are historical, not verified current. Reloading this page does not refresh the source.
+          </span>}
+          <button
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="ml-1 underline hover:text-slate-600 disabled:opacity-50"
+          >
+            {refreshing ? 'Reloading…' : 'Reload summary'}
+          </button>
         </div>
       )}
 
@@ -105,11 +122,27 @@ export function Dashboard({ onUnreadChange }: { onUnreadChange?: (n: number) => 
       ) : null}
 
       {/* Main grid */}
-      <div className="flex-1 overflow-y-auto px-6 pb-6 pt-4">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 pt-4">
+        {loadError && <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          Dashboard summary unavailable. The absence of figures is not evidence of zero activity.
+          <button onClick={handleRefresh} className="ml-2 underline font-semibold" disabled={refreshing}>Try again</button>
+        </div>}
+        {role === 'sales_rep' && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+          Your assigned customer portfolio is awaiting server-side assignment verification. Account details and private follow-ups remain unavailable until access can be scoped safely.
+        </div>}
+        {!loading && summary && showAccountHealth && !accounts && <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          Account totals unavailable for this session. Missing totals are not zero.
+        </div>}
+        {(role === 'owner' || role === 'manager') && (
+          <div className="mb-5 space-y-5">
+            <MorningBriefing />
+            <WeeklyReport />
+          </div>
+        )}
         {hasLeftColumn ? (
-          <div className="grid grid-cols-3 gap-4 min-h-0">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 min-h-0">
             {/* Column 1: Email + Sales */}
-            <div className="col-span-2 space-y-4">
+            <div className="lg:col-span-2 space-y-4">
               {showEmailInbox && <EmailInbox />}
               {showSalesChart && <SalesChart />}
             </div>
@@ -124,9 +157,9 @@ export function Dashboard({ onUnreadChange }: { onUnreadChange?: (n: number) => 
                 </>
               ) : (
                 <>
-                  {showAccountHealth && <AccountHealthPanel summary={accounts} />}
+                  {summary && showAccountHealth && accounts && <AccountHealthPanel summary={accounts} />}
                   <ProactiveFeed />
-                  {showInventory     && <InventoryPanel alerts={alerts} />}
+                  {summary && showInventory     && <InventoryPanel alerts={alerts} unassessedCount={summary.inventory_unassessed} />}
                   {showApprovals     && <PendingApprovals />}
                   {showApprovals     && <WorkflowStatusPanel />}
                   {showNotes         && <FollowUpNotes />}
@@ -144,9 +177,8 @@ export function Dashboard({ onUnreadChange }: { onUnreadChange?: (n: number) => 
               </>
             ) : (
               <>
-                {showAccountHealth && <AccountHealthPanel summary={accounts} />}
-                <ProactiveFeed />
-                {showInventory     && <InventoryPanel alerts={alerts} />}
+                {summary && showAccountHealth && accounts && <AccountHealthPanel summary={accounts} />}
+                {summary && showInventory     && <InventoryPanel alerts={alerts} unassessedCount={summary.inventory_unassessed} />}
                 {showNotes         && <FollowUpNotes />}
               </>
             )}

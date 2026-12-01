@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import {
-  Scale, Bell, CalendarClock, FileText, Search, CheckCircle2, AlertCircle, AlertTriangle,
-} from 'lucide-react';
+import { CheckCircle2, AlertCircle, AlertTriangle } from 'lucide-react';
+import { LionUIIcon, type LionUIIconKind } from '../components/lola/LionUIIcon';
+import './compliance-premium.css';
 import {
   api,
   ComplianceStatus,
@@ -18,17 +18,19 @@ import { ShipmentChecker }         from '../components/compliance/ShipmentChecke
 import { LicenseRegistry }         from '../components/compliance/LicenseRegistry';
 import { ComplianceStatusBadge }   from '../components/compliance/ComplianceStatusBadge';
 import { ComplianceSetupWizard }   from '../components/compliance/ComplianceSetupWizard';
+import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
 
 // ─── Tab definitions ──────────────────────────────────────────────────────────
 
-type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check';
+type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting';
 
-const TABS: { id: TabId; label: string; icon: React.ElementType }[] = [
-  { id: 'status',    label: 'Status',          icon: Scale        },
-  { id: 'alerts',    label: 'Alerts',          icon: Bell         },
-  { id: 'deadlines', label: 'Deadlines',       icon: CalendarClock },
-  { id: 'licenses',  label: 'Licenses',        icon: FileText     },
-  { id: 'check',     label: 'Check Shipment',  icon: Search       },
+const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
+  { id: 'status',    label: 'Status',          icon: 'compliance' },
+  { id: 'alerts',    label: 'Alerts',          icon: 'notification' },
+  { id: 'deadlines', label: 'Deadlines',       icon: 'calendar' },
+  { id: 'licenses',  label: 'Licenses',        icon: 'document' },
+  { id: 'check',     label: 'Check Shipment',  icon: 'search' },
+  { id: 'price-posting', label: 'Price Posting', icon: 'document' },
 ];
 
 // ─── State status grid ────────────────────────────────────────────────────────
@@ -92,8 +94,16 @@ export function Compliance() {
   const [loadingAlerts,   setLoadingAlerts]   = useState(false);
   const [loadingDeadlines, setLoadingDeadlines] = useState(false);
   const [loadingLicenses, setLoadingLicenses] = useState(false);
+  // Source failures are not empty registries or evidence of compliance.
+  const [sourceErrors, setSourceErrors] = useState<string[]>([]);
+  const markUnavailable = (source: string) => {
+    setSourceErrors((current) => current.includes(source) ? current : [...current, source]);
+  };
 
-  // Setup wizard state
+  // Never present a green status before setup evidence has been loaded.
+  const [setupState, setSetupState] = useState<'loading' | 'complete' | 'incomplete' | 'unavailable'>('loading');
+
+  // Setup wizard visibility is dismissible, unlike source completeness.
   const [showSetupWizard, setShowSetupWizard] = useState(false);
 
   function fetchLicenses() {
@@ -108,42 +118,61 @@ export function Compliance() {
         setBrandRegs(brands as BrandRegistration[]);
         setFederalPermits(fed as FederalPermit[]);
       })
-      .catch(() => null)
+      .catch(() => {
+        setLicenses([]);
+        setBrandRegs([]);
+        setFederalPermits([]);
+        markUnavailable('Licenses and permits');
+      })
       .finally(() => setLoadingLicenses(false));
   }
 
   function fetchAll() {
+    setSourceErrors([]);
+    setSetupState('loading');
+    api.compliance.getSetupStatus()
+      .then((setup) => {
+        if (typeof setup?.is_setup !== 'boolean') {
+          setSetupState('unavailable');
+          markUnavailable('Compliance setup');
+          return;
+        }
+        setSetupState(setup.is_setup ? 'complete' : 'incomplete');
+        if (!setup.is_setup) setShowSetupWizard(true);
+      })
+      .catch(() => {
+        setSetupState('unavailable');
+        markUnavailable('Compliance setup');
+      });
+    setStatus(null);
+    setAlerts([]);
+    setDeadlines([]);
     setLoadingStatus(true);
     api.compliance.getStatus()
       .then(setStatus)
-      .catch(() => null)
+      .catch(() => {
+        setStatus(null);
+        markUnavailable('Compliance status');
+      })
       .finally(() => setLoadingStatus(false));
 
     setLoadingAlerts(true);
     api.compliance.getAlerts()
       .then(setAlerts)
-      .catch(() => [])
+      .catch(() => markUnavailable('Compliance alerts'))
       .finally(() => setLoadingAlerts(false));
 
     setLoadingDeadlines(true);
     api.compliance.getDeadlines()
       .then(setDeadlines)
-      .catch(() => [])
+      .catch(() => markUnavailable('Compliance deadlines'))
       .finally(() => setLoadingDeadlines(false));
 
     fetchLicenses();
   }
 
-  // Load on mount — check setup status first
+  // Load on mount; retries re-check setup status as well as registry sources.
   useEffect(() => {
-    api.compliance.getSetupStatus()
-      .then((s) => {
-        if (!s.is_setup) {
-          setShowSetupWizard(true);
-        }
-      })
-      .catch(() => null);
-
     fetchAll();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -159,10 +188,11 @@ export function Compliance() {
   };
 
   return (
-    <div className="flex flex-col h-screen bg-slate-50">
+    <div className="lionbi-compliance flex flex-col h-full bg-slate-50">
       {/* Setup wizard */}
       {showSetupWizard && (
         <ComplianceSetupWizard
+          onDismiss={() => setShowSetupWizard(false)}
           onComplete={() => {
             setShowSetupWizard(false);
             fetchAll();
@@ -170,10 +200,10 @@ export function Compliance() {
         />
       )}
       {/* Page header */}
-      <div className="bg-white border-b border-slate-100 px-6 py-4 flex-shrink-0">
+      <div className="lionbi-compliance__header bg-white border-b border-slate-100 px-6 py-4 flex-shrink-0">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-lg bg-indigo-50 flex items-center justify-center">
-            <Scale size={18} className="text-indigo-600" />
+            <LionUIIcon kind="compliance" size={20} className="text-indigo-600" />
           </div>
           <div>
             <h1 className="text-xl font-bold text-slate-900">Compliance Manager</h1>
@@ -184,8 +214,31 @@ export function Compliance() {
 
           {/* Quick stats */}
           <div className="ml-auto flex items-center gap-3">
-            {status && (
+            <button type="button" onClick={() => setShowSetupWizard(true)}
+              className="lionbi-compliance__setup rounded-lg border px-3 py-2 text-xs font-semibold transition-colors"
+              aria-label="Open compliance setup">
+              <LionUIIcon kind="settings" size={15} /> Setup
+            </button>
+            {status && status.overall !== 'ok' && (
               <ComplianceStatusBadge status={status.overall} />
+            )}
+            {status?.overall === 'ok' && setupState === 'complete' && sourceErrors.length === 0 && (
+              <ComplianceStatusBadge status="ok" />
+            )}
+            {setupState === 'loading' && (
+              <span role="status" className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                Verifying setup
+              </span>
+            )}
+            {setupState === 'incomplete' && (
+              <span role="status" className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-800">
+                Setup incomplete · clearance not verified
+              </span>
+            )}
+            {(setupState === 'unavailable' || sourceErrors.length > 0) && (
+              <span role="status" className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700">
+                Compliance evidence unavailable
+              </span>
             )}
             {criticalCount > 0 && (
               <div className="flex items-center gap-1 text-red-600 text-sm font-semibold bg-red-50 px-3 py-1.5 rounded-lg">
@@ -203,12 +256,13 @@ export function Compliance() {
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-1 mt-4">
-          {TABS.map(({ id, label, icon: Icon }) => {
+        <div className="lionbi-compliance__tabs flex gap-1 mt-4 overflow-x-auto pb-1">
+          {TABS.map(({ id, label, icon }) => {
             const badge = tabBadge(id);
             return (
               <button
                 key={id}
+                data-active={activeTab === id}
                 onClick={() => setActiveTab(id)}
                 className={clsx(
                   'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
@@ -217,7 +271,7 @@ export function Compliance() {
                     : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700',
                 )}
               >
-                <Icon size={14} />
+                <LionUIIcon kind={icon} size={15} />
                 {label}
                 {badge > 0 && (
                   <span className={clsx(
@@ -237,9 +291,26 @@ export function Compliance() {
         </div>
       </div>
 
+      {setupState === 'incomplete' && (
+        <div role="alert" className="mx-6 mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          Compliance setup is incomplete. No recorded alerts does not mean regulatory approval.
+          Confirm required products, licenses and permits in Setup before relying on the registry.
+        </div>
+      )}
+      {sourceErrors.length > 0 && (
+        <div role="alert" className="mx-6 mt-3 flex items-start justify-between gap-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+          <span>
+            Compliance evidence is unavailable ({sourceErrors.join(', ')}).
+            No missing license or permit should be interpreted as a verified absence or clearance.
+          </span>
+          <button type="button" className="shrink-0 font-semibold underline" onClick={fetchAll}>
+            Retry
+          </button>
+        </div>
+      )}
       {/* Tab content */}
       <div className="flex-1 overflow-auto">
-        <div className="bg-white min-h-full shadow-sm">
+        <div key={activeTab} className="lionbi-compliance__content bg-white min-h-full shadow-sm">
 
           {/* Status tab */}
           {activeTab === 'status' && (
@@ -252,6 +323,9 @@ export function Compliance() {
                 </div>
               ) : status ? (
                 <>
+                  <p className="mb-4 text-xs text-slate-500" role="note">
+                    Registry status reflects internally recorded information, not independent verification by regulators.
+                  </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
                     <StatCard label="Active States" value={status.active_states} />
                     <StatCard label="Products" value={status.total_products} />
@@ -273,7 +347,9 @@ export function Compliance() {
                 </>
               ) : (
                 <div className="py-12 text-center text-slate-400 text-sm">
-                  No compliance data yet. Add licenses and products to get started.
+                  {sourceErrors.includes('Compliance status')
+                    ? 'Compliance status unavailable. No clearance decision can be made.'
+                    : 'No compliance data yet. Add licenses and products to get started.'}
                 </div>
               )}
             </div>
@@ -302,6 +378,9 @@ export function Compliance() {
 
           {/* Check Shipment tab */}
           {activeTab === 'check' && <ShipmentChecker loading={false} />}
+
+          {/* Versioned regulatory-source review; no agency filing or price writes */}
+          {activeTab === 'price-posting' && <PricePostingReviewPanel />}
         </div>
       </div>
     </div>

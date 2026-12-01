@@ -15,18 +15,20 @@ The product is complete when this sentence is true:
 > morning briefing, and be charged for it — without anyone from the team
 > touching their machine.
 
-`docs/ROADMAP_TO_GA.md` breaks this into 15 yes/no checks. **Today 0 of 15 are
-done** and 3 are partly done. The scoreboard is at the end of this file.
+`docs/ROADMAP_TO_GA.md` breaks this into 15 yes/no checks. **Today 1 of 15 is
+done** (Check 11: automated tests green on the default branch) and 3 are partly
+done. The scoreboard is at the end of this file.
 
-## Where things stand (30 Nov)
+## Where things stand (updated after Phase 1 merge)
 
-- **A lot of the code is built** and tested: 4,027 backend tests pass, and the
-  database schema test passes on a fresh database.
-- **The work is scattered.** The newest code is on the branch
-  `claude/elegant-keller-br7hif` (the same as `claude/charming-pasteur-lcflqm`
-  plus the migration-number fix). The default branch is **1,329 commits behind**.
-  There are **111 open pull requests**: 64 are already fully inside the newest
-  branch, and 47 are not.
+- **All consolidated code is now on the default branch**
+  (`claude/secretaryai-tech-spec-lqBZj`, merge commit `79fa6399`): 4,036+
+  backend tests pass, `CI` and `CodeQL` (`0` alerts) are green on the default
+  branch, and the 56-file production database schema passes on a clean local
+  PostgreSQL 17 database.
+- **The pull request backlog is clean.** Down from **111** open PRs to **9**
+  open PRs (`#81, #105, #108, #124, #126, #146, #149, #177, #178`), with all
+  deferred `v1.1` branches preserved safely on GitHub.
 - **Only a test ("staging") setup exists.** Railway project `SecretaryAI-Staging`
   and Supabase project `SecretaryAI-Staging`. Staging was last redeployed on
   29 Nov from `charming-pasteur-lcflqm`.
@@ -34,8 +36,8 @@ done** and 3 are partly done. The scoreboard is at the end of this file.
   `secretaryai.com` and `api.secretaryai.com` don't exist on the internet.
 - **No installers are published.** The only public release (v1.0.0, June) has
   no files. v1.0.1–v1.0.5 are unpublished drafts.
-- **Every launch gate** in `docs/LION_BI_ENGINEERING_HANDOFF.md` (G0–G6) says
-  BLOCKED or NO-GO.
+- **Every launch gate** in `docs/LION_BI_ENGINEERING_HANDOFF.md` (G0–G6) stays
+  BLOCKED, PARTIAL, or NO-GO until production is live and proven.
 
 ## How to use this plan
 
@@ -81,8 +83,8 @@ done** and 3 are partly done. The scoreboard is at the end of this file.
   to be proven before the product counts as complete.
 - [ ] **0A.4 License:** closed (proprietary) or open source? See
   `docs/LICENSE_DECISION.md`. *Recommendation:* proprietary.
-- [ ] **0A.5 Approve a one-time exception for 11 old database files.** This is
-  explained in step 1.3. *Recommendation:* approve.
+- [x] **0A.5 Approve a one-time exception for 11 old database files.** This is
+  explained in step 1.3. *Recommendation:* approve. *(Approved 30 Nov.)*
 
 ### 0B. Start these today — they take days or weeks
 
@@ -132,9 +134,15 @@ checks and automated tests run on it before anything is merged.)*
   (decision 0A.5). *(Done 30 Nov after your yes: the exception lives in
   `scripts/check_lionbi_change_hygiene.py`. Tests prove it only accepts these 11
   files at their current fingerprint and still blocks everything else.)*
-- [ ] **1.4 You — merge the PR** (one button on GitHub) once every check is
-  green. Merging is your approval; Claude doesn't do it.
-- [ ] **1.5 Claude — tidy the PR list.** *(All 111 PRs audited in `docs/LION_BI_ENGINEERING_HANDOFF.md`: 64 already in the branch, 5 superseded Dependabot, 16 v1.1 Gmail stack, 26 older staging drafts. **Re-check 30 Nov:** only 10 of those 26 are really contained. The other 16 add code and tests that the newest code doesn't have, including several small security and accuracy fixes, so they get a short review each and are not closed blindly. Nothing is closed before 1.4.)*
+- [x] **1.4 You — merge the PR** (one button on GitHub) once every check is
+  green. Merging is your approval; Claude doesn't do it. *(Done: PR #235 merged
+  into `claude/secretaryai-tech-spec-lqBZj` at `79fa6399`, with default-branch
+  `CI` run `46567215443` and `CodeQL` run `46567215426` both green.)*
+- [x] **1.5 Claude — tidy the PR list.** *(Done: 102 PRs closed with explanatory
+  notes and zero deleted branches — 64 merged ancestors, 15 contained/superseded
+  drafts, 5 superseded Dependabot PRs, and 18 deferred `v1.1` Gmail/Logistics
+  drafts. Only **9** PRs remain open for individual review: `#81, #105, #108,
+  #124, #126, #146, #149, #177, #178`.)*
   - Close the 64 PRs that are already included, each with a note pointing to
     the merge.
   - Review the other 47 one by one: bring over anything still needed, close the
@@ -176,17 +184,24 @@ it, fewer than ~10 PRs are open, and the v1-off modules are switched off.
 ## Phase 2 — Set up production (your time: about 2–3 hours; after Phase 1)
 
 - [ ] **2.1 Claude — refresh the deploy guide.** `docs/DEPLOY_CHECKLIST.md` was
-  written on 17 Oct.
+  written on 17 Oct. *(Guide rewritten, exact 56-file production migration list
+  locked and proven in local PostgreSQL 17 CI, and restricted `secretary_runtime`
+  + `secretary_registrar` production logins enabled in `backend/app/config.py`.
+  Only the ~1–2¢/hr throwaway hosted Supabase dry-run awaits your OK to tick
+  this box.)*
   - **Database setup is out of date.** Its "paste 9 files by hand" step has been
     replaced by a tested replay. The 46-file core passed on a throwaway Supabase
     database on 28 Nov (`docs/ops/finance_canonical_replay_20261119/HOSTED_EVIDENCE_20261128.md`).
-    The full 54-file set has so far only run on a local test database.
-  - **Pick one exact file set.** Claude decides the exact file list production
-    gets, writes it down, and tests that exact set on a throwaway Supabase
-    database first (about 1–2 cents an hour, with your OK).
-  - **Least privilege from day one.** The app must use the restricted database
-    login, not the master key. On staging it still uses a master-level login
-    (finding SEC-206-1), which is one reason staging must not become production.
+    The full 56-file production set (`85/85` RLS tables) now runs in clean local
+    PostgreSQL 17 CI.
+  - **Pick one exact file set.** Exact 56-file ordered list written in
+    `docs/DEPLOY_CHECKLIST.md` Part A; ready to test on a throwaway Supabase
+    preview database (~1–2 cents an hour, with your OK) before Step 2.3.
+  - **Least privilege from day one.** `docs/DEPLOY_CHECKLIST.md` Part A & C wire
+    `secretary_runtime` (`SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT=true`) for
+    routine database checks and `secretary_registrar`
+    (`SECRETARYAI_RESTRICTED_REGISTRAR_ENABLED=true`) for sign-ups — never the
+    master `postgres` key.
 - [ ] **2.2 You — create a new production database** in Supabase, separate from
   staging. Use the paid plan, which includes daily backups (about $25 a month).
   Pick the region closest to your customers.
@@ -318,7 +333,7 @@ Turn modules on one at a time, each with its own proof:
 | 8 | Unpaid accounts are refused | 🟡 in the code, not proven live | Phase 4 |
 | 9 | A real card is charged | ❌ | Phase 4 |
 | 10 | Terms and Privacy published and linked | ❌ drafts only | Phase 5 |
-| 11 | Automated tests green on the default branch | ❌ last run failed | Phase 1 |
+| 11 | Automated tests green on the default branch | ✅ green on `claude/secretaryai-tech-spec-lqBZj` (`79fa6399`) | Phase 1 (Done) |
 | 12 | Signed installers, no security warning | ❌ needs certificates | Phase 3 |
 | 13 | Serious known bugs closed | 🟡 fixes written, not proven | Phase 4 |
 | 14 | Backup restore drill done | ❌ not done | Phase 2 |

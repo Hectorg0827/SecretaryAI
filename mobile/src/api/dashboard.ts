@@ -11,6 +11,8 @@ export interface DashboardSummary {
   inventory_alerts: InventoryAlert[];
   pending_actions: number | null;
   unread_emails: number | null;
+  /** True when the 50-message preview was full: the count is a lower bound. */
+  unread_emails_capped?: boolean | null;
   generated_at: string | null;
   cached: boolean;
 }

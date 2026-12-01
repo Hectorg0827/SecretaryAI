@@ -28,7 +28,10 @@ const titles: Record<string, string> = {
 // A coverage calculation day is not a provider retrieval timestamp.
 // Older or malformed API responses must never invent a verified date.
 function displayedCoverageDay(value: unknown): string {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'Not verified';
+  // The right shape is not enough: reject impossible dates such as 2026-02-30.
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
     ? value : 'Not verified';
 }
 

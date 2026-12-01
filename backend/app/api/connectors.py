@@ -30,6 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.api.deps import get_db, get_current_user
+from app.middleware.module_guard import require_module_enabled
 from app.middleware.subscription_guard import require_active_subscription
 from app.auth.jwt import create_access_token
 from app.config import get_settings
@@ -76,6 +77,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 _bearer = HTTPBearer(auto_error=False)
 
+# The local connector holds the operator's Conductor key, so it is OFF unless
+# the operator sets LOCAL_CONNECTOR_ENABLED=true. When off, nothing can set up
+# or feed a connector: install secrets, registration, task dispatch and
+# connector tokens are all refused with 403. The status pages stay readable.
+_local_connector_enabled = require_module_enabled(
+    "local_connector_enabled", "The local QuickBooks Desktop connector"
+)
+
 
 # NOTE on the paywall: the endpoints below that a *person* calls
 # (/register, /status, /status/{id}, /generate-install-secret,
@@ -93,8 +102,10 @@ def get_connector_identity(
 ) -> dict:
     """
     Validates the connector JWT and returns the connector registration row.
-    Raises 401 if invalid or registration not found.
+    Raises 401 if invalid or registration not found, and 403 for every
+    connector while the local connector is switched off.
     """
+    _local_connector_enabled()
     if not creds:
         raise HTTPException(status_code=401, detail="Missing connector token")
 
@@ -146,7 +157,10 @@ def _mark_stale_connectors(db, company_id: str) -> None:
 
 # ─── Registration ─────────────────────────────────────────────────────────────
 
-@router.post("/register", response_model=RegisterResponse)
+@router.post(
+    "/register", response_model=RegisterResponse,
+    dependencies=[Depends(_local_connector_enabled)],
+)
 async def register_connector(
     req: RegisterRequest,
     user: dict = Depends(get_current_user),
@@ -626,7 +640,7 @@ async def get_single_connector_status(
 
 # ─── Install secret generation (owner-only) ───────────────────────────────────
 
-@router.post("/generate-install-secret")
+@router.post("/generate-install-secret", dependencies=[Depends(_local_connector_enabled)])
 async def generate_install_secret(
     user: dict = Depends(get_current_user),
     _sub=Depends(require_active_subscription()),
@@ -667,7 +681,7 @@ class DispatchTaskRequest(BaseModel):
     correlation_id: str | None = None
 
 
-@router.post("/dispatch-task")
+@router.post("/dispatch-task", dependencies=[Depends(_local_connector_enabled)])
 async def dispatch_task(
     body: DispatchTaskRequest,
     user: dict = Depends(get_current_user),

@@ -41,6 +41,10 @@ os.environ.setdefault("DEBUG", "true")
 # those routers continue running in CI without skipping coverage.
 os.environ.setdefault("LOGISTICS_ENABLED", "true")
 os.environ.setdefault("COMPLIANCE_ENABLED", "true")
+# The local QuickBooks Desktop connector is also off by default (see
+# tests/test_local_connector_off_by_default.py, which turns it off
+# explicitly). Enable it here so the existing connector suites still run.
+os.environ.setdefault("LOCAL_CONNECTOR_ENABLED", "true")
 
 
 # ─── Paywall ──────────────────────────────────────────────────────────────────

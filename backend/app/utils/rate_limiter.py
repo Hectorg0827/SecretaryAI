@@ -103,6 +103,11 @@ login_limiter        = RedisRateLimiter(max_calls=5,   window_seconds=60,  prefi
 # brute-force protection must not depend on it alone.
 login_email_limiter = RedisRateLimiter(max_calls=10, window_seconds=300, prefix="rl:login-email")
 
+# Authenticator-code (TOTP) attempts per ACCOUNT, independent of source IP:
+# 5 per 5 minutes. A 6-digit code must not be guessable by spreading attempts
+# over many addresses.
+totp_limiter = RedisRateLimiter(max_calls=5, window_seconds=300, prefix="rl:totp")
+
 
 def get_client_key(request: Request) -> str:
     """Build a rate limit key from user ID + IP.

@@ -35,7 +35,7 @@ from app.auth.rbac import get_current_user, oauth2_scheme, require_permission
 from app.config import get_settings
 from app.utils.encryption import encrypt, decrypt
 from app.utils.qbo_token_store import create_qbo_client
-from app.utils.rate_limiter import login_limiter, login_email_limiter, require_rate_limit
+from app.utils.rate_limiter import login_limiter, login_email_limiter, require_rate_limit, totp_limiter
 
 log = logging.getLogger(__name__)
 settings = get_settings()
@@ -344,6 +344,47 @@ async def gmail_disconnect(user: dict = Depends(_INTEGRATION_OWNER)):
 
 # ─── Local auth ───────────────────────────────────────────────────────────────
 
+# A code is valid for its 30-second step plus one step either side (about
+# 90 seconds); remember used codes a little longer than that.
+_TOTP_REPLAY_SECONDS = 120
+
+
+def _verify_totp(user_id: str, secret: str, code: str | None, *,
+                 valid_window: int = 1, invalid_status: int = 401,
+                 invalid_detail: str = "Invalid 2FA code") -> None:
+    """
+    Check a 6-digit authenticator code for one account. Raises HTTPException.
+
+    * Guesses are limited per ACCOUNT, not per client address, so a 6-digit
+      code cannot be brute-forced by spreading attempts over many addresses.
+    * A code is accepted once: a code seen over someone's shoulder or captured
+      in transit cannot be replayed inside its validity window.
+    """
+    import pyotp
+
+    if not totp_limiter.is_allowed(str(user_id)):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many authenticator codes tried. Wait a few minutes and try again.",
+            headers={"Retry-After": str(totp_limiter.window_seconds)},
+        )
+    code = (code or "").strip().replace(" ", "")
+    if not (len(code) == 6 and code.isdigit()) or not pyotp.TOTP(secret).verify(
+        code, valid_window=valid_window
+    ):
+        raise HTTPException(status_code=invalid_status, detail=invalid_detail)
+    try:
+        first_use = _redis().set(f"totp_used:{user_id}:{code}", "1", nx=True, ex=_TOTP_REPLAY_SECONDS)
+    except Exception:
+        log.error("2FA replay check unavailable; refusing the code")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from None
+    if not first_use:
+        raise HTTPException(
+            status_code=invalid_status,
+            detail="That code was already used. Wait for the next one.",
+        )
+
+
 class LoginRequest(BaseModel):
     email: str | None = None
     password: str | None = None
@@ -409,9 +450,7 @@ async def login(body: LoginRequest, _=Depends(require_rate_limit(login_limiter))
         except Exception:
             raise HTTPException(status_code=500, detail="2FA configuration error")
 
-        import pyotp
-        if not pyotp.TOTP(secret).verify(body.totp_code, valid_window=1):
-            raise HTTPException(status_code=401, detail="Invalid 2FA code")
+        _verify_totp(user["id"], secret, body.totp_code)
 
         token = create_access_token({
             "sub": user["id"],
@@ -475,9 +514,7 @@ async def login(body: LoginRequest, _=Depends(require_rate_limit(login_limiter))
             secret = decrypt(user["totp_secret"], settings.secret_key)
         except Exception:
             raise HTTPException(status_code=500, detail="2FA configuration error")
-        import pyotp
-        if not pyotp.TOTP(secret).verify(body.totp_code, valid_window=1):
-            raise HTTPException(status_code=401, detail="Invalid 2FA code")
+        _verify_totp(user["id"], secret, body.totp_code)
 
     token = create_access_token({
         "sub": user["id"],
@@ -901,8 +938,6 @@ async def twofa_disable(body: TwoFACodeRequest, user: dict = Depends(get_current
     """
     Disable 2FA for the authenticated user after verifying the current TOTP code.
     """
-    import pyotp
-
     user_id = user["sub"]
 
     # Fetch current encrypted TOTP secret from DB
@@ -928,8 +963,10 @@ async def twofa_disable(body: TwoFACodeRequest, user: dict = Depends(get_current
 
     secret = decrypt(row["totp_secret"], settings.secret_key)
 
-    if not pyotp.TOTP(secret).verify(body.code):
-        raise HTTPException(status_code=400, detail="Invalid verification code")
+    # Same strictness and answer as before (current step only, 400), plus
+    # the per-account limit and single use.
+    _verify_totp(user_id, secret, body.code, valid_window=0,
+                 invalid_status=400, invalid_detail="Invalid verification code")
 
     # Disable 2FA in DB
     try:

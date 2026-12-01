@@ -14,7 +14,8 @@ GET  /api/connectors/status/{id}    — Single connector detail
 
 Authentication
 --------------
-- /register: requires a valid user JWT + install_secret (pre-shared per company)
+- /register: requires a valid user JWT + install_secret (pre-shared per company,
+  single use: the registration that uses it clears it)
 - All other endpoints: require a connector_token (JWT issued at registration)
   with scope="connector"
 """
@@ -200,6 +201,24 @@ async def register_connector(
     if not stored_secret or not stored_secret.startswith("sha256:") or not secrets.compare_digest(
         supplied_digest, stored_secret
     ):
+        raise HTTPException(status_code=403, detail="Invalid install secret")
+
+    # The secret works once. Claim it atomically BEFORE registering: the
+    # conditional update only matches while the stored digest is still the one
+    # just checked, so two registrations racing with one secret cannot both
+    # succeed, and a newer secret generated meanwhile is never wiped.
+    try:
+        claimed = (
+            db.table("companies")
+            .update({"connector_install_secret": None})
+            .eq("id", req.company_id)
+            .eq("connector_install_secret", supplied_digest)
+            .execute()
+        )
+    except Exception as exc:
+        log.error("Register: install secret claim failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+    if not getattr(claimed, "data", None):
         raise HTTPException(status_code=403, detail="Invalid install secret")
 
     now = datetime.now(timezone.utc).isoformat()
@@ -667,7 +686,7 @@ async def generate_install_secret(
     return {
         "install_secret": raw_secret,
         "warning": "Copy this secret now — it will not be shown again. "
-                   "Use it during connector installation.",
+                   "Use it during connector installation; it works for one installation.",
     }
 
 

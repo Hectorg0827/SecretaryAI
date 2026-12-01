@@ -157,3 +157,29 @@ async def test_zero_sales_rate_is_observed_only_if_database_has_a_row():
     assert item["weekly_sell_rate"] == 0
     assert item["weekly_sell_rate_observed"] is True
     assert item["weekly_sell_rate_source_status"] == "observed"
+
+
+@pytest.mark.asyncio
+async def test_warehouse_authoritative_quantity_is_not_labelled_with_quickbooks_units():
+    # The QuickBooks unit describes QuickBooks' count, not the warehouse number.
+    adapter = _adapter(policy="warehouse_authoritative", rows=[{"sku": "SKU-1", "quantity": 12}])
+    item = (await adapter.get_inventory_merged())[0]
+    assert item["total_qty"] == 12
+    assert item["quantity_unit"] == "unverified"
+
+
+@pytest.mark.asyncio
+async def test_warehouse_authoritative_keeps_an_explicitly_stated_unit():
+    adapter = _adapter(policy="warehouse_authoritative", rows=[
+        {"sku": "SKU-1", "quantity": 12, "quantity_unit": " Cases "}
+    ])
+    item = (await adapter.get_inventory_merged())[0]
+    assert item["quantity_unit"] == "cases"
+
+
+@pytest.mark.asyncio
+async def test_quickbooks_authoritative_quantity_keeps_quickbooks_units():
+    adapter = _adapter(rows=[{"sku": "SKU-1", "quantity": 12}])
+    item = (await adapter.get_inventory_merged())[0]
+    assert item["total_qty"] == 100
+    assert item["quantity_unit"] == "units"

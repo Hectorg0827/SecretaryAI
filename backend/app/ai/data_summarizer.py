@@ -44,7 +44,8 @@ def summarize_inventory(inventory_rows: list[dict], industry_module=None) -> str
     # An industry module's default "cases" is not a verified conversion of
     # QuickBooks QuantityOnHand. Respect the per-item source measurement.
     def unit_for(item: dict) -> str:
-        observed = item.get("quantity_unit", "units")
+        # A missing unit is unknown, not proof of plain units.
+        observed = item.get("quantity_unit")
         return observed if observed in {"units", "cases"} else "unverified inventory units"
 
     lines = ["Current inventory levels (no inferred case conversion):"]

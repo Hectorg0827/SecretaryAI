@@ -2,7 +2,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from app.api.deps import get_db
-from app.auth.rbac import get_current_user, require_permission
+from app.auth.rbac import ROLE_PERMISSIONS, get_current_user, require_permission
 from app.config import get_settings
 from app.utils.encryption import encrypt
 
@@ -132,7 +132,14 @@ async def get_integrations(
         },
         "quickbooks_desktop": {
             "connected": qbd_connected,
-            "end_user_id": row.get("conductor_end_user_id") if qbd_connected else None,
+            # The end-user ID identifies this company's books at the QuickBooks
+            # bridge. Only the owner (who manages integrations) may see it.
+            "end_user_id": (
+                row.get("conductor_end_user_id")
+                if qbd_connected
+                and "manage_users" in ROLE_PERMISSIONS.get(user.get("role") or "", set())
+                else None
+            ),
         },
         "gmail": {
             "connected": google_connected,
@@ -158,14 +165,41 @@ async def save_qbd(
     db=Depends(get_db),
 ):
     """
-    Save the QB Desktop Conductor end-user ID for this company.
-    The Conductor API key is an operator secret (env var) — users never enter it.
+    Attach a QB Desktop (Conductor) end-user ID to this company.
+
+    The ID is NOT trusted as typed: all tenants share one operator Conductor
+    key (an env var users never see), so accepting an arbitrary ID would let
+    one company read another company's QuickBooks. The ID is accepted only when
+    Conductor confirms it was created for THIS company (sourceId == company_id)
+    and no other company already uses it.
     """
+    from app.api.setup import conductor_end_user_belongs_to
+
     end_user_id = body.end_user_id.strip()
     if not end_user_id:
         raise HTTPException(status_code=400, detail="end_user_id is required")
 
     company_id = user["company_id"]
+
+    if not await conductor_end_user_belongs_to(end_user_id, company_id):
+        log.warning("Rejected a QB Desktop end-user ID that does not belong to the caller's company")
+        raise HTTPException(
+            status_code=403,
+            detail="That QuickBooks Desktop connection does not belong to your company. "
+                   "Use the desktop app's setup wizard to connect QuickBooks.",
+        )
+
+    try:
+        clash = (
+            db.table("companies").select("id")
+            .eq("conductor_end_user_id", end_user_id).neq("id", company_id).execute()
+        )
+    except Exception as exc:
+        log.error("QB Desktop ownership lookup failed for company %s (%s)", company_id, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Could not verify the QuickBooks Desktop connection")
+    if clash.data:
+        raise HTTPException(status_code=403, detail="That QuickBooks Desktop connection is already in use.")
+
     try:
         db.table("companies").update({
             "conductor_end_user_id": end_user_id,

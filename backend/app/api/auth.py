@@ -604,10 +604,13 @@ async def refresh_token(body: RefreshRequest):
                                      "role": role, "pwd": current_pwd})
 
     # Single-use rotation with atomic SET NX: simultaneous refresh requests
-    # cannot both pass a separate GET + SET check.
+    # cannot both pass a separate GET + SET check. The mark must last until
+    # this token can no longer be refreshed (its expiry + the refresh window),
+    # not just the window from now, or it could be replayed near the end.
     if jti:
         try:
-            claimed = claim_jti_once(jti, ttl_seconds=int(refresh_window_seconds))
+            claim_ttl = max(1, int(exp + refresh_window_seconds - datetime.now(timezone.utc).timestamp()))
+            claimed = claim_jti_once(jti, ttl_seconds=claim_ttl)
         except Exception as exc:
             from app.auth.jwt import RevocationStoreUnavailable
             if not isinstance(exc, RevocationStoreUnavailable):

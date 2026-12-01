@@ -84,6 +84,22 @@ def _state_pop(state: str) -> str | None:
 # gate as Outlook, QuickBooks Desktop and the setup wizard.
 _INTEGRATION_OWNER = require_permission("manage_users")
 
+# Standard OAuth 2.0 / OpenID error codes. A provider-supplied `error` value is
+# only ever a lookup key into this set: what goes into our redirect address
+# and our log is always one of these constants, never the request's text.
+_OAUTH_ERROR_CODES = frozenset({
+    "access_denied", "invalid_request", "unauthorized_client",
+    "unsupported_response_type", "invalid_scope", "server_error",
+    "temporarily_unavailable", "interaction_required", "login_required",
+    "consent_required", "account_selection_required", "invalid_client",
+    "invalid_grant",
+})
+
+
+def _safe_oauth_reason(value: str) -> str:
+    code = (value or "").strip().lower()
+    return code if code in _OAUTH_ERROR_CODES else "error"
+
 
 def _qbo_db():
     """Keep synchronous PostgREST requests bounded when used by QBO flows."""
@@ -200,8 +216,9 @@ async def qbo_callback(
     On error: redirect to an error page.
     """
     if error:
-        log.warning("QBO OAuth error: %s", error)
-        return RedirectResponse(url=f"{_app_base_url()}/settings?qbo=error&reason={error}")
+        reason = _safe_oauth_reason(error)
+        log.warning("QBO OAuth error: %s", reason)
+        return RedirectResponse(url=f"{_app_base_url()}/settings?qbo=error&reason={reason}")
 
     company_id, version = _qbo_callback_state(state)
 
@@ -279,8 +296,9 @@ async def gmail_callback(
     Stores encrypted access + refresh tokens, then redirects back to the app.
     """
     if error:
-        log.warning("Google OAuth error: %s", error)
-        return RedirectResponse(url=f"{_app_base_url()}/settings?gmail=error&reason={error}")
+        reason = _safe_oauth_reason(error)
+        log.warning("Google OAuth error: %s", reason)
+        return RedirectResponse(url=f"{_app_base_url()}/settings?gmail=error&reason={reason}")
 
     company_id = _state_pop(state)
     if not company_id:

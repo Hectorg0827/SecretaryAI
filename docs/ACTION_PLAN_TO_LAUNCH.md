@@ -134,9 +134,15 @@ checks and automated tests run on it before anything is merged.)*
   files at their current fingerprint and still blocks everything else.)*
 - [ ] **1.4 You — merge the PR** (one button on GitHub) once every check is
   green. Merging is your approval; Claude doesn't do it.
-- [ ] **1.5 Claude — tidy the PR list.** *(Mostly done, 1 Dec. After the merge, 100 of the 109 open PRs were closed with notes, by this session and the other tool working in parallel. Five fixes still needed were brought over into one new pull request: the unread-email "50+" count (#177), finance source-date checks (#178), Lola's legal-claim guard and inventory units (#149), Pricing & Billbacks staff access (#146), and Google token errors kept out of logs (from #121). The other tool also closed the 5 automatic dependency PRs and some PRs that still held unmerged work. Closing kept their branches, so nothing is lost; the useful parts are listed in `docs/LION_BI_ENGINEERING_HANDOFF.md`.)*
-  - Still open and needing a decision: #108 (large "launch-readiness" set, needs a security read), #105 (Lola assistant redesign), #124 and #126 (staging diagnostics; their main security fix is already brought over), and #81 (optional governance document).
-  - The dependency upgrades were closed but are **not** done. They would move about 120 libraries to newer versions, so plan them as their own tested upgrade after launch. The security audit shows 0 known problems today.
+- [ ] **1.5 Claude — tidy the PR list.** *(All 111 PRs audited in `docs/LION_BI_ENGINEERING_HANDOFF.md`: 64 already in the branch, 5 superseded Dependabot, 16 v1.1 Gmail stack, 26 older staging drafts. **Re-check 30 Nov:** only 10 of those 26 are really contained. The other 16 add code and tests that the newest code doesn't have, including several small security and accuracy fixes, so they get a short review each and are not closed blindly. Nothing is closed before 1.4.)*
+  - Close the 64 PRs that are already included, each with a note pointing to
+    the merge.
+  - Review the other 47 one by one: bring over anything still needed, close the
+    rest.
+  - The 5 old automatic dependency PRs (#68, #70, #71, #73, #89) are probably
+    replaced by the newer upgrade. Claude checks each one.
+  - The Lola Chief-of-Staff Gmail stack (#151, #153–#162, #166, #168, #172,
+    #192, #195) waits for a later version.
 - [x] **1.6 Claude — add on/off switches** for the modules that aren't in v1.
   Logistics and Compliance have no switch today (they're always on), and
   computer-use is on by default. Set them all to off. *(Done: `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, `COMPUTER_USE_ENABLED=false` in `backend/app/config.py`, enforced on routers and Lola chat helpers. The website now also hides the Logistics and Compliance menu entries and Lola home shortcuts when they're off, and sends old bookmarks home.)*

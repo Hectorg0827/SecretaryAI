@@ -31,7 +31,7 @@ from app.auth.jwt import (
     create_access_token, decode_access_token, decode_refresh_candidate,
     verify_password, hash_password, revoke_token, password_session_version,
 )
-from app.auth.rbac import get_current_user, oauth2_scheme
+from app.auth.rbac import get_current_user, oauth2_scheme, require_permission
 from app.config import get_settings
 from app.utils.encryption import encrypt, decrypt
 from app.utils.qbo_token_store import create_qbo_client
@@ -78,6 +78,12 @@ def _state_pop(state: str) -> str | None:
 
 
 # ─── QBO OAuth ────────────────────────────────────────────────────────────────
+
+# Connecting or disconnecting a company integration changes where the
+# company's data comes from, so it is owner-only — the same `manage_users`
+# gate as Outlook, QuickBooks Desktop and the setup wizard.
+_INTEGRATION_OWNER = require_permission("manage_users")
+
 
 def _qbo_db():
     """Keep synchronous PostgREST requests bounded when used by QBO flows."""
@@ -164,7 +170,7 @@ def _qbo_clear_connection(company_id: str) -> None:
         raise RuntimeError("QBO disconnect matched no company")
 
 @router.get("/qbo/connect-url")
-async def qbo_connect_url(user: dict = Depends(get_current_user)):
+async def qbo_connect_url(user: dict = Depends(_INTEGRATION_OWNER)):
     """Return the QBO OAuth consent URL as JSON (frontend handles the redirect)."""
     state = await _qbo_start_state(user["company_id"])
     url = build_authorization_url(state)
@@ -172,7 +178,7 @@ async def qbo_connect_url(user: dict = Depends(get_current_user)):
 
 
 @router.get("/qbo/connect")
-async def qbo_connect(user: dict = Depends(get_current_user)):
+async def qbo_connect(user: dict = Depends(_INTEGRATION_OWNER)):
     """Initiate QBO OAuth 2.0 — redirect to Intuit consent screen."""
     state = await _qbo_start_state(user["company_id"])
     url = build_authorization_url(state)
@@ -233,7 +239,7 @@ async def qbo_callback(
 
 
 @router.delete("/qbo/disconnect")
-async def qbo_disconnect(user: dict = Depends(get_current_user)):
+async def qbo_disconnect(user: dict = Depends(_INTEGRATION_OWNER)):
     """Revoke QBO tokens and clear connection in DB."""
     company_id = user["company_id"]
 
@@ -254,7 +260,7 @@ async def qbo_disconnect(user: dict = Depends(get_current_user)):
 # ─── Google OAuth (Gmail + Sheets) ───────────────────────────────────────────
 
 @router.get("/gmail/connect-url")
-async def gmail_connect_url(user: dict = Depends(get_current_user)):
+async def gmail_connect_url(user: dict = Depends(_INTEGRATION_OWNER)):
     """Return the Google OAuth consent URL as JSON (frontend handles the redirect)."""
     state = secrets.token_urlsafe(32)
     _state_set(state, user["company_id"])
@@ -309,7 +315,7 @@ async def gmail_callback(
 
 
 @router.delete("/gmail/disconnect")
-async def gmail_disconnect(user: dict = Depends(get_current_user)):
+async def gmail_disconnect(user: dict = Depends(_INTEGRATION_OWNER)):
     """Revoke Google tokens and clear connection in DB."""
     company_id = user["company_id"]
 

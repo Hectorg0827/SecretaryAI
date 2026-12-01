@@ -12,6 +12,7 @@ Full pipeline:
 """
 import json
 import logging
+import re
 import uuid
 from datetime import date, timedelta, datetime, timezone
 from decimal import Decimal
@@ -326,7 +327,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                 {
                     "product_name": i.get("product_name", ""),
                     "total_qty": i.get("total_qty", 0),
-                    "quantity_unit": i.get("quantity_unit", "units"),
+                    "quantity_unit": i.get("quantity_unit") or "unverified",
                     "stock_status": _qty_to_status(i),
                     "weeks_remaining": _weeks_remaining(i),
                 }
@@ -412,7 +413,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                             {
                                 "product_name": i.get("product_name", ""),
                                 "total_qty": i.get("total_qty", 0),
-                                "quantity_unit": i.get("quantity_unit", "units"),
+                                "quantity_unit": i.get("quantity_unit") or "unverified",
                                 "stock_status": _qty_to_status(i),
                                 "weeks_remaining": _weeks_remaining(i),
                             }
@@ -547,6 +548,27 @@ def _verified_finance_chat_context(user: dict, db) -> str:
     }, ensure_ascii=False, default=str)
 
 
+# A sentence that pairs a legal-status word with an import/sale action is a
+# categorical legal claim, however it is phrased. Internal registry data can
+# support neither a ban nor a clearance, so such answers are replaced.
+_LEGAL_STATUS_WORDS = re.compile(
+    r"\b(?:illegal|unlawful|prohibited|forbidden|banned|barred|blocked|"
+    r"not (?:legally )?(?:allowed|permitted|authori[sz]ed|legal)|"
+    r"can ?not|can't|may not|must not|(?:fully )?compliant|cleared|approved|"
+    r"authori[sz]ed|permitted|allowed|legal(?:ly)?)\b"
+)
+_TRADE_ACTION_WORDS = re.compile(
+    r"\b(?:import(?:s|ing|ed|ation)?|sell(?:s|ing)?|sold|sale|distribut(?:e|es|ing|ion))\b"
+)
+
+
+def _makes_categorical_legal_claim(normalized: str) -> bool:
+    for sentence in re.split(r"(?<=[.!?;])\s+", normalized):
+        if _LEGAL_STATUS_WORDS.search(sentence) and _TRADE_ACTION_WORDS.search(sentence):
+            return True
+    return False
+
+
 def _guard_compliance_answer(answer: str, evidence: dict) -> str:
     """Prevent the assistant from converting internal registry gaps into legal findings.
 
@@ -569,7 +591,8 @@ def _guard_compliance_answer(answer: str, evidence: dict) -> str:
         "fully compliant", "legally cleared to import", "legally cleared to sell",
         "cleared to sell", "cleared to import",
     )
-    if not any(claim in normalized for claim in unsupported_claims):
+    if (not any(claim in normalized for claim in unsupported_claims)
+            and not _makes_categorical_legal_claim(normalized)):
         return answer
 
     counts = evidence.get("counts") if isinstance(evidence, dict) else None

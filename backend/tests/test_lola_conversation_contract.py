@@ -339,3 +339,34 @@ async def test_context_is_supplied_to_classification_and_autosaved_for_history()
         assert "Synthetic Customer" in fetch.await_args.args[1]
     assert db.rows[0]["messages"][0]["context"]["entity_label"] == "Synthetic Customer"
     assert db.rows[0]["messages"][0]["content"] == "What about this account?"
+
+
+@pytest.mark.asyncio
+async def test_compliance_claim_is_replaced_before_any_chunk_streams_or_saves():
+    """The guard must run inside send_message, before the first SSE chunk."""
+    db = ConversationDB()
+    user = {"sub": "alice", "company_id": "company-a", "role": "owner"}
+    registry = {"compliance": {"counts": {"colas_count": 0}, "is_setup": False}}
+
+    async def unsafe_stream(*_args):
+        # The unsafe claim arrives split across chunks, as a real stream would.
+        yield "You are not allowed"
+        yield " to import this wine."
+
+    with patch("app.api.chat.classify_intent", new=AsyncMock(return_value="compliance_check")), \
+         patch("app.api.chat._verified_compliance_context", new=AsyncMock(return_value=registry)), \
+         patch("app.api.chat.build_query_context", return_value=""), \
+         patch("app.api.chat.load_recent_summaries", return_value=[]), \
+         patch("app.api.chat.load_account_memory", return_value=[]), \
+         patch("app.api.chat.stream_chat", side_effect=unsafe_stream), \
+         patch("app.api.chat.detect_action_in_response", return_value=None):
+        response = await send_message(
+            ChatRequest(message="Can we import this wine?"), user=user, adapter=None, db=db,
+        )
+        chunks = [part async for part in response.body_iterator]
+    payload = "".join(part.decode() if isinstance(part, bytes) else part for part in chunks)
+    assert "not allowed" not in payload
+    assert "import this wine" not in payload
+    assert "UNVERIFIED" in payload
+    saved = db.rows[0]["messages"][-1]["content"]
+    assert "not allowed" not in saved and "UNVERIFIED" in saved

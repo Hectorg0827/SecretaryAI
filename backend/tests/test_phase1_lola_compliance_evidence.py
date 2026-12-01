@@ -136,3 +136,30 @@ def test_accurate_registry_uncertainty_is_preserved():
         "establish whether external approvals exist, so clearance is unverified."
     )
     assert _guard_compliance_answer(good, evidence) == good
+
+
+@pytest.mark.parametrize("paraphrased", [
+    "You are not allowed to import this wine into New York.",
+    "Selling this product in New Jersey is banned.",
+    "Based on your registry, you are cleared to distribute it statewide.",
+    "This label is approved for sale in Florida.",
+    "It would be unlawful to sell these bottles until the permit is renewed.",
+])
+def test_paraphrased_categorical_legal_claims_are_replaced(paraphrased):
+    evidence = {"counts": {"colas_count": 2}, "is_setup": True}
+    guarded = _guard_compliance_answer(paraphrased, evidence)
+    assert guarded != paraphrased
+    assert "UNVERIFIED" in guarded
+    assert "2 COLA records are recorded in Lion BI" in guarded
+
+
+@pytest.mark.parametrize("factual", [
+    "Your registry has 3 COLA records on file and 1 state license.",
+    "Sales of this product were 120 cases last month.",
+    "I could not find a distributor record for this brand.",
+    "Two license renewals are due within 30 days.",
+])
+def test_factual_registry_answers_are_not_replaced(factual):
+    evidence = {"counts": {"colas_count": 3}, "is_setup": True}
+    assert _guard_compliance_answer(factual, evidence) == factual
+

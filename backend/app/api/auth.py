@@ -101,6 +101,17 @@ def _safe_oauth_reason(value: str) -> str:
     return code if code in _OAUTH_ERROR_CODES else "error"
 
 
+_GMAIL_REASON_ALLOWLIST = frozenset(_OAUTH_ERROR_CODES | {"token_exchange", "db_write", "error"})
+
+
+def _gmail_settings_redirect(status: str, reason: str | None = None) -> str:
+    base = f"{_app_base_url()}/settings?gmail={status}"
+    if reason is None:
+        return base
+    safe_reason = reason if reason in _GMAIL_REASON_ALLOWLIST else "error"
+    return f"{base}&reason={safe_reason}"
+
+
 def _qbo_db():
     """Keep synchronous PostgREST requests bounded when used by QBO flows."""
     return create_qbo_client(settings)
@@ -298,7 +309,7 @@ async def gmail_callback(
     if error:
         reason = _safe_oauth_reason(error)
         log.warning("Google OAuth error: %s", reason)
-        return RedirectResponse(url=f"{_app_base_url()}/settings?gmail=error&reason={reason}")
+        return RedirectResponse(url=_gmail_settings_redirect("error", reason))
 
     company_id = _state_pop(state)
     if not company_id:

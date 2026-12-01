@@ -217,7 +217,7 @@ async def qbo_callback(
     """
     if error:
         reason = _safe_oauth_reason(error)
-        log.warning("QBO OAuth error: %s", reason)
+        log.warning("QBO OAuth error during callback")
         return RedirectResponse(url=f"{_app_base_url()}/settings?qbo=error&reason={reason}")
 
     company_id, version = _qbo_callback_state(state)

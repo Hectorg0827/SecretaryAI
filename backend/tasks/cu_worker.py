@@ -45,8 +45,8 @@ def process_pending_jobs(self):
             if outcome:
                 results.append({"company_id": company_id, **outcome})
         except Exception as exc:
-            log.error("CU worker: company %s failed: %s", company_id, exc)
-            results.append({"company_id": company_id, "ok": False, "error": str(exc)})
+            log.error("CU worker: company %s failed: %s", company_id, type(exc).__name__)
+            results.append({"company_id": company_id, "ok": False, "error": type(exc).__name__})
 
     return results
 
@@ -74,6 +74,6 @@ async def _process_one_job(db, company_id: str) -> dict | None:
         await cu.process_job(job)
         return {"ok": True, "job_id": job["id"], "capability": job["capability"]}
     except Exception as exc:
-        log.error("CU worker: job %s failed: %s", job["id"], exc)
+        log.error("CU worker: job %s failed: %s", job["id"], type(exc).__name__)
         cu.fail_job(job["id"], str(exc))
-        return {"ok": False, "job_id": job["id"], "error": str(exc)}
+        return {"ok": False, "job_id": job["id"], "error": type(exc).__name__}

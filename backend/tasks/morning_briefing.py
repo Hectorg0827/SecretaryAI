@@ -78,7 +78,7 @@ def send_morning_briefing_all(self, company_id: str | None = None):
                 company["id"],
             )
         except Exception as e:
-            log.error("Morning briefing failed for %s: %s", company["id"], e)
+            log.error("Morning briefing failed for %s: %s", company["id"], type(e).__name__)
 
 
 def _payload_to_text(payload: dict, company_name: str) -> str:

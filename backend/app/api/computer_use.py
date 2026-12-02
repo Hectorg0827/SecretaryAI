@@ -186,6 +186,10 @@ async def _owned_session(session_id: str, user: dict) -> dict:
 
 @router.get("/sessions/{session_id}", response_model=SessionStatusResponse)
 async def get_session(session_id: str, user: dict = Depends(get_current_user)):
+    # Same gate as start / approve / reject: the session shows what was read
+    # from the screen and the step awaiting approval.
+    if user.get("role") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Not authorized to view Computer Use sessions")
     state = await _owned_session(session_id, user)
     return SessionStatusResponse(
         session_id=state["session_id"], status=state["status"],

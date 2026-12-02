@@ -69,9 +69,11 @@ async def generate_morning_briefing(
                 log.info("Morning briefing accepted by provider for company %s", company_id)
             else:
                 log.warning("Morning briefing provider acceptance unconfirmed for %s", company_id)
-        except Exception:
+        except Exception as exc:
             # Treat exceptions as ambiguous. Never assert a successful send.
-            log.exception("Morning briefing provider call failed for company %s", company_id)
+            # Class name only: a traceback would repeat the provider's error text.
+            log.error("Morning briefing provider call failed for company %s: %s",
+                      company_id, type(exc).__name__)
     else:
         log.info("Morning briefing email not authorized or not configured for %s", company_id)
 
@@ -87,7 +89,7 @@ async def generate_morning_briefing(
             "language": preferred_language,
         }).execute()
     except Exception as exc:
-        log.error("Could not store morning briefing for %s: %s", company_id, exc)
+        log.error("Could not store morning briefing for %s: %s", company_id, type(exc).__name__)
 
     return briefing_text
 

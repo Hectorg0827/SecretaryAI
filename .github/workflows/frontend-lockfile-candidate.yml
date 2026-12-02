@@ -28,8 +28,8 @@ jobs:
           npm --version
       - name: Verify committed dependency files
         run: |
-          echo '4af17d5aa7befdec821751680fccac6baf80f0a6293de88627bc08c1c6f55e0b  package.json' | sha256sum -c
-          echo 'ffeb3f496ceec51fd057dc62b30e50603abc13eed5964bda8bc61b5fe644cb7f  package-lock.json' | sha256sum -c
+          echo 'fd62ff26669d773cc0c36d168d04a2563857753004339de38aa77735dd2b409c  package.json' | sha256sum -c
+          echo 'b3026c9462cd87023683c66a556c614c0cf65d2e9272c281e0283258040b2db0  package-lock.json' | sha256sum -c
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run typecheck

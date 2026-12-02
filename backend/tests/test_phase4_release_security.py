@@ -63,12 +63,12 @@ async def test_cu_session_survives_independent_requests(cu_store):
     state = cu._SessionState("s1", "Excel", "read inventory", "co1")
     await state.save()
     # No process dictionary: an independent request reads Redis.
-    result = await cu.get_session("s1", user={"company_id": "co1"})
+    result = await cu.get_session("s1", user={"company_id": "co1", "role": "owner"})
     assert result.status == "running"
     assert result.task == "read inventory"
     assert data[cu._key("s1")]["company_id"] == "co1"
     with pytest.raises(HTTPException) as err:
-        await cu.get_session("s1", user={"company_id": "other"})
+        await cu.get_session("s1", user={"company_id": "other", "role": "owner"})
     assert err.value.status_code == 403
 
 
@@ -119,7 +119,7 @@ async def test_cu_redis_outage_fails_closed(monkeypatch):
         await cu._SessionState("s3", "App", "task", "co1").save()
     assert err.value.status_code == 503
     with pytest.raises(HTTPException) as err:
-        await cu.get_session("s3", user={"company_id": "co1"})
+        await cu.get_session("s3", user={"company_id": "co1", "role": "owner"})
     assert err.value.status_code == 503
 
 

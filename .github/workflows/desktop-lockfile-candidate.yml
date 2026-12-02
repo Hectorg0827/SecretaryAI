@@ -24,8 +24,8 @@ jobs:
       - run: npm install --global npm@11.19.1
       - name: Verify committed candidate checksums
         run: |
-          echo '4654914fec50b02bfae3444f979e9f83d09a736b885134a904f759596d7db829  package.json' | sha256sum -c
-          echo '39d632dfc81daac8b013f830004d4668ca0ff012630a5da5ccf9dea24ee7db85  package-lock.json' | sha256sum -c
+          echo '7d8385ffdfbc5eff962fb5026dd411dacbb482f65ee06fc726c0eb9609903e6e  package.json' | sha256sum -c
+          echo '0f181a2272b35b56996e80d056ea55b13dee7932656684caff9e1d8a6235c268  package-lock.json' | sha256sum -c
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run typecheck

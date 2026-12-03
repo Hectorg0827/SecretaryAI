@@ -200,6 +200,9 @@ class HostedReplayTests(unittest.TestCase):
             "  FROM PUBLIC, anon, authenticated, service_role;",
             sql,
         )
+        self.assertIn("REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM service_role;", sql)
+        self.assertIn("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM service_role;", sql)
+        self.assertIn("service_role can TRUNCATE % public tables", sql)
         self.assertIn("secretary_internal.custom_access_token_hook(event jsonb)", sql)
         # Production grants nothing to anyone except the Auth service's hook access.
         grants = [line.strip() for line in sql.splitlines() if line.strip().startswith("GRANT ")]

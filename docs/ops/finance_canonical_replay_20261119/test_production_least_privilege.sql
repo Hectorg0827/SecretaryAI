@@ -103,6 +103,32 @@ BEGIN
     RAISE EXCEPTION 'service_role can delete logistics_events';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+  -- Without CASCADE, PostgreSQL checks the TRUNCATE privilege on the named table
+  -- first; a foreign-key refusal (feature_not_supported) means the privilege is held.
+  BEGIN
+    TRUNCATE public.companies;
+    RAISE EXCEPTION 'service_role can truncate companies';
+  EXCEPTION
+    WHEN insufficient_privilege THEN NULL;
+    WHEN feature_not_supported THEN
+      RAISE EXCEPTION 'service_role holds TRUNCATE on companies (only foreign keys stopped it)';
+  END;
+  BEGIN
+    TRUNCATE public.users;
+    RAISE EXCEPTION 'service_role can truncate users';
+  EXCEPTION
+    WHEN insufficient_privilege THEN NULL;
+    WHEN feature_not_supported THEN
+      RAISE EXCEPTION 'service_role holds TRUNCATE on users (only foreign keys stopped it)';
+  END;
+  BEGIN
+    TRUNCATE public.conversations;
+    RAISE EXCEPTION 'service_role can truncate conversations';
+  EXCEPTION
+    WHEN insufficient_privilege THEN NULL;
+    WHEN feature_not_supported THEN
+      RAISE EXCEPTION 'service_role holds TRUNCATE on conversations (only foreign keys stopped it)';
+  END;
 END $service_role$;
 RESET ROLE;
 ROLLBACK;
@@ -182,6 +208,9 @@ BEGIN
   END IF;
   IF NOT pg_catalog.has_table_privilege('service_role', 'public.zz_future_migration_probe', 'SELECT') THEN
     RAISE EXCEPTION 'A newly created public table is not readable by service_role';
+  END IF;
+  IF pg_catalog.has_table_privilege('service_role', 'public.zz_future_migration_probe', 'TRUNCATE') THEN
+    RAISE EXCEPTION 'A newly created public table is truncatable by service_role';
   END IF;
   RAISE NOTICE 'PASS: production least-privilege probes (client roles denied, backend access kept, Auth hook, future tables)';
 END $future_tables$;

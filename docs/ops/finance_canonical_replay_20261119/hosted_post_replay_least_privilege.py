@@ -138,10 +138,15 @@ END $post_replay_guard$;"""
 --    tables that later migrations create (migrations run as postgres).
 -- 2. No role may delete tenants, users or ledger rows. The backend deletes only from
 --    conversations and device_push_tokens.
+-- 3. The backend never truncates a table, and TRUNCATE skips row-level security and
+--    DELETE triggers (TRUNCATE companies CASCADE would wipe every tenant), so
+--    service_role loses TRUNCATE on every public table, including future ones.
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
 REVOKE DELETE ON TABLE public.companies, public.users, public.logistics_events
   FROM PUBLIC, anon, authenticated, service_role;
+REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM service_role;
 """.strip()
         mode_assertions_sql = """
   SELECT count(*) INTO client_relation_count
@@ -159,6 +164,15 @@ REVOKE DELETE ON TABLE public.companies, public.users, public.logistics_events
      OR pg_catalog.has_table_privilege('service_role', 'public.users', 'DELETE')
      OR pg_catalog.has_table_privilege('service_role', 'public.logistics_events', 'DELETE') THEN
     RAISE EXCEPTION 'Production least-privilege violation: service_role retains DELETE on companies, users or logistics_events';
+  END IF;
+  SELECT count(*) INTO service_truncate_count
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public'
+     AND c.relkind IN ('r', 'p')
+     AND pg_catalog.has_table_privilege('service_role', c.oid, 'TRUNCATE');
+  IF service_truncate_count <> 0 THEN
+    RAISE EXCEPTION 'Production least-privilege violation: service_role can TRUNCATE % public tables', service_truncate_count;
   END IF;
   IF NOT pg_catalog.has_table_privilege('service_role', 'public.companies', 'SELECT')
      OR NOT pg_catalog.has_table_privilege('service_role', 'public.companies', 'INSERT')
@@ -333,7 +347,7 @@ END $hook_grant$;""",
         f"""DO $verify_least_privilege$
 DECLARE
   client_truncate_count integer;
-  unprotected_tables integer;{chr(10) + "  client_relation_count integer;" if production else ""}
+  unprotected_tables integer;{chr(10) + "  client_relation_count integer;" + chr(10) + "  service_truncate_count integer;" if production else ""}
 BEGIN
   IF current_setting('app.post_replay_xid', true) IS DISTINCT FROM pg_catalog.pg_current_xact_id()::text THEN
     RAISE EXCEPTION 'Outer transaction continuity broken during post-replay privilege setup';

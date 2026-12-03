@@ -10,6 +10,11 @@ on:
       - "scripts/test_*price_posting*.sql"
       - "scripts/test_compliance_*.sql"
       - "scripts/test_logistics_events_delete_privileges.sql"
+      # Inputs of the 56-migration production-set and registrar check.
+      - "supabase/migrations/20261115030500_lock_trigger_function_search_path.sql"
+      - "supabase/migrations/20261129130000_product_brand_overrides.sql"
+      - "docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql"
+      - "scripts/test_registrar_privileges.sql"
       - ".github/workflows/finance-canonical-local-replay.yml"
   workflow_dispatch:
 
@@ -201,7 +206,9 @@ jobs:
             echo "── running $sql_test against 54-migration parity clone"
             bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$GITHUB_WORKSPACE/$sql_test"
           done
-      - name: Prove exact 56-migration production set + restricted runtime and registrar identities
+      # secretary_runtime is not provisioned or checked here yet: its reviewed
+      # setup script is a prerequisite in docs/DEPLOY_CHECKLIST.md Step A3.
+      - name: Prove exact 56-migration production set + restricted registrar identity
         run: |
           set -euo pipefail
           cp supabase/migrations/20261115030500_lock_trigger_function_search_path.sql \
@@ -210,7 +217,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/finance-canonical-clean/supabase/migrations" -maxdepth 1 -name '*.sql' | wc -l)" -eq 56
           (cd "$RUNNER_TEMP/finance-canonical-clean" && supabase db reset)
 
-          # Apply private registrar RPC proposal + least-privilege runtime/registrar assertions
+          # Apply private registrar RPC proposal + least-privilege registrar assertions
           bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" \
             "$GITHUB_WORKSPACE/docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql"
 

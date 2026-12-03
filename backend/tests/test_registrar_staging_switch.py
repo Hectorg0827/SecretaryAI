@@ -66,6 +66,26 @@ def test_restricted_registrar_accepts_dedicated_production_project_and_pooler():
     assert s.secretaryai_expected_supabase_project_ref == prod_ref
 
 
+def test_restricted_registrar_production_requires_runtime_role_audit():
+    prod_ref = "prodprojectref012345"
+    with pytest.raises(ValueError, match="SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT"):
+        valid_settings(
+            secretaryai_deployment_env="production",
+            secretaryai_expected_supabase_project_ref=prod_ref,
+            supabase_url=f"https://{prod_ref}.supabase.co",
+            database_url=(
+                f"postgresql://secretary_runtime.{prod_ref}:synthetic-runtime"
+                "@aws-0-us-east-1.pooler.supabase.com:6543/postgres"
+            ),
+            secretaryai_enforce_runtime_db_role_audit=False,
+            secretaryai_registrar_database_url=(
+                f"postgresql://secretary_registrar.{prod_ref}:synthetic-only"
+                "@aws-0-us-east-1.pooler.supabase.com:6543/postgres"
+            ),
+            intuit_environment="production",
+        )
+
+
 def test_restricted_registrar_production_refuses_mismatched_supabase_url():
     prod_ref = "prodprojectref012345"
     with pytest.raises(ValueError, match="Restricted registrar"):

@@ -49,20 +49,28 @@ Everything below is written for a non-developer as numbered clicks. Each step sa
    - **`service_role` `secret` key** *(treat like a master password — server-only, never in browser/desktop/chat)*
 
 ### Step A2 — Dry-run the exact 56-file schema on a throwaway preview database first (Step 2.1)
+> Needs the three prerequisites listed under Step A3 first.
+
 Before touching `SecretaryAI-Production`, we prove the exact 56-file production schema on a throwaway Supabase preview branch (costs ~1–2 cents for a few minutes, then gets deleted):
 1. **[Both]** In a Claude session, give approval to run the 56-file hosted dry-run on a temporary `with_data=false` preview branch and delete the preview branch immediately afterwards.
 2. **[Claude]** Runs preflight, applies all **56 migration files** + the post-replay security setup + restricted role checks, confirms `0` errors and `85/85` Row-Level Security tables, and deletes the temporary branch (`$0.00/hr` ongoing cost).
 
 ### Step A3 — Build `SecretaryAI-Production` (Step 2.3)
-Once Step A2 passes:
+
+> **Not ready yet — three pieces must be built and reviewed first** (each as its own small pull request). Until all three are merged, Steps A2 and A3 stop here:
+> 1. **Restricted runtime login setup.** Nothing in the repository creates `secretary_runtime` with its least-privilege permissions yet (the only `CREATE ROLE secretary_runtime` is a test fixture in `scripts/test_runtime_db_role_audit_integration.py`). A reviewed setup script is needed, and the 56-file CI check must prove the role exists with no admin, `BYPASSRLS` or `companies` `DELETE` rights.
+> 2. **Sign-up procedure as a real migration.** `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql` is marked review-only and must first become a versioned, reviewed migration (see `docs/compliance/DEDICATED_REGISTRAR_PRIVILEGE_GATE_20261116.md`).
+> 3. **Production mode for the post-setup security script.** The Auth token hook `secretary_internal.custom_access_token_hook(jsonb)` and the `TRUNCATE`/`DELETE` revocations come from `docs/ops/finance_canonical_replay_20261119/hosted_post_replay_least_privilege.py`, which today only has `finance-uat` and `rls-acceptance` modes. It needs a reviewed production mode.
+
+Once Step A2 passes and the three pieces above are merged:
 1. **[Both]** Give Claude your `<PROD_REF>` (the 20-character ID — **not** any password) and explicitly say in that session: *"I approve building the empty production database `<PROD_REF>` with the 56-file production schema."*
 2. **[Claude]** Runs the **empty-database check** first (refuses to proceed unless there are `0` tables and `0` users).
 3. **[Claude]** Applies the **exact 56-file production migration list** (listed below) plus the post-setup security rules:
    - Enables Row-Level Security (`ENABLE ROW LEVEL SECURITY`) on all **85** public tables.
    - Removes `TRUNCATE` from `PUBLIC`, `anon`, and `authenticated` across all public tables.
    - Removes `DELETE` on `public.companies`, `public.users`, and `public.logistics_events` from `PUBLIC`, `anon`, `authenticated`, and `service_role`.
-   - Installs the Supabase Auth token hook `secretary_internal.custom_access_token_hook(jsonb)` and the private sign-up procedure `secretary_internal.register_owner_atomic(text, text, text, text)`.
-   - Creates the two restricted roles (`secretary_runtime` and `secretary_registrar`) with login disabled until you set their passwords in the next click.
+   - Installs the Supabase Auth token hook `secretary_internal.custom_access_token_hook(jsonb)` using the production mode of `hosted_post_replay_least_privilege.py` (prerequisite 3), and the private sign-up procedure `secretary_internal.register_owner_atomic(text, text, text, text)` from its versioned migration (prerequisite 2).
+   - Creates the two restricted roles (`secretary_runtime` from prerequisite 1, `secretary_registrar` from prerequisite 2) with login disabled until you set their passwords in the next click.
 4. **[You]** Set the two restricted app passwords yourself (so Claude never sees them):
    - Generate **two** separate strong random passwords in your password manager (letters + numbers only avoids URL-encoding mistakes):
      - `RUNTIME_DB_PASSWORD` (for `secretary_runtime`)
@@ -140,7 +148,7 @@ Production receives **one exact, version-ordered 56-file set** (verified automat
    - `backend/supabase/migrations/20261115050000_price_posting_accounting_observations.sql`
    - `backend/supabase/migrations/20261115060000_price_posting_capture_bindings.sql`
    - `supabase/migrations/20261129130000_product_brand_overrides.sql` *(powers brand grouping in the v1 Insights YoY Sales Report)*
-3. **Private Registration Procedure** (`docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`):
+3. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 
 ---
@@ -198,7 +206,7 @@ Production runs **five** services inside one new Railway project: **Redis**, **S
 
 ## Part C — Paste settings and secret keys (Railway Variables)
 
-> **Tip to avoid pasting 3 times:** In Railway `SecretaryAI-Production`, click **Project Settings → Shared Variables**, add the backend variables below once, and share them with **`api`**, **`worker`**, and **`beat`** (do **not** share backend secrets with **`web`**).
+> **Tip to avoid pasting 3 times:** In Railway `SecretaryAI-Production`, click **Project Settings → Shared Variables**, add the backend variables below once, and share them with **`api`**, **`worker`**, and **`beat`** (do **not** share backend secrets with **`web`**). The two sign-up variables in table 2 go on **`api` only** — never in Shared Variables.
 
 ### 1. Variables for **`api`**, **`worker`**, and **`beat`**
 
@@ -215,16 +223,25 @@ Production runs **five** services inside one new Railway project: **Redis**, **S
 | `SUPABASE_SERVICE_ROLE_KEY` | `eyJ...` | Supabase → Project Settings → API → `service_role` `secret` |
 | `DATABASE_URL` | `postgresql://secretary_runtime.<PROD_REF>:RUNTIME_DB_PASSWORD@<POOLER_HOST>:6543/postgres` | Restricted runtime login from Part A Step A3.4 (never `postgres`) |
 | `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` | `true` | Verifies at startup that `DATABASE_URL` cannot bypass RLS or delete companies |
-| `SECRETARYAI_RESTRICTED_REGISTRAR_ENABLED` | `true` | Routes sign-ups through the restricted sign-up login |
-| `SECRETARYAI_REGISTRAR_DATABASE_URL` | `postgresql://secretary_registrar.<PROD_REF>:REGISTRAR_DB_PASSWORD@<POOLER_HOST>:6543/postgres` | Restricted sign-up login from Part A Step A3.4 |
 | `REDIS_URL` | `${{Redis.REDIS_URL}}` | Type literally with braces — Railway fills in your Redis URL |
 | `ANTHROPIC_API_KEY` | `sk-ant-api03-...` | `console.anthropic.com` → API Keys |
+
+#### Sign-up login — **`api` service only** (not `worker`, not `beat`)
+Only the website's sign-up page uses this login. Keeping it off `worker` and `beat` means a problem in a background job can't create accounts.
+1. **[You]** In Railway, click the **`api`** service → **Variables** → **New Variable**, and add these two (do not add them to Shared Variables):
+
+| Variable | Exact value to enter | Where it comes from |
+|---|---|---|
+| `SECRETARYAI_RESTRICTED_REGISTRAR_ENABLED` | `true` | Routes sign-ups through the restricted sign-up login |
+| `SECRETARYAI_REGISTRAR_DATABASE_URL` | `postgresql://secretary_registrar.<PROD_REF>:REGISTRAR_DB_PASSWORD@<POOLER_HOST>:6543/postgres` | Restricted sign-up login from Part A Step A3.4 |
+
+The app refuses to start in production with the sign-up login switched on unless `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` is `true`, and it only talks to the sign-up login over an encrypted connection.
 
 #### Web addresses & version 1 module switches
 | Variable | Exact value to enter | Why |
 |---|---|---|
 | `FRONTEND_URL` | `https://app.<your-domain>` | Used after QuickBooks OAuth finishes |
-| `CORS_ORIGINS` | `https://app.<your-domain>` | Allows only your website (and desktop app) to call the API |
+| `CORS_ORIGINS` | `https://app.<your-domain>,tauri://localhost,http://tauri.localhost` | Allows only your website and the desktop app to call the API. `tauri://localhost` is the Mac app and `http://tauri.localhost` is the Windows app; without them the desktop app can't sign in |
 | `LOGISTICS_ENABLED` | `false` | Switched off in v1 (`docs/ACTION_PLAN_TO_LAUNCH.md` Step 0A.1 / 1.6) |
 | `COMPLIANCE_ENABLED` | `false` | Switched off in v1 pending legal sign-off |
 | `COMPUTER_USE_ENABLED` | `false` | Switched off in v1 (Issue #53) |

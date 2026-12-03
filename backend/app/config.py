@@ -216,6 +216,16 @@ class Settings(BaseSettings):
                     # Do not echo credentials, URLs or passwords in errors.
                     errors.append("Restricted registrar credentials or project invalid")
 
+        # Restricted sign-up exists to keep production off privileged logins, so
+        # production must also prove DATABASE_URL is secretary_runtime at startup.
+        if (self.secretaryai_restricted_registrar_enabled
+                and self.secretaryai_deployment_env.strip().lower() == "production"
+                and not self.secretaryai_enforce_runtime_db_role_audit):
+            errors.append(
+                "Restricted registrar in production requires "
+                "SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT=true"
+            )
+
         if self.secretaryai_enforce_runtime_db_role_audit:
             try:
                 from app.auth.runtime_role_audit import validate_runtime_dsn_scope

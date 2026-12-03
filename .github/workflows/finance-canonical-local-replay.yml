@@ -9,6 +9,8 @@ on:
       - "backend/supabase/migrations/2026111*.sql"
       - "scripts/test_*price_posting*.sql"
       - "scripts/test_compliance_*.sql"
+      # Private sign-up procedure migration.
+      - "supabase/migrations/20261203031119_secretary_registrar_rpc.sql"
       - "scripts/test_logistics_events_delete_privileges.sql"
       - ".github/workflows/finance-canonical-local-replay.yml"
   workflow_dispatch:
@@ -60,6 +62,14 @@ jobs:
           cd "$RUNNER_TEMP/finance-canonical-clean"
           supabase db reset
           bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/assert_schema.sql"
+      - name: Prove the private sign-up procedure migration in the local Supabase stack
+        run: |
+          set -euo pipefail
+          run_sql() { bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$1"; }
+          # Applying it twice must be safe; then the registrar may only run the private procedure.
+          run_sql "$GITHUB_WORKSPACE/supabase/migrations/20261203031119_secretary_registrar_rpc.sql"
+          run_sql "$GITHUB_WORKSPACE/supabase/migrations/20261203031119_secretary_registrar_rpc.sql"
+          run_sql "$GITHUB_WORKSPACE/scripts/test_registrar_privileges.sql"
       - name: Synthetic role and cross-tenant RLS rollback tests
         run: |
           set -euo pipefail

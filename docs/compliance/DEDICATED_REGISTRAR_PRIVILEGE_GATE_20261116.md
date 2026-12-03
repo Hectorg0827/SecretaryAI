@@ -4,6 +4,8 @@
 **Staging/production:** **NO-GO** — no migrations applied; no new role or credentials provisioned  
 **Stacked on:** draft PR #199 atomic owner registration, PR #198 parent-cascade bypass, PR #197 Logistics direct DELETE
 
+> **Update (2026-12-03):** the proposal is now the versioned migration `supabase/migrations/20261203031119_secretary_registrar_rpc.sql` (prerequisite 2 of Step A3 in `docs/DEPLOY_CHECKLIST.md`). Its function and EXECUTE grants are byte-identical to `registrar_rpc_REVIEW_ONLY.sql` (checked by `scripts/check_registrar_migration_parity.py`), and an existing unsafe `secretary_registrar` role now stops the migration instead of being adopted. CI applies the migration itself, in disposable PostgreSQL and in the local Supabase stack. Applying it to staging or production remains a separate owner-approved step.
+
 ## Why PR #199 alone is insufficient
 The atomically correct onboarding implementation in PR #199 uses the backend's shared `DATABASE_URL`. The existing deployment configuration may have a broadly privileged PostgreSQL identity on that connection. Revoking the PostgREST `service_role` DELETE grant cannot eliminate the company-erasure attack surface if the same API runtime has access to an unrestricted database owner credential.
 

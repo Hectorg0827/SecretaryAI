@@ -365,12 +365,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Exercise private registrar review-only SQL in disposable PostgreSQL
+      - name: Exercise private registrar migration in disposable PostgreSQL
         run: |
-          psql -v ON_ERROR_STOP=1 -f docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql
+          # The versioned migration must match the reviewed proposal byte for byte.
+          python3 scripts/check_registrar_migration_parity.py
+          # Applying it twice must be safe.
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261203031119_secretary_registrar_rpc.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261203031119_secretary_registrar_rpc.sql
           psql -v ON_ERROR_STOP=1 -f scripts/test_registrar_privileges.sql
-          # CI fixture ONLY. The reviewed proposal deliberately creates a
-          # NOLOGIN role; no real staging credential is provisioned here.
+          # CI fixture ONLY. The migration deliberately creates a NOLOGIN
+          # role; no real staging credential is provisioned here.
           psql -v ON_ERROR_STOP=1 -c "ALTER ROLE secretary_registrar LOGIN PASSWORD 'CI_local_registrar_only_20261116'"
       - name: Install pinned PostgreSQL integration driver
         run: python -m pip install asyncpg==0.29.0

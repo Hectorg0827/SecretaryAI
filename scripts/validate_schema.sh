@@ -186,6 +186,10 @@ echo '✓ Staging email allowlist checks passed.'
 echo '── asserting trigger search paths are pinned'
 psql -v ON_ERROR_STOP=1 -Atc "SELECT CASE WHEN count(*) = 3 AND bool_and('search_path=pg_catalog, public, pg_temp' = ANY(coalesce(p.proconfig, ARRAY[]::text[]))) THEN 'ok' ELSE 'bad' END FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('update_updated_at','reject_stock_movement_rewrite','reject_purchase_evidence_rewrite')" | grep -qx ok
 echo '✓ Trigger search paths are pinned.'
+# The function audit below expects every function defined in supabase/migrations,
+# so the private sign-up procedure migration must be applied first.
+echo '── applying the private sign-up procedure (registrar) migration'
+psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261203031119_secretary_registrar_rpc.sql
 echo '── checking every migration-defined function against disposable pg_proc'
 python3 scripts/check_function_search_paths.py --sql > /tmp/secretaryai-function-search-path-check.sql
 psql -v ON_ERROR_STOP=1 -At -f /tmp/secretaryai-function-search-path-check.sql | grep -qx ok

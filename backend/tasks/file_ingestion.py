@@ -50,7 +50,7 @@ async def _store_ingested_file(db, company_id: str, result: dict) -> None:
             }
         ).execute()
     except Exception as exc:
-        log.warning("Could not persist ingested file record: %s", exc)
+        log.warning("Could not persist ingested file record: %s", type(exc).__name__)
 
 
 @app.task(name="tasks.file_ingestion.ingest_watched_files_all", bind=True, max_retries=1)
@@ -81,7 +81,7 @@ def ingest_watched_files_all(self):
             asyncio.run(watcher.run_once())
             results.append({"company_id": company_id, "ok": True})
         except Exception as exc:
-            log.error("File ingestion failed for %s: %s", company_id, exc)
-            results.append({"company_id": company_id, "ok": False, "error": str(exc)})
+            log.error("File ingestion failed for %s: %s", company_id, type(exc).__name__)
+            results.append({"company_id": company_id, "ok": False, "error": type(exc).__name__})
 
     return results

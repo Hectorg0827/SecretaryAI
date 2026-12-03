@@ -49,8 +49,8 @@ def run(self):
             result = asyncio.run(_process_company(db, company_id, watched_folders))
             summary.append({"company_id": company_id, **result})
         except Exception as exc:
-            log.error("Ingestion scheduler: company %s failed: %s", company_id, exc)
-            summary.append({"company_id": company_id, "ok": False, "error": str(exc)})
+            log.error("Ingestion scheduler: company %s failed: %s", company_id, type(exc).__name__)
+            summary.append({"company_id": company_id, "ok": False, "error": type(exc).__name__})
 
     return summary
 
@@ -100,7 +100,7 @@ async def _process_company(
             pipeline.mark_skipped(file_id, str(exc))
             skipped += 1
         except Exception as exc:
-            log.warning("Ingestion: error processing %s: %s", file_path, exc)
+            log.warning("Ingestion: error processing %s: %s", file_path, type(exc).__name__)
             pipeline.mark_error(file_id, str(exc))
             errors += 1
 

@@ -41,4 +41,4 @@ def check_all(self):
             # Persist results so all employees read the same snapshot
             store_snapshot(db, company["id"], "inventory_alerts", result)
         except Exception as e:
-            log.error("Inventory alert check failed for %s: %s", company["id"], e)
+            log.error("Inventory alert check failed for %s: %s", company["id"], type(e).__name__)

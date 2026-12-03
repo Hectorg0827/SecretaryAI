@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     conductor_api_key: str = ""
     # Never reuse the operator's Conductor API key to authenticate inbound webhooks.
     conductor_webhook_secret: str = ""
+    # The separately installed local QuickBooks Desktop connector (connector/).
+    # OFF by default: the connector program needs the operator's Conductor API
+    # key on the machine it runs on, and that key reaches every company's
+    # QuickBooks Desktop, so it must never be installed on a customer's
+    # computer. Turn on only for an operator-run connector.
+    local_connector_enabled: bool = False
 
     # Intuit / QuickBooks Online
     intuit_client_id: str = ""

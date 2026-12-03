@@ -53,6 +53,30 @@ async def _conductor_get(path: str, params: Optional[dict] = None) -> dict:
         return r.json()
 
 
+async def conductor_end_user_belongs_to(end_user_id: str, company_id: str) -> bool:
+    """
+    Ownership check for a Conductor end-user ID.
+
+    Every tenant's QuickBooks Desktop is reached with ONE operator-level
+    Conductor API key plus that tenant's end-user ID, so the ID is effectively
+    the key to a company's books. We create each end-user with
+    `sourceId = <our company_id>` (see start_qb_desktop_setup), so an ID is only
+    ever accepted for a company when Conductor confirms its sourceId is that
+    company. Fails CLOSED: any error, missing key or mismatch returns False.
+    """
+    if not settings.conductor_api_key or not end_user_id or not company_id:
+        return False
+    # IDs are opaque tokens; refuse anything that could alter the request path.
+    if not all(c.isalnum() or c in "_-" for c in end_user_id):
+        return False
+    try:
+        data = await _conductor_get(f"/end-users/{end_user_id}")
+    except Exception:
+        log.warning("Conductor end-user ownership check failed; refusing the ID")
+        return False
+    return isinstance(data, dict) and str(data.get("sourceId") or "") == str(company_id)
+
+
 # ── Request / response models ──────────────────────────────────────────────────
 
 class StartSetupResponse(BaseModel):
@@ -114,6 +138,11 @@ async def start_qb_desktop_setup(
         )
         existing_end_user_id: Optional[str] = (row.data or {}).get("conductor_end_user_id")
     except Exception:
+        existing_end_user_id = None
+
+    # A stored ID is only reused if Conductor confirms it is this company's.
+    if existing_end_user_id and not await conductor_end_user_belongs_to(existing_end_user_id, company_id):
+        log.warning("Stored Conductor end-user failed the ownership check; creating a new one")
         existing_end_user_id = None
 
     # Create EndUser if we don't have one

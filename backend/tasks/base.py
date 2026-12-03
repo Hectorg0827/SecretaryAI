@@ -201,7 +201,10 @@ def build_adapter(company: dict) -> UnifiedDataAdapter:
                 }).eq("id", company["id"]).execute()
                 google_creds["token"] = updated_creds["token"]
         except Exception as exc:
-            log.warning("Google token refresh failed in task: %s", exc)
+            # Never log provider messages: OAuth errors can contain
+            # credential-bearing URLs and tokens. The class name is enough
+            # to tell a network failure from a rejected grant.
+            log.warning("Google token refresh failed in task (%s)", type(exc).__name__)
         cfg["gmail_credentials"] = google_creds
 
     # Map column names to adapter config keys

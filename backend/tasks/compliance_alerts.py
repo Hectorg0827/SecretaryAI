@@ -88,12 +88,12 @@ def check_all(self):
                     log.warning(
                         "Push notification failed for compliance alerts (company %s): %s",
                         company["id"],
-                        exc,
+                        type(exc).__name__,
                     )
 
         except Exception as exc:
             summary["errors"] += 1
-            log.error("Compliance alert check failed for %s: %s", company["id"], exc)
+            log.error("Compliance alert check failed for %s: %s", company["id"], type(exc).__name__)
 
     log.info(
         "Compliance alert check complete: %d companies, %d errors, "

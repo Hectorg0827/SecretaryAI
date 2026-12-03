@@ -31,11 +31,11 @@ from app.auth.jwt import (
     create_access_token, decode_access_token, decode_refresh_candidate,
     verify_password, hash_password, revoke_token, password_session_version,
 )
-from app.auth.rbac import get_current_user, oauth2_scheme
+from app.auth.rbac import get_current_user, oauth2_scheme, require_permission
 from app.config import get_settings
 from app.utils.encryption import encrypt, decrypt
 from app.utils.qbo_token_store import create_qbo_client
-from app.utils.rate_limiter import login_limiter, login_email_limiter, require_rate_limit
+from app.utils.rate_limiter import login_limiter, login_email_limiter, require_rate_limit, totp_limiter
 
 log = logging.getLogger(__name__)
 settings = get_settings()
@@ -78,6 +78,39 @@ def _state_pop(state: str) -> str | None:
 
 
 # ─── QBO OAuth ────────────────────────────────────────────────────────────────
+
+# Connecting or disconnecting a company integration changes where the
+# company's data comes from, so it is owner-only — the same `manage_users`
+# gate as Outlook, QuickBooks Desktop and the setup wizard.
+_INTEGRATION_OWNER = require_permission("manage_users")
+
+# Standard OAuth 2.0 / OpenID error codes. A provider-supplied `error` value is
+# only ever a lookup key into this set: what goes into our redirect address
+# and our log is always one of these constants, never the request's text.
+_OAUTH_ERROR_CODES = frozenset({
+    "access_denied", "invalid_request", "unauthorized_client",
+    "unsupported_response_type", "invalid_scope", "server_error",
+    "temporarily_unavailable", "interaction_required", "login_required",
+    "consent_required", "account_selection_required", "invalid_client",
+    "invalid_grant",
+})
+
+
+def _safe_oauth_reason(value: str) -> str:
+    code = (value or "").strip().lower()
+    return code if code in _OAUTH_ERROR_CODES else "error"
+
+
+_GMAIL_REASON_ALLOWLIST = frozenset(_OAUTH_ERROR_CODES | {"token_exchange", "db_write", "error"})
+
+
+def _gmail_settings_redirect(status: str, reason: str | None = None) -> str:
+    base = f"{_app_base_url()}/settings?gmail={status}"
+    if reason is None:
+        return base
+    safe_reason = reason if reason in _GMAIL_REASON_ALLOWLIST else "error"
+    return f"{base}&reason={safe_reason}"
+
 
 def _qbo_db():
     """Keep synchronous PostgREST requests bounded when used by QBO flows."""
@@ -164,7 +197,7 @@ def _qbo_clear_connection(company_id: str) -> None:
         raise RuntimeError("QBO disconnect matched no company")
 
 @router.get("/qbo/connect-url")
-async def qbo_connect_url(user: dict = Depends(get_current_user)):
+async def qbo_connect_url(user: dict = Depends(_INTEGRATION_OWNER)):
     """Return the QBO OAuth consent URL as JSON (frontend handles the redirect)."""
     state = await _qbo_start_state(user["company_id"])
     url = build_authorization_url(state)
@@ -172,7 +205,7 @@ async def qbo_connect_url(user: dict = Depends(get_current_user)):
 
 
 @router.get("/qbo/connect")
-async def qbo_connect(user: dict = Depends(get_current_user)):
+async def qbo_connect(user: dict = Depends(_INTEGRATION_OWNER)):
     """Initiate QBO OAuth 2.0 — redirect to Intuit consent screen."""
     state = await _qbo_start_state(user["company_id"])
     url = build_authorization_url(state)
@@ -194,8 +227,9 @@ async def qbo_callback(
     On error: redirect to an error page.
     """
     if error:
-        log.warning("QBO OAuth error: %s", error)
-        return RedirectResponse(url=f"{_app_base_url()}/settings?qbo=error&reason={error}")
+        reason = _safe_oauth_reason(error)
+        log.warning("QBO OAuth error during callback")
+        return RedirectResponse(url=f"{_app_base_url()}/settings?qbo=error&reason={reason}")
 
     company_id, version = _qbo_callback_state(state)
 
@@ -233,7 +267,7 @@ async def qbo_callback(
 
 
 @router.delete("/qbo/disconnect")
-async def qbo_disconnect(user: dict = Depends(get_current_user)):
+async def qbo_disconnect(user: dict = Depends(_INTEGRATION_OWNER)):
     """Revoke QBO tokens and clear connection in DB."""
     company_id = user["company_id"]
 
@@ -254,7 +288,7 @@ async def qbo_disconnect(user: dict = Depends(get_current_user)):
 # ─── Google OAuth (Gmail + Sheets) ───────────────────────────────────────────
 
 @router.get("/gmail/connect-url")
-async def gmail_connect_url(user: dict = Depends(get_current_user)):
+async def gmail_connect_url(user: dict = Depends(_INTEGRATION_OWNER)):
     """Return the Google OAuth consent URL as JSON (frontend handles the redirect)."""
     state = secrets.token_urlsafe(32)
     _state_set(state, user["company_id"])
@@ -273,8 +307,9 @@ async def gmail_callback(
     Stores encrypted access + refresh tokens, then redirects back to the app.
     """
     if error:
-        log.warning("Google OAuth error: %s", error)
-        return RedirectResponse(url=f"{_app_base_url()}/settings?gmail=error&reason={error}")
+        reason = _safe_oauth_reason(error)
+        log.warning("Google OAuth error: %s", reason)
+        return RedirectResponse(url=_gmail_settings_redirect("error", reason))
 
     company_id = _state_pop(state)
     if not company_id:
@@ -309,7 +344,7 @@ async def gmail_callback(
 
 
 @router.delete("/gmail/disconnect")
-async def gmail_disconnect(user: dict = Depends(get_current_user)):
+async def gmail_disconnect(user: dict = Depends(_INTEGRATION_OWNER)):
     """Revoke Google tokens and clear connection in DB."""
     company_id = user["company_id"]
 
@@ -337,6 +372,47 @@ async def gmail_disconnect(user: dict = Depends(get_current_user)):
 
 
 # ─── Local auth ───────────────────────────────────────────────────────────────
+
+# A code is valid for its 30-second step plus one step either side (about
+# 90 seconds); remember used codes a little longer than that.
+_TOTP_REPLAY_SECONDS = 120
+
+
+def _verify_totp(user_id: str, secret: str, code: str | None, *,
+                 valid_window: int = 1, invalid_status: int = 401,
+                 invalid_detail: str = "Invalid 2FA code") -> None:
+    """
+    Check a 6-digit authenticator code for one account. Raises HTTPException.
+
+    * Guesses are limited per ACCOUNT, not per client address, so a 6-digit
+      code cannot be brute-forced by spreading attempts over many addresses.
+    * A code is accepted once: a code seen over someone's shoulder or captured
+      in transit cannot be replayed inside its validity window.
+    """
+    import pyotp
+
+    if not totp_limiter.is_allowed(str(user_id)):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many authenticator codes tried. Wait a few minutes and try again.",
+            headers={"Retry-After": str(totp_limiter.window_seconds)},
+        )
+    code = (code or "").strip().replace(" ", "")
+    if not (len(code) == 6 and code.isdigit()) or not pyotp.TOTP(secret).verify(
+        code, valid_window=valid_window
+    ):
+        raise HTTPException(status_code=invalid_status, detail=invalid_detail)
+    try:
+        first_use = _redis().set(f"totp_used:{user_id}:{code}", "1", nx=True, ex=_TOTP_REPLAY_SECONDS)
+    except Exception:
+        log.error("2FA replay check unavailable; refusing the code")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from None
+    if not first_use:
+        raise HTTPException(
+            status_code=invalid_status,
+            detail="That code was already used. Wait for the next one.",
+        )
+
 
 class LoginRequest(BaseModel):
     email: str | None = None
@@ -403,9 +479,7 @@ async def login(body: LoginRequest, _=Depends(require_rate_limit(login_limiter))
         except Exception:
             raise HTTPException(status_code=500, detail="2FA configuration error")
 
-        import pyotp
-        if not pyotp.TOTP(secret).verify(body.totp_code, valid_window=1):
-            raise HTTPException(status_code=401, detail="Invalid 2FA code")
+        _verify_totp(user["id"], secret, body.totp_code)
 
         token = create_access_token({
             "sub": user["id"],
@@ -469,9 +543,7 @@ async def login(body: LoginRequest, _=Depends(require_rate_limit(login_limiter))
             secret = decrypt(user["totp_secret"], settings.secret_key)
         except Exception:
             raise HTTPException(status_code=500, detail="2FA configuration error")
-        import pyotp
-        if not pyotp.TOTP(secret).verify(body.totp_code, valid_window=1):
-            raise HTTPException(status_code=401, detail="Invalid 2FA code")
+        _verify_totp(user["id"], secret, body.totp_code)
 
     token = create_access_token({
         "sub": user["id"],
@@ -598,10 +670,13 @@ async def refresh_token(body: RefreshRequest):
                                      "role": role, "pwd": current_pwd})
 
     # Single-use rotation with atomic SET NX: simultaneous refresh requests
-    # cannot both pass a separate GET + SET check.
+    # cannot both pass a separate GET + SET check. The mark must last until
+    # this token can no longer be refreshed (its expiry + the refresh window),
+    # not just the window from now, or it could be replayed near the end.
     if jti:
         try:
-            claimed = claim_jti_once(jti, ttl_seconds=int(refresh_window_seconds))
+            claim_ttl = max(1, int(exp + refresh_window_seconds - datetime.now(timezone.utc).timestamp()))
+            claimed = claim_jti_once(jti, ttl_seconds=claim_ttl)
         except Exception as exc:
             from app.auth.jwt import RevocationStoreUnavailable
             if not isinstance(exc, RevocationStoreUnavailable):
@@ -892,8 +967,6 @@ async def twofa_disable(body: TwoFACodeRequest, user: dict = Depends(get_current
     """
     Disable 2FA for the authenticated user after verifying the current TOTP code.
     """
-    import pyotp
-
     user_id = user["sub"]
 
     # Fetch current encrypted TOTP secret from DB
@@ -919,8 +992,10 @@ async def twofa_disable(body: TwoFACodeRequest, user: dict = Depends(get_current
 
     secret = decrypt(row["totp_secret"], settings.secret_key)
 
-    if not pyotp.TOTP(secret).verify(body.code):
-        raise HTTPException(status_code=400, detail="Invalid verification code")
+    # Same strictness and answer as before (current step only, 400), plus
+    # the per-account limit and single use.
+    _verify_totp(user_id, secret, body.code, valid_window=0,
+                 invalid_status=400, invalid_detail="Invalid verification code")
 
     # Disable 2FA in DB
     try:

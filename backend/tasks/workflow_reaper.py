@@ -56,7 +56,7 @@ def _reap_running(db, now: datetime) -> int:
         )
         rows = result.data or []
     except Exception as exc:
-        log.error("Workflow reaper: DB query failed: %s", exc)
+        log.error("Workflow reaper: DB query failed: %s", type(exc).__name__)
         return 0
 
     count = 0
@@ -76,7 +76,7 @@ def _reap_running(db, now: datetime) -> int:
                 run["id"], run["company_id"], run["workflow_name"], run["current_step"],
             )
         except Exception as exc:
-            log.error("Failed to reap run %s: %s", run["id"], exc)
+            log.error("Failed to reap run %s: %s", run["id"], type(exc).__name__)
 
     return count
 
@@ -94,7 +94,7 @@ def _reap_approval_timeout(db, now: datetime) -> int:
         )
         rows = result.data or []
     except Exception as exc:
-        log.error("Workflow reaper approval: DB query failed: %s", exc)
+        log.error("Workflow reaper approval: DB query failed: %s", type(exc).__name__)
         return 0
 
     if not rows:
@@ -114,7 +114,7 @@ def _reap_approval_timeout(db, now: datetime) -> int:
                                 f"Approval not received within {_APPROVAL_TIMEOUT_HOURS}h")
             count += 1
         except Exception as exc:
-            log.error("Failed to cancel timed-out approval run %s: %s", run["id"], exc)
+            log.error("Failed to cancel timed-out approval run %s: %s", run["id"], type(exc).__name__)
 
     return count
 
@@ -156,4 +156,4 @@ def _write_reaper_audit(db, company_id: str, run_id: str, event_type: str, reaso
             metadata={"workflow_run_id": run_id, "reason": reason},
         )
     except Exception as exc:
-        log.debug("Reaper audit write failed (non-fatal): %s", exc)
+        log.debug("Reaper audit write failed (non-fatal): %s", type(exc).__name__)

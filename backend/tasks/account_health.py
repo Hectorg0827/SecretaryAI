@@ -25,4 +25,4 @@ def refresh_all(self):
                 len(result.get("alerts", [])),
             )
         except Exception as e:
-            log.error("Account health refresh failed for %s: %s", company["id"], e)
+            log.error("Account health refresh failed for %s: %s", company["id"], type(e).__name__)

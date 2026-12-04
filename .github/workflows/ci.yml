@@ -370,8 +370,8 @@ jobs:
           # The versioned migration must match the reviewed proposal byte for byte.
           python3 scripts/check_registrar_migration_parity.py
           # Applying it twice must be safe.
-          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261203031119_secretary_registrar_rpc.sql
-          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261203031119_secretary_registrar_rpc.sql
+          psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261203031119_secretary_registrar_rpc.sql
+          psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261203031119_secretary_registrar_rpc.sql
           psql -v ON_ERROR_STOP=1 -f scripts/test_registrar_privileges.sql
           # CI fixture ONLY. The migration deliberately creates a NOLOGIN
           # role; no real staging credential is provisioned here.

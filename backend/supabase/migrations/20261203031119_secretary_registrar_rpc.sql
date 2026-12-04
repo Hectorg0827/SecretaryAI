@@ -10,6 +10,11 @@
 -- attribute, a role membership or a public table it owns stops this migration
 -- instead of being adopted.
 --
+-- Lives in backend/supabase/migrations, next to the production schema it needs:
+-- public.company_features and public.policy_rules come from
+-- 20250328000007_phase1_schema.sql. The staging chain in supabase/migrations has
+-- neither table.
+--
 -- secretary_registrar stays NOLOGIN with no password; the operator enables LOGIN
 -- with a fresh password out of band. The role gets no table privileges and can
 -- only EXECUTE the private RPC. No role or function here can DELETE a company.

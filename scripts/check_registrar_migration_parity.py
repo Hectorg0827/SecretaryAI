@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keep the registrar migration identical to the reviewed proposal.
 
-supabase/migrations/20261203031119_secretary_registrar_rpc.sql promotes
+backend/supabase/migrations/20261203031119_secretary_registrar_rpc.sql promotes
 docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql to a versioned
 migration. Until the proposal file is retired, CI that still exercises the
 proposal must be exercising exactly the function and grants that production
@@ -14,7 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 PROPOSAL = ROOT / "docs" / "compliance" / "sql-proposals" / "registrar_rpc_REVIEW_ONLY.sql"
-MIGRATION = ROOT / "supabase" / "migrations" / "20261203031119_secretary_registrar_rpc.sql"
+MIGRATION = ROOT / "backend" / "supabase" / "migrations" / "20261203031119_secretary_registrar_rpc.sql"
 START = "CREATE OR REPLACE FUNCTION secretary_internal.register_owner_atomic("
 END = "  TO secretary_registrar;\n"
 

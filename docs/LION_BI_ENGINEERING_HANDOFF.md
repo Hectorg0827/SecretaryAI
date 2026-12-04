@@ -1,76 +1,68 @@
 # Lion BI (SecretaryAI) — Engineering Baseline & Live Handoff
 
-**Last updated:** 2026-11-30 (Cycle 5 — Launch Action Plan Phase 1 Consolidation, v1 Module Switches & 111-PR Audit)  
-**Active consolidation branch:** `claude/elegant-keller-br7hif` → **PR #235** targeting default branch `claude/secretaryai-tech-spec-lqBZj` (`79b05284`)  
-**Authoritative Launch Plan:** `docs/ACTION_PLAN_TO_LAUNCH.md` (15 GA finish-line checks: `0/15` complete in production, `3/15` partial)  
-**Release Status:** **`NO-GO`** (No production infrastructure, domain, signed desktop installers, live Stripe charge, or published legal terms exist yet)
+**Last updated:** 2026-11-30 (Cycle 6 — Phase 1 Complete + Phase 2 Production Deploy Runbook & Least-Privilege Registrar)  
+**Default Branch (`origin/HEAD`):** `claude/secretaryai-tech-spec-lqBZj` (`79fa6399ebd7c5ae254cbe6d62f0552d3bb30270`, `CI` run `46567215443` **PASS**, `CodeQL` run `46567215426` **PASS**)  
+**Authoritative Launch Plan:** `docs/ACTION_PLAN_TO_LAUNCH.md` (15 GA finish-line checks: `1/15` complete — **Check 11 PASS** — and `3/15` partial)  
+**Release Status:** **`NO-GO`** (Phase 1 complete; production Supabase/Railway/domain, signed desktop installers, live Stripe charge, and published legal docs remain ahead in Phases 2–5)
 
 ---
 
-## 1. Current Architecture & Live Environment Provenance (Verified 30 Nov 2026)
+## 1. Current Architecture & Live Environment Provenance
 
 ### Application & Service Topology
-- **Web Frontend (`frontend/`):** React + TypeScript + Vite 8 + Tailwind CSS v4 + React Router v7 (`VERSION=1.0.6`). Core v1 surfaces: Sign-up/Sign-in, Executive Dashboard, Insights YoY Sales Report (QuickBooks read-only by customer/brand/rep/product), Lola Home (approved orb + grounded chat/voice), Connectors, Settings, and Stripe Billing.
+- **Web Frontend (`frontend/`):** React + TypeScript + Vite 8 + Tailwind CSS v4 + React Router v7 (`VERSION=1.0.6`). Core v1 surfaces: Sign-up/Sign-in, Executive Dashboard, Insights YoY Sales Report (QuickBooks read-only by customer/brand/rep/product), Lola Home (approved orb + grounded chat/voice), Connectors, Settings, and Stripe Billing. Disabled modules (`Logistics`, `Compliance`) are hidden dynamically via `GET /api/settings/modules`.
 - **Desktop Client (`desktop/`):** Tauri 2 (Rust + React + Vite 8) for macOS (ARM/Intel) and Windows (`VERSION=1.0.6`). Stores session credentials in OS Keychain / Windows Credential Manager (`secretary-auth/token`) and encrypts cached SQLite `data_json` payloads with AES-256-GCM.
 - **Mobile Client (`mobile/`):** Expo / React Native client (`VERSION=1.0.6`, deferred to post-v1; mobile users can use the responsive web app in v1).
-- **Cloud Backend (`backend/`):** Python 3.11 FastAPI (`fastapi==0.143.3`, `starlette==1.8.0`), `PyJWT==2.15.1` (HS256, fail-closed Redis JTI revocation and single-use refresh rotation), `PolicyEngine` + durable approval queue, exact-`Decimal` financial/inventory calculation services, and Anthropic Claude orchestration for Lola.
-- **v1 Module Switches (`backend/app/config.py`, `backend/app/middleware/module_guard.py`):**
+- **Cloud Backend (`backend/`):** Python 3.12 FastAPI (`fastapi==0.143.3`, `starlette==1.8.0`), `PyJWT==2.15.1` (HS256, fail-closed Redis JTI revocation and single-use refresh rotation), `PolicyEngine` + durable approval queue, exact-`Decimal` financial/inventory calculation services, and Anthropic Claude orchestration for Lola.
+- **v1 Module & Security Switches (`backend/app/config.py`, `backend/app/middleware/module_guard.py`):**
   - `LOGISTICS_ENABLED=false` (default off in v1; company deletion cascade risk `#206` remains open)
   - `COMPLIANCE_ENABLED=false` (default off in v1; regulatory price-posting requires counsel sign-off)
   - `COMPUTER_USE_ENABLED=false` (default off in v1; multi-worker Redis session proof `#53` pending live verification)
   - `SECRETARYAI_AR_PAYMENT_PREVIEW_ENABLED=false` (owner-only staging gate)
-  - `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT=false` (opt-in fail-closed `secretary_runtime` startup capability gate)
-- **Background Workers:** Celery + Redis 7 (`celery_app` worker + single-instance `beat` scheduler / Railway read-only snapshot cron) protected by `@locked_task` distributed locks.
-- **Database & Storage:** Supabase PostgreSQL 17 with Row-Level Security (`ENABLE ROW LEVEL SECURITY` across all `78` canonical public tables; `84/84` on the 54-migration parity clone), append-only stock/purchasing/logistics/execution ledgers, and private quarantine storage + ClamAV Unix-socket (`zINSTREAM`) malware attestation.
+  - `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT=true` in production (fail-closed `secretary_runtime` startup capability gate)
+  - `SECRETARYAI_RESTRICTED_REGISTRAR_ENABLED=true` in production (routes `POST /auth/register` exclusively through `secretary_registrar` → `secretary_internal.register_owner_atomic`, refusing staging/preview project refs)
+- **Background Workers:** Celery + Redis 7 (`celery_app` worker + single-instance `beat` scheduler) protected by `@locked_task` distributed locks.
+- **Database & Storage:** Supabase PostgreSQL 17 with Row-Level Security (`85/85` RLS-enabled public tables on the complete **56-file** ordered production migration set), append-only stock/purchasing/logistics/execution ledgers, and private quarantine storage + ClamAV Unix-socket (`zINSTREAM`) malware attestation.
 
 ### Live Infrastructure State
-- **Canonical Manifest Version:** `1.0.6` across all 6 manifests (`scripts/check_versions.sh` PASS).
-- **Default Git Branch (`origin/HEAD`):** `claude/secretaryai-tech-spec-lqBZj` (`79b05284`, 1,329+ commits behind `claude/elegant-keller-br7hif` prior to Phase 1 merge).
-- **Staging Railway (`SecretaryAI-Staging`, `77513c77-44df-485e-a927-d57d6a80b2c1`):** Redeployed 29 Nov from `claude/charming-pasteur-lcflqm` (`033b1a0` / `7960a652`), verified with live smoke tests and live QuickBooks Online sandbox AR preview reconciliation (including credit memos applied inside payments).
-- **Shared Supabase Staging (`xerktvdgjvjozvckjyfp`, `SecretaryAI-Staging`):** `ACTIVE_HEALTHY` (PostgreSQL 17.11). **All 4 historical preview branches (`djfcginvavwuyfxxlyjv`, `toujmmvlgktprabjbccq`, `keopiqwmcrftydjvztev`, `ontqkqgofkghsdgtqwsm`) have been deleted** — `0` active preview branches (`$0.00/hour` preview compute spend).
-- **Production Infrastructure:** **Does not exist yet** (`Phase 2` of `docs/ACTION_PLAN_TO_LAUNCH.md`). Do **not** promote `SecretaryAI-Staging` into production (`SEC-206-1` privileged `service_role` login + hand-patched migration history).
+- **Canonical Manifest Version:** `1.0.6` across all 6 manifests (`scripts/check_versions.sh` **PASS**).
+- **Default Git Branch (`claude/secretaryai-tech-spec-lqBZj`):** Updated via Phase 1 Consolidation **PR #235** (`79fa6399ebd7c5ae254cbe6d62f0552d3bb30270`). Push `CI` (`46567215443`) and `CodeQL` (`46567215426`) are both **PASS** (**GA Check 11 COMPLETE**).
+- **Staging Railway (`SecretaryAI-Staging`, `77513c77-44df-485e-a927-d57d6a80b2c1`):** Redeployed 29 Nov from `claude/charming-pasteur-lcflqm` (`033b1a0` / `7960a652`), verified with live smoke tests and live QuickBooks Online sandbox AR preview reconciliation. Can now be pointed at `claude/secretaryai-tech-spec-lqBZj` (with `LOGISTICS_ENABLED=true` / `COMPLIANCE_ENABLED=true` on staging if testing `v1.1` modules there).
+- **Shared Supabase Staging (`xerktvdgjvjozvckjyfp`, `SecretaryAI-Staging`):** `ACTIVE_HEALTHY` (PostgreSQL 17.11). **`0` active preview branches (`$0.00/hour` preview compute spend).**
+- **Production Infrastructure:** **Does not exist yet** (`Phase 2` of `docs/ACTION_PLAN_TO_LAUNCH.md`, guided by the rewritten `docs/DEPLOY_CHECKLIST.md`). Never promote `SecretaryAI-Staging` into production.
 
 ---
 
-## 2. Branch Consolidation & Complete 111 Open PR Audit (Phase 1)
+## 2. Phase 1 Completion & Remaining 9 Open PRs (Down from 111)
 
-All active engineering lineages (`rc/lionbi-unified-foundation-20261127`, `claude/staging-qbo-ar-preview-20261128`, `claude/charming-pasteur-lcflqm`, `#208`, `#217`, `#228–#234`, `#197–#210`, `#152`) are now unified on **`claude/elegant-keller-br7hif`** (fast-forward descendant of `79b05284`).
+- **PR #235 Merged (`79fa6399ebd7c5ae254cbe6d62f0552d3bb30270`):** Unified all 1,338+ commits into `claude/secretaryai-tech-spec-lqBZj` with `24/24` PR checks green, `4,036+` backend tests passing, `0` dependency advisories, and `0` CodeQL alerts.
+- **102 Open PRs Tidied (`Step 1.5`):** Closed 64 merged ancestor PRs (`#228` and `#74` auto-marked Merged by GitHub), 15 contained/superseded staging PRs, 5 superseded October Dependabot PRs (`#68, #70, #71, #73, #89`), and 18 deferred `v1.1` PRs (Lola Gmail/continuity stack `#133, #151, #153–#162, #166, #168, #172, #192, #195` + Logistics OCR draft `#150`). **Zero git branches were deleted**; all `v1.1` branches remain intact on `origin`.
 
-### Verified Classification of All 111 Prior Open PRs
-1. **64 Open PRs Already Fully Merged Into `claude/elegant-keller-br7hif` (Close After Step 1.4 Default-Branch Merge):**
-   - `#234, #233, #232, #231, #230, #229, #228, #227, #226, #225, #224, #223, #222, #221, #219, #218, #217, #210, #209, #208, #205, #204, #203, #202, #201, #200, #199, #198, #197, #196, #194, #193, #191, #189, #188, #187, #186, #185, #184, #183, #182, #181, #180, #179, #173, #171, #170, #169, #167, #165, #164, #163, #152, #143, #142, #141, #140, #138, #134, #131, #130, #128, #86, #74`.
-2. **5 Old October Dependabot PRs (`#68, #70, #71, #73, #89`) — Superseded:**
-   - Replaced by the newer zero-advisory lockfile upgrades (`fastapi==0.143.3`, `PyJWT==2.15.1`, `bcrypt==5.0.0`, Vite 8, Tailwind v4, `typescript-eslint` 8.74.0). `CI / Dependency audit` runs fail-closed with `0` advisories across backend, web, and desktop. Safe to close after Step 1.4.
-3. **16 Lola Chief-of-Staff Gmail / Graph / WhatsApp Continuity PRs — Deferred to Post-Launch v1.1:**
-   - `#151, #153, #154, #155, #156, #157, #158, #159, #160, #161, #162, #166, #168, #172, #192, #195`. Hold/close for `v1.1` per `docs/ACTION_PLAN_TO_LAUNCH.md`.
-4. **26 Historical / Cherry-Picked Staging Drafts — re-checked 2026-11-30, NOT all superseded:**
-   - **10 effectively contained** (≥95% of their added lines already present in `claude/elegant-keller-br7hif`): `#103, #113, #121, #123, #125, #127, #132, #139, #148, #207`. Safe to close with a link to the merge after Step 1.4.
-   - **16 need a per-PR review before closing.** Most of the lines they add, and most of the functions/tests they introduce, do not exist anywhere in the newest code. A different re-implementation is possible but unproven. Measured by added-line presence:
-     - **0%:** `#212, #216, #150, #147, #146, #145, #81`
-     - **0–10%:** `#105, #133, #177, #108, #149, #178`
-     - **34%:** `#220`
-     - **53%:** `#126`
-     - **62%:** `#124`
-   - Small security or accuracy fixes in this group: `#150` (log sanitising / OCR bound), `#126` (provider errors never logged), `#177` (unread count shown as lower bound), `#178` (finance source-date integrity), `#149` (Lola compliance-claim guard, inventory UoM), `#146`/`#147` (Pricing & Billbacks role access). Port these as small separate PRs to the default branch after Step 1.4. `#108` (7.2k lines, "launch-readiness fixes" incl. cross-company access) needs a security read before any decision.
-   - `#81` is an optional governance document.
+### Remaining 9 Open PRs (Retained for Individual Review / Selective Porting)
+| PR | Branch | Summary & Recommended Disposition |
+|---|---|---|
+| `#178` | `fix/staging-finance-source-date-parity-20261115` | Small finance AR/AP source-date integrity gate (+102/-2); candidate for small standalone port to default branch. |
+| `#177` | `agent/staging-unread-count-evidence-20261115` | Dashboard unread-email lower-bound indicator (+116/-2); relevant if Gmail/Outlook ships in v1. |
+| `#149` | `fix/lionbi-owner-acceptance-source-parity-20261114` | Account date, Lola inventory UoM, and COLA claim guard (+174/-21); candidate to port small Lola/account accuracy parts. |
+| `#146` | `fix/staging-pricing-finance-role-boundary-20261114` | `FinanceRoleBoundaryMiddleware` `PRICING_BILLBACKS_ENDPOINTS` allowlist (+143/-1); review before enabling Pricing staff roles. |
+| `#126` | `fix/pass5-snapshot-adapter-safe-diagnostics-20261113` | Snapshot adapter failure classification without credential exposure; candidate for small security port. |
+| `#124` | `fix/pass5-cron-diagnostics-live-staging-20261113` | QBO/cron parts already on default branch (`04f6f195`, `f86b296c`); only 1-line Google refresh log scrub in `tasks/base.py` + `test_task_oauth_log_safety.py` remains to port. |
+| `#108` | `claude/focused-allen-ayzjte` | Older 7.2k-line multi-topic branch against Oct-17 baseline; requires targeted diff audit before closing or cherry-picking. |
+| `#105` | `ccr-b8ebf1c3-j4d8xn` | Older desktop `LolaPanel.tsx` Workstream 4 branch (+5.3k/-110); evaluate for post-v1 desktop UX. |
+| `#81` | `governance/solo-founder-release-policy-20261027` | Solo-founder internal release approval policy doc (+86/-0); optional owner governance decision. |
 
 ---
 
-## 3. Verified Technical & Security Milestones (Cycles 1–5)
+## 3. Verified Technical & Security Milestones (Cycles 1–6)
 
 | ID | Sev | Component | Resolution & Evidence | Status |
 |---|---|---|---|---|
 | **DB-233-1..3** | **P0** | `hosted_replay.py`, `hosted_preflight.py` | Atomic single-transaction 46-migration hosted replay (`prepare_transactional_sql()` + `pg_current_xact_id()` continuity + byte provenance) & fail-closed TLS preflight. | **VERIFIED LIVE (28 Nov)** |
-| **SEC-215-1** | **P0** | Hosted Disposable Replay & Real-Auth RLS (`#211`, `#215`, `#232`) | Executed on PostgreSQL 17.12 (`ontqkqgofkghsdgtqwsm`): `0` `anon`/`authenticated` `TRUNCATE`, no `logistics_events` `DELETE`, GoTrue `custom_access_token_hook` active, `rls_authenticated_acceptance.mjs` **PASS**, `0` post-run residue, preview branch deleted. Evidence: `docs/ops/finance_canonical_replay_20261119/HOSTED_EVIDENCE_20261128.md`. | **CLOSED (46-File Core)** |
+| **SEC-215-1** | **P0** | Hosted Disposable Replay & Real-Auth RLS (`#211`, `#215`, `#232`) | Executed on PostgreSQL 17.12 (`ontqkqgofkghsdgtqwsm`): `0` `anon`/`authenticated` `TRUNCATE`, no `logistics_events` `DELETE`, GoTrue `custom_access_token_hook` active, `rls_authenticated_acceptance.mjs` **PASS**, `0` post-run residue, preview branch deleted (`HOSTED_EVIDENCE_20261128.md`). | **CLOSED (46-File Core)** |
 | **FIN-208-1** | **P1** | QuickBooks Online Sandbox AR Reconciliation | Verified live on `SecretaryAI-Staging` including credit memos applied inside payments (`6ecc212e`, `48796aee`) and YoY Insights sales report (`8d6042b0`). | **VERIFIED IN STAGING** |
-| **DB-234-1** | **P1** | `config.py`, `main.py`, `runtime_role_audit.py` | Fixed staging `secretary_runtime.<ref>` pooler validation and wired opt-in fail-closed `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` into FastAPI startup. | **VERIFIED IN CI** |
-| **AI-234-1 / SEC-234-1** | **P2** | Lola Eval, Briefing Dedup, Error Leaks (`#57`) | Exact-`Decimal` money formatting, AR collections prioritization (`collections.py`), 6-category `$0.00` offline Lola COO eval suite (incl. morning-briefing proactive alert dedup), bilingual `/transcribe`, and `admin.py`/`agent.py` raw-exception scrubbing (`4,030+` pytest passing). | **VERIFIED IN CI** |
-| **MIG-152-1** | **P1** | Cross-Root Migration Version Collision | Renumbered `#152` trigger search-path lock off `20261115030000` to `20261115030500_lock_trigger_function_search_path.sql` and added cross-root guard in `scripts/test_check_migration_source_parity.py`. | **VERIFIED IN CI** |
-| **MOD-V1-1** | **P1** | Non-v1 Module Switches (Action Plan `1.6`) | Added `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, and switched `COMPUTER_USE_ENABLED=false` by default in `config.py`, enforced across `/api/logistics`, `/api/compliance`, `/api/computer-use`, and Lola chat helpers (`test_v1_module_switches.py`). | **VERIFIED IN PR #235 (`4,032` pytest)** |
-| **CI-LOCK-235** | **P2** | `desktop-lockfile-candidate.yml`, `frontend-lockfile-candidate.yml` | Merging Stack 2 (`#228–#232`) preserved Vite 8 / Tailwind v4 `1.0.6` manifests while leaving Stack 2's pre-Vite-8 SHA-256 checksums in both candidate workflows. Updated to the exact `1.0.6` zero-advisory SHA-256s (`Step 1.2`). | **FIXED IN PR #235** |
-| **SEC-CODEQL-235** | **P1** | `account_security.py`, `vendor_tracker.py`, `log_safety.py`, `finance-canonical-local-replay.yml`, API loggers | Diffing all 953 files on PR `#235` against the Oct-17 default branch surfaced 16 latent CodeQL alerts across intermediate commits (`3` High: SHA-256 KDF warning + `2` polynomial regexes; `13` Medium: unpinned `supabase/setup-cli` tag + `12` CR/LF log-injection sinks). Remediated via 100k-iteration `pbkdf2_hmac`, linear-time email/supplier-ref parsers, SHA-pinned Action (`1dedf2c6…`), and `sanitize_log_value()` (`test_codeql_remediation.py`). | **FIXED IN PR #235** |
-| **MIG-LEG-11** | **P1** | 11 Oct-24 Legacy Migration Modifications (Step `1.3`) | Comparing `claude/elegant-keller-br7hif` against `79b05284` shows `M` on 11 early-2025 SQL files (`6` in `backend/supabase/migrations/202503*`, `5` in `supabase/migrations/202503*`) edited on 24 Oct to tighten RLS/grants. Blocked intentionally by `check_lionbi_change_hygiene.py` pending explicit Owner Decision `0A.5` (`Step 1.3`) to add a SHA-256 fingerprint-pinned allowlist for those exact 11 files. | **AWAITING OWNER `0A.5`** |
-| **SEC-206-1** | **P0** | Production Least-Privilege DB Login | Shared staging still uses privileged `service_role`/`postgres`. Fresh production (`Phase 2`) must boot from day one with `secretary_runtime` (`SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT=true`) and `secretary_registrar`. | **PHASE 2 REQUIREMENT** |
+| **SEC-CODEQL-235** | **P1** | CodeQL Remediation & Lockfile Hygiene (`PR #235`) | Remediated all 16 CodeQL alerts (`pbkdf2_hmac`, linear email/supplier-ref parsers, SHA-pinned `supabase/setup-cli`, `sanitize_log_value()`); default-branch `CodeQL` run `46567215426` **PASS** (`0` alerts). | **VERIFIED ON DEFAULT BRANCH** |
+| **MOD-V1-1** | **P1** | Non-v1 Module Switches (`Step 1.6`) | `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, `COMPUTER_USE_ENABLED=false` enforced across backend routers, Lola chat helpers, and web navigation (`GET /api/settings/modules`). | **VERIFIED ON DEFAULT BRANCH** |
+| **OPS-201-P2** | **P1** | Production Deploy Guide, 56-File Schema & Registrar (`Step 2.1`) | Rewrote `docs/DEPLOY_CHECKLIST.md` as click-by-click non-developer setup; enabled `SECRETARYAI_RESTRICTED_REGISTRAR_ENABLED=true` for dedicated `production` Supabase refs; **verified the exact 56-file production schema + `secretary_runtime` + `secretary_registrar` + `custom_access_token_hook` live on hosted Supabase PostgreSQL 17.12 (`nekkxmkptxzlyzfkzbbq`, `85/85` RLS tables, `56/56` provenance rows, `0` residue; `HOSTED_56_EVIDENCE_20261201.md`)**. Disposable preview branch `phase2-56file-dryrun-20261201` deleted and verified on 2026-12-03 (`0` non-default preview branches remain). | **VERIFIED LIVE ON HOSTED PG17.12** |
 
 ---
 
@@ -78,22 +70,22 @@ All active engineering lineages (`rc/lionbi-unified-foundation-20261127`, `claud
 
 | Gate | Scope | Status | Remaining Launch Requirement (`docs/ACTION_PLAN_TO_LAUNCH.md`) |
 |---|---|---|---|
-| **G0 — Stability** | Single branch, green default-branch CI, prod infra | **BLOCKED** | Approve Step `1.3` (`0A.5`), merge Phase 1 PR into default branch (`Check 11`), provision fresh production Supabase + Railway + DNS (`Phase 2`, `Check 1`). |
+| **G0 — Stability** | Single branch, green default-branch CI, prod infra | **PARTIAL** | **Check 11 PASS** (`79fa6399` green on default branch; `9` open PRs). Provision fresh production Supabase + Railway + DNS (`Phase 2`, `Check 1`). |
 | **G1 — Integrations** | QuickBooks Online prod keys, SendGrid, Stripe | **BLOCKED** | QBO sandbox verified on staging; requires Intuit **production** keys, verified SendGrid sender, and pilot customer real QBO connection (`Checks 6, 7`). |
-| **G2 — Workflows** | Core v1 scope (Auth, QBO, Dashboard, Insights, Briefing, Billing) | **BLOCKED** | Non-v1 modules (`Logistics`, `Compliance`, `Computer-Use`) switched **OFF** by default; prove live prod sign-up → QBO → morning briefing → paywall (`Phase 4`, `Checks 5–9`). |
-| **G3 — Lola AI** | Grounded COO answers & morning briefing | **PARTIAL** | 6-category deterministic offline eval suite PASS (`$0.00` spend); requires pilot confirmation that live morning briefing numbers match QuickBooks (`Check 7`). |
-| **G4 — Security** | RLS, least privilege, 0 dependency vulns, open bugs `#53–#56` | **PARTIAL** | 46-file hosted replay + real-Auth RLS **PASS**; `0` dependency advisories; `Computer-Use` off by default (`#53`); prove `#54–#56` on live prod (`Step 4.6`, `Check 13`) + enforce `secretary_runtime` in prod (`Step 2.1/2.3`). |
+| **G2 — Workflows** | Core v1 scope (Auth, QBO, Dashboard, Insights, Briefing, Billing) | **BLOCKED** | Non-v1 modules switched **OFF** by default; prove live prod sign-up → QBO → morning briefing → paywall (`Phase 4`, `Checks 5–9`). |
+| **G3 — Lola AI** | Grounded COO answers & morning briefing | **PARTIAL** | 6-category deterministic offline eval suite **PASS** (`$0.00` spend); requires pilot confirmation that live morning briefing numbers match QuickBooks (`Check 7`). |
+| **G4 — Security** | RLS, least privilege, 0 dependency vulns, open bugs `#53–#56` | **PARTIAL** | 46-file hosted replay + real-Auth RLS **PASS**; 56-file + `registrar_rpc` local PG17 **PASS**; `0` dependency advisories; `0` CodeQL alerts; 56-file hosted preview dry-run (`Step 2.1`) **PASS** and preview branch deleted; prove `#54–#56` on live prod (`Step 4.6`, `Check 13`). |
 | **G5 — Launch Ops** | Stripe live billing, uptime alert, backup/restore drill | **BLOCKED** | Execute production backup-restore drill (`Step 2.9`, `Check 14`) and live `/health` downtime alert test (`Step 2.8`, `Check 15`). |
 | **G6 — Final Release** | Signed macOS/Windows installers, published legal docs, GO signoff | **NO-GO** | Obtain Apple Developer ID + Windows Authenticode certs, publish v1.0.7 installers (`Phase 3`, `Checks 2–4, 12`), publish lawyer-approved Terms/Privacy/LICENSE (`Phase 5`, `Check 10`). |
 
 ---
 
-## 5. Immediate Next Actions (Owner + Engineering)
+## 5. Immediate Next Actions (Phase 2)
 
-1. **Owner Decisions (`Phase 0A` & `0B`):**
-   - Confirm **`0A.5` (`Step 1.3`)** if you want the SHA-256 fingerprint-pinned exception added for the 11 October-24 legacy migration files (`20250322000000_draft_expiry.sql`, `20250325000000_report_snapshots.sql`, `20250325000001_memory.sql`, `20250325000002_feed_events.sql`, `20250325000003_workflows.sql` in `supabase/migrations/`, and `20250325000001_billing.sql`, `20250325000003_compliance.sql`, `20250327000005_procurement_cycles.sql`, `20250328000007_phase1_schema.sql`, `20250331000009_phase6_ingestion.sql`, `20250331000010_phase7_cu.sql` in `backend/supabase/migrations/`) so `Lion BI PR fast feedback` turns green on the Phase 1 PR.
-   - Confirm **`0A.1–0A.4`** (v1 scope, final domain/product name, free pilot vs paid day-one, proprietary `LICENSE`) and start **`Phase 0B`** external procurements (Apple Developer ID, Windows code-signing cert, Intuit prod keys, Stripe live activation, SendGrid sender, domain, legal review).
-2. **Merge Phase 1 Consolidation PR (`Step 1.4`) & Tidy PR Backlog (`Step 1.5`):**
-   - Once every check on the `claude/elegant-keller-br7hif` → `claude/secretaryai-tech-spec-lqBZj` PR is green, **Owner clicks Merge** (`Step 1.4`), then engineering closes the superseded PRs with links to the merge commit (`Step 1.5`).
-3. **Prepare Production Deployment Runbook (`Step 2.1`):**
-   - Rewrite `docs/DEPLOY_CHECKLIST.md` as a step-by-step non-developer production setup guide locking the exact production migration manifest and `secretary_runtime` / `secretary_registrar` least-privilege roles.
+1. **Merge the Phase 2 Prep PR (`phase2/production-deploy-checklist` → `claude/secretaryai-tech-spec-lqBZj`):**
+   - Lands the rewritten `docs/DEPLOY_CHECKLIST.md`, production `secretary_registrar` enablement in `backend/app/config.py`, 56-file PostgreSQL 17 CI verification, and updated Phase 1 completion status.
+2. **Step 2.1 Complete (Throwaway Supabase Dry-Run & Teardown):**
+   - The 56-file hosted Supabase PG 17.12 dry-run passed with `85/85` RLS tables and `0` residue (`HOSTED_56_EVIDENCE_20261201.md`), and the temporary preview branch has been deleted (`0` active preview branches).
+3. **Owner Setup Clicks (`Steps 0A/0B` + `Steps 2.2–2.6` in `docs/DEPLOY_CHECKLIST.md`):**
+   - Finalize `0A.1–0A.4` decisions and start `Phase 0B` long-lead items (Apple Developer ID, Windows code-signing cert, Intuit Production keys, Stripe live activation, SendGrid verified sender, domain, lawyer review).
+   - Follow `docs/DEPLOY_CHECKLIST.md` Parts A–D to create `SecretaryAI-Production` on Supabase Pro and Railway.

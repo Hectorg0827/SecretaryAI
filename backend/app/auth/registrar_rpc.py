@@ -53,9 +53,13 @@ async def create_owner_using_registrar(
     and never falls back to the general-purpose DATABASE_URL.
     """
     validate_registrar_dsn(database_url, expected_project_ref=expected_project_ref)
+    # Only disposable localhost CI may connect without TLS (matches the
+    # runtime-role audit); the registrar password and sign-up data are sensitive.
+    local = urlsplit(database_url).hostname in ("localhost", "127.0.0.1")
     conn = await asyncpg.connect(
         dsn=database_url, timeout=8, command_timeout=15,
         statement_cache_size=0,
+        **({} if local else {"ssl": "require"}),
     )
     try:
         row = await conn.fetchrow(

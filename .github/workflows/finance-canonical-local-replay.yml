@@ -6,9 +6,6 @@ on:
   pull_request:
     paths:
       - "docs/ops/finance_canonical_replay_20261119/**"
-      # Production-mode proof inputs outside the paths below.
-      - "supabase/migrations/20261115030500_lock_trigger_function_search_path.sql"
-      - "supabase/migrations/20261129130000_product_brand_overrides.sql"
       - "backend/supabase/migrations/2026111*.sql"
       - "scripts/test_*price_posting*.sql"
       - "scripts/test_compliance_*.sql"

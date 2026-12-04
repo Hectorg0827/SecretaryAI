@@ -183,20 +183,20 @@ it, fewer than ~10 PRs are open, and the v1-off modules are switched off.
 
 ## Phase 2 — Set up production (your time: about 2–3 hours; after Phase 1)
 
-- [ ] **2.1 Claude — refresh the deploy guide.** `docs/DEPLOY_CHECKLIST.md` was
-  written on 17 Oct. *(Guide rewritten, exact 56-file production migration list
-  locked and proven in local PostgreSQL 17 CI, and restricted `secretary_runtime`
-  + `secretary_registrar` production logins enabled in `backend/app/config.py`.
-  Only the ~1–2¢/hr throwaway hosted Supabase dry-run awaits your OK to tick
-  this box.)*
+- [x] **2.1 Claude — refresh the deploy guide.** `docs/DEPLOY_CHECKLIST.md` was
+  written on 17 Oct. *(Done: guide rewritten, exact 56-file production migration
+  list proven both in local PostgreSQL 17 CI and on hosted Supabase PostgreSQL
+  17.12 preview branch `nekkxmkptxzlyzfkzbbq` — `85/85` RLS tables, `56/56`
+  migrations, `0` client `TRUNCATE`, `0` `companies`/`logistics_events` `DELETE`,
+  and both `secretary_runtime` and `secretary_registrar` verified; see
+  `docs/ops/finance_canonical_replay_20261119/HOSTED_56_EVIDENCE_20261201.md`.)*
   - **Database setup is out of date.** Its "paste 9 files by hand" step has been
-    replaced by a tested replay. The 46-file core passed on a throwaway Supabase
-    database on 28 Nov (`docs/ops/finance_canonical_replay_20261119/HOSTED_EVIDENCE_20261128.md`).
-    The full 56-file production set (`85/85` RLS tables) now runs in clean local
-    PostgreSQL 17 CI.
+    replaced by a tested replay. Both the 46-file core (28 Nov) and the full
+    **56-file production set** (1 Dec, `85/85` RLS tables) have passed on a
+    throwaway hosted Supabase PostgreSQL 17.12 database.
   - **Pick one exact file set.** Exact 56-file ordered list written in
-    `docs/DEPLOY_CHECKLIST.md` Part A; ready to test on a throwaway Supabase
-    preview database (~1–2 cents an hour, with your OK) before Step 2.3.
+    `docs/DEPLOY_CHECKLIST.md` Part A and proven on hosted Supabase PostgreSQL
+    17.12.
   - **Least privilege from day one.** `docs/DEPLOY_CHECKLIST.md` Part A & C wire
     `secretary_runtime` (`SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT=true`) for
     routine database checks and `secretary_registrar`

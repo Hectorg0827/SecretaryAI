@@ -62,7 +62,7 @@
 | **FIN-208-1** | **P1** | QuickBooks Online Sandbox AR Reconciliation | Verified live on `SecretaryAI-Staging` including credit memos applied inside payments (`6ecc212e`, `48796aee`) and YoY Insights sales report (`8d6042b0`). | **VERIFIED IN STAGING** |
 | **SEC-CODEQL-235** | **P1** | CodeQL Remediation & Lockfile Hygiene (`PR #235`) | Remediated all 16 CodeQL alerts (`pbkdf2_hmac`, linear email/supplier-ref parsers, SHA-pinned `supabase/setup-cli`, `sanitize_log_value()`); default-branch `CodeQL` run `46567215426` **PASS** (`0` alerts). | **VERIFIED ON DEFAULT BRANCH** |
 | **MOD-V1-1** | **P1** | Non-v1 Module Switches (`Step 1.6`) | `LOGISTICS_ENABLED=false`, `COMPLIANCE_ENABLED=false`, `COMPUTER_USE_ENABLED=false` enforced across backend routers, Lola chat helpers, and web navigation (`GET /api/settings/modules`). | **VERIFIED ON DEFAULT BRANCH** |
-| **OPS-201-P2** | **P1** | Production Deploy Guide, 56-File Schema & Registrar (`Step 2.1`) | Rewrote `docs/DEPLOY_CHECKLIST.md` as click-by-click non-developer setup; enabled `SECRETARYAI_RESTRICTED_REGISTRAR_ENABLED=true` for dedicated `production` Supabase refs (`refusing` staging/preview refs); added clean local PostgreSQL 17 CI proof of all **56** ordered migrations (`85/85` RLS tables) + `registrar_rpc`. Hosted throwaway Supabase preview dry-run (~1–2¢/hr) awaits owner OK. | **VERIFIED IN LOCAL PG17 CI** |
+| **OPS-201-P2** | **P1** | Production Deploy Guide, 56-File Schema & Registrar (`Step 2.1`) | Rewrote `docs/DEPLOY_CHECKLIST.md` as click-by-click non-developer setup; enabled `SECRETARYAI_RESTRICTED_REGISTRAR_ENABLED=true` for dedicated `production` Supabase refs; **verified the exact 56-file production schema + `secretary_runtime` + `secretary_registrar` + `custom_access_token_hook` live on hosted Supabase PostgreSQL 17.12 (`nekkxmkptxzlyzfkzbbq`, `85/85` RLS tables, `56/56` provenance rows, `0` residue; `HOSTED_56_EVIDENCE_20261201.md`)**. Disposable preview branch `phase2-56file-dryrun-20261201` deleted and verified on 2026-12-03 (`0` non-default preview branches remain). | **VERIFIED LIVE ON HOSTED PG17.12** |
 
 ---
 
@@ -74,7 +74,7 @@
 | **G1 — Integrations** | QuickBooks Online prod keys, SendGrid, Stripe | **BLOCKED** | QBO sandbox verified on staging; requires Intuit **production** keys, verified SendGrid sender, and pilot customer real QBO connection (`Checks 6, 7`). |
 | **G2 — Workflows** | Core v1 scope (Auth, QBO, Dashboard, Insights, Briefing, Billing) | **BLOCKED** | Non-v1 modules switched **OFF** by default; prove live prod sign-up → QBO → morning briefing → paywall (`Phase 4`, `Checks 5–9`). |
 | **G3 — Lola AI** | Grounded COO answers & morning briefing | **PARTIAL** | 6-category deterministic offline eval suite **PASS** (`$0.00` spend); requires pilot confirmation that live morning briefing numbers match QuickBooks (`Check 7`). |
-| **G4 — Security** | RLS, least privilege, 0 dependency vulns, open bugs `#53–#56` | **PARTIAL** | 46-file hosted replay + real-Auth RLS **PASS**; 56-file + `registrar_rpc` local PG17 **PASS**; `0` dependency advisories; `0` CodeQL alerts; run 56-file hosted preview dry-run (`Step 2.1`) and prove `#54–#56` on live prod (`Step 4.6`, `Check 13`). |
+| **G4 — Security** | RLS, least privilege, 0 dependency vulns, open bugs `#53–#56` | **PARTIAL** | 46-file hosted replay + real-Auth RLS **PASS**; 56-file + `registrar_rpc` local PG17 **PASS**; `0` dependency advisories; `0` CodeQL alerts; 56-file hosted preview dry-run (`Step 2.1`) **PASS** and preview branch deleted; prove `#54–#56` on live prod (`Step 4.6`, `Check 13`). |
 | **G5 — Launch Ops** | Stripe live billing, uptime alert, backup/restore drill | **BLOCKED** | Execute production backup-restore drill (`Step 2.9`, `Check 14`) and live `/health` downtime alert test (`Step 2.8`, `Check 15`). |
 | **G6 — Final Release** | Signed macOS/Windows installers, published legal docs, GO signoff | **NO-GO** | Obtain Apple Developer ID + Windows Authenticode certs, publish v1.0.7 installers (`Phase 3`, `Checks 2–4, 12`), publish lawyer-approved Terms/Privacy/LICENSE (`Phase 5`, `Check 10`). |
 
@@ -84,8 +84,8 @@
 
 1. **Merge the Phase 2 Prep PR (`phase2/production-deploy-checklist` → `claude/secretaryai-tech-spec-lqBZj`):**
    - Lands the rewritten `docs/DEPLOY_CHECKLIST.md`, production `secretary_registrar` enablement in `backend/app/config.py`, 56-file PostgreSQL 17 CI verification, and updated Phase 1 completion status.
-2. **Approve the ~1–2¢ Throwaway Supabase Dry-Run (`Step 2.1` Final Check):**
-   - With owner approval in session, run the exact 56-file production schema + `registrar_rpc` + `secretary_runtime` / `secretary_registrar` checks on a temporary `with_data=false` Supabase preview branch and delete it immediately afterwards.
+2. **Step 2.1 Complete (Throwaway Supabase Dry-Run & Teardown):**
+   - The 56-file hosted Supabase PG 17.12 dry-run passed with `85/85` RLS tables and `0` residue (`HOSTED_56_EVIDENCE_20261201.md`), and the temporary preview branch has been deleted (`0` active preview branches).
 3. **Owner Setup Clicks (`Steps 0A/0B` + `Steps 2.2–2.6` in `docs/DEPLOY_CHECKLIST.md`):**
    - Finalize `0A.1–0A.4` decisions and start `Phase 0B` long-lead items (Apple Developer ID, Windows code-signing cert, Intuit Production keys, Stripe live activation, SendGrid verified sender, domain, lawyer review).
    - Follow `docs/DEPLOY_CHECKLIST.md` Parts A–D to create `SecretaryAI-Production` on Supabase Pro and Railway.

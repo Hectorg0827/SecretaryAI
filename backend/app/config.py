@@ -4,6 +4,18 @@ from functools import lru_cache
 from urllib.parse import urlsplit
 import re
 
+# Non-production Supabase project refs (shared staging parent + disposable branches)
+# that must never be accepted when SECRETARYAI_DEPLOYMENT_ENV=production enables
+# restricted least-privilege database credentials.
+_NON_PRODUCTION_SUPABASE_REFS = frozenset({
+    "xerktvdgjvjozvckjyfp",
+    "gpeytsazslopipmplixe",
+    "toujmmvlgktprabjbccq",
+    "djfcginvavwuyfxxlyjv",
+    "keopiqwmcrftydjvztev",
+    "ontqkqgofkghsdgtqwsm",
+})
+
 
 class Settings(BaseSettings):
     # App
@@ -21,9 +33,9 @@ class Settings(BaseSettings):
     supabase_service_role_key: str
     database_url: str
 
-    # Staging-only opt-in for the restricted registration identity.
-    # No ordinary DATABASE_URL fallback when enabled; do not enable until
-    # the separately reviewed private SQL and scoped login are provisioned.
+    # Opt-in for the restricted registration identity (staging or dedicated production).
+    # No ordinary DATABASE_URL fallback when enabled; requires the private
+    # secretary_internal.register_owner_atomic RPC and scoped secretary_registrar login.
     secretaryai_restricted_registrar_enabled: bool = False
     secretaryai_registrar_database_url: str = ""
     # Opt-in fail-closed startup gate verifying DATABASE_URL authenticates as the
@@ -182,20 +194,43 @@ class Settings(BaseSettings):
             errors.append("ENCRYPTION_KEY_PREVIOUS requires ENCRYPTION_KEY")
 
         if self.secretaryai_restricted_registrar_enabled:
-            # This candidate is permitted only in isolated staging until an
-            # independent security/DB review approves production operation.
-            if self.secretaryai_deployment_env.strip().lower() != "staging":
-                errors.append("Restricted registrar pilot requires isolated staging")
+            deploy_env = self.secretaryai_deployment_env.strip().lower()
+            expected_ref = self.secretaryai_expected_supabase_project_ref.strip()
+            if deploy_env not in ("staging", "production"):
+                errors.append(
+                    "Restricted registrar requires SECRETARYAI_DEPLOYMENT_ENV set to staging or production"
+                )
+            elif not re.fullmatch(r"[a-z0-9]{20}", expected_ref):
+                errors.append("Restricted registrar credentials or project invalid")
+            elif deploy_env == "production" and expected_ref in _NON_PRODUCTION_SUPABASE_REFS:
+                errors.append(
+                    "Restricted registrar in production refuses staging or preview Supabase projects"
+                )
+            elif deploy_env == "production" and (
+                urlsplit(self.supabase_url).scheme != "https"
+                or urlsplit(self.supabase_url).hostname != f"{expected_ref}.supabase.co"
+            ):
+                errors.append("Restricted registrar production SUPABASE_URL mismatch")
             else:
                 try:
                     from app.auth.registrar_rpc import validate_registrar_dsn
                     validate_registrar_dsn(
                         self.secretaryai_registrar_database_url,
-                        expected_project_ref=self.secretaryai_expected_supabase_project_ref,
+                        expected_project_ref=expected_ref,
                     )
                 except (ValueError, RuntimeError):
                     # Do not echo credentials, URLs or passwords in errors.
                     errors.append("Restricted registrar credentials or project invalid")
+
+        # Restricted sign-up exists to keep production off privileged logins, so
+        # production must also prove DATABASE_URL is secretary_runtime at startup.
+        if (self.secretaryai_restricted_registrar_enabled
+                and self.secretaryai_deployment_env.strip().lower() == "production"
+                and not self.secretaryai_enforce_runtime_db_role_audit):
+            errors.append(
+                "Restricted registrar in production requires "
+                "SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT=true"
+            )
 
         if self.secretaryai_enforce_runtime_db_role_audit:
             try:

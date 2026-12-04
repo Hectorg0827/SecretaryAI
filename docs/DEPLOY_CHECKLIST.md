@@ -1,355 +1,354 @@
-# Deploy SecretaryAI — owner's checklist
+# Deploy SecretaryAI (Lion BI) to Production — Owner's Click-by-Click Guide
 
-This is the step-by-step for getting a working backend online. It is written
-for someone who does not write code. Everything is a click or a copy-paste.
+**Updated 30 Nov 2026** against the unified default branch (`claude/secretaryai-tech-spec-lqBZj`).  
+This replaces the 17 October checklist (which told you to paste 9 old SQL files by hand and use the master database password inside the app).
 
-**Why this blocks everything:** the desktop app has the backend's web address
-baked into it when it is built. Until a real backend exists, the app installs
-fine and then fails the moment anyone tries to sign in. Exit criteria 1–7 and
-9 all wait on this.
+Everything below is written for a non-developer as numbered clicks. Each step says who does it:
+- **[You]** — needs your login, payment card, password manager, or click.
+- **[Claude]** — an AI engineering session runs the automated script for you.
+- **[Both]** — Claude prepares or runs the check, and you approve or click.
 
-**Time:** about 90 minutes of your attention, plus waiting on builds.
-
-**Nothing here has been done for you.** No agent can create accounts, enter a
-card, or point a domain. Steps marked **[you]** need you specifically.
+> **Three golden safety rules:**
+> 1. **Never turn `SecretaryAI-Staging` into production.** Build production fresh in its own Supabase project and its own Railway project.
+> 2. **Never paste a password or secret key into chat.** Put keys directly into Supabase, Railway, or GitHub Secrets, and save a copy in your password manager.
+> 3. **Never give the running app the master `postgres` login.** Production runs from day one with two restricted logins (`secretary_runtime` and `secretary_registrar`) that cannot delete companies or wipe audit ledgers.
 
 ---
 
-## Before you start — what you need to buy or fetch
+## Before you start — what to have ready
 
-| # | Thing | Where | Cost |
+| # | Item | Where to get it | Rough cost |
 |---|---|---|---|
-| 1 | Supabase account (the database) | supabase.com | Free tier works to start; ~$25/mo for production |
-| 2 | Railway account (runs the server) | railway.app | ~$5–20/mo, needs a card |
-| 3 | Anthropic API key (the AI) | console.anthropic.com | Pay per use |
-| 4 | SendGrid API key (sends the briefing emails) | sendgrid.com | Free tier ~100 emails/day |
-| 5 | Intuit app credentials (QuickBooks) | developer.intuit.com | Free |
-
-Steps 4 and 5 can wait — the backend starts without them, it just won't send
-email or connect QuickBooks until they're set.
-
----
-
-## Part A — Create the database (Supabase)
-
-1. **[you]** Go to **supabase.com** and sign in.
-2. Click **New project**. Name it `secretaryai`. Choose a region near your
-   customers. Set a database password and **save it somewhere safe** — you
-   cannot see it again, and you need it in Part C.
-3. Wait for the project to finish provisioning (about 2 minutes).
-4. In the left sidebar click **SQL Editor**, then **New query**.
-5. Now apply the database structure. There are **nine files and the order
-   matters** — the later files build on the first. For each file below,
-   in order: open it on GitHub, click the **Copy raw file** button, paste it
-   into the Supabase SQL Editor, and click **Run**. Wait for "Success" before
-   starting the next one.
-   1. `database/schema.sql`
-   2. `database/schema_v2_additions.sql`
-   3. `database/schema_v3_integrations.sql`
-   4. `database/schema_v4_connector_secret_digest.sql` (migrates existing plaintext connector secrets to SHA-256 digests; apply before deploying the upgraded API)
-   5. `database/schema_v5_stock_ledger.sql` (internal stock-ledger tables and protected posting procedure; **only after its exact-commit PostgreSQL CI and staging migration validation pass**).
-   6. `database/schema_v6_purchasing_receiving.sql` (tenant-scoped purchase orders, separate approvals and exact-once receipts; **test the migration and rollback plan on staging first**).
-   7. `database/schema_v7_purchasing_evidence.sql` (internal unverified procurement evidence metadata, **not** actual uploaded or verified documents).
-   8. `database/schema_v8_evidence_integrity.sql` (private-quarantine byte-integrity records only; no malware or accounting authorization).
-   9. `database/schema_v9_malware_review.sql` (local ClamAV scan attestations and independent, non-viewing review authorization).
-> **Migration safety:** For a real existing database, schedule a backup
-> and test the chosen migration in staging before applying it in production.
-> If your deployment already runs the Supabase migration files, do **not**
-> paste the equivalent `database/schema_v5_stock_ledger.sql` into SQL Editor
-> again. Never apply the manual, root-Supabase and backend-Supabase copies
-> sequentially. This feature is not a publicly usable receiving workflow yet. Apply V6 only after V5, using the same chosen migration path.
-
-6. In the left sidebar click **Settings → API**. Leave this tab open — you
-   need three values from it in Part C: the **Project URL**, the **anon**
-   key, and the **service_role** key.
-
-> The `service_role` key bypasses all row-level security. Treat it like a
-> password. Never put it in the desktop app, the website, or a chat message.
+| 1 | **Domain name** (for example `secretaryai.com`) | Your domain registrar (Cloudflare, Namecheap, GoDaddy, etc.) | ~$10–50/yr |
+| 2 | **Supabase Pro plan** (includes daily automatic backups) | `supabase.com` | ~$25/mo |
+| 3 | **Railway account** with a card on file | `railway.app` | ~$15–30/mo |
+| 4 | **Anthropic API key** (powers Lola) | `console.anthropic.com` → API Keys | Pay per use |
+| 5 | **SendGrid verified sender + API key** (sends morning briefings) | `sendgrid.com` | Free tier to start |
+| 6 | **QuickBooks Online Production keys** (`Client ID` + `Client Secret`) | `developer.intuit.com` → your app → **Production** keys | Free |
+| 7 | **Stripe live keys** (only when charging cards; skip if starting with a free pilot) | `dashboard.stripe.com` → Developers → API keys (**Live mode**) | % per payment |
 
 ---
 
-## Part B — Run the server (Railway)
+## Part A — Create and build the production database (Supabase)
 
-You create **four** things here. Three of them are the application; people
-routinely forget the third one and then wonder why no emails ever arrive.
+### Step A1 — Create the new production project
+1. **[You]** Go to **supabase.com** and sign in.
+2. **[You]** Confirm your organization is on the **Pro** plan (left sidebar → **Billing**). Daily backups require Pro.
+3. **[You]** Click **New project**:
+   - **Name:** `SecretaryAI-Production` *(do not touch `SecretaryAI-Staging`)*
+   - **Database Password:** click **Generate a password**, copy it into your password manager labeled `Supabase Master Admin Password (Migrations Only)`, and **do not use this password in Railway**.
+   - **Region:** pick the region closest to your customers (for example **East US — North Virginia**).
+   - Click **Create new project** and wait about 2 minutes until it says **Active**.
+4. **[You]** Click **Project Settings** (gear icon at the bottom of the left sidebar) → **General**:
+   - Copy the **Reference ID** (a 20-character lowercase code like `abcdefghijklmnpqrstu`). We call this `<PROD_REF>` below.
+5. **[You]** Click **Project Settings → Database**:
+   - Under **Connection string → Transaction pooler**, note the host name (it looks like `aws-0-us-east-1.pooler.supabase.com` on port `6543`). We call this `<POOLER_HOST>` below.
+6. **[You]** Click **Project Settings → API** and keep this tab open for Part C. You will copy three values from here into Railway:
+   - **Project URL** (`https://<PROD_REF>.supabase.co`)
+   - **`anon` `public` key**
+   - **`service_role` `secret` key** *(treat like a master password — server-only, never in browser/desktop/chat)*
 
-1. **[you]** Go to **railway.app**, sign in with GitHub, and add a payment
-   method (**Settings → Billing**). The free trial runs out and the services
-   stop without warning.
-2. Click **New Project → Empty project**. Name it `secretaryai`.
-3. **Add Redis.** Click **New → Database → Add Redis**. Before considering production secure, verify the Redis service has durable persistence/AOF enabled. A revoked JWT must remain revoked after a Redis restart. If your Railway Redis plan cannot guarantee that, do **not** launch; use a durable revocation store or change the Redis deployment. See `docs/BACKUP_RESTORE.md`.
-4. **Add the API service.** Click **New → GitHub Repo → SecretaryAI**.
-   - Open the new service, go to **Settings**.
-   - Under **Source**, set **Root Directory** to `backend`
-   - Railway will find the `Dockerfile` by itself. Do not set a start command.
-   - Go to **Variables** and enter everything from the Part C table.
-   - Go to **Settings → Networking** and click **Generate Domain**.
-     **Write down the address it gives you** (something like
-     `secretaryai-production-a1b2.up.railway.app`). That is your API address
-     and you need it in Parts C, D and E.
-5. **Add the background worker.** Click **New → GitHub Repo → SecretaryAI**
-   again (yes, the same repo — it runs different code).
-   - **Settings → Source → Root Directory**: `backend`
-   - **Settings → Deploy → Custom Start Command**:
-     `celery -A celery_app worker --loglevel=info --concurrency=2`
-   - **Variables**: the same values as the API service.
-   - Do **not** generate a domain for this one.
-6. **Add the scheduler.** Click **New → GitHub Repo → SecretaryAI** a third
-   time.
-   - **Settings → Source → Root Directory**: `backend`
-   - **Settings → Deploy → Custom Start Command**:
-     `celery -A celery_app beat --loglevel=info`
-   - **Variables**: the same values again.
-   - No domain.
+### Step A2 — Dry-run the exact 56-file schema on a throwaway preview database first (Step 2.1)
+> Needs the three prerequisites listed under Step A3 first.
 
-> **Do not skip step 6.** The worker in step 5 only does work when something
-> tells it to. The scheduler is the thing that tells it to. Without it the
-> 7 AM morning briefing, the 2 AM overnight scan and the sync checks never
-> run at all — the product looks alive and silently does nothing. This is
-> exit criterion 7, and the older `RAILWAY_DEPLOYMENT.md` guide omits it.
+Before touching `SecretaryAI-Production`, we prove the exact 56-file production schema on a throwaway Supabase preview branch (costs ~1–2 cents for a few minutes, then gets deleted):
+1. **[Both]** In a Claude session, give approval to run the 56-file hosted dry-run on a temporary `with_data=false` preview branch and delete the preview branch immediately afterwards.
+2. **[Claude]** Runs preflight, applies all **56 migration files** + the post-replay security setup + restricted role checks, confirms `0` errors and `85/85` Row-Level Security tables, and deletes the temporary branch (`$0.00/hr` ongoing cost).
+
+### Step A3 — Build `SecretaryAI-Production` (Step 2.3)
+
+> **Not ready yet — three pieces must be built and reviewed first** (each as its own small pull request). Until all three are merged, Steps A2 and A3 stop here:
+> 1. **Restricted runtime login setup.** Nothing in the repository creates `secretary_runtime` with its least-privilege permissions yet (the only `CREATE ROLE secretary_runtime` is a test fixture in `scripts/test_runtime_db_role_audit_integration.py`). A reviewed setup script is needed, and the 56-file CI check must prove the role exists with no admin, `BYPASSRLS` or `companies` `DELETE` rights.
+> 2. **Sign-up procedure as a real migration.** `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql` is marked review-only and must first become a versioned, reviewed migration (see `docs/compliance/DEDICATED_REGISTRAR_PRIVILEGE_GATE_20261116.md`).
+> 3. **Production mode for the post-setup security script.** The Auth token hook `secretary_internal.custom_access_token_hook(jsonb)` and the `TRUNCATE`/`DELETE` revocations come from `docs/ops/finance_canonical_replay_20261119/hosted_post_replay_least_privilege.py`, which today only has `finance-uat` and `rls-acceptance` modes. It needs a reviewed production mode.
+
+Once Step A2 passes and the three pieces above are merged:
+1. **[Both]** Give Claude your `<PROD_REF>` (the 20-character ID — **not** any password) and explicitly say in that session: *"I approve building the empty production database `<PROD_REF>` with the 56-file production schema."*
+2. **[Claude]** Runs the **empty-database check** first (refuses to proceed unless there are `0` tables and `0` users).
+3. **[Claude]** Applies the **exact 56-file production migration list** (listed below) plus the post-setup security rules:
+   - Enables Row-Level Security (`ENABLE ROW LEVEL SECURITY`) on all **85** public tables.
+   - Removes `TRUNCATE` from `PUBLIC`, `anon`, and `authenticated` across all public tables.
+   - Removes `DELETE` on `public.companies`, `public.users`, and `public.logistics_events` from `PUBLIC`, `anon`, `authenticated`, and `service_role`.
+   - Installs the Supabase Auth token hook `secretary_internal.custom_access_token_hook(jsonb)` using the production mode of `hosted_post_replay_least_privilege.py` (prerequisite 3), and the private sign-up procedure `secretary_internal.register_owner_atomic(text, text, text, text)` from its versioned migration (prerequisite 2).
+   - Creates the two restricted roles (`secretary_runtime` from prerequisite 1, `secretary_registrar` from prerequisite 2) with login disabled until you set their passwords in the next click.
+4. **[You]** Set the two restricted app passwords yourself (so Claude never sees them):
+   - Generate **two** separate strong random passwords in your password manager (letters + numbers only avoids URL-encoding mistakes):
+     - `RUNTIME_DB_PASSWORD` (for `secretary_runtime`)
+     - `REGISTRAR_DB_PASSWORD` (for `secretary_registrar`)
+   - In Supabase (`SecretaryAI-Production`) → left sidebar → **SQL Editor** → **New query**, paste the two lines below, put your two generated passwords inside the single quotes, and click **Run**:
+     ```sql
+     ALTER ROLE secretary_runtime WITH LOGIN PASSWORD 'PASTE_RUNTIME_DB_PASSWORD_HERE';
+     ALTER ROLE secretary_registrar WITH LOGIN PASSWORD 'PASTE_REGISTRAR_DB_PASSWORD_HERE';
+     ```
+   - Delete that SQL Editor tab afterwards so the passwords aren't sitting on screen.
+5. **[You]** Turn on the Supabase Auth Company-ID Hook:
+   - In Supabase left sidebar, click **Authentication → Hooks (Beta)**.
+   - Next to **Customize Access Token (JWT) Claims**, click **Enable hook**.
+   - Select **Postgres Function**, schema **`secretary_internal`**, function **`custom_access_token_hook`**, and click **Save**.
+6. **[Claude]** Re-runs the read-only safety verification to confirm all **85** tables have Row-Level Security on, client `TRUNCATE` is `0`, `companies` / `logistics_events` `DELETE` is `0`, and both restricted roles have zero admin privileges.
+
+### Exact 56-file production migration manifest (for audit reference — do not paste by hand)
+Production receives **one exact, version-ordered 56-file set** (verified automatically in GitHub Actions workflow `.github/workflows/finance-canonical-local-replay.yml`):
+
+1. **46 Canonical Core Migrations** (`docs/ops/finance_canonical_replay_20261119/migrations/`, verified by `materialize.py` SHA-1/MD5 provenance):
+   - `20240101000000_initial_schema.sql`
+   - `20240601000000_v2_additions.sql`
+   - `20240901000000_v3_integrations.sql`
+   - `20261017000000_connector_install_secret_digest.sql`
+   - `20261017010000_stock_ledger.sql`
+   - `20261024041419_secretaryai_v6_purchasing_receiving.sql`
+   - `20261024041432_secretaryai_v7_purchasing_evidence.sql`
+   - `20261024041434_secretaryai_v8_evidence_integrity.sql`
+   - `20261024041436_secretaryai_v9_malware_review.sql`
+   - `20261024041442_secretaryai_v10_agent_execution_ledger.sql`
+   - `20261024041444_secretaryai_v11_atomic_agent_execution_claims.sql`
+   - `20261024041446_secretaryai_v12_dedicated_execution_role.sql`
+   - `20261024041453_secretaryai_v13_atomic_durable_draft_approval.sql`
+   - `20261024041455_secretaryai_v14_immutable_approved_email_payload.sql`
+   - `20261024041457_secretaryai_v15_staging_email_allowlist_claim.sql`
+   - `20261024041616_secretaryai_v16_trigger_function_search_paths.sql`
+   - `20261024050017_secretaryai_legacy_draft_expiry_secure.sql`
+   - `20261024050020_secretaryai_legacy_ingested_file_hash.sql`
+   - `20261024050021_secretaryai_legacy_reports_tenant_read_only.sql`
+   - `20261024050023_secretaryai_legacy_memory_tenant_read_only.sql`
+   - `20261024050032_secretaryai_legacy_feed_events_tenant_read_only.sql`
+   - `20261024050034_secretaryai_legacy_workflows_tenant_read_only.sql`
+   - `20261024050036_secretaryai_legacy_connector_fields.sql`
+   - `20261024050041_secretaryai_legacy_conductor_end_user.sql`
+   - `20261024050559_secretaryai_staging_billing_backend_only.sql`
+   - `20261024050601_secretaryai_staging_compliance_tenant_read_only.sql`
+   - `20261024050603_secretaryai_staging_hardened_ingestion_queues.sql`
+   - `20261024050605_secretaryai_staging_hardened_computer_use_queue.sql`
+   - `20261024051615_secretaryai_staging_phase1_private_control_plane.sql`
+   - `20261024051620_secretaryai_staging_phase4_capability_routes.sql`
+   - `20261024051622_secretaryai_staging_procurement_cycles_read_only.sql`
+   - `20261024051624_secretaryai_staging_qbo_token_expiry.sql`
+   - `20261024051626_secretaryai_staging_private_morning_briefings.sql`
+   - `20261102092256_secretaryai_stripe_billing_safety.sql`
+   - `20261102232409_billing_checkout_historical_invoice_safety.sql`
+   - `20261103022426_onboarding_audit_consistency.sql`
+   - `20261106030900_qbo_token_refresh_timestamp.sql`
+   - `20261108034956_provisional_purchasing_cost_assessments.sql`
+   - `20261111005641_logistics_journey.sql`
+   - `20261111005840_lola_core.sql`
+   - `20261111010558_gate6b_finance_department_roles.sql`
+   - `20261112043411_lola_conversation_owner_rls_staging.sql`
+   - `20261114033708_lola_employee_private_intelligence.sql`
+   - `20261114041719_lola_whatsapp_consent_and_ownership.sql`
+   - `20261114162323_pricing_pricebook_cost_basis_staging_20261114.sql`
+   - `20261114163243_pricing_pricebook_fk_indexes_staging_20261114.sql`
+2. **10 Post-Nov-14 Ordered Migrations** (kept in strict timestamp order so future `v1.1` migrations apply cleanly without version gaps):
+   - `backend/supabase/migrations/20261114230000_logistics_events_service_delete_revoke.sql`
+   - `backend/supabase/migrations/20261115000000_compliance_atomic_policy_audit.sql`
+   - `backend/supabase/migrations/20261115010000_compliance_price_posting_rulebook.sql`
+   - `backend/supabase/migrations/20261115020000_price_posting_human_attestation.sql`
+   - `backend/supabase/migrations/20261115030000_price_posting_preparation_ledger.sql`
+   - `supabase/migrations/20261115030500_lock_trigger_function_search_path.sql`
+   - `backend/supabase/migrations/20261115040000_price_posting_specific_policy_guard.sql`
+   - `backend/supabase/migrations/20261115050000_price_posting_accounting_observations.sql`
+   - `backend/supabase/migrations/20261115060000_price_posting_capture_bindings.sql`
+   - `supabase/migrations/20261129130000_product_brand_overrides.sql` *(powers brand grouping in the v1 Insights YoY Sales Report)*
+3. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
+   - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 
 ---
 
-## Part C — Environment variables
+## Part B — Create the 5 production services (Railway)
 
-Put these in the **Variables** tab of **all three** services (API, worker,
-scheduler). Railway lets you paste many at once with its **Raw Editor**.
+Production runs **five** services inside one new Railway project: **Redis**, **Server (`api`)**, **Background Worker (`worker`)**, **Scheduler (`beat`)**, and **Website (`web`)**.
 
-### Required — the server refuses to start without these six
+1. **[You]** Go to **railway.app**, sign in, and confirm a payment card is attached (**Workspace Settings → Billing**).
+2. **[You]** Click **New Project → Empty Project**. Rename the project at the top left to **`SecretaryAI-Production`**.
+3. **[You]** **Service 1 — Redis:**
+   - Click **+ Create → Database → Add Redis**.
+   - Click the new **Redis** card → **Settings**: confirm a **Volume** is attached under **Volumes** and persistence (`--appendonly yes`) is active so logged-out sessions stay revoked across restarts.
+4. **[You]** **Service 2 — Server (`api`):**
+   - Click **+ Create → GitHub Repo → `Hectorg0827/SecretaryAI`**.
+   - Click the new service card → **Settings**:
+     - Rename the service to **`api`**.
+     - **Source → Branch:** `claude/secretaryai-tech-spec-lqBZj`
+     - **Source → Root Directory:** `backend`
+     - Leave **Custom Start Command** empty (Railway uses `backend/Dockerfile` automatically).
+     - **Networking → Public Networking:** click **Generate Domain** (and in Part D you will attach `api.<your-domain>` here).
+5. **[You]** **Service 3 — Background Worker (`worker`):**
+   - Click **+ Create → GitHub Repo → `Hectorg0827/SecretaryAI`** again.
+   - Click the card → **Settings**:
+     - Rename the service to **`worker`**.
+     - **Source → Branch:** `claude/secretaryai-tech-spec-lqBZj`
+     - **Source → Root Directory:** `backend`
+     - **Deploy → Custom Start Command:**
+       ```
+       celery -A celery_app worker --loglevel=info --concurrency=2
+       ```
+     - **Do not** generate a public domain for `worker`.
+6. **[You]** **Service 4 — Scheduler (`beat`)** *(do not skip — this triggers the 7 AM morning briefing)*:
+   - Click **+ Create → GitHub Repo → `Hectorg0827/SecretaryAI`** a third time.
+   - Click the card → **Settings**:
+     - Rename the service to **`beat`**.
+     - **Source → Branch:** `claude/secretaryai-tech-spec-lqBZj`
+     - **Source → Root Directory:** `backend`
+     - **Deploy → Custom Start Command:**
+       ```
+       celery -A celery_app beat --loglevel=info
+       ```
+     - **Deploy → Replicas:** keep at **`1`** (never run more than 1 scheduler).
+     - **Do not** generate a public domain for `beat`.
+7. **[You]** **Service 5 — Website (`web`):**
+   - Click **+ Create → GitHub Repo → `Hectorg0827/SecretaryAI`** a fourth time.
+   - Click the card → **Settings**:
+     - Rename the service to **`web`**.
+     - **Source → Branch:** `claude/secretaryai-tech-spec-lqBZj`
+     - **Source → Root Directory:** `frontend`
+     - Leave **Custom Start Command** empty (Railway uses `frontend/Dockerfile` automatically).
+     - **Networking → Public Networking:** click **Generate Domain** (and in Part D you will attach `app.<your-domain>` here).
 
-| Variable | What to put | Where it comes from |
+---
+
+## Part C — Paste settings and secret keys (Railway Variables)
+
+> **Tip to avoid pasting 3 times:** In Railway `SecretaryAI-Production`, click **Project Settings → Shared Variables**, add the backend variables below once, and share them with **`api`**, **`worker`**, and **`beat`** (do **not** share backend secrets with **`web`**). The two sign-up variables in table 2 go on **`api` only** — never in Shared Variables.
+
+### 1. Variables for **`api`**, **`worker`**, and **`beat`**
+
+#### Core security & database (least-privilege — never use `postgres`)
+| Variable | Exact value to enter | Where it comes from |
 |---|---|---|
-| `SECRET_KEY` | A random 64-character hex string | Generate one at `https://generate-secret.vercel.app/64` — must be at least 32 characters or startup fails with an error saying so |
-| `SUPABASE_URL` | `https://xxxx.supabase.co` | Part A step 6, "Project URL" |
-| `SUPABASE_ANON_KEY` | Long string starting `eyJ...` | Part A step 6, "anon" |
-| `SUPABASE_SERVICE_ROLE_KEY` | Long string starting `eyJ...` | Part A step 6, "service_role" |
-| `DATABASE_URL` | `postgresql://postgres:YOUR-PASSWORD@db.xxxx.supabase.co:5432/postgres` | Supabase → Settings → Database; put the Part A step 2 password where it says `YOUR-PASSWORD` |
-| `ANTHROPIC_API_KEY` | `sk-ant-api03-...` | console.anthropic.com → API keys |
+| `SECRET_KEY` | A fresh 64-character random hex string | Generate locally or in your password manager (at least 32 characters) |
+| `ENCRYPTION_KEY` | A **second, different** 64-character random hex string | Must be at least 32 characters and **different** from `SECRET_KEY` |
+| `DEBUG` | `false` | Type `false` |
+| `SECRETARYAI_DEPLOYMENT_ENV` | `production` | Type `production` |
+| `SECRETARYAI_EXPECTED_SUPABASE_PROJECT_REF` | `<PROD_REF>` | The 20-character Supabase Reference ID from Part A Step A1.4 |
+| `SUPABASE_URL` | `https://<PROD_REF>.supabase.co` | Supabase → Project Settings → API → Project URL |
+| `SUPABASE_ANON_KEY` | `eyJ...` | Supabase → Project Settings → API → `anon` `public` |
+| `SUPABASE_SERVICE_ROLE_KEY` | `eyJ...` | Supabase → Project Settings → API → `service_role` `secret` |
+| `DATABASE_URL` | `postgresql://secretary_runtime.<PROD_REF>:RUNTIME_DB_PASSWORD@<POOLER_HOST>:6543/postgres` | Restricted runtime login from Part A Step A3.4 (never `postgres`) |
+| `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` | `true` | Verifies at startup that `DATABASE_URL` cannot bypass RLS or delete companies |
+| `REDIS_URL` | `${{Redis.REDIS_URL}}` | Type literally with braces — Railway fills in your Redis URL |
+| `ANTHROPIC_API_KEY` | `sk-ant-api03-...` | `console.anthropic.com` → API Keys |
 
-### Required for this to behave like production
+#### Sign-up login — **`api` service only** (not `worker`, not `beat`)
+Only the website's sign-up page uses this login. Keeping it off `worker` and `beat` means a problem in a background job can't create accounts.
+1. **[You]** In Railway, click the **`api`** service → **Variables** → **New Variable**, and add these two (do not add them to Shared Variables):
 
-| Variable | What to put |
+| Variable | Exact value to enter | Where it comes from |
+|---|---|---|
+| `SECRETARYAI_RESTRICTED_REGISTRAR_ENABLED` | `true` | Routes sign-ups through the restricted sign-up login |
+| `SECRETARYAI_REGISTRAR_DATABASE_URL` | `postgresql://secretary_registrar.<PROD_REF>:REGISTRAR_DB_PASSWORD@<POOLER_HOST>:6543/postgres` | Restricted sign-up login from Part A Step A3.4 |
+
+The app refuses to start in production with the sign-up login switched on unless `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` is `true`, and it only talks to the sign-up login over an encrypted connection.
+
+#### Web addresses & version 1 module switches
+| Variable | Exact value to enter | Why |
+|---|---|---|
+| `FRONTEND_URL` | `https://app.<your-domain>` | Used after QuickBooks OAuth finishes |
+| `CORS_ORIGINS` | `https://app.<your-domain>,tauri://localhost,http://tauri.localhost` | Allows only your website and the desktop app to call the API. `tauri://localhost` is the Mac app and `http://tauri.localhost` is the Windows app; without them the desktop app can't sign in |
+| `LOGISTICS_ENABLED` | `false` | Switched off in v1 (`docs/ACTION_PLAN_TO_LAUNCH.md` Step 0A.1 / 1.6) |
+| `COMPLIANCE_ENABLED` | `false` | Switched off in v1 pending legal sign-off |
+| `COMPUTER_USE_ENABLED` | `false` | Switched off in v1 (Issue #53) |
+| `SECRETARYAI_AR_PAYMENT_PREVIEW_ENABLED` | `false` | Staging-only preview stays off in production |
+
+#### Briefing emails (SendGrid — Launch Check 7)
+| Variable | Exact value to enter |
 |---|---|
-| `REDIS_URL` | `${{Redis.REDIS_URL}}` — type it exactly like that, braces included; Railway substitutes the real address |
-| `DEBUG` | `false` |
-| `CORS_ORIGINS` | `https://YOUR-API-ADDRESS` (from Part B step 4). The built-in default points at `app.secretaryai.com`, which does not exist — leaving it will block the app's requests |
-| `FRONTEND_URL` | `https://YOUR-API-ADDRESS` for now; change it if you later put the web app on its own domain |
+| `SENDGRID_API_KEY` | Your SendGrid API key (`SG....`) |
+| `FROM_EMAIL` | Your verified sender email in SendGrid (for example `briefings@<your-domain>`) |
 
-### Needed for email (exit criterion 7)
-
-| Variable | What to put |
+#### QuickBooks Online Production (Launch Check 6)
+| Variable | Exact value to enter |
 |---|---|
-| `SENDGRID_API_KEY` | From sendgrid.com → Settings → API Keys |
-| `FROM_EMAIL` | The address briefings come from. It must be a sender you have verified in SendGrid, or SendGrid rejects every send |
-
-### Needed for QuickBooks Online (exit criterion 6)
-
-| Variable | What to put |
-|---|---|
-| `INTUIT_CLIENT_ID` | developer.intuit.com → your app → Production keys |
-| `INTUIT_CLIENT_SECRET` | Same place |
-| `INTUIT_REDIRECT_URI` | `https://YOUR-API-ADDRESS/auth/qbo/callback` — must match **character for character** what you enter in the Intuit portal, or the connection fails with a redirect_uri mismatch |
+| `INTUIT_CLIENT_ID` | Intuit Developer Portal → your app → **Production** Client ID |
+| `INTUIT_CLIENT_SECRET` | Intuit Developer Portal → your app → **Production** Client Secret |
+| `INTUIT_REDIRECT_URI` | `https://api.<your-domain>/auth/qbo/callback` *(must match Intuit portal character-for-character)* |
 | `INTUIT_ENVIRONMENT` | `production` |
-| `INTUIT_WEBHOOK_VERIFIER_TOKEN` | Intuit portal → Webhooks. QuickBooks webhooks are rejected until this is set |
+| `INTUIT_WEBHOOK_VERIFIER_TOKEN` | Intuit Developer Portal → Webhooks → Verifier Token |
 
-**[you]** Also go to developer.intuit.com → your app → **Redirect URIs** and
-add the exact same `https://YOUR-API-ADDRESS/auth/qbo/callback` there.
+**[You]** In `developer.intuit.com` → your app → **Keys & credentials (Production) → Redirect URIs**, add `https://api.<your-domain>/auth/qbo/callback` and click **Save**.
 
-### Required — billing (the server now refuses to start without these)
+#### Billing (Stripe — Launch Checks 8 & 9)
+Choose **one** of these two modes depending on your Decision `0A.3`:
 
-The paywall is live, so these are no longer optional in production. If
-`BILLING_ENABLED` is `true` (the default) and `DEBUG` is `false`, the server
-**refuses to start** unless both keys are present, and the deploy log says
-exactly which one is missing.
+- **Option 1 — Paid from day one (`BILLING_ENABLED=true`):**
+  | Variable | Exact value to enter |
+  |---|---|
+  | `BILLING_ENABLED` | `true` |
+  | `STRIPE_SECRET_KEY` | `sk_live_...` (Stripe Dashboard → Live mode → Developers → API keys) |
+  | `STRIPE_PUBLISHABLE_KEY` | `pk_live_...` (same page) |
+  | `STRIPE_WEBHOOK_SECRET` | `whsec_...` (Stripe Dashboard → Developers → Webhooks → Add endpoint `https://api.<your-domain>/webhooks/stripe` → Signing secret) |
 
-| Variable | What to put |
-|---|---|
-| `STRIPE_SECRET_KEY` | Stripe Dashboard → Developers → API keys → Secret key |
-| `STRIPE_WEBHOOK_SECRET` | Stripe Dashboard → Developers → Webhooks → add an endpoint pointing at `https://YOUR-API-ADDRESS/webhooks/stripe`, then copy its **Signing secret** |
-| `STRIPE_PUBLISHABLE_KEY` | Same API keys page → Publishable key (safe to expose) |
-
-> **Why it refuses rather than warning.** Without the secret key, billing used
-> to fall back to a mock mode: checkout returned a fake
-> `mock-stripe.example.com` URL and webhooks were ignored. That looks exactly
-> like working software until you notice no money has arrived. Without the
-> webhook secret, subscriptions never activate in the database, so customers
-> who *did* pay still get refused.
->
-> If you want to run free for a pilot, set `BILLING_ENABLED=false`. The paywall
-> switches off with it, and the log says so on every start.
+- **Option 2 — Free pilot for first 1–3 friendly importers (`BILLING_ENABLED=false`):**
+  | Variable | Exact value to enter |
+  |---|---|
+  | `BILLING_ENABLED` | `false` *(turns off the paywall intentionally; switch to Option 1 before finishing Checks 8 & 9)* |
 
 ---
 
-## Part D — Prove it actually works
+### 2. Variable for **`web`** (the Website service only)
+Click the **`web`** card in Railway → **Variables**, and add **only this one variable** (never put database or Stripe secret keys on `web`):
 
-Do not skip this. "The deploy went green" and "the product works" are
-different claims.
+| Variable | Exact value to enter |
+|---|---|
+| `API_UPSTREAM` | `https://api.<your-domain>` *(no trailing slash)* |
 
-**The quick version, in your browser:**
+---
 
-1. Open `https://YOUR-API-ADDRESS/health` in a private/incognito window.
-2. You want to see exactly this, with `"status":"ok"`:
+## Part D — Connect your web address, prove it works, set alerts & test restore
+
+### Step D1 — Point your domain name (Step 2.6)
+1. **[You]** In Railway → click **`api`** → **Settings → Networking → + Custom Domain** → type `api.<your-domain>`. Railway shows a **CNAME** target.
+2. **[You]** In Railway → click **`web`** → **Settings → Networking → + Custom Domain** → type `app.<your-domain>`. Railway shows a second **CNAME** target.
+3. **[You]** Sign in to your domain seller → **DNS Settings** → add both **CNAME** records (`api` and `app`). Wait 5–15 minutes until both show a green checkmark in Railway.
+
+### Step D2 — Prove the server and website are alive (Step 2.7 / Check 1)
+1. **[You]** Open a private/incognito browser window and visit `https://api.<your-domain>/health`. Confirm you see:
    ```json
    {"status":"ok","version":"1.0.6","checks":{"redis":"ok","db":"ok"}}
    ```
-3. If you see `"status":"degraded"` instead, look at which dependency says
-   `"error"`:
-   - `"redis":"error"` → `REDIS_URL` is wrong. Check it is literally
-     `${{Redis.REDIS_URL}}`.
-   - `"db":"error"` → the Supabase keys are wrong, **or** the three SQL files
-     in Part A step 5 were not all applied.
-4. If you see Railway's "Application failed to respond" page, open the API
-   service → **Deployments** → click the latest → **View logs**. A missing
-   required variable prints a message naming exactly which one.
+2. **[You]** Visit `https://app.<your-domain>` and confirm the sign-in screen loads cleanly without padlock warnings.
+3. **[Both]** Ask Claude (or run on your Mac Terminal) to execute the full smoke test:
+   ```bash
+   bash scripts/smoke_test.sh https://api.<your-domain>
+   ```
+   When it prints **`RESULT: GREEN`**, **Launch Check 1 is complete**.
 
-**The thorough version** (for whoever helps you with technical things) —
-from a laptop, *not* from the server:
+### Step D3 — Turn on the downtime alert and test it (Step 2.8 / Check 15)
+1. **[You]** Create a free uptime monitor (for example **Better Stack Uptime** or **UptimeRobot**) watching `https://api.<your-domain>/health` every 1 minute, sending alerts to your email and phone SMS.
+2. **[Both]** Test it once on purpose: in Railway → **`api`** → **Deployments** → click the three dots (`⋯`) on the active deployment → **Pause** (or temporarily stop), wait ~2 minutes until the alert email/text arrives on your phone, then immediately click **Resume / Redeploy** and confirm `https://api.<your-domain>/health` returns `"status":"ok"`. **Launch Check 15 is complete.**
 
-```
-bash scripts/smoke_test.sh https://YOUR-API-ADDRESS
-```
-
-It checks DNS, the health of each dependency, that authentication is actually
-enforced, that the API documentation is not publicly exposed, and that the
-TLS certificate is valid. It prints `RESULT: GREEN` and exits 0 only when all
-of that holds. **When it prints GREEN, exit criterion 1 is met** — and not
-before.
+### Step D4 — Run the backup-restore drill while empty and cheap (Step 2.9 / Check 14)
+1. **[Both]** Follow `docs/BACKUP_RESTORE.md`: restore a production backup into a temporary throwaway project, compare the table/record counts, delete the temporary copy, and record the timestamped proof in `docs/BACKUP_DRILL_EVIDENCE.md`. **Launch Check 14 is complete.**
 
 ---
 
-## Part E — Build and publish the installers
+## Part E — Build and publish signed desktop installers (Phase 3)
 
-Only once Part D is green. Building against a backend that isn't working
-produces installers that have to be thrown away, because the address is baked
-in permanently.
+Only run Part E **after Part D prints `RESULT: GREEN`**, because `https://api.<your-domain>` gets baked permanently into the Mac and Windows installers.
 
-1. **[you]** Go to the repository on GitHub → **Settings** →
-   **Secrets and variables** → **Actions** → the **Variables** tab →
-   **New repository variable**.
-   - Name: `API_URL`
-   - Value: `https://YOUR-API-ADDRESS` (no trailing slash)
-   - Click **Add variable**.
+### Step E1 — Add build variables on GitHub (Step 3.2)
+1. **[You]** Open `https://github.com/Hectorg0827/SecretaryAI` → **Settings → Secrets and variables → Actions → Variables** tab.
+2. **[You]** Click **New repository variable** for each of these four values:
+   | Variable name | Value |
+   |---|---|
+   | `API_URL` | `https://api.<your-domain>` *(no trailing slash — required)* |
+   | `APP_URL` | `https://app.<your-domain>` *(no trailing slash)* |
+   | `SUPABASE_URL` | `https://<PROD_REF>.supabase.co` |
+   | `SUPABASE_ANON_KEY` | Your production `anon` `public` key |
 
-   The release workflow now **refuses to run** without this, instead of
-   quietly building against a dead address the way it used to.
+### Step E2 — Add code-signing secrets on GitHub (Step 3.1)
+1. **[You]** Stay on **Settings → Secrets and variables → Actions**, switch to the **Secrets** tab, and click **New repository secret** for each signing credential once your Apple and Windows certificates arrive (details in `docs/RELEASE_RUNBOOK.md`):
+   - **Mac signing & notarization (`6` secrets):** `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`
+   - **Windows signing (`3` secrets):** `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`, `WINDOWS_CERTIFICATE_THUMBPRINT`
+   - **Auto-updater signing (`2` secrets):** `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
 
-2. **[you]** Go to the **Actions** tab → **Release Desktop App** in the left
-   sidebar → **Run workflow** button on the right.
-   - Leave the branch as the default.
-   - In the **version** box type the next version, e.g. `v1.0.7`.
-   - Click the green **Run workflow**.
-
-   *This step has to be you.* The automation account cannot start workflows —
-   it has no permission to — and cannot push version tags.
-
-3. Wait roughly 20–30 minutes. Three builds run in parallel (Windows, Mac
-   Intel, Mac Apple Silicon). If one goes red, click it and read the first
-   red step.
-
-4. **[you]** Go to the **Releases** page. You will find a **draft** release
-   with the installers attached to it. Check that four files are there:
-   - `*_x64-setup.exe` (Windows installer)
-   - `*_x64_en-US.msi` (Windows, for IT departments)
-   - `*_aarch64.dmg` (Mac, M1/M2/M3)
-   - `*_x64.dmg` (Mac, Intel)
-
-5. **[you]** Click **Edit** on the draft, scroll down, click
-   **Publish release**.
-
-   > Publishing is one-way. This repository has immutable releases turned on,
-   > so once published the files are frozen and nothing can be added. That is
-   > why the workflow builds a draft first. Confirm step 4 before you click.
-
-6. Check criterion 2 yourself: open the release link in a private browser
-   window where you are not signed in to GitHub, and download one installer.
-   If it downloads, criterion 2 is met.
-
----
-
-## What is still blocked after all this
-
-Finishing this checklist gets you exit criteria 1, 2 and makes 3, 4, 5
-testable. These still need something only you can supply:
-
-| Criterion | What it needs from you |
-|---|---|
-| 6 — QuickBooks syncs real data | One real importer willing to connect their books |
-| 7 — Briefing matches QuickBooks | The same customer confirming the numbers |
-| 9 — A real card is charged | Stripe account, live keys, and a real purchase |
-| 12 — Installers are signed | Apple Developer ID ($99/yr) and a Windows Authenticode certificate (~$200–400/yr). Until then both operating systems show a scary warning on first launch |
-| 14 — A restore has been done | A human watching a database restore, start to finish |
-
----
-
-*Written against commit `9197f0a`. The required-variable list is taken from*
-*`backend/app/config.py` and matches `backend/.env.example`. The schema file*
-*order is the order `scripts/validate_schema.sh` applies them in, which CI*
-*verifies on every commit.*
-
-## V8 quarantined file upload / integrity-only check (2026-10-17)
-
-- A new private-storage path `POST /api/logistics/evidence/{id}/upload`
-  streams a maximum 8 MiB, validates PDF/PNG/JPEG signatures against the
-  claimed extension, compares actual SHA-256 bytes to the existing immutable
-  claim, requires `purchasing-evidence-quarantine` to exist with
-  `public=false`, and writes with `upsert=false`.
-- The service stores a distinct append-only `purchasing_evidence_integrity_checks`
-  record through `attest_purchasing_evidence_integrity`, with actor,
-  observed length, MIME and digest. Its `malware_scan_status=not_scanned`,
-  `safe_to_view=false`, `financial_review_status=not_reviewed` and
-  `accounting_reconciled=false` are *non-negotiable* truthful statuses.
-- Read-only `GET /api/logistics/evidence/{id}/integrity` returns the current
-  metadata without a download link or permission to open quarantine files.
-- `database/schema_v8_evidence_integrity.sql` and the two alternative
-  Supabase migrations contain the same schema. Run **one** migration path,
-  after V7, not all copies. Staging migration/dry-run, bucket creation,
-  bucket privacy, object lifecycle/retention, proxy upload size limits and
-  antivirus scanning are **not performed here**.
-- If object upload succeeds but SQL attestation fails, an orphaned private
-  object can remain. Do not overwrite on retry. A restricted recovery and
-  forensic deletion process is required before production.
-- Neither checksum matching nor file signature is a malware scan or proof
-  that freight values/invoices are authentic. Files are never approved for
-  viewing, payment, landed costs, or QuickBooks posting.
-- New real Postgres test `scripts/test_evidence_integrity.sql` and
-  backend tests `backend/tests/test_evidence_upload_integrity.py`.
-  The latest exact-commit CI and CodeQL **must pass**, then real private
-  bucket integration and security/performance testing remain necessary.
-
-
-## V9 local antivirus + independent review gate (2026-10-17)
-
-- New `CLAMAV_UNIX_SOCKET` backend setting defaults empty (**fail closed**).
-  Configure a trusted, locally mounted Unix-domain `clamd` socket;
-  the backend sends binary `zINSTREAM` chunks and recognizes only exact
-  `stream: OK` or `stream: <signature> FOUND` verdicts. Timeouts, malformed
-  replies, absent scanner, connection failure or stale stored bytes deny
-  scan attestation. Never rely on remote plaintext ClamAV TCP.
-- New `POST /api/logistics/evidence/{id}/scan` re-downloads a private
-  quarantine object, re-hashes it, verifies its recorded length and MIME,
-  and obtains a real scanner verdict (clean/infected). It records the
-  signed-in actor and immutable scan metadata through V9 SQL.
-- New `POST /api/logistics/evidence/{id}/approve-review` requires a
-  separate active owner/manager, **different from the document submitter
-  and scanner operator**, and a previously clean scan.
-- New read-only `GET /api/logistics/evidence/{id}/malware-status` shows
-  scan and approval status. Even an independently approved clean scan
-  **does not create a public URL** or authorize viewing untrusted bytes;
-  `safe_to_view=false`, `accounting_reconciled=false` and
-  `landed_cost_verified=false` are maintained.
-- `database/schema_v9_malware_review.sql` is the manual migration
-  equivalent of two Supabase migration paths. Apply **one** schema path
-  after V8 (never all copies); no live migration or deployment took place.
-- `scripts/test_evidence_malware_review.sql` tests scanner verdict and
-  approval RLS/separation/immutability in real PostgreSQL;
-  `backend/tests/test_evidence_malware_review.py` tests actual ClamAV
-  socket protocol, scanner errors, stored-byte re-verification and
-  API-identity controls. Verify **latest exact-tip** CI and CodeQL.
-- **Staging blockers:** actual ClamAV service socket and signatures updates,
-  real Supabase private bucket, streaming preflight/object length limit,
-  multiworker contention and timeout/performance tests, malformed PDF and
-  image processing, quarantine lifecycle and malicious-file incident
-  response, separate safe rendering/CDR, and external security approval.
-- Frontend dependency audit remains red. No QuickBooks writes, supplier
-  payment or receipt stock changes can occur through scanner routes.
-
+### Step E3 — Build, check, and publish the release (Steps 3.3–3.5 / Checks 2, 3, 4, 12)
+1. **[You]** On GitHub, click **Actions** → **Release Desktop App** (left sidebar) → **Run workflow** (right side):
+   - **Use workflow from:** `claude/secretaryai-tech-spec-lqBZj`
+   - **Release version tag:** `v1.0.7` *(make sure `/VERSION` matches first if bumping)*
+   - Click the green **Run workflow** button and wait ~20–30 minutes.
+2. **[You]** Click **Releases** on the repository home page, open the new **Draft** release, and confirm all **4 installer files** are attached:
+   - `*_x64-setup.exe` (Windows standard installer)
+   - `*_x64_en-US.msi` (Windows IT installer)
+   - `*_aarch64.dmg` (Mac Apple Silicon — M1/M2/M3/M4)
+   - `*_x64.dmg` (Mac Intel)
+3. **[You]** Click **Edit** on the draft → scroll down → click **Publish release** *(publishing freezes the files permanently)*.
+4. **[You]** Open the public release page in an incognito window (signed out of GitHub) and download one installer (**Launch Check 2**).
+5. **[Both]** Install on a clean Windows PC and a clean Mac, record your screen confirming zero security warnings, open the app, and sign in (**Launch Checks 3, 4, and 12**).

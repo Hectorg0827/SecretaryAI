@@ -13,6 +13,11 @@ on:
       - "scripts/test_secretary_runtime_role.sql"
       - "scripts/test_compliance_*.sql"
       - "scripts/test_logistics_events_delete_privileges.sql"
+      # Inputs of the 56-migration production-set and registrar check.
+      - "supabase/migrations/20261115030500_lock_trigger_function_search_path.sql"
+      - "supabase/migrations/20261129130000_product_brand_overrides.sql"
+      - "docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql"
+      - "scripts/test_registrar_privileges.sql"
       - ".github/workflows/finance-canonical-local-replay.yml"
   workflow_dispatch:
 
@@ -215,6 +220,49 @@ jobs:
             echo "── running $sql_test against 54-migration parity clone"
             bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$GITHUB_WORKSPACE/$sql_test"
           done
+      # secretary_runtime is not provisioned or checked here yet: its reviewed
+      # setup script is a prerequisite in docs/DEPLOY_CHECKLIST.md Step A3.
+      - name: Prove exact 56-migration production set + restricted registrar identity
+        run: |
+          set -euo pipefail
+          cp supabase/migrations/20261115030500_lock_trigger_function_search_path.sql \
+             supabase/migrations/20261129130000_product_brand_overrides.sql \
+             "$RUNNER_TEMP/finance-canonical-clean/supabase/migrations/"
+          test "$(find "$RUNNER_TEMP/finance-canonical-clean/supabase/migrations" -maxdepth 1 -name '*.sql' | wc -l)" -eq 56
+          (cd "$RUNNER_TEMP/finance-canonical-clean" && supabase db reset)
+
+          # Apply private registrar RPC proposal + least-privilege registrar assertions
+          bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" \
+            "$GITHUB_WORKSPACE/docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql"
+
+          cat > "$RUNNER_TEMP/assert_56_production_set.sql" <<'SQL'
+          DO $parity_56$
+          DECLARE
+            ntables integer;
+            nrls integer;
+            nmigrations integer;
+          BEGIN
+            SELECT count(*) INTO ntables FROM pg_catalog.pg_tables WHERE schemaname = 'public';
+            SELECT count(*) INTO nrls
+              FROM pg_catalog.pg_class c
+              JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relrowsecurity;
+            SELECT count(*) INTO nmigrations FROM supabase_migrations.schema_migrations;
+            IF ntables <> 85 OR nrls <> 85 OR nmigrations <> 56 THEN
+              RAISE EXCEPTION '56-migration production set drift: tables=%, rls_enabled=%, migrations=%', ntables, nrls, nmigrations;
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_catalog.pg_proc p
+              JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+              WHERE n.nspname = 'secretary_internal' AND p.proname = 'register_owner_atomic'
+            ) THEN
+              RAISE EXCEPTION 'register_owner_atomic missing after registrar RPC setup';
+            END IF;
+            RAISE NOTICE 'PASS: 56-migration production schema + registrar RPC verified (85/85 RLS-enabled public tables)';
+          END $parity_56$;
+          SQL
+          bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$RUNNER_TEMP/assert_56_production_set.sql"
+          bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$GITHUB_WORKSPACE/scripts/test_registrar_privileges.sql"
       - name: Clean up ephemeral local stack
         if: always()
         run: |

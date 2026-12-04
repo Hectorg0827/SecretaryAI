@@ -167,6 +167,106 @@ class HostedReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             post_priv.generate_post_replay_sql("xerktvdgjvjozvckjyfp", "finance-uat")
 
+    PROD_REF = "cilocalproductionref"
+
+    def _production_env(self, **extra):
+        env = {"EXPECTED_PRODUCTION_PROJECT_REF": self.PROD_REF}
+        env.update(extra)
+        return patch.dict(os.environ, env)
+
+    def test_post_replay_production_mode(self):
+        with self._production_env():
+            os.environ.pop("SUPABASE_PARENT_PROJECT_REF", None)
+            os.environ.pop("EXPECTED_DISPOSABLE_PROJECT_REF", None)
+            sql = post_priv.generate_post_replay_sql(self.PROD_REF, "production")
+        stmts = replay.split_top_level_sql_statements(sql, filename="production.sql")
+        self.assertTrue(replay._is_tx_begin(stmts[0]))
+        self.assertTrue(replay._is_tx_commit(stmts[-1]))
+        self.assertIn(
+            f"current_setting('app.production_project_ref', true) IS DISTINCT FROM '{self.PROD_REF}'", sql
+        )
+        self.assertIn("Disposable target marker must not be set in production mode", sql)
+        self.assertIn("requires 0 auth.users and 0 public.companies", sql)
+        for version in post_priv.canonical_versions():
+            self.assertIn(f"'{version}'", sql)
+        # The 46-core catalog fingerprints do not fit production's later migrations.
+        self.assertNotIn("fdf6e1eeb1cc2165a79441c1d40a19be", sql)
+        self.assertIn("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated;", sql)
+        self.assertIn(
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;", sql
+        )
+        self.assertIn(
+            "REVOKE DELETE ON TABLE public.companies, public.users, public.logistics_events\n"
+            "  FROM PUBLIC, anon, authenticated, service_role;",
+            sql,
+        )
+        self.assertIn("REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM service_role;", sql)
+        self.assertIn("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM service_role;", sql)
+        self.assertIn("service_role can TRUNCATE % public tables", sql)
+        self.assertIn("secretary_internal.custom_access_token_hook(event jsonb)", sql)
+        # Production grants nothing to anyone except the Auth service's hook access.
+        grants = [line.strip() for line in sql.splitlines() if line.strip().startswith("GRANT ")]
+        self.assertEqual(grants, [
+            "GRANT USAGE ON SCHEMA secretary_internal TO supabase_auth_admin;",
+            "GRANT EXECUTE ON FUNCTION secretary_internal.custom_access_token_hook(jsonb) TO supabase_auth_admin;",
+        ])
+        self.assertIn("anon or authenticated still reach % public relation grants", sql)
+        self.assertIn("service_role lost access the backend needs", sql)
+        self.assertIn("supabase_auth_admin must be able to execute custom_access_token_hook", sql)
+
+    def test_production_mode_refuses_non_production_refs(self):
+        for bad_ref in sorted(preflight.FORBIDDEN_PROJECT_REFS | {preflight.DEFAULT_DISPOSABLE_REF}):
+            with self._production_env(EXPECTED_PRODUCTION_PROJECT_REF=bad_ref):
+                with self.assertRaises(ValueError, msg=bad_ref):
+                    post_priv.generate_post_replay_sql(bad_ref, "production")
+        with self._production_env(SUPABASE_PARENT_PROJECT_REF=self.PROD_REF):
+            with self.assertRaises(ValueError):
+                post_priv.generate_post_replay_sql(self.PROD_REF, "production")
+        with self._production_env(EXPECTED_DISPOSABLE_PROJECT_REF=self.PROD_REF):
+            with self.assertRaises(ValueError):
+                post_priv.generate_post_replay_sql(self.PROD_REF, "production")
+        for bad_format in ("", "CILOCALPRODUCTIONREF", "cilocalproductionre", "cilocalproductionref1"):
+            with self._production_env(EXPECTED_PRODUCTION_PROJECT_REF=bad_format):
+                with self.assertRaises(ValueError, msg=bad_format):
+                    post_priv.generate_post_replay_sql(bad_format, "production")
+
+    def test_production_mode_requires_matching_confirmation(self):
+        with patch.dict(os.environ, {}):
+            os.environ.pop("EXPECTED_PRODUCTION_PROJECT_REF", None)
+            with self.assertRaises(ValueError):
+                post_priv.generate_post_replay_sql(self.PROD_REF, "production")
+        with self._production_env(EXPECTED_PRODUCTION_PROJECT_REF="anotherproductionref"):
+            with self.assertRaises(ValueError):
+                post_priv.generate_post_replay_sql(self.PROD_REF, "production")
+        # A confirmed production ref never unlocks the disposable modes.
+        with self._production_env():
+            with self.assertRaises(ValueError):
+                post_priv.generate_post_replay_sql(self.PROD_REF, "finance-uat")
+        with self.assertRaises(ValueError):
+            post_priv.generate_post_replay_sql(self.PROD_REF, "staging")
+
+    def test_production_mode_cli_writes_nothing_when_refused(self):
+        env = {k: v for k, v in os.environ.items() if k != "EXPECTED_PRODUCTION_PROJECT_REF"}
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "production.sql"
+            result = subprocess.run(
+                [sys.executable, str(BASE / "hosted_post_replay_least_privilege.py"),
+                 "--project-ref", self.PROD_REF, "--mode", "production", "--output", str(out)],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(out.exists())
+            env["EXPECTED_PRODUCTION_PROJECT_REF"] = self.PROD_REF
+            env.pop("SUPABASE_PARENT_PROJECT_REF", None)
+            env.pop("EXPECTED_DISPOSABLE_PROJECT_REF", None)
+            result = subprocess.run(
+                [sys.executable, str(BASE / "hosted_post_replay_least_privilege.py"),
+                 "--project-ref", self.PROD_REF, "--mode", "production", "--output", str(out)],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(out.read_text().endswith("\nCOMMIT;\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

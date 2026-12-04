@@ -51,7 +51,8 @@ export default function StatStrip({ summary }: Props) {
         iconColor={COLORS.warning}
         iconBg={COLORS.warningLight}
         label="Emails"
-        value={summary.unread_emails ?? '—'}
+        value={summary.unread_emails == null ? '—'
+          : summary.unread_emails_capped ? `${summary.unread_emails}+` : summary.unread_emails}
         sub="unread"
       />
       <StatCard

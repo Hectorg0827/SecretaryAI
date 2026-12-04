@@ -1,6 +1,11 @@
 -- Restricted runtime database login used by DATABASE_URL
 -- (docs/DEPLOY_CHECKLIST.md Step A3, prerequisite 1).
 --
+-- Lives in backend/supabase/migrations, next to the production schema it needs:
+-- public.logistics_events comes from 20261109000011_logistics_journey.sql in the
+-- 56-file production set. The staging chain in supabase/migrations has no ledger.
+-- One transaction, so a failure leaves no half-configured role behind.
+--
 -- Deliberately NOLOGIN, with no password. As for secretary_executor and
 -- secretary_registrar, the operator turns on LOGIN with a fresh password out of
 -- band. The API's startup audit (backend/app/auth/runtime_role_audit.py) then
@@ -10,6 +15,8 @@
 -- audit. So the role gets only what the audit requires: read and append on the
 -- logistics ledger. The ledger has row-level security and no policy for this
 -- role, so in practice it can see and add no rows.
+BEGIN;
+
 DO $runtime_role$
 DECLARE
   existing pg_catalog.pg_roles%ROWTYPE;
@@ -44,3 +51,5 @@ $runtime_role$;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM secretary_runtime;
 GRANT USAGE ON SCHEMA public TO secretary_runtime;
 GRANT SELECT, INSERT ON TABLE public.logistics_events TO secretary_runtime;
+
+COMMIT;

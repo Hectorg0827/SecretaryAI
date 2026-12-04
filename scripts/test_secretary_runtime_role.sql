@@ -1,4 +1,4 @@
--- Disposable PostgreSQL check of supabase/migrations/20261203030547_secretary_runtime_role.sql.
+-- Disposable PostgreSQL check of backend/supabase/migrations/20261203030547_secretary_runtime_role.sql.
 -- Read-only catalog assertions; mirrors backend/app/auth/runtime_role_audit.py.
 -- Run only on a disposable local database right after the migration.
 DO $runtime_shape$

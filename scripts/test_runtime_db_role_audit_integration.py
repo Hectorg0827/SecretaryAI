@@ -22,7 +22,7 @@ from app.auth.runtime_role_audit import (
 
 MIGRATION = (
     Path(__file__).resolve().parent.parent
-    / "supabase" / "migrations" / "20261203030547_secretary_runtime_role.sql"
+    / "backend" / "supabase" / "migrations" / "20261203030547_secretary_runtime_role.sql"
 )
 
 
@@ -126,6 +126,9 @@ async def _expect_migration_refusal(admin, migration_sql: str, reason: str) -> N
         await admin.execute(migration_sql)
     except asyncpg.PostgresError as exc:
         assert reason in str(exc), str(exc)
+        # The migration runs in its own BEGIN ... COMMIT, so the refusal leaves
+        # that transaction aborted on this connection.
+        await admin.execute("ROLLBACK")
     else:
         raise AssertionError("Migration accepted an unsafe existing secretary_runtime role")
 

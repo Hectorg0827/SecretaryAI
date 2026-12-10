@@ -29,7 +29,7 @@ jobs:
       - name: Verify committed dependency files
         run: |
           echo 'fd62ff26669d773cc0c36d168d04a2563857753004339de38aa77735dd2b409c  package.json' | sha256sum -c
-          echo 'b3026c9462cd87023683c66a556c614c0cf65d2e9272c281e0283258040b2db0  package-lock.json' | sha256sum -c
+          echo '3a63dff19e8e6a9ed06ab5163cf415dc2e9e8f57b54a33192d0558dd26d5f405  package-lock.json' | sha256sum -c
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run typecheck

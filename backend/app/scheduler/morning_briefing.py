@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timezone
 
 import anthropic
+import httpx
 from sendgrid import SendGridAPIClient
 from sendgrid.helpers.mail import Mail
 
@@ -16,6 +17,10 @@ from app.ai.system_prompts import MORNING_BRIEFING_PROMPT
 
 settings = get_settings()
 log = logging.getLogger(__name__)
+
+
+def _secret_str(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _direct_briefing_send_enabled() -> bool:
@@ -51,24 +56,57 @@ async def generate_morning_briefing(
 
     briefing_text = response.content[0].text
 
-    # Only authorized production send attempts can reach SendGrid. A staging
-    # worker cannot bypass the dedicated allowlisted staging pilot.
+    # Only authorized production send attempts can reach the mail provider.
+    # A staging worker cannot bypass the dedicated allowlisted staging pilot.
     provider_accepted = False
-    if _direct_briefing_send_enabled() and settings.sendgrid_api_key and recipient_email:
+    resend_key = _secret_str(settings.resend_api_key) or _secret_str(settings.resed_api_key)
+    sendgrid_key = _secret_str(settings.sendgrid_api_key)
+    if _direct_briefing_send_enabled() and recipient_email and (resend_key or sendgrid_key):
+        subject = f"Good morning — your {company_name} briefing"
+        html_body = _to_html(briefing_text)
         try:
-            message = Mail(
-                from_email=settings.from_email,
-                to_emails=recipient_email,
-                subject=f"Good morning — your {company_name} briefing",
-                html_content=_to_html(briefing_text),
-            )
-            sg = SendGridAPIClient(settings.sendgrid_api_key)
-            response = sg.send(message)
-            if getattr(response, "status_code", None) == 202:
-                provider_accepted = True
-                log.info("Morning briefing accepted by provider for company %s", company_id)
+            if resend_key:
+                async with httpx.AsyncClient(timeout=10.0) as http_client:
+                    res = await http_client.post(
+                        "https://api.resend.com/emails",
+                        headers={
+                            "Authorization": f"Bearer {resend_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "from": settings.from_email,
+                            "to": [recipient_email],
+                            "subject": subject,
+                            "html": html_body,
+                            "text": briefing_text,
+                        },
+                    )
+                if res.status_code in (200, 201):
+                    try:
+                        res_body = res.json()
+                    except ValueError:
+                        res_body = None
+                    if isinstance(res_body, dict) and res_body.get("id"):
+                        provider_accepted = True
+                        log.info("Morning briefing accepted by Resend for company %s", company_id)
+                    else:
+                        log.warning("Morning briefing Resend acceptance unconfirmed for %s", company_id)
+                else:
+                    log.warning("Morning briefing Resend status=%s for %s", res.status_code, company_id)
             else:
-                log.warning("Morning briefing provider acceptance unconfirmed for %s", company_id)
+                message = Mail(
+                    from_email=settings.from_email,
+                    to_emails=recipient_email,
+                    subject=subject,
+                    html_content=html_body,
+                )
+                sg = SendGridAPIClient(sendgrid_key)
+                sg_response = sg.send(message)
+                if getattr(sg_response, "status_code", None) == 202:
+                    provider_accepted = True
+                    log.info("Morning briefing accepted by provider for company %s", company_id)
+                else:
+                    log.warning("Morning briefing provider acceptance unconfirmed for %s", company_id)
         except Exception as exc:
             # Treat exceptions as ambiguous. Never assert a successful send.
             # Class name only: a traceback would repeat the provider's error text.

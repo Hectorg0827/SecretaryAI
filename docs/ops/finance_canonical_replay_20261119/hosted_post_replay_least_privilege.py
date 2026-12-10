@@ -1,35 +1,197 @@
 #!/usr/bin/env python3
-"""Generate disposable-only post-replay least-privilege grants and Auth hook SQL.
+"""Generate post-replay least-privilege grants and Auth hook SQL.
 
-Addresses Issues #206, #215, #216, #227, and #232 on an isolated clean-replayed
-Supabase branch without altering any public-schema catalog fingerprints verified
-by assert_schema.sql. Never connects to a database.
+Disposable modes (finance-uat, rls-acceptance) address Issues #206, #215, #216,
+#227, and #232 on an isolated clean-replayed Supabase branch without altering
+any public-schema catalog fingerprints verified by assert_schema.sql.
+
+Production mode is the one-time security setup for a new, empty production
+project (docs/DEPLOY_CHECKLIST.md Step A3, prerequisite 3). It is bound to one
+confirmed production ref, refuses every disposable, staging and protected ref,
+and refuses to run once anyone has signed up.
+
+Never connects to a database.
 """
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from pathlib import Path
+import re
 import sys
 
 BASE = Path(__file__).resolve().parent
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from hosted_preflight import validate_disposable_ref  # noqa: E402
+from hosted_preflight import (  # noqa: E402
+    DEFAULT_DISPOSABLE_REF,
+    FORBIDDEN_PROJECT_REFS,
+    validate_disposable_ref,
+)
 from hosted_replay import literal  # noqa: E402
 
-MODES = ("finance-uat", "rls-acceptance")
+MODES = ("finance-uat", "rls-acceptance", "production")
+PRODUCTION_MODE = "production"
+
+
+def validate_production_ref(project_ref: str) -> str:
+    """Bind production mode to one explicitly confirmed production project.
+
+    The operator must type the same ref twice: once as --project-ref and once
+    in EXPECTED_PRODUCTION_PROJECT_REF. The disposable replay branch, the
+    staging parent and every protected or historical ref are always refused.
+    """
+    if not isinstance(project_ref, str) or not re.fullmatch(r"[a-z]{20}", project_ref):
+        raise ValueError("Project ref must be exactly 20 lowercase ASCII letters")
+    non_production = set(FORBIDDEN_PROJECT_REFS) | {DEFAULT_DISPOSABLE_REF}
+    for name in ("SUPABASE_PARENT_PROJECT_REF", "EXPECTED_DISPOSABLE_PROJECT_REF"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            non_production.add(value)
+    if project_ref in non_production:
+        raise ValueError(
+            f"Disposable, staging or protected project ref is forbidden in production mode: {project_ref}"
+        )
+    expected = os.environ.get("EXPECTED_PRODUCTION_PROJECT_REF", "").strip()
+    if not expected:
+        raise ValueError("Set EXPECTED_PRODUCTION_PROJECT_REF to the production project ref to confirm it")
+    if project_ref != expected:
+        raise ValueError(f"Project ref {project_ref} does not match EXPECTED_PRODUCTION_PROJECT_REF")
+    return project_ref
+
+
+def canonical_versions() -> list[str]:
+    """The 46 reviewed canonical core migration versions from manifest.json."""
+    rows = json.loads((BASE / "manifest.json").read_text())["migrations"]
+    versions = [row["version"] for row in rows]
+    if len(versions) != 46 or len(set(versions)) != 46 or not all(
+        re.fullmatch(r"[0-9]{14}", v) for v in versions
+    ):
+        raise RuntimeError("Canonical manifest must list 46 distinct 14-digit migration versions")
+    return versions
 
 
 def generate_post_replay_sql(project_ref: str, mode: str) -> str:
-    validated_ref = validate_disposable_ref(project_ref)
     if mode not in MODES:
         raise ValueError(f"Unsupported mode {mode!r}; expected one of {MODES}")
+    production = mode == PRODUCTION_MODE
+    validated_ref = validate_production_ref(project_ref) if production else validate_disposable_ref(project_ref)
 
     ref_lit = literal(validated_ref)
-    assert_schema_sql = (BASE / "assert_schema.sql").read_text().rstrip("\n")
+    if production:
+        # assert_schema.sql fingerprints only the 46-file core; production carries
+        # later migrations too, so its checks are the invariants asserted below.
+        assert_schema_sql = "-- Production mode: catalog fingerprints are not asserted (production carries post-core migrations)."
+    else:
+        assert_schema_sql = (BASE / "assert_schema.sql").read_text().rstrip("\n")
 
-    if mode == "finance-uat":
+    if production:
+        guard_sql = f"""DO $post_replay_guard$
+DECLARE
+  missing_canonical integer;
+BEGIN
+  IF current_database() <> 'postgres' THEN
+    RAISE EXCEPTION 'Unexpected database % (expected postgres)', current_database();
+  END IF;
+  IF current_setting('app.production_project_ref', true) IS DISTINCT FROM {ref_lit} THEN
+    RAISE EXCEPTION 'Production target marker missing or mismatched for %', {ref_lit};
+  END IF;
+  IF coalesce(current_setting('app.disposable_project_ref', true), '') <> '' THEN
+    RAISE EXCEPTION 'Disposable target marker must not be set in production mode';
+  END IF;
+  IF EXISTS (SELECT 1 FROM auth.users) OR EXISTS (SELECT 1 FROM public.companies) THEN
+    RAISE EXCEPTION 'Production security setup must run before the first sign-up: requires 0 auth.users and 0 public.companies';
+  END IF;
+  SELECT count(*) INTO missing_canonical
+    FROM unnest(ARRAY[{", ".join(literal(v) for v in canonical_versions())}]::text[]) AS canonical(version)
+   WHERE NOT EXISTS (
+     SELECT 1 FROM supabase_migrations.schema_migrations m
+      WHERE m.version = canonical.version
+        AND coalesce(cardinality(m.statements), 0) >= 1
+   );
+  IF missing_canonical <> 0 THEN
+    RAISE EXCEPTION 'Production security setup requires all 46 canonical migrations applied with provenance; % missing', missing_canonical;
+  END IF;
+END $post_replay_guard$;"""
+    else:
+        guard_sql = f"""DO $post_replay_guard$
+BEGIN
+  IF current_setting('app.disposable_project_ref', true) IS DISTINCT FROM {ref_lit} THEN
+    RAISE EXCEPTION 'Disposable target marker missing or mismatched for %', {ref_lit};
+  END IF;
+  IF EXISTS (SELECT 1 FROM auth.users) OR EXISTS (SELECT 1 FROM public.companies) THEN
+    RAISE EXCEPTION 'Post-replay bootstrap requires 0 auth.users and 0 public.companies';
+  END IF;
+  IF (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE coalesce(cardinality(statements), 0) >= 1) <> 46 THEN
+    RAISE EXCEPTION 'Post-replay bootstrap requires 46 provenance-populated canonical migrations';
+  END IF;
+END $post_replay_guard$;"""
+
+    if production:
+        mode_grants_sql = """
+-- Production least-privilege baseline (docs/DEPLOY_CHECKLIST.md Step A3, prerequisite 3):
+-- 1. The web, desktop and mobile apps never query tables directly; they call the backend
+--    API, which uses service_role or the restricted secretary_* roles. So the client API
+--    roles (anon, authenticated) get no access to any public table or view, including
+--    tables that later migrations create (migrations run as postgres).
+-- 2. No role may delete tenants, users or ledger rows. The backend deletes only from
+--    conversations and device_push_tokens.
+-- 3. The backend never truncates a table, and TRUNCATE skips row-level security and
+--    DELETE triggers (TRUNCATE companies CASCADE would wipe every tenant), so
+--    service_role loses TRUNCATE on every public table, including future ones.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+REVOKE DELETE ON TABLE public.companies, public.users, public.logistics_events
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM service_role;
+""".strip()
+        mode_assertions_sql = """
+  SELECT count(*) INTO client_relation_count
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN (VALUES ('anon'), ('authenticated')) AS client(role_name)
+   WHERE n.nspname = 'public'
+     AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+     AND (pg_catalog.has_any_column_privilege(client.role_name, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+          OR pg_catalog.has_table_privilege(client.role_name, c.oid, 'DELETE, TRUNCATE, TRIGGER'));
+  IF client_relation_count <> 0 THEN
+    RAISE EXCEPTION 'Production least-privilege violation: anon or authenticated still reach % public relation grants', client_relation_count;
+  END IF;
+  IF pg_catalog.has_table_privilege('service_role', 'public.companies', 'DELETE')
+     OR pg_catalog.has_table_privilege('service_role', 'public.users', 'DELETE')
+     OR pg_catalog.has_table_privilege('service_role', 'public.logistics_events', 'DELETE') THEN
+    RAISE EXCEPTION 'Production least-privilege violation: service_role retains DELETE on companies, users or logistics_events';
+  END IF;
+  SELECT count(*) INTO service_truncate_count
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public'
+     AND c.relkind IN ('r', 'p')
+     AND pg_catalog.has_table_privilege('service_role', c.oid, 'TRUNCATE');
+  IF service_truncate_count <> 0 THEN
+    RAISE EXCEPTION 'Production least-privilege violation: service_role can TRUNCATE % public tables', service_truncate_count;
+  END IF;
+  IF NOT pg_catalog.has_table_privilege('service_role', 'public.companies', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.companies', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.companies', 'UPDATE')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.users', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.users', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.users', 'UPDATE')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.logistics_events', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.logistics_events', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.conversations', 'DELETE')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.device_push_tokens', 'DELETE') THEN
+    RAISE EXCEPTION 'Production least-privilege violation: service_role lost access the backend needs';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'supabase_auth_admin')
+     OR NOT pg_catalog.has_function_privilege('supabase_auth_admin', 'secretary_internal.custom_access_token_hook(jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'Production Auth hook violation: supabase_auth_admin must be able to execute custom_access_token_hook';
+  END IF;
+""".strip()
+    elif mode == "finance-uat":
         mode_grants_sql = """
 -- Finance AR UAT least-privilege baseline (PR #208 / #216 / #206):
 -- 1. Zero DELETE on companies or logistics_events for all runtime/service roles.
@@ -118,20 +280,10 @@ GRANT SELECT ON TABLE public.accounts
         "BEGIN;",
         "SET LOCAL lock_timeout = '5s';",
         "SELECT pg_catalog.set_config('app.post_replay_xid', pg_catalog.pg_current_xact_id()::text, true);",
-        f"""DO $post_replay_guard$
-BEGIN
-  IF current_setting('app.disposable_project_ref', true) IS DISTINCT FROM {ref_lit} THEN
-    RAISE EXCEPTION 'Disposable target marker missing or mismatched for %', {ref_lit};
-  END IF;
-  IF EXISTS (SELECT 1 FROM auth.users) OR EXISTS (SELECT 1 FROM public.companies) THEN
-    RAISE EXCEPTION 'Post-replay bootstrap requires 0 auth.users and 0 public.companies';
-  END IF;
-  IF (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE coalesce(cardinality(statements), 0) >= 1) <> 46 THEN
-    RAISE EXCEPTION 'Post-replay bootstrap requires 46 provenance-populated canonical migrations';
-  END IF;
-END $post_replay_guard$;""",
+        guard_sql,
         assert_schema_sql,
-        "-- Eliminate client-role TRUNCATE across all 78 public tables (TRUNCATE bypasses RLS; Issue #215).",
+        "-- Eliminate client-role TRUNCATE across all 78 public tables (TRUNCATE bypasses RLS; Issue #215)."
+        if not production else "-- Eliminate client-role TRUNCATE across every public table (TRUNCATE bypasses RLS; Issue #215).",
         "REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated;",
         "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM PUBLIC, anon, authenticated;",
         mode_grants_sql,
@@ -189,12 +341,13 @@ BEGIN
     GRANT EXECUTE ON FUNCTION secretary_internal.custom_access_token_hook(jsonb) TO supabase_auth_admin;
   END IF;
 END $hook_grant$;""",
-        "-- Re-assert all 7 public-schema catalog fingerprints remain identical after post-replay grants.",
+        "-- Re-assert all 7 public-schema catalog fingerprints remain identical after post-replay grants."
+        if not production else "-- Production mode: invariants are asserted in the verification block below.",
         assert_schema_sql,
         f"""DO $verify_least_privilege$
 DECLARE
   client_truncate_count integer;
-  unprotected_tables integer;
+  unprotected_tables integer;{chr(10) + "  client_relation_count integer;" + chr(10) + "  service_truncate_count integer;" if production else ""}
 BEGIN
   IF current_setting('app.post_replay_xid', true) IS DISTINCT FROM pg_catalog.pg_current_xact_id()::text THEN
     RAISE EXCEPTION 'Outer transaction continuity broken during post-replay privilege setup';
@@ -231,7 +384,10 @@ END $verify_least_privilege$;""",
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate disposable-only post-replay least-privilege and Auth hook SQL."
+        description=(
+            "Generate post-replay least-privilege and Auth hook SQL for a disposable branch, "
+            "or (--mode production) for a new, empty production project."
+        )
     )
     parser.add_argument("--project-ref", required=True)
     parser.add_argument("--mode", required=True, choices=MODES)

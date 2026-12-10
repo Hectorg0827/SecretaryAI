@@ -19,6 +19,10 @@ settings = get_settings()
 log = logging.getLogger(__name__)
 
 
+def _secret_str(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _direct_briefing_send_enabled() -> bool:
     """Fail closed. Staging email must use the allowlisted pilot, not Celery."""
     return (
@@ -55,8 +59,9 @@ async def generate_morning_briefing(
     # Only authorized production send attempts can reach the mail provider.
     # A staging worker cannot bypass the dedicated allowlisted staging pilot.
     provider_accepted = False
-    resend_key = settings.resend_api_key or settings.resed_api_key
-    if _direct_briefing_send_enabled() and recipient_email and (resend_key or settings.sendgrid_api_key):
+    resend_key = _secret_str(settings.resend_api_key) or _secret_str(settings.resed_api_key)
+    sendgrid_key = _secret_str(settings.sendgrid_api_key)
+    if _direct_briefing_send_enabled() and recipient_email and (resend_key or sendgrid_key):
         subject = f"Good morning — your {company_name} briefing"
         html_body = _to_html(briefing_text)
         try:
@@ -95,7 +100,7 @@ async def generate_morning_briefing(
                     subject=subject,
                     html_content=html_body,
                 )
-                sg = SendGridAPIClient(settings.sendgrid_api_key)
+                sg = SendGridAPIClient(sendgrid_key)
                 sg_response = sg.send(message)
                 if getattr(sg_response, "status_code", None) == 202:
                     provider_accepted = True

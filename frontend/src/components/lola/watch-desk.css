@@ -1,0 +1,45 @@
+.lw-desk {
+  margin: 0 0 30px;
+  padding: clamp(15px, 3vw, 25px);
+  color: #f2f4ff;
+  border-block: 1px solid #2b3855;
+  background: #10182b;
+  border-radius: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.lw-desk fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+.lw-desk h3 { font-size: 21px; letter-spacing: -.025em; font-weight: 600; }
+.lw-desk h4 { font-size: 16px; font-weight: 600; margin: 9px 0 3px; }
+.lw-desk small { font-size: 12px; color: #b3c0da; }
+.lw-desk .lw-line small { font-size: 10px; letter-spacing: .15em; color: #e5cb98; }
+.lw-desk p, .lw-desk pre { color: #c3cde5; font: inherit; white-space: pre-wrap; margin: 7px 0; }
+.lw-desk .lw-warning { color: #ffca9c; }
+.lw-desk [role=status] { color: #8be2ce; font-size: 13px; }
+.lw-desk a { color: #b6cdff; text-decoration: underline; text-underline-offset: 3px; }
+.lw-desk summary { color: #cfdaff; padding: 10px 0; cursor: pointer; }
+.lw-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.lw-line { justify-content: space-between; margin: 0 0 12px; }
+.lw-desk .lw-watch { padding: 5px 0; border-top: 1px solid #2d3955; }
+.lw-desk .lw-finding, .lw-desk .lw-editor {
+  padding: clamp(13px, 2vw, 19px); margin: 10px 0;
+  background: #171f36; border: 1px solid #344268; border-radius: 14px;
+}
+.lw-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); margin: 12px 0; }
+.lw-desk label { display: grid; gap: 5px; color: #c0cde8; font-size: 13px; min-width: 0; }
+.lw-desk input,.lw-desk select,.lw-desk textarea,.lw-desk button {
+  box-sizing: border-box; font: inherit; border: 1px solid #43537c;
+  background: #0f182b; color: #eff3ff; border-radius: 10px; padding: 8px 12px; min-height: 40px;
+}
+.lw-desk input,.lw-desk select,.lw-desk textarea { width: 100%; min-width: 0; font-size: 16px; }
+.lw-desk textarea { resize: vertical; margin-bottom: 6px; }
+.lw-desk button { font-size: 13px; cursor: pointer; }
+.lw-desk button:hover:not(:disabled) { border-color: #a0aff5; }
+.lw-desk .lw-primary { background: #c1ccff; border-color: #c1ccff; color: #17203d; font-weight: 600; }
+.lw-desk :disabled { opacity: .65; cursor: default; }
+.lw-desk :focus-visible { outline: 2px solid #d9c083; outline-offset: 3px; }
+@media (max-width: 620px) {
+  .lw-desk button, .lw-desk input, .lw-desk summary { min-height: 44px; }
+  .lw-desk .lw-row button { flex: 1 1 auto; }
+}

@@ -12,6 +12,7 @@ import { api, type DashboardSummary } from '../lib/api';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
 import { useServerModules } from '../lib/modules';
+import { WatchDesk, isWatchRequest } from '../components/lola/WatchDesk';
 import './lola-home.css';
 
 type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
@@ -56,6 +57,8 @@ const workspaces = [
 export function LolaHome() {
   const { role, hasPermission, canAccessChat, canApprove } = useAuth();
   const { modules } = useServerModules();
+  const [assignment, setAssignment] = useState<{ goal: string } | null>(null);
+  const watchesEnabled = modules.watches === true && (role === 'owner' || role === 'manager');
   const canReadSnapshot = hasPermission('view_dashboard');
   const canSeeInventory = hasPermission('view_inventory') || hasPermission('view_all');
   const canSeeAccounts = hasPermission('view_customers') || hasPermission('view_all');
@@ -137,10 +140,19 @@ export function LolaHome() {
     }
   };
 
+  const openWatch = (text: string) => {
+    if (!watchesEnabled || !isWatchRequest(text)) return false;
+    setAssignment({ goal: text });
+    setConversationActive(false);
+    setHistoryRequested(false);
+    return true;
+  };
+
   const submit = (text: string) => {
     const cleaned = text.trim();
     if (!canAccessChat || !cleaned || chatBusy) return;
     setPrompt('');
+    if (openWatch(cleaned)) return;
     beginContext({ workspace: 'home' });
     setHistoryRequested(false);
     setConversationActive(true);
@@ -234,7 +246,7 @@ export function LolaHome() {
       {conversationActive && canAccessChat ? (
         <main className="lola-home__conversation" aria-label="Lola conversation workspace">
           <div className="lola-home__conversation-content">
-            <ChatInterface context={{ workspace: 'home' }} initialHistoryOpen={historyRequested}
+            <ChatInterface context={{ workspace: 'home' }} initialHistoryOpen={historyRequested} onWatch={openWatch}
               onBack={() => { setHistoryRequested(false); setConversationActive(false); }} />
           </div>
         </main>
@@ -286,6 +298,8 @@ export function LolaHome() {
               </div>
             )}
           </section>
+
+          {watchesEnabled && <WatchDesk request={assignment} onClear={() => setAssignment(null)} />}
 
           <section className="lola-home__overview" aria-labelledby="lola-overview-title">
             <div className="lola-home__section-heading">

@@ -7,7 +7,7 @@ import { api } from './api';
  * refuses requests to a switched-off module whatever the UI shows.
  */
 export type ServerModule = 'logistics' | 'compliance' | 'computer_use';
-export type ServerModules = Record<ServerModule, boolean>;
+export type ServerModules = Record<ServerModule, boolean> & { watches?: boolean };
 
 /** Fail closed: until the server confirms a module is on, treat it as off. */
 export const MODULES_OFF: ServerModules = Object.freeze({
@@ -19,12 +19,13 @@ export const MODULES_OFF: ServerModules = Object.freeze({
 let pending: Promise<ServerModules> | null = null;
 
 function normalize(raw: unknown): ServerModules {
-  const value = (raw ?? {}) as Partial<Record<ServerModule, unknown>>;
+  const value = (raw ?? {}) as Partial<Record<ServerModule | "watches", unknown>>;
   // Only an explicit boolean true turns a module on.
   return {
     logistics: value.logistics === true,
     compliance: value.compliance === true,
     computer_use: value.computer_use === true,
+    ...(value.watches === true ? { watches: true } : {}),
   };
 }
 

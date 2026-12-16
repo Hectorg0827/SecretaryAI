@@ -168,7 +168,7 @@ def _gated_prefixes() -> set[str]:
 PAID = [
     "/api/chat", "/api/dashboard", "/api/briefing", "/api/finance", "/api/accounts", "/api/inventory",
     "/api/actions", "/api/agent", "/api/notifications", "/api/inbox",
-    "/api/workflows", "/api/feed", "/api/computer-use", "/api/logistics",
+    "/api/workflows", "/api/lola", "/api/feed", "/api/computer-use", "/api/logistics",
     "/api/compliance", "/api/insights",
 ]
 
@@ -298,6 +298,7 @@ class TestPaidRouteHttpEnforcement:
     @pytest.mark.parametrize("path,method", [
         ("/api/accounts/owned-account", "get"),
         ("/api/briefing/today", "get"),
+        ("/api/lola/watches", "get"),
         ("/api/actions/approve/owned-draft", "post"),
     ])
     def test_unpaid_authenticated_tenant_gets_402_before_business_action(self, path, method):

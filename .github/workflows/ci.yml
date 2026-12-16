@@ -178,6 +178,13 @@ jobs:
           python backend/scripts/verify_frontend_accessibility.py \
             --axe-script /tmp/secretaryai-axe/node_modules/axe-core/axe.min.js \
             --reports frontend/browser-artifacts/accessibility
+      - name: Replay Lola watches from chat to follow-up on desktop and mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -E '^(fastapi|starlette|pydantic|httpx|python-multipart|openpyxl)==' backend/requirements.txt > /tmp/lola-replay.txt
+          python -m pip install --no-cache-dir -r /tmp/lola-replay.txt
+          python backend/scripts/verify_lola_pilot.py --screenshots frontend/browser-artifacts
       - name: Preserve non-sensitive screenshots for visual inspection
         if: always()
         uses: actions/upload-artifact@v4

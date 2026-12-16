@@ -14,6 +14,9 @@ from app.config import get_settings
 from app.api import chat, dashboard, accounts, inventory, settings as settings_router, webhooks, actions, auth, agent, notifications, inbox, workflows, feed, setup, computer_use as computer_use_router, billing
 from app.api import docs as docs_router
 from app.api import briefing as briefing_router
+from app.api.deps import get_db as watch_database
+from app.auth.rbac import require_permission as watch_permission
+from app.proactive.api import router_for as watch_router
 from app.api import finance_workspace as finance_workspace_router
 from app.api import finance_ar_preview as finance_ar_preview_router
 from app.api import account_security as account_security_router
@@ -313,6 +316,10 @@ else:
         "internal or pilot deployment."
     )
 
+app.include_router(
+    watch_router(watch_permission("trigger_actions"), watch_database, get_settings),
+    prefix="/api/lola/watches", tags=["lola-watches"], dependencies=_PAID,
+)
 app.include_router(chat.router,             prefix="/api/chat",          tags=["chat"],          dependencies=_PAID)
 app.include_router(dashboard.router,        prefix="/api/dashboard",     tags=["dashboard"],     dependencies=_PAID)
 app.include_router(briefing_router.router,  prefix="/api/briefing",      tags=["briefing"],      dependencies=_PAID)

@@ -26,6 +26,7 @@ app = Celery(
         "tasks.file_ingestion",
         "tasks.workflow_runner",
         "tasks.proactive_insights",
+        "tasks.lola_watches",
         "tasks.compliance_alerts",
         "tasks.qbo_token_refresh",
         "tasks.workflow_reaper",
@@ -129,3 +130,11 @@ app.conf.beat_schedule = {
         "schedule": crontab(minute="*/2"),
     },
 }
+
+
+if settings.lola_watches_enabled and settings.secretaryai_deployment_env == "staging":
+    app.conf.beat_schedule["lola-private-research"] = {
+        "task": "tasks.lola_watches.check_due",
+        "schedule": crontab(minute="*/5"),
+        "options": {"expires": 270},
+    }

@@ -199,3 +199,8 @@ echo '✓ Product brand overrides are server-only, tenant-keyed and non-deletabl
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql
 echo '✓ V1–V5 baseline verified.'
+
+
+echo '── checking owner isolation for Lola private watches'
+psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261216184500_lola_private_watches.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_lola_watches.sql

@@ -120,6 +120,11 @@ class Settings(BaseSettings):
     ms_tenant: str = "common"
 
     # v1 module switches — off by default until module-specific launch gates pass
+    # Private watches are staging-only. Network access and optional model ranking
+    # are separately opt-in on the worker.
+    lola_watches_enabled: bool = False
+    lola_public_research_enabled: bool = False
+    lola_ranking_enabled: bool = False
     logistics_enabled: bool = False
     compliance_enabled: bool = False
 

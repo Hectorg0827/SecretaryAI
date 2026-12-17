@@ -22,7 +22,7 @@ type Quote = {
 type Item = {
   key: string; title: string; body: string; source: string; url: string; evidence: string; kind: string;
   version: string; created_at: string; status: 'open' | 'later' | 'dismissed' | 'resolved';
-  rating: number; urgent: boolean; cleared: boolean; draft: string | null; previous_draft: string | null;
+  rating: number; urgent: boolean; review_only?: boolean; cleared: boolean; draft: string | null; previous_draft: string | null;
   until: string | null;
 };
 type Watch = {
@@ -95,6 +95,8 @@ function PlanEditor({ initial, editing, preview, submit, cancel }: {
       plan.topic === 'market' ? 'Beverage Industry product headlines matching this phrase. Local distribution needs verification.' :
       plan.topic === 'inventory' ? 'Company inventory alerts from the latest dashboard snapshot. The state is for context only.' :
       'I’ll check the costs you enter against your margin targets whenever you update the quote.'}</p>
+    {plan.topic === 'notices' && plan.focus && <p>Brand matches and broad industry changes go in your briefing. Other notices stay under the watch.</p>}
+    {plan.topic === 'pricing' && <p>I’ll also flag a week-old quote for review if the numbers still meet your targets.</p>}
     <p>Private to you. In-app only. Drafts stay here. The settings above define which checks run.</p>
     <div className="lw-row"><button className="lw-primary">{editing ? 'Save changes' : 'Confirm watch'}</button>
       <button type="button" onClick={cancel}>Cancel</button></div>
@@ -132,6 +134,7 @@ function Finding({ watch, item, command }: {watch: Watch; item: Item; command: C
   return <article className="lw-finding">
     <small>{item.urgent && 'Urgent · '}{watch.plan.state} · {labels[watch.plan.topic]} · {when(item.created_at)} ET</small>
     <h4>{item.title}</h4>
+    {item.review_only && !item.rating && !item.draft && <small>For review · no direct match to your focus</small>}
     <p>{item.body}</p>
     {item.url && item.url.startsWith('https://') ?
       <a href={item.url} target="_blank" rel="noopener noreferrer">{item.source} ↗</a> : <small>{item.source}</small>}
@@ -204,7 +207,13 @@ function WatchControls({ watch, command, edit, active }: {
       {file && <p>{when(file.as_of)} ET · {file.count} flagged cells. {file.review && 'Layout changed. Review manually.'}
         {' '}This check cannot confirm filing acceptance.</p>}
     </div>}
-    {others.map(i => <Finding key={i.key + i.version} watch={watch} item={i} command={command} />)}
+    {others.filter(i => i.status === 'open').map(i =>
+      <Finding key={i.key + i.version} watch={watch} item={i} command={command} />)}
+    {others.some(i => i.status !== 'open') && <details>
+      <summary>Later, dismissed and resolved</summary>
+      {others.filter(i => i.status !== 'open').map(i =>
+        <Finding key={i.key + i.version} watch={watch} item={i} command={command} />)}
+    </details>}
     <details><summary>Recent activity</summary>
       {data.history.slice(0, 12).map((event, n) => <p key={n}>{when(event.at)} ET · {event.event}</p>)}
     </details>

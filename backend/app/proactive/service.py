@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from app.domain.contracts import ActionClass, ActionProposal
 from app.domain.policy import PolicyEngine
 from .engine import (
-    Plan, expired, initial, next_briefing, next_scan, record, stamp, wake,
+    Plan, expired, follow_up_quote, initial, next_briefing, next_scan, record, stamp, wake,
 )
 from .research import PublicReader, sources, stock, index_changes
 
@@ -133,6 +133,8 @@ def briefing(rows, now):
             for i in data["items"]:
                 if i["status"] != "open" or datetime.fromisoformat(i["visible_at"]) > now:
                     continue
+                if i.get("review_only") and not i["urgent"] and not i["rating"] and not i["draft"]:
+                    continue
                 weight = i.get("priority", 0) + max(-2, min(2, data["bias"].get(i["kind"], 0)))
                 queue.append((i["urgent"], weight, i["created_at"], row["id"], i["key"]))
         watches.append(public)
@@ -153,11 +155,17 @@ def scan(store: Store, row, now, reader, *, manual=False, prioritize=None):
     failures = False
     for name in sources(plan):
         previous = data["coverage"].get(name, {})
+        if getattr(reader, "enabled", True) is False:
+            data["coverage"][name] = dict(status="Source unavailable · public research is off",
+                                          success=previous.get("success"))
+            continue
         candidate = deepcopy(data)
         try:
             status = index_changes(candidate, plan, name, reader, now, visible, prioritize)
             data = candidate
-            data["coverage"][name] = dict(status=status, success=stamp(now))
+            partial = "unavailable" in status.lower()
+            failures |= partial
+            data["coverage"][name] = dict(status=status, success=previous.get("success") if partial else stamp(now))
         except Exception:
             failures = True
             data["coverage"][name] = dict(status="Check unavailable. Earlier findings retained.",
@@ -178,8 +186,7 @@ def scan(store: Store, row, now, reader, *, manual=False, prioritize=None):
         if not quote:
             data["coverage"]["Quote"] = dict(status="Waiting for your first quote", success=None)
         else:
-            age = now - datetime.fromisoformat(quote["as_of"])
-            status = "Confirm updated costs" if age.days >= 7 else "Watching for a revised quote"
+            status = follow_up_quote(data, plan, now, visible)
             data["coverage"]["Quote"] = dict(status=status, success=quote["as_of"])
     data["checked_at"] = stamp(now)
     record(data, now, "coverage gap" if failures else "checked")

@@ -41,7 +41,7 @@ def ranker(store, row):
             return set(picks)
         except Exception:
             # Local ordering and all evidence remain available.
-            return set()
+            return None
 
     return rank
 

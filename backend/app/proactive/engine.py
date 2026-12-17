@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D, ROUND_CEILING, ROUND_HALF_UP
 from typing import Annotated, Literal
@@ -19,6 +20,11 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+def normal(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.casefold().replace("’", "").replace("'", ""))
+    return " ".join(re.findall(r"[^\W_]+", "".join(c for c in decomposed if not unicodedata.combining(c))))
+
+
 class Plan(Strict):
     goal: str = Field(min_length=4, max_length=500)
     topic: Literal["notices", "market", "pricing", "inventory"]
@@ -29,9 +35,9 @@ class Plan(Strict):
 
     @model_validator(mode="after")
     def check_focus(self):
-        if self.topic in {"pricing", "market"} and len(self.focus) < 2:
+        if (self.topic in {"pricing", "market"} or self.focus) and len(normal(self.focus)) < 2:
             raise ValueError("Enter a brand or search phrase.")
-        if any(ord(c) < 32 for c in self.focus):
+        if "\x00" in self.goal or any(ord(c) < 32 for c in self.focus):
             raise ValueError("Use a single line for the brand.")
         return self
 
@@ -66,6 +72,13 @@ def propose(goal: str) -> dict:
     elif re.search(r"\b(news|competitors?|launches|market|mercado|noticias|competencia)\b", low):
         topic = "market"
     focus = re.search(r'["“]([^"”]{2,100})["”]', goal)
+    if not focus:
+        # Unquoted product names are hints only. Never silently choose a territory.
+        match = re.search(r"\b(?:for|para|of|de)\s+(.{2,100}?)(?:[.,!?]|\s+(?:at|a las)\s+\d|"
+                          r"\s+(?:in|en)\s+(?:nj|ny|fl|florida|new york|new jersey|nueva york|nueva jersey)\b|$)",
+                          goal, re.I)
+        if match and len(normal(match[1])) >= 2:
+            focus = match
     hour = re.search(r'\b(1[0-2]|[1-9])\s*(am|pm)\b', low)
     return dict(goal=goal, state=matches[0] if len(matches) == 1 else "",
                 topic=topic, focus=focus[1] if focus else "",
@@ -150,14 +163,32 @@ def price(data: dict, plan: Plan, quote: Quote, now: datetime) -> None:
               f"wholesale is ${wholesale:.2f}. {quote.bottles} × ${quote.shelf} = ${retail:.2f} retail. "
               f"Store gross margin target {quote.retail_margin}%. Planning figures, unreconciled.")
     data["quote"] = dict(inputs=quote.model_dump(), result=detail, conflict=problem, as_of=stamp(now))
+    clear(data, now, "quote-age")
     if problem:
+        impact = (f"Retail falls ${-room:.2f} short per case." if room < 0 else
+                  f"The store would keep ${room:.2f} per case before expenses.")
         observe(data, now, key="price", kind="price", title=f"{plan.focus} · Revisit case cost",
                 body=f"Wholesale is about ${unit:.2f} per unit against a ${quote.shelf} shelf target. "
-                     f"The store would keep ${room:.2f} per case. Request a revised quote.",
+                     f"{impact} Request a revised quote.",
                 source="Your pricing inputs", evidence=detail)
     else:
         clear(data, now, "price")
     record(data, now, "quote evaluated", "price")
+
+
+def follow_up_quote(data: dict, plan: Plan, now: datetime, visible: datetime) -> str:
+    quote = data["quote"]
+    if now - datetime.fromisoformat(quote["as_of"]) < timedelta(days=7):
+        return "Watching for a revised quote"
+    # An existing margin warning already carries the request. Respect explicit
+    # dismissals, snoozes and resolutions until fresh evidence changes it.
+    if not quote["conflict"]:
+        observe(data, now, key="quote-age", kind="price",
+                title=f"{plan.focus} · Confirm the supplier terms",
+                body="Your quote is at least a week old. Verify pricing and freight before relying on it.",
+                source="Your last pricing check", evidence=quote["as_of"] + " · " + quote["result"],
+                visible=visible, material=quote["as_of"])
+    return "Confirm updated costs"
 
 
 def make_draft(plan: Plan, item: dict, data: dict) -> str:
@@ -203,7 +234,7 @@ def decide(data: dict, plan: Plan, key: str, action: Action, now: datetime,
     elif action == "save" and item["draft"] and content and content.strip():
         item["draft"] = content.strip()
     elif action == "later":
-        item.update(status="later", until=stamp(next_briefing(plan, now)))
+        item.update(status="later", until=stamp(next_briefing(plan, now)), review_only=False)
     elif action in ("dismiss", "useful"):
         if action == "dismiss" and item["urgent"]:
             raise ValueError("Resolve this urgent issue explicitly.")

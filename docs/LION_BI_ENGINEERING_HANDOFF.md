@@ -89,3 +89,13 @@
 3. **Owner Setup Clicks (`Steps 0A/0B` + `Steps 2.2–2.6` in `docs/DEPLOY_CHECKLIST.md`):**
    - Finalize `0A.1–0A.4` decisions and start `Phase 0B` long-lead items (Apple Developer ID, Windows code-signing cert, Intuit Production keys, Stripe live activation, SendGrid verified sender, domain, lawyer review).
    - Follow `docs/DEPLOY_CHECKLIST.md` Parts A–D to create `SecretaryAI-Production` on Supabase Pro and Railway.
+
+
+## 2026-12-16 · Lola private watches · draft #256
+
+**NO-GO for release.** This addendum describes an isolated candidate. Shared staging, the default branch, provider state and production remain unchanged.
+
+- **PASS** for local watch replays and frontend tests with synthetic inputs. [Browser CI](https://github.com/Hectorg0827/SecretaryAI/actions/runs/49936975020) exercised the compiled web app against FastAPI and the scheduled decision logic at 390 and 1280 pixels with a test store. The disposable PostgreSQL checks passed on the same run. Check [the latest PR runs](https://github.com/Hectorg0827/SecretaryAI/pull/256/checks) for the final revision.
+- **PASS** for frontend and desktop dependency audits after aligning the Vite patch and pinned checksums. The initial paid-router classification gap was corrected and the guard tested.
+- **BLOCKED** for live public-source verification from the development workspace. Index requests failed to connect. Hosted database changes and deployment await independent review and environment-specific approval. Track #120, #206, #211 and #215.
+- **NOT RUN** for live provider ranking, hosted cross-user acceptance and native device dictation. Outbound delivery and production rollout remain off. See the [pilot steps, checks and stop procedure](LOLA_PRIVATE_WATCHES.md).

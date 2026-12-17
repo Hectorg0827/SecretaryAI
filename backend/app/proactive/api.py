@@ -110,6 +110,7 @@ def router_for(identity, database, settings):
             raise HTTPException(409, "Use a pricing watch")
         store.permit("quote", True)
         price(row["data"], plan, body.quote, at)
+        row["data"]["checked_at"] = stamp(at)
         row["data"]["coverage"]["Quote"] = dict(status="Quote checked", success=stamp(at))
         return {"revision": store.commit(row)["revision"]}
 

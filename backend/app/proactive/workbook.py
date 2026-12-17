@@ -49,7 +49,7 @@ def inspect_file(raw: bytes, name: str) -> dict:
         raise ValueError("Invalid size")
     hits, shape, by_sheet, text = [], [], {}, 0
     for n, row in _rows(raw, name.rsplit(".", 1)[-1].lower()):
-        if len(row) > 128 or len(shape) >= 5000 or b"\0" in raw[:1]:
+        if len(row) > 128 or len(shape) >= 5000:
             raise ValueError("Invalid worksheet")
         by_sheet[n] = by_sheet.get(n, 0) + 1
         fields = []
@@ -74,9 +74,9 @@ def inspect_file(raw: bytes, name: str) -> dict:
 
 def apply_file(data: dict, result: dict, now: datetime) -> None:
     previous = data["file"]
-    same_layout = not previous or previous["layout"] == result["layout"]
-    matched = not previous or same_layout and not previous.get("review")
-    data["file"] = dict(result, as_of=stamp(now), review=not matched)
+    original = previous.get("original", previous["layout"]) if previous else result["layout"]
+    matched = original == result["layout"]
+    data["file"] = dict(result, original=original, as_of=stamp(now), review=not matched)
     if result["count"]:
         evidence = ", ".join(result["cells"]) + (" (first 12)" if result["count"] > 12 else "")
         observe(data, now, key="characters", kind="file",

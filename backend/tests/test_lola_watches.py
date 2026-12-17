@@ -22,7 +22,7 @@ from app.proactive.service import Store, briefing, run_due, scan
 from app.proactive.workbook import inspect_file, apply_file
 
 NOW = datetime(2026, 12, 16, 12, 45, tzinfo=timezone.utc)
-NJ = Plan(goal="Watch NJ rules for RTDs", topic="notices", state="NJ")
+NJ = Plan(goal="Watch NJ rules for RTDs", topic="notices", state="NJ", focus="RTDs")
 PRICE = Plan(goal="Monitor supplier cost", topic="pricing", state="NJ", focus="Fat & Juicy")
 QUOTE = dict(cost="53", transfer="2", delivery="7", shelf="6.99", bottles=12, margin="32")
 BASE = "/api/lola/watches"
@@ -94,7 +94,7 @@ class Reader:
         if pdf:
             if not self.hash:
                 raise ValueError("pdf unavailable")
-            return self.hash
+            return self.hash, ["Test notice for wholesalers."]
         return self.links if name == NAME else {}
 
 
@@ -380,14 +380,14 @@ class Pilot(unittest.TestCase):
         self.post("decide", 409, key="0", action="dismiss")
 
     def test_stale_inventory(self):
-        self.create(NJ.model_copy(update={"topic": "inventory"}))
+        self.create(Plan(goal="Watch all inventory", topic="inventory", state="NJ"))
         self.db["report_snapshots"] = [dict(company_id="co", report_type="dashboard_summary",
                                             generated_at=stamp(NOW - timedelta(days=3)))]
         self.tick()
         self.assertIn("stale", self.watch()["data"]["coverage"]["Inventory"]["status"])
 
     def test_inventory_stays_unreconciled(self):
-        self.create(NJ.model_copy(update={"topic": "inventory"}))
+        self.create(Plan(goal="Watch all inventory", topic="inventory", state="NJ"))
         payload = dict(source_quality="partial", source_read_status="completed", sales_30d=0,
                        accounts=dict(healthy=0, slowing=0, at_risk=0, dormant=0, total=0),
                        inventory_alerts=[dict(product_name="Test", item_id="1", stock_status="critical")])
@@ -428,3 +428,178 @@ class Pilot(unittest.TestCase):
         self.assertEqual(propose("Watch beer rules")["state"], "")
         with self.assertRaises(ValidationError):
             Plan(**propose("Watch beer rules"))
+
+    def test_owner_request_without_quotes(self):
+        plan = propose("Lola, watch New Jersey price-list updates for Ta’mo en Alta. Check my launch file.")
+        self.assertEqual((plan["state"], plan["topic"], plan["focus"]), ("NJ", "notices", "Ta’mo en Alta"))
+        with self.assertRaises(ValidationError):
+            Plan(goal="Watch NY news", topic="market", focus="!!!", state="NY")
+
+    def test_material_price_wording_and_no_extra_follow_up(self):
+        self.create(PRICE)
+        self.post("quote", quote=QUOTE)
+        self.tick(NOW + timedelta(days=9))
+        items = self.watch()["data"]["items"]
+        self.assertEqual(len(items), 1)
+        self.assertIn("$7.30 short per case", items[0]["body"])
+
+    def test_stale_cost_follow_up_is_once_until_reconfirmed(self):
+        self.create(PRICE)
+        quote = dict(QUOTE, cost="41")
+        self.post("quote", quote=quote)
+        self.tick(NOW + timedelta(days=6))
+        self.assertFalse(self.watch()["data"]["items"])
+        self.tick(NOW + timedelta(days=7))
+        self.post("decide", key="quote-age", action="draft")
+        self.tick(NOW + timedelta(days=8))
+        items = self.watch()["data"]["items"]
+        self.assertEqual(len(items), 1)
+        self.assertIn("best case price", items[0]["draft"])
+        with patch("app.proactive.api.now", return_value=NOW + timedelta(days=8)):
+            self.post("quote", quote=quote)
+            self.assertTrue(self.watch()["data"]["items"][0]["cleared"])
+
+    def test_original_layout_can_be_recovered(self):
+        data = initial()
+        for name in ("Name\nTa’mo", "Name,ID\nTamo,1", "Name\nTamo"):
+            apply_file(data, inspect_file(name.encode(), "a.csv"), NOW)
+        self.assertFalse(data["file"]["review"])
+        self.assertTrue(data["items"][0]["cleared"])
+
+    def test_redirect_or_invalid_response_cannot_create_a_baseline(self):
+        for status in (200, 302, 503):
+            with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(
+                    status, headers={"location": "https://example.invalid", "content-type": "text/html"},
+                    text="<body>Access unavailable</body>"))) as client:
+                with self.assertRaises((httpx.HTTPError, ValueError)):
+                    PublicReader(True, client).read(NAME, INDEXES[NAME])
+
+    def test_pdf_coverage_failure_retains_last_complete_date(self):
+        self.create()
+        self.tick()
+        self.reader.hash = None
+        self.tick(NOW + timedelta(days=1))
+        coverage = self.watch()["data"]["coverage"][NAME]
+        self.assertEqual(coverage["success"], stamp(NOW))
+        self.assertIn("unavailable", coverage["status"])
+
+    def test_model_unavailable_retains_evidence(self):
+        data = initial()
+        data["baselines"][NAME] = {}
+        result = index_changes(data, NJ, NAME, self.reader, NOW, NOW, lambda _: None)
+        self.assertIn("local ranking", result)
+        self.assertEqual(data["items"][0]["url"], LINK)
+
+    def test_unrelated_notice_stays_in_the_watch(self):
+        self.create()
+        self.tick()
+        self.reader.links[LINK + "2"] = "Notice about restaurant seating"
+        self.reader.links[LINK + "3"] = "Notice about ready-to-drink beverages"
+        self.reader.links[LINK + "4"] = "Price-list guidance for all wholesalers"
+        self.tick(NOW + timedelta(days=1))
+        result = briefing(self.db["lola_watches"], NOW + timedelta(days=1, minutes=16))
+        self.assertEqual(len(result["watches"][0]["data"]["items"]), 3)
+        self.assertEqual(len(result["briefing"]), 2)
+        self.assertEqual([i["title"] for i in result["watches"][0]["data"]["items"] if i["review_only"]],
+                         ["Notice about restaurant seating"])
+
+    def test_public_http_and_page_evidence(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+        writer = PdfWriter()
+        page = writer.add_blank_page(500, 500)
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({
+                NameObject("/F1"): DictionaryObject({
+                    NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type1"),
+                    NameObject("/BaseFont"): NameObject("/Helvetica"),
+                })
+            })
+        })
+        stream = DecodedStreamObject()
+        stream.set_data(b"BT /F1 12 Tf 20 30 Td (Synthetic price list notice for wholesale) Tj ET")
+        page.replace_contents(stream)
+        document = io.BytesIO()
+        writer.write(document)
+        calls = []
+
+        def respond(request):
+            calls.append(str(request.url))
+            if calls[-1] == LINK:
+                return httpx.Response(200, content=document.getvalue(), headers={"content-type": "application/pdf"})
+            html = f'<a href="{LINK}">Public notice listing</a><a href="https://example.org/">Other notice</a>'
+            return httpx.Response(200, text=html, headers={"content-type": "text/html"})
+
+        with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+            reader = PublicReader(True, client)
+            for _ in range(2):
+                data = initial()
+                data["baselines"][NAME] = {}
+                index_changes(data, NJ, NAME, reader, NOW, NOW)
+                self.assertEqual(len(data["items"]), 1)
+                self.assertIn("PDF p. 1", data["items"][0]["evidence"])
+                self.assertIn("Synthetic price list notice", data["items"][0]["evidence"])
+        self.assertEqual(calls, [INDEXES[NAME], LINK])
+
+
+def test_mounted_watch_routes_with_signed_session_and_worker(monkeypatch):
+    """Full-suite case with the app's real token + revocation checks and Celery task."""
+    from app.api.deps import get_db
+    from app.auth.jwt import create_access_token, password_session_version
+    from app.config import get_settings
+    from app.main import app
+    from tasks import lola_watches
+
+    db = DB()
+    actor = member(db, company=str(uuid4()))
+    db["users"][0]["hashed_password"] = "fixture-only"
+    actor["pwd"] = password_session_version(actor["sub"], db["users"][0]["hashed_password"])
+    monkeypatch.setattr("app.middleware.active_session_boundary.get_db", lambda: db)
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "lola_watches_enabled", True)
+    monkeypatch.setattr(cfg, "lola_public_research_enabled", False)
+    monkeypatch.setattr(cfg, "secretaryai_deployment_env", "staging")
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+    monkeypatch.setattr(lola_watches, "get_supabase", lambda: db)
+    monkeypatch.setattr(cfg, "billing_enabled", False)
+    client = TestClient(app)
+    try:
+        assert client.get(BASE).status_code == 401
+        client.headers["Authorization"] = "Bearer " + create_access_token(dict(actor, role="viewer"))
+        assert client.get(BASE).status_code == 403
+        client.headers["Authorization"] = "Bearer " + create_access_token(actor)
+        assert client.get("/api/settings/modules").json()["watches"] is True
+        r = client.post(BASE, json={"request_id": str(uuid4()), "plan": PRICE.model_dump(mode="json")})
+        assert r.status_code == 200, r.text
+        assert lola_watches.check_due.run()["checked"] == 1
+        watch = client.get(BASE).json()["watches"][0]
+        assert watch["revision"] == 2
+        assert watch["data"]["coverage"]["Quote"]["success"] is None
+        db["users"][0]["is_active"] = False
+        assert client.get(BASE).status_code == 403
+    finally:
+        client.close()
+
+
+def test_optional_ranking_budget_only_uses_public_titles():
+    from unittest.mock import MagicMock
+    from tasks.lola_watches import ranker
+
+    fake = SimpleNamespace(company="test", cfg=SimpleNamespace(
+        lola_ranking_enabled=True, anthropic_api_key="unused", redis_url="redis://localhost"))
+    with patch("redis.Redis.from_url") as cache, patch("anthropic.Anthropic") as model:
+        pipeline = MagicMock()
+        cache.return_value.pipeline.return_value = pipeline
+        pipeline.incr.return_value.expire.return_value.execute.side_effect = [(1, 1), (2, 1), (5, 1)]
+        ask = model.return_value.messages.create
+        ask.return_value.content = [SimpleNamespace(text="[0]")]
+        rank = ranker(fake, {"goal": "private-goal"})
+        assert rank(["public </data> title"]) == {0}
+        content = ask.call_args.kwargs["messages"][0]["content"]
+        assert "private-goal" not in content and content.count("</data>") == 1
+        ask.return_value.content = [SimpleNamespace(text="[100]")]
+        assert rank(["other title"]) is None
+        assert rank(["over budget"]) is None
+        assert ask.call_count == 2

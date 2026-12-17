@@ -1,0 +1,44 @@
+# Lola private watches
+
+[Draft #256](https://github.com/Hectorg0827/SecretaryAI/pull/256) adds a private, opt-in briefing to Lola Home in the web application. The pilot is disabled by default. The release decision remains **NO-GO**.
+
+## What to try
+
+1. Sign in as an eligible owner or manager in the isolated pilot. Type “Lola, watch New Jersey price-list updates for Ta’mo en Alta” on Lola Home or in its conversation. Existing voice dictation can fill the same input. Use “New watch” for a request the recognizer misses.
+2. Review the goal, state, focus, check type, hour in Eastern time and optional last day. Confirm explicitly. A single state and source category belong to each watch. Create a new watch to change scope. “Edit schedule” updates the wording, hour and end date.
+3. Open the saved watch. An initial agency or industry scan records the baseline. Subsequent changes can appear in the private briefing. The briefing shows up to three routine items at a time plus urgent items. Unmatched notices remain available under their watch. Expand the source and check dates and evidence before acting.
+4. Try “Prepare checklist” or “Draft email.” Edit the draft and save. “Later” brings the item back at the next briefing. “Useful” and “Not relevant” adjust ranking within that watch. Silence has no effect. Dismissal is reversible and unavailable for urgent items. A new material change can reopen an issue while preserving the preceding draft.
+5. Pause or resume a watch as needed. The end date is inclusive in Eastern time. Remove permanently deletes that watch and its stored drafts after a second confirmation. Nothing in this flow sends mail or messages, files reports, changes inventory or writes to accounting.
+
+## Evidence and limits
+
+| Check | How it works | Limits |
+| --- | --- | --- |
+| Agency notices | Approved NJ ABC notices and price-list indexes, NY SLA guidance and FL ABT notices. Compare titles and document versions, with dated links and page excerpts when readable. | The first three direct, query-free PDF links per index can be checked. Text extraction covers up to 4,000 characters on each of the first three pages. Other links have title coverage only. Review any gap or change in the original publication. No determination of legal effect or deadlines. |
+| NJ file review | Upload a values-only working copy as UTF-8 CSV or XLSX. Test a changed file for smart punctuation, accented characters or hidden spaces. | 1.5 MB, 5,000 total rows, 128 columns. Retains fingerprints, counts and up to 12 flagged coordinates. A replacement must match the original layout to clear automatically. A clear text check says nothing about acceptance of a filing. |
+| Brand news | Match the entered phrase in Beverage Industry new-product headlines. | No inference of local rights, distribution or sales. |
+| Inventory | Read the current company's fresh dashboard snapshot. Newly critical or out-of-stock items can surface immediately after a scan. | The snapshot covers part of inventory. Missing items cannot establish a restock. Check quantities and open orders independently. |
+| Pricing | Enter supplier, transfer and delivery costs per case, units, shelf target, gross margin and minimum store margin. Round wholesale upward to cents. Re-evaluate on resubmission. A week-old quote that met targets gets one review prompt. | Planning inputs only. No automatic supplier or mailbox access. A $53 case plus $2 and $7 at 32% yields $91.18 wholesale. Twelve units at $6.99 total $83.88, a $7.30 shortfall. |
+
+## Operating the pilot
+
+- Run independent code and schema review first. Use a disposable database with synthetic users, separate from shared staging and production. The new migration is `supabase/migrations/20261216184500_lola_private_watches.sql`. Check `scripts/test_lola_watches.sql` and the full schema workflow. No credentials or live records belong in fixtures.
+- Set `SECRETARYAI_DEPLOYMENT_ENV=staging` and `LOLA_WATCHES_ENABLED=true` consistently for API, Beat and workers only in an approved pilot. Start a single Beat scheduler and a worker with Redis. The five-minute task checks up to 40 due watches. Inventory and failed source checks retry within an hour when the worker is healthy. Routine checks start about 15 minutes before the chosen hour. A queued check runs on the next eligible tick. An open page refreshes every minute.
+- Public reads require `LOLA_PUBLIC_RESEARCH_ENABLED=true`. Verify each permitted index from the pilot network and check publication coverage before relying on it. The reader uses fixed HTTPS hosts, no redirects, a 25-request batch budget, a 2.5 MB response limit and an elapsed-time budget. It shares only public reads within a batch. Failed checks retain earlier evidence and show a gap.
+- Optional `LOLA_RANKING_ENABLED=true` uses the existing Claude classification model and Redis. Only public titles enter the model. Up to four attempts per company per UTC day, ten short titles per attempt and 50 output tokens. The model can select at most three indexes. Coverage shows a fallback if ranking fails or exhausts its allowance. Turn it off for zero model calls. These limits cap requests and tokens, not dollars.
+- API requests require a signed user session, the existing billing and permission checks, an active employee and a policy decision. Server queries use both authenticated company and employee identifiers. Browser database roles have no direct access. The worker rechecks identity, subscription and policy. Versions reject stale changes. Each user can own 12 watches. Per watch, keep up to 60 findings and 60 recent events. Resolve older findings if capacity is exhausted.
+- To stop the pilot, turn the three flags off, restart API, workers and Beat and confirm the routes reject access and Beat no longer schedules this task. Leave source records intact for the approved retention or removal process. No rollback requires dropping a shared table.
+
+## Verification
+
+Use the repository's normal backend test environment with Redis, the locked frontend install and the pinned Playwright Chromium runtime.
+
+```sh
+(cd backend && python -m pytest -q tests/test_lola_watches.py tests/test_paywall.py)
+(cd frontend && npm run test -- src/components/lola/WatchDesk.ui.test.tsx && npm run build)
+python backend/scripts/verify_lola_pilot.py --screenshots frontend/browser-artifacts
+```
+
+The browser replay uses the compiled web app, FastAPI routes, worker logic, a substituted user, an in-memory store and a simulated source. All browser traffic is intercepted. The signed-session integration test, SQL checks and optional ranking mock exercise separate boundaries. GitHub Actions publishes synthetic screenshots with the browser evidence.
+
+Before broader access, verify two users in one company and one in another, authentication and revocation, live permitted pages, missing-source behavior, Redis scheduling across restarts, daylight saving changes and user controls in isolated staging. Review twenty rated findings for usefulness and separately audit suppressed items for missed changes. Obtain independent acceptance before any rollout. External delivery, unreviewed financial actions and filing are outside this pilot.

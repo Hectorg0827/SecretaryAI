@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
-import unicodedata
+import subprocess
+import sys
+from pathlib import Path
+from time import monotonic
 from datetime import datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urldefrag
@@ -13,7 +17,7 @@ import httpx
 from app.scheduler.dashboard_snapshot import (
     read_snapshot, snapshot_freshness, validate_dashboard_cached_payload,
 )
-from .engine import Plan, fingerprint, observe, stamp
+from .engine import Plan, fingerprint, normal, observe, stamp
 
 NJ = "https://www.njoag.gov/about/divisions-and-offices/division-of-alcoholic-beverage-control-home/"
 INDEXES = {
@@ -39,11 +43,6 @@ def sources(plan: Plan) -> list[str]:
     if plan.topic == "notices":
         return [s for s in INDEXES if s.startswith(plan.state)]
     return []
-
-
-def normal(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s.casefold())
-    return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in s if not unicodedata.combining(c))))
 
 
 def trusted(name: str, url: str) -> bool:
@@ -91,6 +90,35 @@ class Links(HTMLParser):
             self.links[url] = title
 
 
+def read_pdf(raw: bytes) -> tuple[str, list[str]]:
+    if not raw.startswith(b"%PDF-"):
+        raise ValueError("Expected PDF")
+    # A fixed local program, bounded input/time/memory and no inherited
+    # environment secrets. Parsing failures mark coverage incomplete.
+    try:
+        response = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).with_name("pdf_excerpt.py"))],
+            input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, env={}, timeout=5,
+        )
+        pages = json.loads(response.stdout)
+    except (subprocess.SubprocessError, ValueError, OSError):
+        raise ValueError("Could not read document") from None
+    return hashlib.sha256(raw).hexdigest(), pages
+
+
+def excerpt(pages, focus):
+    # Copy an exact text span, preserving page attribution. No legal inference.
+    for term in [focus, "wholesale", "price list", "effective", "notice", ""]:
+        for number, text in enumerate(pages, 1):
+            if not term and len(text) < 16:
+                continue
+            match = re.search(re.escape(term), text, re.I)
+            if match:
+                start = max(0, match.start() - 45)
+                return f" · PDF p. {number} · “{text[start:start+210]}”"
+    return ""
+
+
 class PublicReader:
     """Cache only public bytes for one bounded batch. Never cache a user's matches."""
     def __init__(self, enabled: bool, client=None):
@@ -98,30 +126,30 @@ class PublicReader:
         self.cache = {}
         self.remaining = 25
         self.client = client
+        self.deadline = monotonic() + 135
 
     def read(self, name, url, pdf=False):
         if not self.enabled or not trusted(name, url):
             raise ValueError("Research unavailable")
         if url in self.cache:
             return self.cache[url]
-        if self.remaining <= 0:
+        if self.remaining <= 0 or monotonic() > self.deadline:
             raise ValueError("Batch budget exhausted")
         self.remaining -= 1
         get = self.client.stream if self.client else httpx.stream
-        with get("GET", url, timeout=5, follow_redirects=False, trust_env=False,
-                 headers={"Accept-Encoding": "identity", "User-Agent": "LionBI-NoticeMonitor/1.0"}) as r:
+        options = {} if self.client else {"trust_env": False}
+        with get("GET", url, timeout=5, follow_redirects=False,
+                 headers={"Accept-Encoding": "identity", "User-Agent": "LionBI-NoticeMonitor/1.0"}, **options) as r:
             r.raise_for_status()
             if r.status_code != 200 or r.headers.get("content-encoding", "identity") != "identity":
                 raise ValueError("Unsupported response")
             buf = bytearray()
             for chunk in r.iter_bytes(chunk_size=32768):
                 buf.extend(chunk)
-                if len(buf) > 2_500_000:
+                if len(buf) > 2_500_000 or monotonic() > self.deadline:
                     raise ValueError("Response too large")
             if pdf:
-                if not buf.startswith(b"%PDF-"):
-                    raise ValueError("Expected PDF")
-                value = hashlib.sha256(buf).hexdigest()
+                value = read_pdf(bytes(buf))
             else:
                 if "text/html" not in r.headers.get("content-type", ""):
                     raise ValueError("Expected index")
@@ -133,6 +161,17 @@ class PublicReader:
                 value = doc.links
         self.cache[url] = value
         return value
+
+
+def relevance(plan: Plan, text: str) -> tuple[bool, bool]:
+    """A brand mention or a broad operating change can earn briefing space."""
+    phrase, words = normal(plan.focus), normal(text)
+    matched = bool(phrase) and phrase in words
+    if phrase in {"rtd", "rtds", "ready to drink"}:
+        matched = bool(re.search(r"\b(?:rtds?|ready to drink)\b", words))
+    broad = re.search(r"\b(?:price lists?|price posting|ecpl|cpl|wholesalers?|wholesale|"
+                      r"importers?|distributors?|labeling|packaging|taxes|recall|all licensees)\b", words)
+    return matched, bool(not phrase or matched or broad)
 
 
 def index_changes(data: dict, plan: Plan, name: str, reader: PublicReader, now: datetime,
@@ -148,10 +187,12 @@ def index_changes(data: dict, plan: Plan, name: str, reader: PublicReader, now: 
         previous = (old or {}).get(key)
         digest = fingerprint(normal(title))
         body_hash = previous[1] if previous else None
+        passage = ""
         if pdf_slots and urlsplit(url).path.lower().endswith(".pdf") and not urlsplit(url).query:
             pdf_slots -= 1
             try:
-                body_hash = reader.read(name, url, pdf=True)
+                body_hash, pages = reader.read(name, url, pdf=True)
+                passage = excerpt(pages, plan.focus)
             except (ValueError, httpx.HTTPError):
                 gaps += 1
         current[key] = [digest, body_hash]
@@ -159,29 +200,36 @@ def index_changes(data: dict, plan: Plan, name: str, reader: PublicReader, now: 
             continue
         if previous and previous[0] == digest and (not previous[1] or previous[1] == body_hash):
             continue
-        candidates.append((key, title, url, bool(previous)))
+        candidates.append((key, title, url, bool(previous), passage))
     # Rank only. A model response is never authority to omit or execute anything.
     preferred = prioritize([c[1] for c in candidates]) if prioritize and candidates else set()
-    for index, (key, title, url, updated) in enumerate(candidates):
+    ranking_gap = preferred is None
+    preferred = preferred or set()
+    for index, (key, title, url, updated, passage) in enumerate(candidates):
         market = plan.topic == "market"
-        match = bool(normal(plan.focus)) and normal(plan.focus) in normal(title)
+        match, relevant = relevance(plan, title + " " + passage)
         if market:
             body = f"Matched {plan.focus} in industry coverage. Verify availability in {plan.state} before outreach."
             kind = "market"
         else:
-            stage = "Proposal" if "propos" in title.lower() else "Agency publication"
+            stage = ("Proposal" if "propos" in title.lower() else
+                     "Guidance" if "guidance" in title.lower() else "Agency publication")
             scope = f"mentions {plan.focus}" if match else f"may affect {plan.state} operations"
             body = f"{stage} {scope}. Verify the text, dates and applicability with the filing owner."
             kind = "notice"
         evidence = ("Linked document or title changed" if updated else "New listing since the last check")
+        evidence += passage or " · Listing title only"
         if observe(data, now, key=key, kind=kind, title=title, body=body,
                    source=name, url=url, evidence=evidence + " · " + stamp(now),
                    visible=visible, material=str(current[key])):
             data["items"][0]["priority"] = int(match) + int(index in preferred)
+            data["items"][0]["review_only"] = not market and not relevant
     data["baselines"][name] = current
     status = "Baseline saved" if old is None else f"{len(candidates)} changed listings"
     if gaps:
         status += f" · {gaps} linked PDF check(s) unavailable"
+    if ranking_gap:
+        status += " · AI ordering skipped, using local ranking"
     return status
 
 

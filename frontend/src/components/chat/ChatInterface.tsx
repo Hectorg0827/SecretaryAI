@@ -16,8 +16,9 @@ const QUICK_PROMPTS = [
 ];
 
 export function ChatInterface({
-  onBack, onClose, compact = false, context, initialHistoryOpen = false,
+  onBack, onClose, onWatch, compact = false, context, initialHistoryOpen = false,
 }: {
+  onWatch?: (text: string) => boolean;
   onBack?: () => void;
   onClose?: () => void;
   compact?: boolean;
@@ -67,6 +68,7 @@ export function ChatInterface({
     const text = value.trim();
     if (!text || isStreaming) return;
     setInput('');
+    if (onWatch?.(text)) return;
     followLatestRef.current = true;
     void sendMessage(text);
   };

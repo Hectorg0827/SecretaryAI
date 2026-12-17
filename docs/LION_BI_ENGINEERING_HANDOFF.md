@@ -89,3 +89,21 @@
 3. **Owner Setup Clicks (`Steps 0A/0B` + `Steps 2.2–2.6` in `docs/DEPLOY_CHECKLIST.md`):**
    - Finalize `0A.1–0A.4` decisions and start `Phase 0B` long-lead items (Apple Developer ID, Windows code-signing cert, Intuit Production keys, Stripe live activation, SendGrid verified sender, domain, lawyer review).
    - Follow `docs/DEPLOY_CHECKLIST.md` Parts A–D to create `SecretaryAI-Production` on Supabase Pro and Railway.
+
+
+## 2026-12-16 · Lola private watches · PR #256
+
+**NO-GO for release.** This addendum describes an isolated candidate. Shared staging, the default branch, provider state and production remain unchanged.
+
+- **PASS** for local watch replays and frontend tests with synthetic inputs. [Browser CI](https://github.com/Hectorg0827/SecretaryAI/actions/runs/49936975020) exercised the compiled web app against FastAPI and the scheduled decision logic at 390 and 1280 pixels with a test store. The disposable PostgreSQL checks passed on the same run. Check [the latest PR runs](https://github.com/Hectorg0827/SecretaryAI/pull/256/checks) for the final revision.
+- **PASS** for frontend and desktop dependency audits after aligning the Vite patch and pinned checksums. The initial paid-router classification gap was corrected and the guard tested.
+- **BLOCKED** for live public-source verification from the development workspace. Index requests failed to connect. Hosted database changes and deployment await independent review and environment-specific approval. Track #120, #206, #211 and #215.
+- **PASS** for a local PostgreSQL 17.5 replay on an embedded engine with synthetic records, the PostgREST Python client and a local SQL test adapter. Two browser sizes completed the workflow. One of eight competing revisions succeeded. Database roles denied direct browser writes and reads. Hosted PostgREST remains unverified.
+- **BLOCKED** for hosted scheduling. The staging project has a dashboard-only worker, an hourly snapshot cron and no separate watch service. Its database lists only the shared parent. Use the new single-company cron in an approved isolated environment. The normal Beat schedule must stay off.
+- **NOT RUN** for live provider ranking, hosted cross-user acceptance and native device dictation. Outbound delivery and production rollout remain off. See the [pilot steps, checks and stop procedure](LOLA_PRIVATE_WATCHES.md).
+
+### 2026-12-17 · Private pilot activation check
+
+- **PASS** for offline regression tests, database-level project and owner enforcement, denied browser and server table grants, and scoped removal receipts. The temporary PostgreSQL replay used the PostgREST client with a local transport. Both browser sizes passed, along with the eight-way revision conflict test. Recheck the [current review and CI](https://github.com/Hectorg0827/SecretaryAI/pull/256/checks) before activation.
+- **PASS** for a [hosted diagnostic](https://github.com/Hectorg0827/SecretaryAI/actions/runs/50053115417) retrieving NY guidance and industry listings. **FAIL** for both NJ indexes and FL notices on that runner (HTTP 403). Follow-up checks for two fixed NJ references and the FL distributor rule table preserve separate coverage. Pilot network verification remains **NOT RUN**.
+- **BLOCKED** for activation. The existing shared staging and production databases are outside the pilot. The second additive migration now requires a separate database allowlist entry before use. The restricted cron and live reader require verification in that deployment. Production rollout remains **NO-GO**.

@@ -26,6 +26,7 @@ app = Celery(
         "tasks.file_ingestion",
         "tasks.workflow_runner",
         "tasks.proactive_insights",
+        "tasks.lola_watches",
         "tasks.compliance_alerts",
         "tasks.qbo_token_refresh",
         "tasks.workflow_reaper",
@@ -129,3 +130,6 @@ app.conf.beat_schedule = {
         "schedule": crontab(minute="*/2"),
     },
 }
+
+# Staging uses the isolated tasks.lola_watch_job cron. Do not start the
+# general Beat schedule for the pilot or enqueue duplicate watch scans.

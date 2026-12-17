@@ -639,6 +639,12 @@ def test_mounted_watch_routes_with_signed_session_and_worker(monkeypatch):
         assert "lola-private-research" not in celery.conf.beat_schedule
         monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
         with patch.object(lola_watches.check_due, "delay") as enqueue:
+            # The base test settings use the production provider default. Verify
+            # rejection before switching the fixture to an isolated sandbox.
+            monkeypatch.setattr(cfg, "intuit_environment", "production")
+            assert cron() == 1
+            assert db["lola_watches"][0]["revision"] == 1
+            monkeypatch.setattr(cfg, "intuit_environment", "sandbox")
             assert cron() == 0
             enqueue.assert_not_called()
         watch = client.get(BASE).json()["watches"][0]

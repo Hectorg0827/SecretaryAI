@@ -131,10 +131,5 @@ app.conf.beat_schedule = {
     },
 }
 
-
-if settings.lola_watches_enabled and settings.secretaryai_deployment_env == "staging":
-    app.conf.beat_schedule["lola-private-research"] = {
-        "task": "tasks.lola_watches.check_due",
-        "schedule": crontab(minute="*/5"),
-        "options": {"expires": 270},
-    }
+# Staging uses the isolated tasks.lola_watch_job cron. Do not start the
+# general Beat schedule for the pilot or enqueue duplicate watch scans.

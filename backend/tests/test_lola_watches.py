@@ -109,6 +109,8 @@ class Pilot(unittest.TestCase):
         self.db = DB()
         self.user = member(self.db)
         self.cfg = SimpleNamespace(lola_watches_enabled=True, secretaryai_deployment_env="staging",
+                                   lola_watch_company_id=self.user["company_id"],
+                                   secretaryai_expected_supabase_project_ref="abcdefghijklmnopqrst",
                                    lola_public_research_enabled=False)
         api = FastAPI()
         api.include_router(router_for(lambda: self.user, lambda: self.db, lambda: self.cfg), prefix=BASE)
@@ -178,9 +180,32 @@ class Pilot(unittest.TestCase):
     def test_other_company(self):
         self.create()
         self.user = member(self.db, "another")
+        self.assertEqual(self.client.get(BASE).status_code, 403)
+        # Even with pilot access in the other company, the first owner's records are private.
+        self.cfg.lola_watch_company_id = self.user["company_id"]
         self.assertEqual(self.inbox()["watches"], [])
         r = self.client.post(self.url + "/decide", json=dict(revision=1, action="useful", key="a"))
         self.assertEqual(r.status_code, 404)
+
+    def test_empty_scope_or_shared_database_denied(self):
+        self.cfg.lola_watch_company_id = ""
+        self.assertEqual(self.client.get(BASE).status_code, 403)
+        self.assertEqual(self.tick(), {"disabled": True})
+        self.cfg.lola_watch_company_id = self.user["company_id"]
+        self.cfg.secretaryai_expected_supabase_project_ref = "xerktvdgjvjozvckjyfp"
+        self.assertEqual(self.client.get(BASE).status_code, 403)
+        self.assertEqual(self.tick(), {"disabled": True})
+
+    def test_scoped_cron_leaves_other_company_untouched(self):
+        self.create()
+        first = self.db["lola_watches"][0]
+        self.user = member(self.db, "other")
+        self.cfg.lola_watch_company_id = self.user["company_id"]
+        self.create()
+        self.assertEqual(self.tick()["checked"], 1)
+        self.assertEqual(first["revision"], 1)
+        self.assertFalse(first["data"]["checked_at"])
+        self.assertEqual(self.watch()["revision"], 2)
 
     def test_role_revoked_before_scheduled_run(self):
         self.create()
@@ -544,6 +569,40 @@ class Pilot(unittest.TestCase):
         self.assertEqual(calls, [INDEXES[NAME], LINK])
 
 
+class Cron(unittest.TestCase):
+    def setUp(self):
+        self.cfg = SimpleNamespace(lola_watches_enabled=True, lola_watch_company_id=str(uuid4()),
+                                   secretaryai_deployment_env="staging", intuit_environment="sandbox",
+                                   secretaryai_expected_supabase_project_ref="abcdefghijklmnopqrst",
+                                   computer_use_enabled=False, secretaryai_push_delivery_enabled=False,
+                                   secretaryai_invite_delivery_enabled=False, secretaryai_email_delivery_mode="disabled",
+                                   secretaryai_live_email_delivery_approved=False,
+                                   secretaryai_staging_email_pilot_enabled=False)
+
+    def test_isolated_cron_no_dispatch_and_safe_output(self):
+        from tasks.lola_watch_job import run_once
+        from unittest.mock import Mock
+        run = Mock(return_value=dict(checked=1, unavailable=0, stopped=0, private="drop"))
+        result = run_once(self.cfg, {"RAILWAY_ENVIRONMENT_NAME": "staging"}, run)
+        self.assertEqual(result, dict(checked=1, unavailable=0, stopped=0))
+        run.assert_called_once_with()
+        self.assertEqual(run_once(self.cfg, {}, lambda: {"skipped": True}), {"skipped": True})
+
+    def test_cron_rejects_unsafe_environment_before_running(self):
+        from tasks.lola_watch_job import run_once
+        from unittest.mock import Mock
+        run = Mock()
+        for key, value in (("secretaryai_deployment_env", "production"), ("lola_watch_company_id", "invalid"),
+                           ("intuit_environment", "production"), ("secretaryai_push_delivery_enabled", True),
+                           ("secretaryai_invite_delivery_enabled", True), ("lola_watches_enabled", False),
+                           ("secretaryai_email_delivery_mode", "live"), ("computer_use_enabled", True)):
+            with patch.object(self.cfg, key, value), self.assertRaises(ValueError):
+                run_once(self.cfg, {}, run)
+        with self.assertRaises(ValueError):
+            run_once(self.cfg, {"RAILWAY_ENVIRONMENT_NAME": "production"}, run)
+        run.assert_not_called()
+
+
 def test_mounted_watch_routes_with_signed_session_and_worker(monkeypatch):
     """Full-suite case with the app's real token + revocation checks and Celery task."""
     from app.api.deps import get_db
@@ -559,6 +618,8 @@ def test_mounted_watch_routes_with_signed_session_and_worker(monkeypatch):
     monkeypatch.setattr("app.middleware.active_session_boundary.get_db", lambda: db)
     cfg = get_settings()
     monkeypatch.setattr(cfg, "lola_watches_enabled", True)
+    monkeypatch.setattr(cfg, "lola_watch_company_id", actor["company_id"])
+    monkeypatch.setattr(cfg, "secretaryai_expected_supabase_project_ref", "abcdefghijklmnopqrst")
     monkeypatch.setattr(cfg, "lola_public_research_enabled", False)
     monkeypatch.setattr(cfg, "secretaryai_deployment_env", "staging")
     monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
@@ -573,7 +634,13 @@ def test_mounted_watch_routes_with_signed_session_and_worker(monkeypatch):
         assert client.get("/api/settings/modules").json()["watches"] is True
         r = client.post(BASE, json={"request_id": str(uuid4()), "plan": PRICE.model_dump(mode="json")})
         assert r.status_code == 200, r.text
-        assert lola_watches.check_due.run()["checked"] == 1
+        from tasks.lola_watch_job import main as cron
+        from celery_app import app as celery
+        assert "lola-private-research" not in celery.conf.beat_schedule
+        monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+        with patch.object(lola_watches.check_due, "delay") as enqueue:
+            assert cron() == 0
+            enqueue.assert_not_called()
         watch = client.get(BASE).json()["watches"][0]
         assert watch["revision"] == 2
         assert watch["data"]["coverage"]["Quote"]["success"] is None

@@ -20,8 +20,15 @@ ROLES = {"owner", "manager"}
 
 
 def enabled(cfg) -> bool:
+    ref = getattr(cfg, "secretaryai_expected_supabase_project_ref", "").strip()
     return (getattr(cfg, "lola_watches_enabled", False) is True
-            and getattr(cfg, "secretaryai_deployment_env", "") == "staging")
+            and getattr(cfg, "secretaryai_deployment_env", "") == "staging"
+            and bool(getattr(cfg, "lola_watch_company_id", ""))
+            and bool(ref) and ref != "xerktvdgjvjozvckjyfp")
+
+
+def in_pilot(cfg, company):
+    return enabled(cfg) and bool(company) and cfg.lola_watch_company_id == company
 
 
 def active_actor(db, company, uid, expected=None):
@@ -40,7 +47,7 @@ def active_actor(db, company, uid, expected=None):
 class Store:
     """Use inside synchronous FastAPI endpoints and Celery, never an async event loop."""
     def __init__(self, db, actor, cfg):
-        if not enabled(cfg) or actor.get("role") not in ROLES:
+        if not in_pilot(cfg, actor.get("company_id")) or actor.get("role") not in ROLES:
             raise HTTPException(403, "Private watches unavailable")
         self.db, self.actor, self.cfg = db, actor, cfg
         self.company, self.uid = actor.get("company_id"), actor.get("sub")
@@ -202,11 +209,15 @@ def run_due(db, cfg, now, subscription, reader=None, prioritizer=None):
     """Discover due keys only. Reacquire each watch under its active owner."""
     if not enabled(cfg):
         return {"disabled": True}
-    rows = (db.table(TABLE).select("company_id,user_id,id,revision")
-            .eq("paused", False).lte("due_at", stamp(now)).order("due_at").limit(40).execute().data)
+    query = db.table(TABLE).select("company_id,user_id,id,revision")
+    query = query.eq("company_id", cfg.lola_watch_company_id)
+    rows = query.eq("paused", False).lte("due_at", stamp(now)).order("due_at").limit(40).execute().data
     reader = reader or PublicReader(cfg.lola_public_research_enabled)
     counts = {"checked": 0, "stopped": 0, "unavailable": 0}
     for key in rows:
+        if not in_pilot(cfg, key.get("company_id")):
+            counts["unavailable"] += 1
+            continue
         try:
             user = active_actor(db, key["company_id"], key["user_id"])
             subscription(user=user, db=db)

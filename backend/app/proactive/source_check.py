@@ -1,4 +1,4 @@
-"""Check the five fixed public feeds without connecting to an app, tenant or model."""
+"""Check the fixed public sources without connecting to an app, tenant or model."""
 from __future__ import annotations
 
 import argparse
@@ -8,16 +8,16 @@ from datetime import datetime, timezone
 import httpx
 
 from .engine import Plan, initial
-from .research import INDEXES, PublicReader, index_changes
+from .research import INDEXES, REFERENCE_PDFS, PublicReader, index_changes
 
 
 def check(reader, name):
     """Exercise the same reader, baseline, and PDF limits as a regular scan."""
     result = {"source": name, "status": "FAIL", "links": 0, "pdf_read": 0}
     try:
-        links = reader.read(name, INDEXES[name])
+        links = [] if name in REFERENCE_PDFS else reader.read(name, INDEXES[name])
         result["links"] = len(links)
-        if not links:
+        if not links and name not in REFERENCE_PDFS:
             return dict(result, reason="empty index")
         if name != "Beverage Industry":
             data = initial()

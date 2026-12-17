@@ -105,4 +105,5 @@
 ### 2026-12-17 · Private pilot activation check
 
 - **PASS** for offline regression tests, database-level project and owner enforcement, denied browser and server table grants, and scoped removal receipts. The temporary PostgreSQL replay used the PostgREST client with a local transport. Both browser sizes passed, along with the eight-way revision conflict test. Recheck the [current review and CI](https://github.com/Hectorg0827/SecretaryAI/pull/256/checks) before activation.
+- **PASS** for a [hosted diagnostic](https://github.com/Hectorg0827/SecretaryAI/actions/runs/50053115417) retrieving NY guidance and industry listings. **FAIL** for both NJ indexes and FL notices on that runner (HTTP 403). Follow-up checks for two fixed NJ references and the FL distributor rule table preserve separate coverage. Pilot network verification remains **NOT RUN**.
 - **BLOCKED** for activation. The existing shared staging and production databases are outside the pilot. The second additive migration now requires a separate database allowlist entry before use. The restricted cron and live reader require verification in that deployment. Production rollout remains **NO-GO**.

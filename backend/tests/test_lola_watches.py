@@ -17,7 +17,7 @@ from app.proactive.api import router_for
 from app.proactive.engine import (
     Plan, Quote, decide, initial, next_briefing, observe, price, propose, stamp, wake,
 )
-from app.proactive.research import Links, PublicReader, INDEXES, index_changes, trusted
+from app.proactive.research import FL_RULES, REFERENCE_PDFS, Links, PublicReader, INDEXES, index_changes, trusted
 from app.proactive.service import Store, briefing, run_due, scan
 from app.proactive.workbook import inspect_file, apply_file
 
@@ -115,6 +115,8 @@ class Reader:
         if self.links is None:
             raise ValueError("outage")
         if pdf:
+            if name in REFERENCE_PDFS:
+                return "independent", ["Official fixed reference fixture."]
             if not self.hash:
                 raise ValueError("pdf unavailable")
             return self.hash, ["Test notice for wholesalers."]
@@ -613,6 +615,49 @@ class Pilot(unittest.TestCase):
                          dict(status="PASS", source=NAME, links=1, pdf_read=1))
         self.reader.links = None
         self.assertEqual(check(self.reader, NAME)["status"], "FAIL")
+
+    def test_reference_versions_independent_of_unavailable_agency(self):
+        from app.proactive.source_check import check
+        ref = "NJ eCPL FAQ"
+        self.assertEqual(check(self.reader, ref)["pdf_read"], 1)
+        original = self.reader.read
+        revision = "first"
+
+        def read(name, url, pdf=False):
+            if name == NAME:
+                raise ValueError("unavailable index")
+            if name == ref:
+                self.assertTrue(pdf)
+                return revision, ["New reference for licensed wholesalers"]
+            return original(name, url, pdf)
+
+        self.reader.read = read
+        self.create()
+        self.assertEqual(self.tick()["unavailable"], 1)
+        revision = "next"
+        self.assertEqual(self.tick(NOW + timedelta(hours=1))["unavailable"], 1)
+        data = self.db["lola_watches"][0]["data"]
+        self.assertIsNone(data["coverage"][NAME]["success"])
+        self.assertTrue(data["coverage"][ref]["success"])
+        self.assertEqual([item["url"] for item in data["items"]], [REFERENCE_PDFS[ref]])
+
+    def test_florida_rules_require_official_link_and_observe_effective_date(self):
+        plan = Plan(goal="Watch FL rules", state="FL", topic="notices")
+        link = "/gateway/RuleNo.asp?ID=61A-4.005"
+        html = ('<table><tr><td><a href="' + link + '">61A-4.005</a></td>'
+                '<td>Test distributors rule</td><td>1/2/2026</td></tr>'
+                '<tr><td><a href="https://example.invalid/gateway/RuleNo.asp?ID=61A-4.123">'
+                '61A-4.123</a>1/5/2026</td></tr></table>')
+        data = initial()
+        for date in ("1/2/2026", "2/2/2026"):
+            def respond(req):
+                return httpx.Response(200, headers={"content-type":"text/html; charset=windows-1252"},
+                                      content=html.replace("1/2/2026", date).encode())
+            with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+                index_changes(data, plan, FL_RULES, PublicReader(True, client), NOW, NOW)
+                self.assertEqual(len(data["baselines"][FL_RULES]), 1)
+        self.assertEqual(data["items"][0]["url"], "https://flrules.org" + link)
+        self.assertIn("2/2/2026", data["items"][0]["title"])
 
     def test_model_unavailable_retains_evidence(self):
         data = initial()

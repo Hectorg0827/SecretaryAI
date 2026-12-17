@@ -20,12 +20,19 @@ from app.scheduler.dashboard_snapshot import (
 from .engine import Plan, fingerprint, normal, observe, stamp
 
 NJ = "https://www.njoag.gov/about/divisions-and-offices/division-of-alcoholic-beverage-control-home/"
+FL_RULES = "FL distributor rules"
+REFERENCE_PDFS = {
+    "NJ eCPL FAQ": "https://nj.gov/oag/abc/downloads/eCPL_faqs_010826.pdf",
+    "NJ eCPL advisory 2025-03": "https://www.nj.gov/oag/abc/downloads/AN%202025-03-eCPL-Advisory-Notice.pdf",
+}
 INDEXES = {
     "NJ ABC notices": NJ + "abc-advisories-notices-orders-and-special-rulings/",
     "NJ ABC price lists": NJ + "licensing-bureau-applications-and-information/current-price-list-cpl/",
     "NY SLA guidance": "https://sla.ny.gov/guidance-documents",
     "FL ABT notices": "https://www2.myfloridalicense.com/alcoholic-beverages-and-tobacco/news-and-notices/",
     "Beverage Industry": "https://www.bevindustry.com/topics/2644-new-products",
+    FL_RULES: "https://flrules.org/gateway/ChapterHome.asp?Chapter=61A-4",
+    **REFERENCE_PDFS,
 }
 HOSTS = {
     "NJ": {"www.njoag.gov", "njoag.gov", "www.nj.gov", "nj.gov"},
@@ -48,10 +55,41 @@ def sources(plan: Plan) -> list[str]:
 def trusted(name: str, url: str) -> bool:
     try:
         p = urlsplit(url)
-        return (p.scheme == "https" and p.netloc in HOSTS[name[:2]] and len(url) <= 700
+        hosts = {"flrules.org", "www.flrules.org"} if name == FL_RULES else HOSTS[name[:2]]
+        return (p.scheme == "https" and p.netloc in hosts and len(url) <= 700
                 and not re.search(r"[\s\\\x00-\x1f]", url))
     except ValueError:
         return False
+
+
+class FloridaRules(HTMLParser):
+    """The rule title and effective date are cells beside the rule-number link."""
+    def __init__(self):
+        super().__init__()
+        self.links = {}
+        self.row = []
+        self.href = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.row, self.href = [], ""
+        elif tag == "a":
+            href = urljoin(INDEXES[FL_RULES], dict(attrs).get("href") or "")
+            if trusted(FL_RULES, href) and urlsplit(href).path.lower() == "/gateway/ruleno.asp":
+                self.href = href
+
+    def handle_data(self, text):
+        self.row.append(text)
+
+    def handle_endtag(self, tag):
+        if tag != "tr" or not self.href:
+            return
+        title = " ".join(" ".join(self.row).split())
+        rule = re.search(r"\b61A-4\.\d{3,5}\b", title, re.I)
+        if (rule and rule[0].lower() in self.href.lower() and
+                re.search(r"\b\d{1,2}/\d{1,2}/\d{4}\b", title)):
+            self.links[self.href] = title[:240]
+        self.href = ""
 
 
 class Links(HTMLParser):
@@ -132,8 +170,9 @@ class PublicReader:
     def read(self, name, url, pdf=False):
         if not self.enabled or not trusted(name, url):
             raise ValueError("Research unavailable")
-        if url in self.cache:
-            return self.cache[url]
+        cache_key = (url, pdf)
+        if cache_key in self.cache:
+            return self.cache[cache_key]
         if self.remaining <= 0 or monotonic() > self.deadline:
             raise ValueError("Batch budget exhausted")
         self.remaining -= 1
@@ -154,13 +193,16 @@ class PublicReader:
             else:
                 if "text/html" not in r.headers.get("content-type", ""):
                     raise ValueError("Expected index")
-                doc = Links(name)
-                doc.feed(buf.decode("utf-8-sig"))
+                doc = FloridaRules() if name == FL_RULES else Links(name)
+                encoding = r.encoding or "utf-8"
+                if encoding.lower() not in {"utf-8", "windows-1252", "iso-8859-1", "us-ascii"}:
+                    raise ValueError("Unsupported index encoding")
+                doc.feed(buf.decode("utf-8-sig" if encoding.lower() == "utf-8" else encoding))
                 doc.close()
                 if not doc.links or len(doc.links) > 800:
                     raise ValueError("No usable index")
                 value = doc.links
-        self.cache[url] = value
+        self.cache[cache_key] = value
         return value
 
 
@@ -177,11 +219,15 @@ def relevance(plan: Plan, text: str) -> tuple[bool, bool]:
 
 def index_changes(data: dict, plan: Plan, name: str, reader: PublicReader, now: datetime,
                   visible: datetime, prioritize=None) -> str:
-    links = reader.read(name, INDEXES[name])
+    # These references have independent coverage. A readable PDF never
+    # implies that new listings could be discovered on the agency index.
+    links = ({INDEXES[name]: name} if name in REFERENCE_PDFS else reader.read(name, INDEXES[name]))
     old = data["baselines"].get(name)
     current, candidates = {}, []
     pdf_slots, gaps = 3, 0
     for url, title in links.items():
+        if name not in REFERENCE_PDFS and url in REFERENCE_PDFS.values():
+            continue
         if plan.topic == "market" and not relevance(plan, title)[0]:
             continue
         key = fingerprint(url)
@@ -195,6 +241,8 @@ def index_changes(data: dict, plan: Plan, name: str, reader: PublicReader, now: 
                 body_hash, pages = reader.read(name, url, pdf=True)
                 passage = excerpt(pages, plan.focus)
             except (ValueError, httpx.HTTPError):
+                if name in REFERENCE_PDFS:
+                    raise
                 gaps += 1
         current[key] = [digest, body_hash]
         if old is None:

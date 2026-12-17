@@ -643,7 +643,7 @@ class Pilot(unittest.TestCase):
 
     def test_florida_rules_require_official_link_and_observe_effective_date(self):
         plan = Plan(goal="Watch FL rules", state="FL", topic="notices")
-        link = "/gateway/RuleNo.asp?ID=61A-4.005"
+        link = "/gateway/RuleNo.asp?ID=61A-4.005&title=TEST RULE"
         html = ('<table><tr><td><a href="' + link + '">61A-4.005</a></td>'
                 '<td>Test distributors rule</td><td>1/2/2026</td></tr>'
                 '<tr><td><a href="https://example.invalid/gateway/RuleNo.asp?ID=61A-4.123">'
@@ -656,7 +656,7 @@ class Pilot(unittest.TestCase):
             with httpx.Client(transport=httpx.MockTransport(respond)) as client:
                 index_changes(data, plan, FL_RULES, PublicReader(True, client), NOW, NOW)
                 self.assertEqual(len(data["baselines"][FL_RULES]), 1)
-        self.assertEqual(data["items"][0]["url"], "https://flrules.org" + link)
+        self.assertEqual(data["items"][0]["url"], "https://flrules.org" + link.replace(" ", "%20"))
         self.assertIn("2/2/2026", data["items"][0]["title"])
 
     def test_model_unavailable_retains_evidence(self):

@@ -74,7 +74,8 @@ class FloridaRules(HTMLParser):
         if tag == "tr":
             self.row, self.href = [], ""
         elif tag == "a":
-            href = urljoin(INDEXES[FL_RULES], dict(attrs).get("href") or "")
+            raw = (dict(attrs).get("href") or "").strip().replace(" ", "%20")
+            href = urljoin(INDEXES[FL_RULES], raw)
             if trusted(FL_RULES, href) and urlsplit(href).path.lower() == "/gateway/ruleno.asp":
                 self.href = href
 
@@ -199,8 +200,10 @@ class PublicReader:
                     raise ValueError("Unsupported index encoding")
                 doc.feed(buf.decode("utf-8-sig" if encoding.lower() == "utf-8" else encoding))
                 doc.close()
-                if not doc.links or len(doc.links) > 800:
-                    raise ValueError("No usable index")
+                if not doc.links:
+                    raise ValueError("No matching listings")
+                if len(doc.links) > 800:
+                    raise ValueError("Index exceeds listing limit")
                 value = doc.links
         self.cache[cache_key] = value
         return value

@@ -32,7 +32,10 @@ def check(reader, name):
         return dict(result, reason=f"HTTP {exc.response.status_code}")
     except (httpx.RequestError, ValueError) as exc:
         # No remote content, URLs, exceptions or redirect targets in shared logs.
-        return dict(result, reason=type(exc).__name__)
+        categories = {"Unsupported response", "Response too large", "Expected index",
+                      "Unsupported index encoding", "No matching listings", "Index exceeds listing limit",
+                      "Batch budget exhausted", "Expected PDF", "Could not read document"}
+        return dict(result, reason=str(exc) if str(exc) in categories else type(exc).__name__)
 
 
 def main():

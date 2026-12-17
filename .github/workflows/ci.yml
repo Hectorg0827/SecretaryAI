@@ -413,6 +413,22 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -c "ALTER ROLE secretary_executor LOGIN PASSWORD 'ci-execution-only'"
           python scripts/test_execution_integration.py
+      - name: Prove private watch RPCs through a real loopback PostgREST
+        env:
+          SECRETARYAI_TEST_DATABASE_ONLY: "1"
+          RAILWAY_ENVIRONMENT_NAME: staging
+          PYTHONPATH: backend
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lola-test"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://github.com/PostgREST/postgrest/releases/download/v14.18/postgrest-v14.18-linux-static-x86-64.tar.xz \
+            --output "$RUNNER_TEMP/lola-test/server.tar.xz"
+          echo "98de1c0be7787aea5f5e11a25f303ea0077634d6fc1000b687bfa825fd27d299  $RUNNER_TEMP/lola-test/server.tar.xz" | sha256sum --check -
+          tar -xJf "$RUNNER_TEMP/lola-test/server.tar.xz" -C "$RUNNER_TEMP/lola-test"
+          grep -E '^(fastapi|starlette|pydantic|httpx|PyJWT)==' backend/requirements.txt > "$RUNNER_TEMP/lola-test/deps.txt"
+          python -m pip install postgrest==0.16.11 -r "$RUNNER_TEMP/lola-test/deps.txt"
+          python scripts/test_lola_postgrest.py
 
   secret-scan:
     name: Secret scan (gitleaks)

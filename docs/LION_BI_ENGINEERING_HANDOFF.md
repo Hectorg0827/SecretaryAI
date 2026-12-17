@@ -91,7 +91,7 @@
    - Follow `docs/DEPLOY_CHECKLIST.md` Parts A–D to create `SecretaryAI-Production` on Supabase Pro and Railway.
 
 
-## 2026-12-16 · Lola private watches · draft #256
+## 2026-12-16 · Lola private watches · PR #256
 
 **NO-GO for release.** This addendum describes an isolated candidate. Shared staging, the default branch, provider state and production remain unchanged.
 
@@ -101,3 +101,8 @@
 - **PASS** for a local PostgreSQL 17.5 replay on an embedded engine with synthetic records, the PostgREST Python client and a local SQL test adapter. Two browser sizes completed the workflow. One of eight competing revisions succeeded. Database roles denied direct browser writes and reads. Hosted PostgREST remains unverified.
 - **BLOCKED** for hosted scheduling. The staging project has a dashboard-only worker, an hourly snapshot cron and no separate watch service. Its database lists only the shared parent. Use the new single-company cron in an approved isolated environment. The normal Beat schedule must stay off.
 - **NOT RUN** for live provider ranking, hosted cross-user acceptance and native device dictation. Outbound delivery and production rollout remain off. See the [pilot steps, checks and stop procedure](LOLA_PRIVATE_WATCHES.md).
+
+### 2026-12-17 · Private pilot activation check
+
+- **PASS** for offline regression tests, database-level project and owner enforcement, denied browser and server table grants, and scoped removal receipts. The temporary PostgreSQL replay used the PostgREST client with a local transport. Both browser sizes passed, along with the eight-way revision conflict test. Recheck the [current review and CI](https://github.com/Hectorg0827/SecretaryAI/pull/256/checks) before activation.
+- **BLOCKED** for activation. The existing shared staging and production databases are outside the pilot. The second additive migration now requires a separate database allowlist entry before use. The restricted cron and live reader require verification in that deployment. Production rollout remains **NO-GO**.

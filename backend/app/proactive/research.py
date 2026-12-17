@@ -97,8 +97,9 @@ def read_pdf(raw: bytes) -> tuple[str, list[str]]:
     # environment secrets. Parsing failures mark coverage incomplete.
     try:
         response = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).with_name("pdf_excerpt.py"))],
-            input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, env={}, timeout=5,
+            ["python3", "-I", "pdf_excerpt.py"], cwd=Path(__file__).resolve().parent,
+            env={"PATH": str(Path(sys.executable).parent)}, shell=False, input=raw,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=5,
         )
         pages = json.loads(response.stdout)
     except (subprocess.SubprocessError, ValueError, OSError):
@@ -166,7 +167,7 @@ class PublicReader:
 def relevance(plan: Plan, text: str) -> tuple[bool, bool]:
     """A brand mention or a broad operating change can earn briefing space."""
     phrase, words = normal(plan.focus), normal(text)
-    matched = bool(phrase) and phrase in words
+    matched = bool(phrase) and f" {phrase} " in f" {words} "
     if phrase in {"rtd", "rtds", "ready to drink"}:
         matched = bool(re.search(r"\b(?:rtds?|ready to drink)\b", words))
     broad = re.search(r"\b(?:price lists?|price posting|ecpl|cpl|wholesalers?|wholesale|"
@@ -181,7 +182,7 @@ def index_changes(data: dict, plan: Plan, name: str, reader: PublicReader, now: 
     current, candidates = {}, []
     pdf_slots, gaps = 3, 0
     for url, title in links.items():
-        if plan.topic == "market" and normal(plan.focus) not in normal(title):
+        if plan.topic == "market" and not relevance(plan, title)[0]:
             continue
         key = fingerprint(url)
         previous = (old or {}).get(key)
@@ -198,14 +199,17 @@ def index_changes(data: dict, plan: Plan, name: str, reader: PublicReader, now: 
         current[key] = [digest, body_hash]
         if old is None:
             continue
-        if previous and previous[0] == digest and (not previous[1] or previous[1] == body_hash):
+        if previous and previous[0] == digest and previous[1] == body_hash:
             continue
-        candidates.append((key, title, url, bool(previous), passage))
+        recovered = previous and not previous[1] and body_hash and previous[0] == digest
+        change = ("Linked document now readable" if recovered else
+                  "Linked document or title changed" if previous else "New listing since the last check")
+        candidates.append((key, title, url, change, passage))
     # Rank only. A model response is never authority to omit or execute anything.
     preferred = prioritize([c[1] for c in candidates]) if prioritize and candidates else set()
     ranking_gap = preferred is None
     preferred = preferred or set()
-    for index, (key, title, url, updated, passage) in enumerate(candidates):
+    for index, (key, title, url, change, passage) in enumerate(candidates):
         market = plan.topic == "market"
         match, relevant = relevance(plan, title + " " + passage)
         if market:
@@ -217,8 +221,7 @@ def index_changes(data: dict, plan: Plan, name: str, reader: PublicReader, now: 
             scope = f"mentions {plan.focus}" if match else f"may affect {plan.state} operations"
             body = f"{stage} {scope}. Verify the text, dates and applicability with the filing owner."
             kind = "notice"
-        evidence = ("Linked document or title changed" if updated else "New listing since the last check")
-        evidence += passage or " · Listing title only"
+        evidence = change + (passage or " · Listing title only")
         if observe(data, now, key=key, kind=kind, title=title, body=body,
                    source=name, url=url, evidence=evidence + " · " + stamp(now),
                    visible=visible, material=str(current[key])):
@@ -240,7 +243,7 @@ def stock(data: dict, db, company: str, plan: Plan, now: datetime, visible: date
     payload = validate_dashboard_cached_payload(source["payload"])
     for item in payload["inventory_alerts"]:
         title, status = item["product_name"], item["stock_status"]
-        if plan.focus and normal(plan.focus) not in normal(title):
+        if plan.focus and not relevance(plan, title)[0]:
             continue
         if not item.get("item_id") or not title or status not in {"low", "critical", "out_of_stock"}:
             raise ValueError("Unverified inventory")

@@ -7,6 +7,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 from pydantic import Field
+from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.requests import Request as WebRequest
+from starlette.datastructures import UploadFile as FormFile
 
 from .engine import Action, Plan, Quote, Strict, decide, expired, price, propose, record, stamp, wake
 from .service import Store, briefing
@@ -45,6 +48,38 @@ def now():
     return datetime.now(timezone.utc)
 
 
+async def bounded_workbook(request: WebRequest):
+    # Limit the entire stream before the parser spools it, even for chunked or
+    # inaccurately sized requests. MultiPartException closes partial files.
+    maximum = LIMIT + 16_384
+    length = request.headers.get("content-length", "")
+    if length and (not length.isdecimal() or len(length) > 12 or int(length) > maximum):
+        raise HTTPException(413, "Use a workbook under 1.5 MB")
+    size = 0
+
+    async def chunks():
+        nonlocal size
+        async for part in request.stream():
+            size += len(part)
+            if size > maximum:
+                raise MultiPartException("Upload too large")
+            yield part
+
+    try:
+        form = await MultiPartParser(request.headers, chunks(), max_files=1, max_fields=0).parse()
+    except MultiPartException:
+        if size > maximum:
+            raise HTTPException(413, "Use a workbook under 1.5 MB") from None
+        raise HTTPException(422, "Upload one workbook") from None
+    try:
+        workbook = form.get("workbook")
+        if not isinstance(workbook, FormFile):
+            raise HTTPException(422, "Upload one workbook")
+        yield workbook
+    finally:
+        await form.close()
+
+
 def live(row, at):
     plan = Plan.model_validate(row["plan"])
     if row["paused"] or expired(plan, at):
@@ -78,7 +113,7 @@ def router_for(identity, database, settings):
     @router.post("/{wid}/manage")
     def manage(wid: UUID, body: Update, store: Store = Depends(access)):
         row = store.one(wid, body.revision)
-        store.permit(body.action, True)
+        store.permit(body.action, draft=body.action != "remove")
         at = now()
         if body.action == "remove":
             store.commit(row, remove=True)
@@ -115,7 +150,8 @@ def router_for(identity, database, settings):
         return {"revision": store.commit(row)["revision"]}
 
     @router.post("/{wid}/file")
-    def file(wid: UUID, revision: int, workbook: UploadFile, store: Store = Depends(access)):
+    def file(wid: UUID, revision: int, store: Store = Depends(access),
+             workbook: UploadFile = Depends(bounded_workbook)):
         at = now()
         row = store.one(wid, revision)
         plan = live(row, at)

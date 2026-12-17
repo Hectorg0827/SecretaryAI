@@ -8,7 +8,7 @@ from uuid import UUID
 def validate(cfg, environ):
     from app.proactive.service import enabled
 
-    if (not enabled(cfg) or environ.get("RAILWAY_ENVIRONMENT_NAME", "staging") != "staging"
+    if (not enabled(cfg) or environ.get("RAILWAY_ENVIRONMENT_NAME") != "staging"
             or cfg.intuit_environment != "sandbox" or cfg.computer_use_enabled
             or cfg.secretaryai_push_delivery_enabled or cfg.secretaryai_invite_delivery_enabled
             or cfg.secretaryai_email_delivery_mode != "disabled"

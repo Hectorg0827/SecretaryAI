@@ -1,5 +1,6 @@
 """Scheduled private research. No email, notification or financial dispatch."""
 import json
+import os
 from datetime import datetime, timezone
 
 from app.config import get_settings
@@ -49,8 +50,11 @@ def ranker(store, row):
 @app.task(name="tasks.lola_watches.check_due", soft_time_limit=230, time_limit=250)
 @locked_task("lola_private_research", ttl_seconds=280)
 def check_due():
+    from tasks.lola_watch_job import validate
+
     cfg = get_settings()
     if not enabled(cfg):
         return {"disabled": True}
+    validate(cfg, os.environ)
     return run_due(get_supabase(), cfg, datetime.now(timezone.utc),
                    require_active_subscription(), prioritizer=ranker)

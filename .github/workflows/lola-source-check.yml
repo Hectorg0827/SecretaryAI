@@ -1,0 +1,39 @@
+name: Lola public source diagnostics
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/app/proactive/research.py'
+      - 'backend/app/proactive/source_check.py'
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    name: Observe public feed availability
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the reader's pinned dependencies
+        working-directory: backend
+        run: |
+          grep -E '^(httpx|pydantic|pypdf)==' requirements.txt > "$RUNNER_TEMP/lola-reader.txt"
+          python -m pip install -r "$RUNNER_TEMP/lola-reader.txt"
+      - name: Report reachability from this runner only
+        working-directory: backend
+        # A provider outage on GitHub is diagnostic. Manual acceptance runs
+        # use strict exit status. Always repeat on the actual pilot network.
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            python -m app.proactive.source_check
+          else
+            python -m app.proactive.source_check --report-only
+          fi

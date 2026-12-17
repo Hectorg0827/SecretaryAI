@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import re
 from copy import deepcopy
 from datetime import datetime, timedelta
 from uuid import UUID, uuid5
@@ -9,26 +11,50 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 
 from app.domain.contracts import ActionClass, ActionProposal
-from app.domain.policy import PolicyEngine
+from app.domain.policy import PolicyEngine, PolicySourceUnavailable
 from .engine import (
     Plan, expired, follow_up_quote, initial, next_briefing, next_scan, record, stamp, wake,
 )
 from .research import PublicReader, sources, stock, index_changes
 
-TABLE = "lola_watches"
 ROLES = {"owner", "manager"}
+# Settings checks that the API and SQL URLs agree with the configured ref.
+# A matching pair can still point at a real deployment mislabeled "staging".
+NON_PILOT_PROJECTS = frozenset({
+    "fbozcejrrfgnufstadli",  # production
+    "xerktvdgjvjozvckjyfp",  # shared staging
+    "gpeytsazslopipmplixe", "toujmmvlgktprabjbccq",  # reserved projects
+    "djfcginvavwuyfxxlyjv", "keopiqwmcrftydjvztev", "ontqkqgofkghsdgtqwsm",
+})
 
 
 def enabled(cfg) -> bool:
     ref = getattr(cfg, "secretaryai_expected_supabase_project_ref", "").strip()
     return (getattr(cfg, "lola_watches_enabled", False) is True
             and getattr(cfg, "secretaryai_deployment_env", "") == "staging"
+            and os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging"
             and bool(getattr(cfg, "lola_watch_company_id", ""))
-            and bool(ref) and ref != "xerktvdgjvjozvckjyfp")
+            and re.fullmatch(r"[a-z0-9]{20}", ref) is not None
+            and ref not in NON_PILOT_PROJECTS)
 
 
 def in_pilot(cfg, company):
     return enabled(cfg) and bool(company) and cfg.lola_watch_company_id == company
+
+
+def watch_rows(db, cfg, actor, op, wid=None, revision=None, **values):
+    """No direct table grants. SQL rechecks the deployment and owner on every operation."""
+    try:
+        result = db.rpc("lola_watch_access", dict(
+            p_project=cfg.secretaryai_expected_supabase_project_ref.strip(),
+            p_company=cfg.lola_watch_company_id, p_actor=actor, p_op=op,
+            p_id=wid, p_revision=revision, p_values=values,
+        )).execute().data
+        if not isinstance(result, list):
+            raise ValueError("Unexpected response")
+        return result
+    except Exception:
+        raise HTTPException(503, "Private watch storage unavailable. Refresh before retrying.") from None
 
 
 def active_actor(db, company, uid, expected=None):
@@ -57,26 +83,28 @@ class Store:
         active_actor(self.db, self.company, self.uid, self.actor["role"])
 
     def permit(self, action, draft=False):
+        tier = ActionClass.DRAFT if draft else ActionClass.READ
         proposal = ActionProposal(
             action_type="lola_watch_" + action,
-            action_class=ActionClass.DRAFT if draft else ActionClass.READ,
+            capability="lola_watch_" + action,
+            action_class=ActionClass.DESTRUCTIVE if action == "remove" else tier,
             description="Private watch · internal only", company_id=self.company, requested_by=self.uid,
         )
-        decision = asyncio.run(PolicyEngine(self.company, self.db).evaluate(proposal))
+        try:
+            decision = asyncio.run(PolicyEngine(self.company, self.db).evaluate(proposal))
+        except PolicySourceUnavailable:
+            raise HTTPException(503, "Company policy unavailable") from None
         if decision.effect != "allow":
             raise HTTPException(403, "Watch action blocked by company policy")
 
-    def scoped(self, query):
-        return query.eq("company_id", self.company).eq("user_id", self.uid)
-
     def all(self):
-        rows = self.scoped(self.db.table(TABLE).select("*")).order("created_at").limit(12).execute().data
+        rows = watch_rows(self.db, self.cfg, self.uid, "list")
         if not isinstance(rows, list) or any(r["company_id"] != self.company or r["user_id"] != self.uid for r in rows):
             raise HTTPException(503, "Private watch list unavailable")
         return rows
 
     def one(self, wid, revision):
-        rows = self.scoped(self.db.table(TABLE).select("*")).eq("id", str(wid)).limit(1).execute().data
+        rows = watch_rows(self.db, self.cfg, self.uid, "get", str(wid))
         if (not rows or rows[0]["company_id"] != self.company or rows[0]["user_id"] != self.uid
                 or rows[0]["id"] != str(wid)):
             raise HTTPException(404, "Watch not found")
@@ -101,27 +129,18 @@ class Store:
             raise HTTPException(422, "Choose a future end date")
         data = initial()
         record(data, now, "watch confirmed")
-        row = dict(id=wid, company_id=self.company, user_id=self.uid, slot=min(slots), revision=1,
-                   plan=config, data=data, paused=False, due_at=stamp(now), created_at=stamp(now))
-        try:
-            result = self.db.table(TABLE).insert(row).execute().data
-        except Exception:
-            raise HTTPException(503, "Could not confirm the save. Refresh before retrying.") from None
+        result = watch_rows(self.db, self.cfg, self.uid, "create", wid,
+                            slot=min(slots), plan=config, data=data, due_at=stamp(now))
         if not result or result[0].get("id") != wid:
             raise HTTPException(503, "Watch save unconfirmed")
         return result[0]
 
     def commit(self, row, remove=False):
         self.check()
-        table = self.db.table(TABLE)
-        if remove:
-            query = table.delete()
-        else:
-            patch = {key: row[key] for key in ("plan", "data", "due_at", "paused")}
-            query = table.update(dict(patch, revision=row["revision"] + 1))
-        result = (self.scoped(query).eq("id", row["id"]).eq("revision", row["revision"])
-                  .execute().data)
-        if len(result or []) != 1:
+        patch = {} if remove else {key: row[key] for key in ("plan", "data", "due_at", "paused")}
+        result = watch_rows(self.db, self.cfg, self.uid, "remove" if remove else "save",
+                            row["id"], row["revision"], **patch)
+        if len(result) != 1 or result[0].get("id") != row["id"]:
             raise HTTPException(409, "Concurrent change. Refresh to see the latest version.")
         return result[0]
 
@@ -133,12 +152,13 @@ def briefing(rows, now):
         public = {k: deepcopy(row[k]) for k in ("id", "revision", "plan", "paused", "data", "due_at")}
         data, plan = public["data"], Plan.model_validate(public["plan"])
         data.pop("baselines", None)
+        data["items"] = [i for i in data["items"] if datetime.fromisoformat(i["visible_at"]) <= now]
         public["stopped"] = expired(plan, now)
         public["sources"] = sources(plan)
         if not public["paused"] and not public["stopped"]:
             wake(data, now)
             for i in data["items"]:
-                if i["status"] != "open" or datetime.fromisoformat(i["visible_at"]) > now:
+                if i["status"] != "open":
                     continue
                 if i.get("review_only") and not i["urgent"] and not i["rating"] and not i["draft"]:
                     continue
@@ -163,6 +183,7 @@ def scan(store: Store, row, now, reader, *, manual=False, prioritize=None):
     for name in sources(plan):
         previous = data["coverage"].get(name, {})
         if getattr(reader, "enabled", True) is False:
+            failures = True
             data["coverage"][name] = dict(status="Source unavailable · public research is off",
                                           success=previous.get("success"))
             continue
@@ -202,16 +223,15 @@ def scan(store: Store, row, now, reader, *, manual=False, prioritize=None):
     if failures or plan.topic == "inventory":
         due = min(due, stamp(now + timedelta(hours=1)))
     row["due_at"] = due
-    return store.commit(row)
+    store.commit(row)
+    return not failures
 
 
 def run_due(db, cfg, now, subscription, reader=None, prioritizer=None):
     """Discover due keys only. Reacquire each watch under its active owner."""
     if not enabled(cfg):
         return {"disabled": True}
-    query = db.table(TABLE).select("company_id,user_id,id,revision")
-    query = query.eq("company_id", cfg.lola_watch_company_id)
-    rows = query.eq("paused", False).lte("due_at", stamp(now)).order("due_at").limit(40).execute().data
+    rows = watch_rows(db, cfg, None, "due", before=stamp(now))
     reader = reader or PublicReader(cfg.lola_public_research_enabled)
     counts = {"checked": 0, "stopped": 0, "unavailable": 0}
     for key in rows:
@@ -230,17 +250,14 @@ def run_due(db, cfg, now, subscription, reader=None, prioritizer=None):
                 counts["stopped"] += 1
                 continue
             rank = prioritizer(store, row) if prioritizer else None
-            scan(store, row, now, reader, prioritize=rank)
-            counts["checked"] += 1
+            complete = scan(store, row, now, reader, prioritize=rank)
+            counts["checked" if complete else "unavailable"] += 1
         except Exception:
             # No tenant data in broker receipts. Move denied/failed keys out of the hot batch.
             counts["unavailable"] += 1
             try:
-                q = db.table(TABLE).update({"due_at": stamp(now + timedelta(hours=1)),
-                                            "revision": key["revision"] + 1})
-                for column in ("company_id", "user_id", "id", "revision"):
-                    q = q.eq(column, key[column])
-                q.execute()
+                watch_rows(db, cfg, key["user_id"], "retry", key["id"], key["revision"],
+                           due_at=stamp(now + timedelta(hours=1)))
             except Exception:
                 continue
     return counts

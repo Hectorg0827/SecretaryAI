@@ -128,6 +128,8 @@ def observe(data: dict, now: datetime, *, key: str, kind: str, title: str, body:
     if old and old["version"] == digest and not old["cleared"]:
         return False
     if old:
+        if old["rating"]:
+            data["bias"][old["kind"]] = data["bias"].get(old["kind"], 0) - old["rating"]
         data["items"].remove(old)
     elif len(data["items"]) >= 60:
         done = next((i for i in reversed(data["items"]) if i["status"] == "resolved"), None)
@@ -215,7 +217,7 @@ def make_draft(plan: Plan, item: dict, data: dict) -> str:
 def decide(data: dict, plan: Plan, key: str, action: Action, now: datetime,
            content: str | None = None) -> None:
     item = next((i for i in data["items"] if i["key"] == key), None)
-    if not item:
+    if not item or datetime.fromisoformat(item["visible_at"]) > now:
         raise KeyError(key)
     status, kind = item["status"], item["kind"]
     if action == "reopen" and status == "resolved" and not item["cleared"]:

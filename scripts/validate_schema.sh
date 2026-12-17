@@ -183,6 +183,11 @@ echo '── testing V17 staging email recipient allowlist'
 psql -v ON_ERROR_STOP=1 -f scripts/test_staging_email_allowlist.sql
 echo '✓ Staging email allowlist checks passed.'
 
+echo '── checking owner isolation for Lola private watches'
+psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261216184500_lola_private_watches.sql
+psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261217123000_lola_watch_scope.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_lola_watches.sql
+
 echo '── asserting trigger search paths are pinned'
 psql -v ON_ERROR_STOP=1 -Atc "SELECT CASE WHEN count(*) = 3 AND bool_and('search_path=pg_catalog, public, pg_temp' = ANY(coalesce(p.proconfig, ARRAY[]::text[]))) THEN 'ok' ELSE 'bad' END FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('update_updated_at','reject_stock_movement_rewrite','reject_purchase_evidence_rewrite')" | grep -qx ok
 echo '✓ Trigger search paths are pinned.'
@@ -199,8 +204,3 @@ echo '✓ Product brand overrides are server-only, tenant-keyed and non-deletabl
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql
 echo '✓ V1–V5 baseline verified.'
-
-
-echo '── checking owner isolation for Lola private watches'
-psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261216184500_lola_private_watches.sql
-psql -v ON_ERROR_STOP=1 -f scripts/test_lola_watches.sql

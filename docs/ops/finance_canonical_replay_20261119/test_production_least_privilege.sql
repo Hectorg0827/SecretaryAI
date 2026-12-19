@@ -178,6 +178,25 @@ BEGIN
     RAISE EXCEPTION 'Auth hook added company_id for a company that does not exist: %', hook_result;
   END IF;
 
+  -- Existing tenant metadata alone must never establish membership.
+  hook_result := secretary_internal.custom_access_token_hook(
+    '{"claims":{"app_metadata":{"company_id":"11111111-1111-4111-8111-1111111111a1"}}}'::jsonb);
+  IF hook_result #>> '{claims,company_id}' IS NOT NULL THEN
+    RAISE EXCEPTION 'Auth hook issued company_id without user identity';
+  END IF;
+
+  hook_result := secretary_internal.custom_access_token_hook(
+    '{"user_id":"not-a-uuid","claims":{"app_metadata":{"company_id":"11111111-1111-4111-8111-1111111111a1"}}}'::jsonb);
+  IF hook_result #>> '{claims,company_id}' IS NOT NULL THEN
+    RAISE EXCEPTION 'Auth hook issued company_id for malformed identity';
+  END IF;
+
+  hook_result := secretary_internal.custom_access_token_hook(
+    '{"user_id":"10000000-0000-4000-8000-0000000000ff","claims":{"sub":"10000000-0000-4000-8000-0000000000ff","app_metadata":{"company_id":"11111111-1111-4111-8111-1111111111a1"}}}'::jsonb);
+  IF hook_result #>> '{claims,company_id}' IS NOT NULL THEN
+    RAISE EXCEPTION 'Auth hook issued company_id without a membership row';
+  END IF;
+
   IF NOT pg_catalog.has_function_privilege('supabase_auth_admin',
        'secretary_internal.custom_access_token_hook(jsonb)', 'EXECUTE') THEN
     RAISE EXCEPTION 'supabase_auth_admin cannot execute custom_access_token_hook';

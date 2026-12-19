@@ -289,8 +289,8 @@ GRANT SELECT ON TABLE public.accounts
         mode_grants_sql,
         """-- Trusted GoTrue Custom Access Token Hook in secretary_internal (preserves public function catalog MD5).
 -- Reads ONLY admin-controlled claims.app_metadata.company_id (never client-writable user_metadata),
--- verifies the company exists in public.companies, and withholds company_id if public.users marks
--- the user inactive or bound to another tenant.
+-- verifies the company exists in public.companies and requires an active public.users
+-- membership for that exact tenant before issuing company_id.
 CREATE OR REPLACE FUNCTION secretary_internal.custom_access_token_hook(event jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -315,16 +315,18 @@ BEGIN
     RETURN jsonb_set(event, '{claims}', claims, true);
   END IF;
 
-  IF raw_user IS NOT NULL
-     AND raw_user ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' THEN
-    v_user_id := raw_user::uuid;
-    IF EXISTS (
-      SELECT 1 FROM public.users u
-       WHERE u.id = v_user_id
-         AND (u.is_active IS DISTINCT FROM TRUE OR u.company_id IS DISTINCT FROM v_company_id)
-    ) THEN
-      RETURN jsonb_set(event, '{claims}', claims, true);
-    END IF;
+  IF raw_user IS NULL
+     OR raw_user !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' THEN
+    RETURN jsonb_set(event, '{claims}', claims, true);
+  END IF;
+  v_user_id := raw_user::uuid;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.users u
+     WHERE u.id = v_user_id
+       AND u.is_active IS TRUE
+       AND u.company_id = v_company_id
+  ) THEN
+    RETURN jsonb_set(event, '{claims}', claims, true);
   END IF;
 
   claims := jsonb_set(claims, '{company_id}', to_jsonb(v_company_id::text), true);

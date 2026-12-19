@@ -14,11 +14,13 @@ def _audit(db, company_id: str, user_id: str, action: str, detail: dict) -> None
     """Write a row to action_log for workflow audit trail. Best-effort — never raises."""
     try:
         db.table("action_log").insert({
-            "company_id":  company_id,
-            "user_id":     user_id,
-            "action_type": action,
-            "content":     detail,
-            "status":      "completed",
+            "company_id":     company_id,
+            "actor":          user_id,
+            "action_type":    action,
+            "autonomy_level": "draft_and_wait",
+            "description":    action,
+            "data_involved":  detail,
+            "status":         "executed",
         }).execute()
     except Exception as exc:
         log.warning("Workflow audit log write failed: %s", exc)

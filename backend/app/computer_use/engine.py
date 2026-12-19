@@ -301,9 +301,13 @@ You have the current screenshot above. Begin."""
             from app.api.deps import get_db
             db = get_db()
             db.table("action_log").insert({
-                "event": event,
-                "data": data,
                 "company_id": self.company_config.get("id"),
+                "actor": "computer_use",
+                "action_type": event,
+                "autonomy_level": "notify",
+                "description": event,
+                "data_involved": data,
+                "status": "executed",
                 "created_at": __import__("datetime").datetime.now(
                     __import__("datetime").timezone.utc
                 ).isoformat(),

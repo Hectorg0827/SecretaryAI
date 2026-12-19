@@ -334,9 +334,9 @@ async def create_checkout_session(
         # attempt must be reconciled manually, not retried into another session.
         raise HTTPException(status_code=409, detail="Checkout requires support review before another payment can begin.")
 
-    # Fetch company email for customer creation
-    companies = _read_rows(db.table("companies").select("email").eq("id", company_id).limit(1))
-    company_email = (companies[0].get("email") or "") if companies else ""
+    # Fetch company alert email for Stripe customer creation
+    companies = _read_rows(db.table("companies").select("alert_email").eq("id", company_id).limit(1))
+    company_email = (companies[0].get("alert_email") or "") if companies else ""
 
     base_url = _return_base_url()
 

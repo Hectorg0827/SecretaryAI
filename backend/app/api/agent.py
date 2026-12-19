@@ -132,7 +132,7 @@ async def trigger_sync(
 
         # Record sync timestamp
         db.table("companies").update(
-            {"qbd_last_sync_at": datetime.now(timezone.utc).isoformat()}
+            {"updated_at": datetime.now(timezone.utc).isoformat()}
         ).eq("id", company_id).execute()
 
         return {

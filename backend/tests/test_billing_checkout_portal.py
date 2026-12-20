@@ -176,7 +176,7 @@ def test_manager_is_refused_by_permission_gate(stripe):
 # ── Checkout ──────────────────────────────────────────────────────────────────
 
 def test_owner_checkout_returns_the_provider_url(stripe):
-    db = FakeDB(subscription_plans=[PLAN], company_subscriptions=[], companies=[{"email": "owner@a.example"}])
+    db = FakeDB(subscription_plans=[PLAN], company_subscriptions=[], companies=[{"alert_email": "owner@a.example"}])
     response = checkout(client_for(db))
     assert response.status_code == 200, response.text
     assert response.json() == {

@@ -1,18 +1,25 @@
 """
-Email action handlers — draft and send emails via SendGrid.
+Email action handlers — draft and send emails via Resend or SendGrid.
 Direct sends require 'notify' level (pre-approved alert types).
 Customer-facing emails always go through draft_and_wait.
 """
+import logging
 import re
 
+import httpx
 import sendgrid
 from sendgrid.helpers.mail import Mail
 
 from app.config import get_settings
 
 settings = get_settings()
+log = logging.getLogger(__name__)
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _secret_str(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _recipient_allowed(to_email: str) -> tuple[bool, str]:
@@ -41,19 +48,43 @@ async def send_alert_email(payload: dict, company_id: str) -> dict:
     if not ok:
         return {"status": "error", "message": reason}
 
-    sg = sendgrid.SendGridAPIClient(api_key=settings.sendgrid_api_key)
-    message = Mail(
-        from_email=settings.from_email,
-        to_emails=to_email,
-        subject=subject,
-        plain_text_content=body,
-    )
+    resend_key = _secret_str(settings.resend_api_key) or _secret_str(settings.resed_api_key)
+    sendgrid_key = _secret_str(settings.sendgrid_api_key)
+    if not resend_key and not sendgrid_key:
+        return {"status": "error", "message": "Email provider not configured"}
 
     try:
+        if resend_key:
+            async with httpx.AsyncClient(timeout=10.0) as http_client:
+                response = await http_client.post(
+                    "https://api.resend.com/emails",
+                    headers={
+                        "Authorization": f"Bearer {resend_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "from": settings.from_email,
+                        "to": [str(to_email)],
+                        "subject": subject,
+                        "text": body,
+                    },
+                )
+            if response.status_code in (200, 201):
+                return {"status": "sent", "status_code": response.status_code}
+            return {"status": "error", "status_code": response.status_code, "message": "Email delivery rejected"}
+
+        sg = sendgrid.SendGridAPIClient(api_key=sendgrid_key)
+        message = Mail(
+            from_email=settings.from_email,
+            to_emails=to_email,
+            subject=subject,
+            plain_text_content=body,
+        )
         response = sg.send(message)
         return {"status": "sent", "status_code": response.status_code}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    except Exception as exc:
+        log.error("Alert email failed for company %s: %s", company_id, type(exc).__name__)
+        return {"status": "error", "message": "Email delivery failed"}
 
 
 async def create_draft_email(payload: dict) -> dict:

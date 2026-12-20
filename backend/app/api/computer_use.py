@@ -250,9 +250,17 @@ async def _run_engine(state: _SessionState, company_config: dict, db) -> None:
         log.info("CU session %s completed successfully", state.session_id)
         try:
             db.table("action_log").insert({
-                "company_id": state.company_id, "session_id": state.session_id,
-                "event": "computer_use_complete", "app_name": state.app_name,
-                "task": state.task, "status": "success",
+                "company_id": state.company_id,
+                "actor": "computer_use",
+                "action_type": "computer_use_complete",
+                "autonomy_level": "notify",
+                "description": f"{state.app_name}: {state.task}"[:500],
+                "data_involved": {
+                    "session_id": state.session_id,
+                    "app_name": state.app_name,
+                    "task": state.task,
+                },
+                "status": "executed",
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }).execute()
         except Exception as exc:

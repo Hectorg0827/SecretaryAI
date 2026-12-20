@@ -191,3 +191,66 @@ class TestAutonomyEnforcement:
                     "update_inventory_count", {"item_id": "SKU1", "quantity": -5},
                     "co-1", "user-1",
                 )
+
+    async def test_inventory_update_and_health_upsert_use_live_schema_columns(self):
+        db = MagicMock()
+        eng = self._engine()
+        eng._db = db
+        with patch("app.actions.engine.log_action", new=AsyncMock()):
+            await eng.process(
+                "update_inventory_count", {"item_id": "ITEM-1", "quantity": 7},
+                "co-1", "user-1",
+            )
+            await eng.process(
+                "calculate_health_score",
+                {"account_id": "CUST-1", "account_name": "Acme"},
+                "co-1", "user-1",
+            )
+        inv_update = db.table.return_value.update.call_args[0][0]
+        assert "warehouse_1_qty" in inv_update and "last_updated" in inv_update
+        assert "warehouse_qty" not in inv_update and "updated_at" not in inv_update
+        db.table.return_value.update.return_value.eq.return_value.eq.assert_called_with("qb_item_id", "ITEM-1")
+
+        acc_upsert = db.table.return_value.upsert.call_args[0][0]
+        assert acc_upsert["qb_customer_id"] == "CUST-1"
+        assert "qb_id" not in acc_upsert
+        assert db.table.return_value.upsert.call_args.kwargs["on_conflict"] == "company_id,qb_customer_id"
+
+
+class TestAlertEmailResend:
+    async def test_send_alert_email_uses_resend_when_configured(self):
+        from app.actions import email_actions
+
+        mock_resp = MagicMock(status_code=200)
+        mock_client = AsyncMock()
+        mock_client.post.return_value = mock_resp
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__.return_value = mock_client
+
+        mock_settings = MagicMock(
+            alert_email_allowlist="",
+            resend_api_key="re_test_123",
+            resed_api_key="",
+            sendgrid_api_key="",
+            from_email="lola@lionbi.app",
+        )
+        with patch.object(email_actions, "settings", mock_settings):
+            with patch("app.actions.email_actions.httpx.AsyncClient", return_value=mock_cm):
+                out = await email_actions.send_alert_email(
+                    {"to_email": "owner@acme.com", "subject": "Hi", "body": "Body"},
+                    "co-1",
+                )
+        assert out == {"status": "sent", "status_code": 200}
+        mock_client.post.assert_awaited_once()
+
+    async def test_send_alert_email_fails_closed_when_unconfigured_or_mocked(self):
+        from app.actions import email_actions
+
+        # Unset attributes on MagicMock must not be treated as real API keys.
+        mock_settings = MagicMock(alert_email_allowlist="")
+        with patch.object(email_actions, "settings", mock_settings):
+            out = await email_actions.send_alert_email(
+                {"to_email": "owner@acme.com", "subject": "Hi", "body": "Body"},
+                "co-1",
+            )
+        assert out == {"status": "error", "message": "Email provider not configured"}

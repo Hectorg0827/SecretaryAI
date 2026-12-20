@@ -6,12 +6,15 @@ Autonomy levels are code-enforced, not prompt-enforced.
 V2 addition: Computer Use actions get their own autonomy tier.
 Reading/navigating is autonomous; submitting/modifying always requires approval.
 """
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
 from app.actions.audit import log_action
 from app.actions.schemas import ActionValidationError, validate_action_payload
+
+log = logging.getLogger(__name__)
 
 
 class ActionProhibitedError(Exception):
@@ -184,14 +187,14 @@ class ActionEngine:
             try:
                 self._db.table("accounts").upsert({
                     "company_id": company_id,
-                    "qb_id": account_id,
+                    "qb_customer_id": account_id,
                     "name": account_name,
                     "health_status": result.status,
                     "health_score": result.score,
                     "last_health_check": datetime.now(timezone.utc).isoformat(),
-                }, on_conflict="company_id,qb_id").execute()
-            except Exception:
-                pass
+                }, on_conflict="company_id,qb_customer_id").execute()
+            except Exception as exc:
+                log.warning("accounts health upsert failed for %s: %s", company_id, type(exc).__name__)
             return {"status": "ok", "health_status": result.status, "health_score": result.score}
 
         elif action_type == "update_inventory_count":
@@ -199,11 +202,11 @@ class ActionEngine:
             new_qty = payload.get("quantity", 0)
             try:
                 self._db.table("inventory").update({
-                    "warehouse_qty": int(new_qty),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }).eq("company_id", company_id).eq("qb_id", item_id).execute()
-            except Exception:
-                pass
+                    "warehouse_1_qty": int(new_qty),
+                    "last_updated": datetime.now(timezone.utc).isoformat(),
+                }).eq("company_id", company_id).eq("qb_item_id", item_id).execute()
+            except Exception as exc:
+                log.warning("inventory count update failed for %s: %s", company_id, type(exc).__name__)
             return {"status": "ok", "item_id": item_id, "new_qty": new_qty}
 
         handlers = {

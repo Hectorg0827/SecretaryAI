@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { IntegrationRow, isTrustedConsentUrl } from './Settings';
+import { IntegrationRow, isTrustedConsentUrl, isValidBriefingEmail } from './Settings';
 
 describe('customer onboarding consent redirect safety', () => {
   it('accepts only the expected HTTPS Intuit and Google consent hosts', () => {
@@ -54,5 +54,21 @@ describe('QuickBooks reauthorization entrypoint', () => {
     );
     expect(markup).toContain('Reconnect');
     expect(markup).toContain('Disconnect');
+  });
+});
+
+describe('Morning briefing email validation', () => {
+  it('accepts valid email addresses and empty string (to clear)', () => {
+    expect(isValidBriefingEmail('')).toBe(true);
+    expect(isValidBriefingEmail('   ')).toBe(true);
+    expect(isValidBriefingEmail('owner@lionbi.app')).toBe(true);
+    expect(isValidBriefingEmail('  lola+alerts@company.co.uk ')).toBe(true);
+  });
+
+  it('rejects malformed addresses', () => {
+    expect(isValidBriefingEmail('not-an-email')).toBe(false);
+    expect(isValidBriefingEmail('owner@')).toBe(false);
+    expect(isValidBriefingEmail('@lionbi.app')).toBe(false);
+    expect(isValidBriefingEmail('owner @lionbi.app')).toBe(false);
   });
 });

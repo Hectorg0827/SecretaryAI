@@ -321,6 +321,8 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
             data["distributor_orders"] = await adapter.get_ordering_system_data(message)
 
         elif intent == "inventory_check":
+            from app.ai.veteran_intelligence import compute_cross_department_diagnostics
+
             items = await adapter.get_inventory_merged()
             data["inventory"] = [
                 {
@@ -331,14 +333,23 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                 }
                 for i in items
             ]
+            # Exclude purchase_cost & gross_margin_pct on inventory_check because
+            # sales_rep has access to inventory_check without financial/pricing scope.
+            data["veteran_diagnostics"] = compute_cross_department_diagnostics(
+                raw_inventory=data["inventory"],
+                include_cost_and_margins=False,
+            )
 
         elif intent in ("account_status", "sales_report", "general_question"):
+            from app.ai.veteran_intelligence import compute_cross_department_diagnostics
+
             # The UI uses the QBO header-only path. A bad item Qty must not
             # prevent account/financial analysis, but must never become a
             # fabricated SKU quantity.
             customers = await adapter.get_all_customers()
             invoices = await read_invoice_summaries(adapter, 365)
             billable, by_customer = _validated_account_rows(customers, invoices)
+            full_snapshots: list[dict] = []
 
             if intent == "account_status":
                 matches = _match_accounts(customers, message)
@@ -346,7 +357,9 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     customer = matches[0]
                     cid = _field(customer, "qb_id")
                     account_invoices = by_customer.get(cid, [])
-                    data["account"] = _account_snapshot(customer, account_invoices)
+                    single_snap = _account_snapshot(customer, account_invoices)
+                    data["account"] = single_snap
+                    full_snapshots.append(single_snap)
                     data["orders"] = [
                         {"order_date": r["date"], "total_amount": r["total"]}
                         for r in sorted(account_invoices,
@@ -363,6 +376,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                             snapshot = _account_snapshot(
                                 customer, by_customer.get(_field(customer, "qb_id"), [])
                             )
+                            full_snapshots.append(snapshot)
                             data["accounts"].append({
                                 "name": snapshot["name"],
                                 "health_status": snapshot["health_status"],
@@ -375,6 +389,12 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                                 "name": _field(customer, "name"),
                                 "health_status": "unknown", "health_score": None,
                             })
+                if "ambiguous_accounts" not in data:
+                    data["veteran_diagnostics"] = compute_cross_department_diagnostics(
+                        customers=customers,
+                        billable_invoices=billable,
+                        account_snapshots=full_snapshots,
+                    )
             else:
                 data["accounts"] = []
                 for customer in customers:
@@ -382,6 +402,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                         break
                     try:
                         snapshot = _account_snapshot(customer, by_customer.get(_field(customer, "qb_id"), []))
+                        full_snapshots.append(snapshot)
                         data["accounts"].append({
                             "name": snapshot["name"], "health_status": snapshot["health_status"],
                             "health_score": snapshot["health_score"],
@@ -404,6 +425,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     "source": "QuickBooks invoice headers",
                     "product_breakdown_available": False,
                 }
+                diag_inventory: list[dict] = []
                 if intent == "general_question":
                     try:
                         items = await adapter.get_inventory_merged()
@@ -416,9 +438,25 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                             }
                             for i in items
                         ]
+                        diag_inventory = [
+                            {
+                                **(i if isinstance(i, dict) else {}),
+                                "product_name": i.get("product_name", ""),
+                                "total_qty": i.get("total_qty", 0),
+                                "stock_status": _qty_to_status(i),
+                                "weeks_remaining": _weeks_remaining(i),
+                            }
+                            for i in items
+                        ]
                     except Exception:
                         log.warning("Inventory unavailable in general business chat")
                         data["inventory_unavailable"] = True
+                data["veteran_diagnostics"] = compute_cross_department_diagnostics(
+                    customers=customers,
+                    billable_invoices=billable,
+                    account_snapshots=full_snapshots,
+                    raw_inventory=diag_inventory,
+                )
 
     except HTTPException:
         raise
@@ -638,6 +676,18 @@ async def send_message(
             "Do not infer or invent company-wide sales, customer, account, or financial records. "
             "The user's verified data scope is inventory only."
         )
+    elif role in {"owner", "manager"}:
+        from app.ai.veteran_intelligence import enrich_cross_department_context
+
+        extra_dept_context = await enrich_cross_department_context(
+            primary_intent=intent,
+            message=focus + request.message,
+            user=user,
+            adapter=adapter,
+            db=db,
+        )
+        if extra_dept_context:
+            data_summary = f"{data_summary}\n\n{extra_dept_context}"
 
     if ui_context is not None:
         data_summary += (
@@ -673,15 +723,23 @@ async def send_message(
             memory_context += f"\n\n[Account memory]\n{account_mem}"
         data_summary = data_summary + memory_context
 
-    # 5. Collect the full response text while streaming
+    # 5. Collect the full response text while streaming (with RBAC-scoped read-only tools)
+    from app.ai.veteran_intelligence import VeteranToolRuntime, veteran_tool_scope
+
+    tool_runtime = (
+        None
+        if (role == "sales_rep" and intent == "general_question")
+        else VeteranToolRuntime(user=user, adapter=adapter, db=db)
+    )
     full_response: list[str] = []
 
     async def generate():
-        async for chunk in stream_chat(
-            request.message, history, data_summary, company_context
-        ):
-            full_response.append(chunk)
-            yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"
+        with veteran_tool_scope(tool_runtime):
+            async for chunk in stream_chat(
+                request.message, history, data_summary, company_context
+            ):
+                full_response.append(chunk)
+                yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"
 
         # 6. Persist conversation turn
         assistant_text = "".join(full_response)

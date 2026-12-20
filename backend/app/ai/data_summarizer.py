@@ -293,7 +293,15 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
         return chr(10).join(lines)
 
     if intent == "inventory_check":
-        return summarize_inventory(data.get("inventory", []), industry_module)
+        base = summarize_inventory(data.get("inventory", []), industry_module)
+        vet_diag = data.get("veteran_diagnostics")
+        if isinstance(vet_diag, dict) and vet_diag:
+            from app.ai.veteran_intelligence import summarize_veteran_cross_department
+
+            vet_text = summarize_veteran_cross_department(vet_diag)
+            if vet_text:
+                return f"{base}\n\n{vet_text}"
+        return base
 
     if intent == "account_status":
         ambiguous = data.get("ambiguous_accounts")
@@ -302,8 +310,17 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
                     ". Ask which account the user means. Do not select one or invent sales data.")
         account = data.get("account")
         if account:
-            return summarize_account(account, data.get("orders", []), industry_module)
-        return summarize_accounts_overview(data.get("accounts", []), industry_module)
+            base = summarize_account(account, data.get("orders", []), industry_module)
+        else:
+            base = summarize_accounts_overview(data.get("accounts", []), industry_module)
+        vet_diag = data.get("veteran_diagnostics")
+        if isinstance(vet_diag, dict) and vet_diag:
+            from app.ai.veteran_intelligence import summarize_veteran_cross_department
+
+            vet_text = summarize_veteran_cross_department(vet_diag)
+            if vet_text:
+                return f"{base}\n\n{vet_text}"
+        return base
 
     if intent in ("receivables_aging", "collections_priority"):
         return summarize_receivables_aging(
@@ -338,6 +355,13 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
             parts.append(summarize_inventory(data["inventory"], industry_module))
         if data.get("inventory_unavailable"):
             parts.append("Inventory source is unavailable; do not infer inventory or sell-through.")
+        vet_diag = data.get("veteran_diagnostics")
+        if isinstance(vet_diag, dict) and vet_diag:
+            from app.ai.veteran_intelligence import summarize_veteran_cross_department
+
+            vet_text = summarize_veteran_cross_department(vet_diag)
+            if vet_text:
+                parts.append(vet_text)
         return "\n\n".join(parts) if parts else "No data available for this query."
 
     return "Data context not available for this query type."

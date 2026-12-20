@@ -315,6 +315,13 @@ export interface IntegrationStatus {
   end_user_id?: string | null;
 }
 
+export interface CompanySettingsData {
+  timezone?: string | null;
+  preferred_language?: string | null;
+  morning_briefing_enabled?: boolean | null;
+  alert_email?: string | null;
+}
+
 export interface IntegrationsResponse {
   quickbooks_online:  IntegrationStatus;
   quickbooks_desktop: IntegrationStatus;
@@ -689,6 +696,10 @@ export const api = {
   },
 
   settings: {
+    getCompany: () =>
+      api.get<{ settings: CompanySettingsData; company_id: string }>('/api/settings/'),
+    updateCompany: (patch: CompanySettingsData) =>
+      api.patch<{ status: string; settings: CompanySettingsData }>('/api/settings/', patch),
     integrations: () => api.get<IntegrationsResponse>('/api/settings/integrations'),
     qboConnectUrl: () => api.get<{ url: string }>('/auth/qbo/connect-url'),
     qboDisconnect: () => api.delete<{ status: string }>('/auth/qbo/disconnect'),

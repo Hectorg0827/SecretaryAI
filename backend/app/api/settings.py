@@ -1,6 +1,7 @@
 import logging
+import re
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from app.api.deps import get_db
 from app.auth.rbac import ROLE_PERMISSIONS, get_current_user, require_permission
 from app.config import get_settings
@@ -8,6 +9,7 @@ from app.utils.encryption import encrypt
 
 log = logging.getLogger(__name__)
 router = APIRouter()
+_ALERT_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _sanitize_for_log(value: object) -> str:
@@ -29,6 +31,16 @@ class CompanySettings(BaseModel):
     preferred_language: str | None = None
     morning_briefing_enabled: bool | None = None
     alert_email: str | None = None
+
+    @field_validator("alert_email")
+    @classmethod
+    def validate_alert_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if cleaned and not _ALERT_EMAIL_RE.match(cleaned):
+            raise ValueError("Invalid alert email address")
+        return cleaned
 
 
 @router.get("/")

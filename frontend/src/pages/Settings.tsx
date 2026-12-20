@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
-  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users,
+  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail,
 } from 'lucide-react';
 import { api, IntegrationsResponse } from '../lib/api';
 import { BillingStatus, type BillingReturn } from '../components/BillingStatus';
@@ -15,10 +15,17 @@ interface Section { id: string; label: string; icon: React.ElementType; }
 
 const SECTIONS: Section[] = [
   { id: 'integrations', label: 'Integrations',    icon: Database     },
+  { id: 'briefing',     label: 'Briefing',        icon: Mail         },
   { id: 'security',     label: 'Security',         icon: ShieldCheck  },
   { id: 'team',         label: 'Team',             icon: Users        },
   { id: 'billing',      label: 'Billing',          icon: CreditCard   },
 ];
+
+export function isValidBriefingEmail(raw: string): boolean {
+  const cleaned = raw.trim();
+  if (!cleaned) return true;
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleaned);
+}
 
 /** Browser redirects must be to the exact consent hosts frozen by the OAuth backend. */
 export function isTrustedConsentUrl(rawUrl: string, expectedHost: string): boolean {
@@ -482,11 +489,161 @@ function readBillingReturn(): BillingReturn | null {
   return value === 'success' || value === 'cancelled' || value === 'portal' ? value : null;
 }
 
+function BriefingSection() {
+  const [enabled, setEnabled] = useState(true);
+  const [alertEmail, setAlertEmail] = useState('');
+  const [language, setLanguage] = useState('English');
+  const [ownerEmail, setOwnerEmail] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+
+  const loadSettings = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [res, me] = await Promise.all([
+        api.settings.getCompany(),
+        api.get<{ email?: string }>('/auth/me').catch(() => ({ email: '' })),
+      ]);
+      const s = res.settings ?? {};
+      setEnabled(s.morning_briefing_enabled ?? true);
+      setAlertEmail(s.alert_email ?? '');
+      setLanguage(s.preferred_language || 'English');
+      setOwnerEmail(typeof me.email === 'string' ? me.email : '');
+      setLoadError(false);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadSettings(); }, [loadSettings]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = alertEmail.trim();
+    if (!isValidBriefingEmail(cleaned)) {
+      toast.error('Enter a valid email address for morning briefings.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.settings.updateCompany({
+        morning_briefing_enabled: enabled,
+        alert_email: cleaned,
+        preferred_language: language,
+      });
+      setAlertEmail(cleaned);
+      toast.success('Morning briefing settings saved.');
+    } catch {
+      toast.error('Could not save morning briefing settings.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="rounded-xl border border-slate-100 bg-white p-5 text-xs text-slate-500 flex items-center gap-2">
+        <Loader2 size={14} className="animate-spin" /> Loading morning briefing settings…
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        Morning briefing settings are unavailable right now.{' '}
+        <button type="button" onClick={loadSettings} className="underline font-medium">Retry</button>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSave} aria-label="Morning briefing settings" className="rounded-xl border border-slate-100 bg-white shadow-sm p-5 space-y-5">
+      <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
+        <div>
+          <label htmlFor="morning-briefing-enabled" className="text-sm font-medium text-slate-800">
+            Daily Morning Briefing Email
+          </label>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Send a weekday executive summary of QuickBooks sales, cash, and inventory alerts from Lola.
+          </p>
+        </div>
+        <input
+          id="morning-briefing-enabled"
+          type="checkbox"
+          checked={enabled}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEnabled(e.target.checked)}
+          className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+        />
+      </div>
+
+      <div className="space-y-1.5 border-b border-slate-100 pb-4">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="briefing-alert-email" className="text-sm font-medium text-slate-800">
+            Recipient Email
+          </label>
+          {ownerEmail && alertEmail.trim() !== ownerEmail && (
+            <button
+              type="button"
+              onClick={() => setAlertEmail(ownerEmail)}
+              className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+            >
+              Use my login email ({ownerEmail})
+            </button>
+          )}
+        </div>
+        <input
+          id="briefing-alert-email"
+          type="email"
+          value={alertEmail}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAlertEmail(e.target.value)}
+          placeholder="owner@yourcompany.com"
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+        />
+        <p className="text-xs text-slate-400">
+          Morning briefings and priority stock or account alerts are sent to this address once QuickBooks is connected.
+        </p>
+      </div>
+
+      <div className="space-y-1.5 pb-1">
+        <label htmlFor="briefing-language" className="text-sm font-medium text-slate-800">
+          Briefing Language
+        </label>
+        <select
+          id="briefing-language"
+          value={language}
+          onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setLanguage(e.target.value)}
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 bg-white focus:border-blue-500 focus:outline-none"
+        >
+          <option value="English">English</option>
+          <option value="Spanish">Spanish</option>
+        </select>
+      </div>
+
+      <div className="flex justify-end pt-2">
+        <button
+          type="submit"
+          disabled={saving}
+          className="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5"
+        >
+          {saving && <Loader2 size={12} className="animate-spin" />}
+          Save Briefing Settings
+        </button>
+      </div>
+    </form>
+  );
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function Settings() {
   const { role } = useAuth();
-  const sections = role === 'owner' ? SECTIONS : SECTIONS.filter((section) => section.id !== 'billing' && section.id !== 'team');
+  const sections = role === 'owner'
+    ? SECTIONS
+    : SECTIONS.filter((section) => section.id !== 'billing' && section.id !== 'team' && section.id !== 'briefing');
   const [billingReturn] = useState(readBillingReturn);
   const [active, setActive] = useState(() => (billingReturn && role === 'owner' ? 'billing' : 'integrations'));
 
@@ -779,14 +936,17 @@ export function Settings() {
                   AI model, database, and email delivery credentials are managed by Lion BI — you never need to enter them.
                 </p>
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded p-3 mb-3">
-                  Notification preferences, inventory thresholds and desktop-agent settings are not available yet.
-                  Their previous on-screen switches did not persist any configuration, so they are withheld pending a verified settings API.
+                  Inventory thresholds and desktop-agent settings are not available yet.
+                  Configure daily morning briefing delivery under the Briefing tab.
                 </p>
               </>
             )}
 
           </div>
 
+          {active === 'briefing' && role === 'owner' && (
+            <BriefingSection />
+          )}
           {active === 'security' && (
             <TwoFASection />
           )}

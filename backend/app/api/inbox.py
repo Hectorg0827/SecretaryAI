@@ -257,11 +257,7 @@ async def mark_inbox_item_read(
         if item_type == "email":
             email_id = item_id.split(":", 1)[1]
             db.table("emails").update({"is_read": True}).eq("id", email_id).eq("company_id", company_id).execute()
-        elif item_type == "health":
-            # Mark health events as acknowledged via a flag on accounts
-            account_id = item_id.split(":", 1)[1]
-            db.table("accounts").update({"health_event_acknowledged": True}).eq("id", account_id).eq("company_id", company_id).execute()
-        # alerts and approvals don't have a "read" state to persist — they clear when resolved
+        # health, alerts, and approvals don't have a persisted "read" column in v1 — they clear when resolved
     except Exception as exc:
         log.warning("inbox: mark_read failed for %s: %s", item_id, exc)
 

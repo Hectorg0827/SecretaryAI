@@ -180,14 +180,19 @@ async def upload_report(
     now = datetime.now(timezone.utc).isoformat()
 
     # Persist metadata (not the raw bytes — those go to object storage in prod)
-    db.table("uploaded_reports").insert({
-        "company_id":  company_id,
-        "file_name":   file.filename or "unknown",
-        "content_type": content_type,
-        "size_bytes":  len(data),
-        "uploaded_at": now,
-        "status":      "pending",
-    }).execute()
+    try:
+        db.table("uploaded_reports").insert({
+            "company_id":   company_id,
+            "file_name":    file.filename or "unknown",
+            "content_type": content_type,
+            "size_bytes":   len(data),
+            "uploaded_at":  now,
+            "status":       "pending",
+        }).execute()
+    except Exception as exc:
+        from app.utils.log_safety import sanitize_log_value
+        log.warning("Report upload unavailable for %s: %s", sanitize_log_value(company_id), type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Report file upload is not enabled on this server")
 
     log.info(
         "Report upload: %s (%d bytes) from company %s",

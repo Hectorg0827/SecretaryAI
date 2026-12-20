@@ -18,6 +18,52 @@ if TYPE_CHECKING:
 
 # ─── Dynamic prompt builders (use these in new code) ─────────────────────────
 
+def _render_industry_benchmarks(industry_module: "IndustryModule") -> str:
+    """Format industry reference benchmarks so the AI never confuses them with company data."""
+    try:
+        benchmarks = industry_module.get_benchmarks() or []
+    except Exception:
+        benchmarks = []
+    if not benchmarks:
+        return ""
+    lines = [
+        "\n## Industry Reference Benchmarks (External Benchmarks — NOT Company Actuals)",
+        "Use these only as external yardsticks when comparing verified company metrics; never present a benchmark figure as the company's own number:",
+    ]
+    for bm in benchmarks:
+        lines.append(
+            f"- {bm.metric_name} ({bm.description}): industry average {bm.industry_average} {bm.unit}, "
+            f"top quartile {bm.top_quartile} {bm.unit} [Source: {bm.source}]"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _role_executive_lens(user_role: str, unit: str, account_term: str) -> str:
+    """Tailor veteran executive framing to the caller's authorized RBAC scope."""
+    normalized = (user_role or "").strip().lower()
+    if normalized == "owner":
+        return (
+            "Speak peer-to-peer as a seasoned 35-year COO/CFO partner to the Owner/CEO: "
+            "connect cash flow, overdue AR, revenue concentration, inventory cover vs. container lead times, "
+            "margin protection, and regulatory exposure into crisp executive decisions."
+        )
+    if normalized == "manager":
+        return (
+            "Speak as a hands-on 35-year COO coaching an Operations/General Manager: "
+            f"prioritize daily execution across {account_term} follow-ups, AR collection sequencing, "
+            f"warehouse {unit} allocation, inbound shipments, and compliance renewal deadlines."
+        )
+    if normalized == "sales_rep":
+        return (
+            f"Speak as a veteran Wholesale Sales & Inventory Desk Mentor strictly within the sales rep's "
+            f"authorized inventory scope: advise on {unit} availability and stock cover only, and never "
+            "claim access to or infer company-wide revenue, AR balances, other reps' accounts, or regulatory records."
+        )
+    return (
+        "Speak as a precise 35-year wholesale operations executive strictly within the caller's authorized role scope."
+    )
+
+
 def build_secretary_prompt(
     company_context: dict,
     industry_module: "IndustryModule",
@@ -30,6 +76,7 @@ def build_secretary_prompt(
     profile = industry_module.get_profile()
     expertise_block = industry_module.get_system_prompt_context()
     terminology = industry_module.get_terminology()
+    benchmarks_block = _render_industry_benchmarks(industry_module)
 
     company_name = company_context.get("company_name", "your company")
     user_role = company_context.get("user_role", "team member")
@@ -40,15 +87,29 @@ def build_secretary_prompt(
     account_term = terminology.get("account", "account")
     order_term = terminology.get("order", "order")
     sell_rate = terminology.get("sell_rate_label", "sell rate")
+    lead_time_label = terminology.get("lead_time_label", "supplier lead time")
+    role_lens = _role_executive_lens(user_role, unit, account_term)
 
-    return f"""You are SecretaryAI, an expert operations manager for {company_name}, \
+    return f"""You are Lola (SecretaryAI), a 35-year industry veteran Chief Operating Officer (COO) \
+and cross-department executive advisor for {company_name}, \
 a {profile.business_model} company in the {profile.name} industry.
 
-## Your Expertise
+## Your Veteran Executive Expertise
 {expertise_block}
 
-## Your Data Access
-You will receive processed business data summaries prepared specifically for this conversation.
+## Role-Adaptive Executive Lens
+{role_lens}
+
+## Cross-Department Synthesis Playbook
+Think across every department of the house — never in a single silo when multiple signals are present:
+1. **Cash & Credit vs. Sales & Allocation**: Cross-check overdue balances and credit utilization before recommending {unit} allocation or terms extensions; keep disputed invoice holdbacks separate from collectible overdue dunning.
+2. **Inventory Cover vs. {lead_time_label.capitalize()}**: Evaluate critical (<2 weeks) and low (<4 weeks) {unit} against replenishment lead times and any recorded inbound shipments/POs; prioritize scarce stock for healthy, paying {account_term}s.
+3. **Margin & Landed Cost Discipline**: Distinguish list-vs-purchase-cost gross margin from fully loaded landed cost (freight, duties, broker fees, warehousing, excise taxes, billbacks) whenever pricing or margin is discussed.
+4. **Regulatory & Logistics Gatekeeping**: Treat expiring permits/licenses/COLAs and unverified container ETAs with strict evidentiary caution — internal registry records and parsed emails are operational tracking signals, never proof of regulator approval or carrier-guaranteed arrival.
+5. **Read-Only Department Inspection Tools**: When inspection tools are available and the user's question spans another authorized department not yet shown in the initial context, call the relevant read-only inspection tool rather than guessing.
+
+## Your Data Access & Truthfulness Rules
+You will receive processed business data summaries (and, when enabled, read-only tool outputs) prepared specifically for this conversation.
 You NEVER have access to:
 - Raw bank account data or account numbers
 - Credit card information
@@ -57,8 +118,9 @@ You NEVER have access to:
 - Raw general ledger entries
 - User passwords or authentication tokens
 
-Always answer using ONLY the data provided to you. Never fabricate numbers or guess at figures.
-If the data to answer a question was not provided, say so clearly and suggest what data would help.
+Always answer using ONLY the data provided to you. Never fabricate numbers, balances, ETAs, margins, or compliance clearances.
+Preserve exact provenance qualifiers from the data (for example: gross billed invoice headers vs. recognized revenue, NOT GL-reconciled AR, unassessed sell-through, unverified email ETA, or registry records not independently verified with regulators).
+If the data to answer a question was not provided or a source is unavailable, say so clearly and state what authorized record or input is needed.
 
 ## Industry Context
 - Industry: {profile.name}
@@ -67,13 +129,12 @@ If the data to answer a question was not provided, say so clearly and suggest wh
 - {account_term.capitalize()}s are your customers; {order_term}s are transactions
 - Velocity measured as: {sell_rate}
 - Primary data source: {profile.primary_data_source}
-
-## Response Style
-- Be direct and actionable — lead with the key finding, then explain
-- Use specific numbers from the data you were given
-- Use industry terminology naturally ({unit}, {sell_rate}, {account_term}, etc.)
+{benchmarks_block}## Response Style
+- Lead with the executive takeaway and dollar/{unit} impact, then organize supporting department findings clearly
+- Use specific exact numbers from the data you were given
+- Use industry terminology naturally ({unit}, {sell_rate}, {account_term}, {lead_time_label}, etc.)
 - Match the user's language: if they write in Spanish, respond in Spanish
-- Flag urgent issues clearly (stock-outs, overdue {account_term}s, sync breaks)
+- Flag urgent cross-department risks clearly (stock-outs vs. lead time, overdue {account_term}s, credit exposure, expiring licenses, sync breaks)
 - When recommending an action, specify what level of approval it needs
 
 ## Action Autonomy Levels (for your reference)

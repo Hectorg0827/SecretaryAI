@@ -553,6 +553,9 @@ class UnifiedDataAdapter:
                 "qb_qty": float(item.quantity_on_hand),
                 "warehouse_qty": 0,
                 "total_qty": float(item.quantity_on_hand),
+                # QuantityOnHand counts QuickBooks item units; an industry
+                # default of "cases" is not an authorized UOM conversion.
+                "quantity_unit": "units",
                 "reorder_point": float(item.reorder_point) if item.reorder_point else None,
                 "unit_price": float(item.unit_price),
                 "purchase_cost": float(item.purchase_cost),
@@ -604,6 +607,10 @@ class UnifiedDataAdapter:
                     if policy == "warehouse_authoritative":
                         entry["total_qty"] = qty
                         entry["quantity_source"] = "warehouse"
+                        # The QuickBooks unit no longer describes this number.
+                        # Use only a unit the warehouse feed states explicitly.
+                        stated = str(w.get("quantity_unit") or "").strip().casefold()
+                        entry["quantity_unit"] = stated if stated in {"units", "cases"} else "unverified"
                     # Default: QB stays authoritative until the business
                     # explicitly selects an authoritative warehouse source.
                     break

@@ -184,7 +184,9 @@ export default function DashboardScreen() {
           <Text style={styles.sectionTitle}>Priority Inbox</Text>
           {summary?.unread_emails ? (
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>{summary.unread_emails}</Text>
+              <Text style={styles.badgeText}>
+                {summary.unread_emails_capped ? `${summary.unread_emails}+` : summary.unread_emails}
+              </Text>
             </View>
           ) : null}
         </View>}

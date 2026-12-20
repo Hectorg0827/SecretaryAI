@@ -377,3 +377,32 @@ def test_unassessed_product_is_explicit_in_lola_summary():
     assert "[UNASSESSED]" in summary
     assert "could not be assessed" in summary
     assert "0 products at verified healthy stock levels" in summary
+
+
+def test_lola_preserves_inventory_api_units_in_wholesale_distribution():
+    from app.ai.data_summarizer import summarize_inventory
+    class Wholesale:
+        def get_terminology(self):
+            return {"unit_of_measure": "cases"}
+    summary = summarize_inventory([
+        {"product_name": "Test item", "total_qty": 45,
+         "quantity_unit": "units", "stock_status": "unassessed",
+         "weeks_remaining": None},
+    ], Wholesale())
+    assert "45 units" in summary
+    assert "45 cases" not in summary
+    assert "weekly sell-through was not verified" in summary
+
+
+def test_missing_inventory_unit_is_unverified_not_units():
+    from types import SimpleNamespace
+    from app.ai.data_summarizer import summarize_inventory
+    from app.api.inventory import _build_alert_dict
+    row = {"product_name": "Test item", "total_qty": 45, "stock_status": "unassessed",
+           "weeks_remaining": None}
+    summary = summarize_inventory([row])
+    assert "45 unverified inventory units" in summary
+    assert "45 units" not in summary
+    alert = _build_alert_dict({"qb_id": "1", "product_name": "Test item", "total_qty": 45},
+                              SimpleNamespace(weeks_remaining=None, status="unassessed"))
+    assert alert["quantity_unit"] == "unverified"

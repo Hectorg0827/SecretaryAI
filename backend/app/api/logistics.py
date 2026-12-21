@@ -2388,3 +2388,9 @@ async def crosscheck_shipment_purchasing(
         raise HTTPException(
             status_code=503, detail="Purchasing comparison could not be verified"
         ) from exc
+
+# Inventory planning (reorder points, container fill, on-water horizon) and lot
+# traceability (receipt → invoice → recall report). Inherits the module switch.
+from app.api import logistics_inventory as inventory_planning_routes
+
+router.include_router(inventory_planning_routes.router, prefix="/inventory", tags=["logistics-inventory"])

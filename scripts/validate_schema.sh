@@ -196,6 +196,11 @@ psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129130000_product_brand_over
 psql -v ON_ERROR_STOP=1 -f scripts/test_product_brand_overrides.sql
 echo '✓ Product brand overrides are server-only, tenant-keyed and non-deletable.'
 
+echo '── validating owner goals, watch items and research findings'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221020000_owner_goals_watch_research.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_owner_goals_watch_research.sql
+echo '✓ Goals, watch items and findings are server-only, tenant-keyed and non-deletable.'
+
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql
 echo '✓ V1–V5 baseline verified.'

@@ -123,6 +123,12 @@ echo '::warning::Logistics release NO-GO: service-role parent company deletion c
 echo '── testing REVIEW-ONLY parent DELETE revocation mitigation in disposable PostgreSQL'
 psql -v ON_ERROR_STOP=1 -f scripts/test_company_delete_revoke_proposal.sql
 echo '::warning::Parent grant-only mitigation is NOT deployable until service-role registration cleanup and lawful-erasure workflow are refactored.'
+echo '── issue #206: company FK RESTRICT keeps logistics history (rolled back in disposable PostgreSQL)'
+psql -v ON_ERROR_STOP=1 -f scripts/test_logistics_company_delete_restrict.sql
+echo '✓ A company with logistics history cannot be hard-deleted by service_role or owner; no-history deletion and explicit erasure still work.'
+echo '── lot ledger, SKU supply profiles and vessel tracking tables (rolled back in disposable PostgreSQL)'
+psql -v ON_ERROR_STOP=1 -f scripts/test_import_inventory_traceability.sql
+echo '✓ Server-only, tenant-policied, append-only lot ledger with RESTRICT company FK.'
 
 
 

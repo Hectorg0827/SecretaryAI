@@ -31,6 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.api.deps import get_db, get_current_user
+from app.auth.rbac import require_permission
 from app.middleware.module_guard import require_module_enabled
 from app.middleware.subscription_guard import require_active_subscription
 from app.auth.jwt import create_access_token
@@ -164,7 +165,7 @@ def _mark_stale_connectors(db, company_id: str) -> None:
 )
 async def register_connector(
     req: RegisterRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("view_all")),
     _sub=Depends(require_active_subscription()),
     db=Depends(get_db),
 ):
@@ -176,6 +177,8 @@ async def register_connector(
     The connector must store this token securely and use it for all
     subsequent API calls.
     """
+    if "role" in user and user.get("role") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Only owners or managers can register connectors")
     if req.company_id != user["company_id"]:
         raise HTTPException(status_code=403, detail="company_id mismatch")
 
@@ -188,7 +191,7 @@ async def register_connector(
             .execute()
         )
     except Exception as exc:
-        log.error("Register: company lookup failed: %s", exc)
+        log.error("Register: company lookup failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")
 
     if not company.data:
@@ -542,7 +545,7 @@ def _remediation_hint(error_type: str) -> str | None:
 
 @router.get("/status")
 async def get_connector_status(
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("view_all")),
     _sub=Depends(require_active_subscription()),
     db=Depends(get_db),
 ):
@@ -550,6 +553,8 @@ async def get_connector_status(
     Returns health status of all connectors for the current company.
     Used by the web UI connector-health dashboard.
     """
+    if "role" in user and user.get("role") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Connector status requires owner or manager access")
     company_id = user["company_id"]
     _mark_stale_connectors(db, company_id)
 
@@ -561,7 +566,7 @@ async def get_connector_status(
             .execute()
         )
     except Exception as exc:
-        log.error("Connector status fetch failed: %s", exc)
+        log.error("Connector status fetch failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")
 
     connectors = []
@@ -616,11 +621,13 @@ async def get_connector_status(
 @router.get("/status/{registration_id}")
 async def get_single_connector_status(
     registration_id: str,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("view_all")),
     _sub=Depends(require_active_subscription()),
     db=Depends(get_db),
 ):
     """Single connector detail with recent sync logs."""
+    if "role" in user and user.get("role") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Connector status requires owner or manager access")
     company_id = user["company_id"]
     try:
         reg = (
@@ -631,7 +638,7 @@ async def get_single_connector_status(
             .execute()
         )
     except Exception as exc:
-        log.error("Single connector fetch failed: %s", exc)
+        log.error("Single connector fetch failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")
 
     if not reg.data:

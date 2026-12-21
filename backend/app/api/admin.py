@@ -73,7 +73,7 @@ async def get_audit_log(
 
         result = q.range(offset, offset + page_size - 1).execute()
     except Exception as exc:
-        log.error("audit-log query failed: %s", exc)
+        log.error("audit-log query failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")
 
     total = result.count or 0
@@ -237,7 +237,7 @@ def _audit_count(db, company_id: str, since: str) -> int:
         )
         return result.count or 0
     except Exception as exc:
-        log.warning("audit_count query failed: %s", exc)
+        log.warning("audit_count query failed (%s)", type(exc).__name__)
         return 0
 
 
@@ -274,7 +274,7 @@ async def get_workflow_runs(
 
         result = q.range(offset, offset + page_size - 1).execute()
     except Exception as exc:
-        log.error("workflow-runs query failed: %s", exc)
+        log.error("workflow-runs query failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")
 
     total = result.count or 0

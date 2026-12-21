@@ -1272,6 +1272,7 @@ async def evaluate_reorder_queue(
     Returns a prioritised list of reorder decisions (RED first) with
     recommended quantities, container fill analysis, and any alerts.
     """
+    _require_purchasing_employee(user)
     lm = _get_logistics_module(user, db)
 
     sku_data = []
@@ -1372,6 +1373,7 @@ async def parse_vendor_response(
     # The parser needs a PO object to read its line items. No authenticated PO
     # lines are available in this preview, so price/quantity changes cannot be
     # verified and no operational notification may be generated.
+    _require_purchasing_employee(user)
     po = PurchaseOrder(
         po_number=request.po_number,
         supplier_id=request.supplier_id,
@@ -1510,6 +1512,7 @@ async def check_demurrage_risk(
     """
     Estimate demurrage from caller dates, not carrier-confirmed port events.
     """
+    _require_purchasing_employee(user)
     evaluation_date = request.today or date.today()
     if request.arrival_date > evaluation_date:
         raise HTTPException(status_code=422, detail="Port arrival date cannot follow evaluation date")
@@ -1543,6 +1546,7 @@ async def parse_broker_email(
     Classify caller-provided broker text as a candidate milestone only.
     Sender identity, booking association and customs status are unverified.
     """
+    _require_purchasing_employee(user)
     lm = _get_logistics_module(user, db)
     result = lm.parse_broker_email(request.booking_id, request.subject, request.body)
 
@@ -1714,6 +1718,7 @@ async def build_seasonal_indices(
     Build 52-week seasonal demand indices for a SKU.
     Requires at least 12 months of daily sales data for a confident result.
     """
+    _require_purchasing_employee(user)
     lm = _get_logistics_module(user, db)
 
     # The builder takes the gap-free daily quantities oldest first (validated
@@ -1759,6 +1764,7 @@ async def get_monthly_logistics_report(
     Generate the monthly Logistics Intelligence Report.
     Uses stored lead time records and supplier scores from the learning engine.
     """
+    _require_purchasing_employee(user)
     lm = _get_logistics_module(user, db)
     report = lm.monthly_logistics_report()
     # Per-request module has no durable source history: empty is not success.
@@ -1830,6 +1836,7 @@ async def describe_logistics_module(
     db=Depends(get_db),
 ):
     """Return the module's capabilities and current config."""
+    _require_purchasing_employee(user)
     lm = _get_logistics_module(user, db)
     return lm.describe()
 
@@ -1951,7 +1958,7 @@ def _ingest(ledger: ShipmentLedger, event: LogisticsEvent) -> dict:
     except LedgerError as exc:
         raise _ledger_http_error(exc)
     except StoreUnavailableError as exc:
-        log.error("logistics event store write failed: %s", exc)
+        log.error("logistics event store write failed: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Event not saved — store unavailable; nothing was changed")
 
 
@@ -1988,7 +1995,7 @@ def ingest_integration_events(db, company_id: str, events: list[LogisticsEvent])
         try:
             out.append(ledger.ingest(ev).to_dict())
         except (LedgerError, StoreUnavailableError) as exc:
-            log.warning("integration event %s rejected: %s", ev.event_id, exc)
+            log.warning("integration event %s rejected: %s", ev.event_id, type(exc).__name__)
             out.append({"applied": False, "message": type(exc).__name__})
     return out
 
@@ -2276,7 +2283,7 @@ async def reconcile_receipt(
         approvals = await submit_for_approval(
             rec.proposals, PolicyEngine(user["company_id"], db), ApprovalQueue(db))
     except Exception as exc:  # noqa: BLE001
-        log.error("approval queue submission failed for %s: %s", rec.reconciliation_id, exc)
+        log.error("approval queue submission failed for %s: %s", rec.reconciliation_id, type(exc).__name__)
         approvals = [{"status": "not_queued", "error": "approval queue unavailable — resubmit"}]
 
     body = rec.to_dict()

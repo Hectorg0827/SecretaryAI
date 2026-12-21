@@ -72,6 +72,7 @@ async def list_inventory(
     """
     inventory = await adapter.get_inventory_merged()
     results = []
+    can_view_cost = user.get("role") in ("owner", "manager", "back_office", "pricing_billbacks")
 
     for item in inventory:
         status = _inventory_status(item)
@@ -85,7 +86,7 @@ async def list_inventory(
             "total_qty":      item.get("total_qty", 0),
             "reorder_point":  item.get("reorder_point"),
             "unit_price":     item.get("unit_price", 0),
-            "purchase_cost":  item.get("purchase_cost", 0),
+            "purchase_cost":  item.get("purchase_cost", 0) if can_view_cost else None,
             "weekly_sell_rate_observed": item.get("weekly_sell_rate_observed") is True,
             "stock_status":   status.status,               # was `status`
             "weeks_remaining": float(status.weeks_remaining) if status.weeks_remaining is not None else None,

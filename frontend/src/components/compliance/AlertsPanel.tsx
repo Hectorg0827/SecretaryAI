@@ -1,5 +1,6 @@
 import React from 'react';
 import clsx from 'clsx';
+import { safeExternalHref } from '../../lib/safeUrl';
 import { ShieldCheck, ExternalLink } from 'lucide-react';
 import { ComplianceAlert } from '../../lib/api';
 
@@ -143,9 +144,9 @@ export function AlertsPanel({ alerts, loading }: AlertsPanelProps) {
                   </span>
                 </td>
                 <td className="px-5 py-3.5">
-                  {alert.renewal_url && (
+                  {safeExternalHref(alert.renewal_url) && (
                     <a
-                      href={alert.renewal_url}
+                      href={safeExternalHref(alert.renewal_url)!}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors"

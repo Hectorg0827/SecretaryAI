@@ -8,6 +8,11 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _require_feed_access(user: dict) -> None:
+    if user.get("role") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Company proactive feed requires owner or manager access")
+
+
 @router.get("/")
 async def list_feed(
     limit: int = Query(20, ge=1, le=50),
@@ -16,6 +21,7 @@ async def list_feed(
     db=Depends(get_db),
 ):
     """Return proactive feed events for the user's company."""
+    _require_feed_access(user)
     company_id = user["company_id"]
     q = (
         db.table("feed_events")
@@ -39,6 +45,7 @@ async def mark_read(
     user: dict = Depends(get_current_user),
     db=Depends(get_db),
 ):
+    _require_feed_access(user)
     db.table("feed_events").update({"is_read": True}).eq("id", event_id).eq("company_id", user["company_id"]).execute()
     return {"status": "ok"}
 
@@ -49,5 +56,6 @@ async def dismiss_event(
     user: dict = Depends(get_current_user),
     db=Depends(get_db),
 ):
+    _require_feed_access(user)
     db.table("feed_events").update({"is_dismissed": True}).eq("id", event_id).eq("company_id", user["company_id"]).execute()
     return {"status": "ok"}

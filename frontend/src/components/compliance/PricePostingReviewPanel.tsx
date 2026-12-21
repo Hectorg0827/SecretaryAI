@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { safeExternalHref } from '../../lib/safeUrl';
 import {
   api,
   type PricePostingRuleProgram,
@@ -151,10 +152,14 @@ export function PricePostingReviewPanel() {
             </span>
           </div>
           <p className="text-sm">
-            <a href={rule.authority_url} target="_blank" rel="noopener noreferrer"
-              className="text-blue-700 underline">
-              Open official source: {rule.authority_title}
-            </a>
+            {safeExternalHref(rule.authority_url) ? (
+              <a href={safeExternalHref(rule.authority_url)!} target="_blank" rel="noopener noreferrer"
+                className="text-blue-700 underline">
+                Open official source: {rule.authority_title}
+              </a>
+            ) : (
+              <span className="text-slate-600">Official source: {rule.authority_title}</span>
+            )}
           </p>
           <p className="text-xs text-amber-800">
             {rule.filing_deadline_rule == null ? 'Filing deadline not verified' : 'Deadline rule requires independent review'}

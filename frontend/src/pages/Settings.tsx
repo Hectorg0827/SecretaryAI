@@ -2,10 +2,11 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
-  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail,
+  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop,
 } from 'lucide-react';
 import { api, IntegrationsResponse } from '../lib/api';
 import { safeExternalHref } from '../lib/safeUrl';
+import { DEFAULT_DESKTOP_DOWNLOADS, detectUserOS } from '../components/onboarding/OnboardingChecklist';
 import { BillingStatus, type BillingReturn } from '../components/BillingStatus';
 import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
@@ -16,6 +17,7 @@ interface Section { id: string; label: string; icon: React.ElementType; }
 
 const SECTIONS: Section[] = [
   { id: 'integrations', label: 'Integrations',    icon: Database     },
+  { id: 'desktop',      label: 'Desktop App',     icon: Laptop       },
   { id: 'briefing',     label: 'Briefing',        icon: Mail         },
   { id: 'security',     label: 'Security',         icon: ShieldCheck  },
   { id: 'team',         label: 'Team',             icon: Users        },
@@ -638,7 +640,146 @@ function BriefingSection() {
   );
 }
 
+function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: () => void; canManageQBD: boolean }) {
+  const userOS = detectUserOS();
+  const downloads = DEFAULT_DESKTOP_DOWNLOADS;
+  const winExe = safeExternalHref(downloads.windows_exe);
+  const winMsi = safeExternalHref(downloads.windows_msi);
+  const macArm = safeExternalHref(downloads.mac_apple_silicon_dmg);
+  const macIntel = safeExternalHref(downloads.mac_intel_dmg);
+
+  return (
+    <div aria-label="Desktop Companion downloads" className="rounded-xl border border-slate-100 bg-white shadow-sm p-5 space-y-5">
+      <div>
+        <h2 className="text-sm font-bold text-slate-900">
+          Lion BI Desktop Companion (v{downloads.version})
+        </h2>
+        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+          Install the Desktop Companion on the Windows computer that runs QuickBooks Desktop, or on your Mac for instant desktop access. No technical configuration required.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className={clsx(
+          'rounded-xl border p-4 space-y-3',
+          userOS === 'windows' ? 'border-blue-300 bg-blue-50/50' : 'border-slate-200 bg-slate-50/40',
+        )}>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold text-slate-800">Windows PC</span>
+            {userOS === 'windows' && (
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
+                Detected for your computer
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500">
+            Recommended for Windows 10 &amp; 11 (especially machines running QuickBooks Desktop).
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {winExe && (
+              <a
+                href={winExe}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+              >
+                <Download size={13} /> Download Windows Installer (.exe)
+              </a>
+            )}
+            {winMsi && (
+              <a
+                href={winMsi}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                Windows MSI
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className={clsx(
+          'rounded-xl border p-4 space-y-3',
+          userOS === 'mac' ? 'border-blue-300 bg-blue-50/50' : 'border-slate-200 bg-slate-50/40',
+        )}>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold text-slate-800">Mac (macOS)</span>
+            {userOS === 'mac' && (
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
+                Detected for your computer
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500">
+            For Apple Silicon Macs (M1, M2, M3, M4 — 2020 and newer) or older Intel Macs.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {macArm && (
+              <a
+                href={macArm}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+              >
+                <Download size={13} /> Download for Mac (Apple Silicon)
+              </a>
+            )}
+            {macIntel && (
+              <a
+                href={macIntel}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                Mac (Intel)
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-lg bg-slate-50 border border-slate-200 p-4 space-y-2">
+        <div className="text-xs font-semibold text-slate-800">3 Simple Steps After Downloading:</div>
+        <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1.5 leading-relaxed">
+          <li>
+            <strong>Open the downloaded installer</strong> (on Windows, if a blue SmartScreen prompt appears, click{' '}
+            <em>More info → Run anyway</em>; on Mac, drag to Applications, then right-click and choose <em>Open</em>).
+          </li>
+          <li>
+            <strong>Sign in with your Lion BI email and password</strong> — the same login you use here.
+          </li>
+          <li>
+            <strong>Using QuickBooks Desktop?</strong> Keep QuickBooks open and follow the guided prompt (click{' '}
+            <em>&ldquo;Yes, always allow access&rdquo;</em> when QuickBooks asks).
+          </li>
+        </ol>
+        {canManageQBD && (
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={onOpenQBDSetup}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
+            >
+              Launch Guided QuickBooks Desktop Setup <ExternalLink size={12} />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
+
+function readInitialTab(role: string, billingReturn: BillingReturn | null): string {
+  if (billingReturn && role === 'owner') return 'billing';
+  const requested = new URLSearchParams(window.location.search).get('tab');
+  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'security', 'team', 'billing']);
+  const validForManager = new Set(['integrations', 'desktop', 'security']);
+  const allowed = role === 'owner' ? validForOwner : validForManager;
+  return requested && allowed.has(requested) ? requested : 'integrations';
+}
 
 export function Settings() {
   const { role } = useAuth();
@@ -646,15 +787,21 @@ export function Settings() {
     ? SECTIONS
     : SECTIONS.filter((section) => section.id !== 'billing' && section.id !== 'team' && section.id !== 'briefing');
   const [billingReturn] = useState(readBillingReturn);
-  const [active, setActive] = useState(() => (billingReturn && role === 'owner' ? 'billing' : 'integrations'));
+  const [active, setActive] = useState(() => readInitialTab(role, billingReturn));
 
-  // Drop the Stripe return marker so a reload does not repeat the notice.
+  // Drop the Stripe or onboarding deep-link markers so a reload stays clean.
   useEffect(() => {
-    if (!new URLSearchParams(window.location.search).has('billing')) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('setup') === 'qbd' && role === 'owner') {
+      setShowQBDModal(true);
+    }
+    if (!params.has('billing') && !params.has('tab') && !params.has('setup')) return;
     const clean = new URL(window.location.href);
     clean.searchParams.delete('billing');
+    clean.searchParams.delete('tab');
+    clean.searchParams.delete('setup');
     window.history.replaceState({}, '', clean.toString());
-  }, []);
+  }, [role]);
 
   // Integration state
   const [integrations, setIntegrations] = useState<IntegrationsResponse | null>(null);
@@ -859,10 +1006,9 @@ export function Settings() {
             <h1 className="text-lg font-bold text-slate-900">{activeSection.label}</h1>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-100 shadow-sm px-5">
-            {active === 'integrations' && (
-              <>
-                {integError ? (
+          {active === 'integrations' && (
+            <div className="bg-white rounded-xl border border-slate-100 shadow-sm px-5">
+              {integError ? (
                   <p role="alert" className="my-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                     Integration status unavailable. Connection states are unknown; retry before taking any action.
                   </p>
@@ -936,15 +1082,37 @@ export function Settings() {
                 <p className="text-xs text-slate-400 py-3">
                   AI model, database, and email delivery credentials are managed by Lion BI — you never need to enter them.
                 </p>
-                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded p-3 mb-3">
-                  Inventory thresholds and desktop-agent settings are not available yet.
-                  Configure daily morning briefing delivery under the Briefing tab.
+                <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3 mb-3">
+                  Need the Windows or Mac Desktop Companion for QuickBooks Desktop?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActive('desktop')}
+                    className="text-blue-600 hover:text-blue-700 font-semibold underline"
+                  >
+                    Open Desktop App Downloads
+                  </button>
+                  {role === 'owner' && (
+                    <>
+                      {' · '}
+                      <button
+                        type="button"
+                        onClick={() => setActive('briefing')}
+                        className="text-blue-600 hover:text-blue-700 font-semibold underline"
+                      >
+                        Configure Daily Morning Briefing
+                      </button>
+                    </>
+                  )}
                 </p>
-              </>
-            )}
+            </div>
+          )}
 
-          </div>
-
+          {active === 'desktop' && (
+            <DesktopAppSection
+              onOpenQBDSetup={() => setShowQBDModal(true)}
+              canManageQBD={role === 'owner'}
+            />
+          )}
           {active === 'briefing' && role === 'owner' && (
             <BriefingSection />
           )}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Link } from 'react-router-dom';
 import { ChatInterface } from '../components/chat/ChatInterface';
+import { OnboardingChecklist } from '../components/onboarding/OnboardingChecklist';
 import { LolaOrb } from '../components/lola/LolaOrb';
 import { LolaGlyph } from '../components/lola/LolaGlyph';
 import { LionUIIcon } from '../components/lola/LionUIIcon';
@@ -60,6 +61,7 @@ export function LolaHome() {
   const canSeeInventory = hasPermission('view_inventory') || hasPermission('view_all');
   const canSeeAccounts = hasPermission('view_customers') || hasPermission('view_all');
   const [name, setName] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
   const [preferenceKey, setPreferenceKey] = useState<string | null>(null);
   const [voiceGreeting, setVoiceGreeting] = useState(false);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
@@ -88,6 +90,7 @@ export function LolaHome() {
         if (cancelled) return;
         setName(user.full_name?.trim() || user.name?.trim() || null);
         if (user.id) {
+          setUserId(user.id);
           const key = `lionbi:lola:voice-greeting:${user.id}`;
           setPreferenceKey(key);
           setVoiceGreeting(localStorage.getItem(key) === 'on');
@@ -286,6 +289,8 @@ export function LolaHome() {
               </div>
             )}
           </section>
+
+          {role === 'owner' && <OnboardingChecklist userId={userId} />}
 
           <section className="lola-home__overview" aria-labelledby="lola-overview-title">
             <div className="lola-home__section-heading">

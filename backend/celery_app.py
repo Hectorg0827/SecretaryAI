@@ -8,7 +8,9 @@ from celery import Celery
 from celery.schedules import crontab
 
 from app.config import get_settings
+from app.utils.log_safety import configure_safe_transport_logging
 
+configure_safe_transport_logging()
 settings = get_settings()
 
 app = Celery(

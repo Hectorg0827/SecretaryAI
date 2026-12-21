@@ -23,7 +23,7 @@ def _audit(db, company_id: str, user_id: str, action: str, detail: dict) -> None
             "status":         "executed",
         }).execute()
     except Exception as exc:
-        log.warning("Workflow audit log write failed: %s", exc)
+        log.warning("Workflow audit log write failed (%s)", type(exc).__name__)
 
 
 @router.get("/")
@@ -32,6 +32,8 @@ async def list_workflows(
     db=Depends(get_db),
 ):
     """List active and recent workflow runs for this company."""
+    if user.get("role") not in ("owner", "manager", "back_office"):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to view workflow runs")
     engine = WorkflowEngine(db, user["company_id"])
     runs = engine.list_active()
     return {"workflows": [get_workflow_progress(r) for r in runs]}

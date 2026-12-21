@@ -69,6 +69,8 @@ class ChatRequest(BaseModel):
     @field_validator("message")
     @classmethod
     def validate_message_length(cls, v: str) -> str:
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError("Message cannot be empty")
         if len(v) > 4000:
             raise ValueError("Message too long (max 4000 characters)")
         return v
@@ -111,16 +113,46 @@ def _load_history(db, conversation_id: str, company_id: str, user_id: str) -> li
     ]
 
 
+def _normalize_history(history: list[dict]) -> list[dict]:
+    """Ensure Anthropic role invariants: starts with 'user' and strictly alternates."""
+    cleaned: list[dict] = []
+    for msg in history:
+        role = msg.get("role")
+        content = msg.get("content")
+        if role not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
+            continue
+        if not cleaned:
+            if role != "user":
+                continue
+            cleaned.append({"role": role, "content": content})
+        elif cleaned[-1]["role"] == role:
+            # Coalesce consecutive same-role messages from interrupted legacy turns
+            cleaned[-1] = {"role": role, "content": f"{cleaned[-1]['content']}\n\n{content}"}
+        else:
+            cleaned.append({"role": role, "content": content})
+    # History precedes the new current user message, so if it ends on an orphan
+    # user message without an assistant reply, drop the trailing orphan user turn.
+    while cleaned and cleaned[-1]["role"] == "user":
+        cleaned.pop()
+    return cleaned
+
+
 def _trim_history(history: list[dict]) -> list[dict]:
-    """Trim history to stay within context limits, keeping most recent turns."""
+    """Trim history to stay within context limits, keeping complete user/assistant pairs."""
     if not history:
-        return history
-    total_chars = sum(len(m.get("content", "")) for m in history)
-    while len(history) > 2 and total_chars > MAX_CONTEXT_CHARS:
-        # Drop the oldest turn pair (user + assistant)
-        dropped = history.pop(0)
-        total_chars -= len(dropped.get("content", ""))
-    return history
+        return []
+    normalized = _normalize_history(history)
+    total_chars = sum(len(m.get("content", "")) for m in normalized)
+    while len(normalized) > 2 and total_chars > MAX_CONTEXT_CHARS:
+        # Drop the oldest complete turn pair (user + assistant) so history[0] stays 'user'
+        dropped_first = normalized.pop(0)
+        total_chars -= len(dropped_first.get("content", ""))
+        if normalized and normalized[0].get("role") == "assistant":
+            dropped_second = normalized.pop(0)
+            total_chars -= len(dropped_second.get("content", ""))
+    while normalized and normalized[0].get("role") != "user":
+        normalized.pop(0)
+    return normalized
 
 
 def _save_turn(db, conversation_id: str, company_id: str, user_id: str,
@@ -876,16 +908,20 @@ def _whisper_language(preferred_language: str | None) -> str | None:
     return _WHISPER_LANGUAGES.get(normalized)
 
 
+MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB Whisper limit
+
+
 @router.post("/transcribe")
 async def transcribe_audio(
     audio: UploadFile,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("view_own_accounts")),
 ):
     """
     Transcribe an audio file to text using OpenAI Whisper.
     Accepts any audio format supported by Whisper (m4a, mp3, wav, webm, ogg).
     Returns: { "text": "transcribed text" }
     """
+    import os
     from app.config import get_settings
     cfg = get_settings()
     if not cfg.openai_api_key:
@@ -894,14 +930,20 @@ async def transcribe_audio(
             detail="Speech-to-text is not configured. Set OPENAI_API_KEY in your environment.",
         )
 
+    audio_bytes = await audio.read(MAX_AUDIO_UPLOAD_BYTES + 1)
+    if len(audio_bytes) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Audio file exceeds 25 MB limit.")
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Audio file is empty.")
+
     try:
         import openai
         client = openai.AsyncOpenAI(api_key=cfg.openai_api_key)
-        audio_bytes = await audio.read()
-        # Whisper requires a file-like object with a name attribute for format detection
+        # Whisper requires a file-like object with a sanitized basename for format detection
         import io
         audio_file = io.BytesIO(audio_bytes)
-        audio_file.name = audio.filename or "audio.m4a"
+        safe_name = os.path.basename(audio.filename or "audio.m4a") or "audio.m4a"
+        audio_file.name = safe_name[:120]
         language = _whisper_language(user.get("preferred_language"))
         create_kwargs = {
             "model": "whisper-1",
@@ -911,6 +953,6 @@ async def transcribe_audio(
             create_kwargs["language"] = language
         transcript = await client.audio.transcriptions.create(**create_kwargs)
         return {"text": transcript.text}
-    except Exception:
-        log.exception("Whisper transcription failed")
+    except Exception as exc:
+        log.error("Whisper transcription failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Transcription failed. Please try again.")

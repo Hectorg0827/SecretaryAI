@@ -13,7 +13,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.rbac import get_current_user
@@ -113,7 +113,7 @@ async def get_inbox_feed(
                     payload={"draft_id": d["id"], "action_type": atype, "content": content},
                 ))
         except Exception as exc:
-            log.warning("inbox: approvals load failed: %s", exc)
+            log.warning("inbox: approvals load failed (%s)", type(exc).__name__)
 
     # ── 2. Inventory alerts ────────────────────────────────────────────────
     if role in ("owner", "manager", "back_office", "sales_rep"):
@@ -154,7 +154,7 @@ async def get_inbox_feed(
                     },
                 ))
         except Exception as exc:
-            log.warning("inbox: inventory load failed: %s", exc)
+            log.warning("inbox: inventory load failed (%s)", type(exc).__name__)
 
     # ── 3. Priority emails (high + medium only) ────────────────────────────
     if role in ("owner", "manager"):
@@ -183,7 +183,7 @@ async def get_inbox_feed(
                 ))
         except Exception as exc:
             # emails table may not exist yet — fall back gracefully
-            log.debug("inbox: emails load failed (table may not exist): %s", exc)
+            log.debug("inbox: emails load failed (%s)", type(exc).__name__)
 
     # ── 4. Account health events (at_risk / dormant) ───────────────────────
     if role in ("owner", "manager"):
@@ -218,7 +218,7 @@ async def get_inbox_feed(
                     },
                 ))
         except Exception as exc:
-            log.warning("inbox: health events load failed: %s", exc)
+            log.warning("inbox: health events load failed (%s)", type(exc).__name__)
 
     # ── Filter + sort + paginate ───────────────────────────────────────────
     if filter_type and filter_type != "all":
@@ -242,12 +242,19 @@ async def mark_inbox_item_read(
     user: dict = Depends(get_current_user),
 ):
     """Mark an inbox item as read. Handles email, approval, and health_event types."""
+    from app.utils.log_safety import sanitize_log_value
+
+    role = user.get("role", "viewer")
+    if role == "viewer":
+        raise HTTPException(status_code=403, detail="Viewers cannot modify inbox state")
     company_id: str = user["company_id"]
 
     if not item_id or ":" not in item_id:
         return {"ok": True}
 
     item_type = item_id.split(":")[0]
+    if item_type == "email" and role not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to modify priority email state")
 
     from supabase import create_client
     settings = get_settings()
@@ -259,6 +266,6 @@ async def mark_inbox_item_read(
             db.table("emails").update({"is_read": True}).eq("id", email_id).eq("company_id", company_id).execute()
         # health, alerts, and approvals don't have a persisted "read" column in v1 — they clear when resolved
     except Exception as exc:
-        log.warning("inbox: mark_read failed for %s: %s", item_id, exc)
+        log.warning("inbox: mark_read failed for %s (%s)", sanitize_log_value(item_id), type(exc).__name__)
 
     return {"ok": True}

@@ -2,27 +2,36 @@
 Agent API — heartbeat, status, and report-upload endpoints for the Tauri desktop agent.
 """
 import logging
+import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, UploadFile, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.deps import get_db
 from app.auth.rbac import get_current_user
 from app.config import get_settings
 from app.connectors.qb_desktop import QBDesktopAdapter
+from app.utils.log_safety import sanitize_log_value
 
 log = logging.getLogger(__name__)
 settings = get_settings()
 
 router = APIRouter()
 
+_AGENT_OPERATOR_ROLES = {"owner", "manager", "back_office"}
+
+
+def _require_agent_operator(user: dict) -> None:
+    if user.get("role") not in _AGENT_OPERATOR_ROLES:
+        raise HTTPException(status_code=403, detail="Desktop agent operations require owner or manager access")
+
 
 class HeartbeatRequest(BaseModel):
     # company_id is intentionally omitted — sourced from the verified JWT instead
-    agent_version: str
-    platform: str
-    timestamp: str
+    agent_version: str = Field(max_length=64)
+    platform: str = Field(max_length=64)
+    timestamp: str = Field(max_length=64)
 
 
 @router.post("/heartbeat")
@@ -36,6 +45,7 @@ async def receive_heartbeat(
     Called by the Tauri app every 5 minutes.
     company_id is taken from the verified JWT — never from the request body.
     """
+    _require_agent_operator(user)
     now = datetime.now(timezone.utc).isoformat()
     company_id = user["company_id"]           # trust the JWT, not the payload
     db.table("agent_heartbeats").upsert(
@@ -60,6 +70,8 @@ async def get_agent_status(
     Return the latest heartbeat row for the authenticated company.
     The frontend uses this to show 'agent connected / disconnected'.
     """
+    if user.get("role") not in ("owner", "manager", "back_office"):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to view agent status")
     result = (
         db.table("agent_heartbeats")
         .select("last_seen, agent_version, platform, updated_at")
@@ -103,6 +115,7 @@ async def trigger_sync(
     normalises the data, and persists it to Supabase.
     Returns a brief summary of what changed.
     """
+    _require_agent_operator(user)
     company_id = user["company_id"]
     company = db.table("companies").select("*").eq("id", company_id).execute()
     if not company.data:
@@ -168,14 +181,18 @@ async def upload_report(
     Accept a report file (CSV / Excel / PDF) dropped into the watched folder.
     Stores metadata and queues the file for async processing.
     """
+    _require_agent_operator(user)
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_MIME_TYPES:
-        raise HTTPException(status_code=415, detail=f"Unsupported file type: {content_type}")
+        raise HTTPException(status_code=415, detail="Unsupported file type")
 
-    data = await file.read()
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File exceeds 25 MB limit")
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
 
+    safe_filename = (os.path.basename(file.filename or "unknown") or "unknown")[:200]
     company_id = user["company_id"]
     now = datetime.now(timezone.utc).isoformat()
 
@@ -183,24 +200,23 @@ async def upload_report(
     try:
         db.table("uploaded_reports").insert({
             "company_id":   company_id,
-            "file_name":    file.filename or "unknown",
+            "file_name":    safe_filename,
             "content_type": content_type,
             "size_bytes":   len(data),
             "uploaded_at":  now,
             "status":       "pending",
         }).execute()
     except Exception as exc:
-        from app.utils.log_safety import sanitize_log_value
         log.warning("Report upload unavailable for %s: %s", sanitize_log_value(company_id), type(exc).__name__)
         raise HTTPException(status_code=503, detail="Report file upload is not enabled on this server")
 
     log.info(
         "Report upload: %s (%d bytes) from company %s",
-        file.filename, len(data), company_id,
+        sanitize_log_value(safe_filename), len(data), sanitize_log_value(company_id),
     )
 
     return {
         "status":    "accepted",
-        "file_name": file.filename,
+        "file_name": safe_filename,
         "size":      len(data),
     }

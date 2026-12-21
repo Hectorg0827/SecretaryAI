@@ -5,6 +5,7 @@ import {
   Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail,
 } from 'lucide-react';
 import { api, IntegrationsResponse } from '../lib/api';
+import { safeExternalHref } from '../lib/safeUrl';
 import { BillingStatus, type BillingReturn } from '../components/BillingStatus';
 import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
@@ -376,8 +377,8 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
             <p className="text-xs text-slate-400 text-center mb-4">
               Complete the steps in the browser window, then authorize in QuickBooks when prompted.
             </p>
-            {authorizationUrl && (
-              <a href={authorizationUrl} target="_blank" rel="noopener noreferrer"
+            {safeExternalHref(authorizationUrl) && (
+              <a href={safeExternalHref(authorizationUrl)!} target="_blank" rel="noopener noreferrer"
                 className="w-full px-4 py-2 text-sm font-medium text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors flex items-center justify-center gap-1.5">
                 <ExternalLink size={13} /> Open QuickBooks authorization
               </a>

@@ -56,7 +56,7 @@ class TestV1DeferredTableGuards:
 
         mock_db = MagicMock()
         with patch("supabase.create_client", return_value=mock_db):
-            res = await mark_inbox_item_read("health:acc-1", user={"company_id": "co-1"})
+            res = await mark_inbox_item_read("health:acc-1", user={"company_id": "co-1", "role": "owner"})
         assert res == {"ok": True}
         mock_db.table.assert_not_called()
 
@@ -69,5 +69,5 @@ class TestV1DeferredTableGuards:
         upload = UploadFile(filename="sales.csv", file=BytesIO(b"sku,qty\nA,1\n"), headers={"content-type": "text/csv"})
 
         with pytest.raises(HTTPException) as exc_info:
-            await upload_report(file=upload, user={"company_id": "co-1"}, db=db)
+            await upload_report(file=upload, user={"company_id": "co-1", "role": "owner"}, db=db)
         assert exc_info.value.status_code == 503

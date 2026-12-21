@@ -213,3 +213,20 @@ def build_adapter(company: dict) -> UnifiedDataAdapter:
     cfg.setdefault("conductor_api_key", settings.conductor_api_key)
 
     return UnifiedDataAdapter(cfg)
+
+
+# ── Kill switch for scheduled tasks ───────────────────────────────────────────
+
+def automation_paused_for(db, company_id: str, task_name: str) -> bool:
+    """True if the company's automation is paused (or its state is unreadable).
+
+    Every Celery task that acts or notifies calls this per company and skips
+    the company when it returns True. Reads elsewhere are unaffected.
+    """
+    from app.safety.kill_switch import KillSwitch
+
+    state = KillSwitch(db).state(company_id)
+    if state.paused:
+        log.info("%s skipped for a paused company (%s)", task_name, state.source)
+        return True
+    return False

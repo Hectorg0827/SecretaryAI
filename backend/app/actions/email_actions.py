@@ -44,6 +44,10 @@ async def send_alert_email(payload: dict, company_id: str) -> dict:
     if not to_email:
         return {"status": "error", "message": "No recipient specified"}
 
+    from app.safety.kill_switch import automation_paused
+    if automation_paused(company_id):
+        return {"status": "blocked", "message": "Automation is paused"}
+
     ok, reason = _recipient_allowed(str(to_email))
     if not ok:
         return {"status": "error", "message": reason}

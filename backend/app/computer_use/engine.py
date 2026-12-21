@@ -79,6 +79,10 @@ class ComputerUseEngine:
         Returns:
             Extracted data as a structured dict, or {} if extraction failed.
         """
+        # Kill switch: no screen control at all while automation is paused.
+        from app.safety.kill_switch import ensure_automation_allowed
+        ensure_automation_allowed(self.company_config.get("id"), "computer_use", db=self._db)
+
         await self._audit("computer_use_start", {"app": app_name, "task": task})
         log.info("ComputerUse: starting task on %s — %s", app_name, task)
 

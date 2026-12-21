@@ -298,3 +298,87 @@ async def test_approved_email_worker_stops_when_paused(monkeypatch):
                                       watchdog=MagicMock())
     send.assert_not_awaited()
     g.finish.assert_awaited_once_with(COMPANY, "e", "c", "failed")
+
+
+# ── More enforcement points: outbound channels, workflows, tasks, computer use ─
+
+@pytest.mark.asyncio
+async def test_alert_email_not_sent_when_paused(monkeypatch):
+    from app.actions import email_actions
+
+    _paused(monkeypatch)
+    post = AsyncMock()
+    monkeypatch.setattr(email_actions.httpx, "AsyncClient", MagicMock(side_effect=AssertionError))
+    result = await email_actions.send_alert_email(
+        {"to_email": "owner@ourco.test", "subject": "s", "body": "b"}, COMPANY)
+    assert result["status"] == "blocked"
+    post.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_push_notifications_not_sent_when_paused(monkeypatch):
+    from app.api import notifications
+
+    _paused(monkeypatch)
+    monkeypatch.setattr(notifications, "get_settings",
+                        lambda: MagicMock(secretaryai_push_delivery_enabled=True))
+    db = MagicMock()
+    assert await notifications.send_push_notifications(db, COMPANY, "t", "b") is False
+    db.table.assert_not_called()
+
+
+def test_workflow_engine_refuses_start_and_advance_when_paused(monkeypatch):
+    from app.workflows.engine import WorkflowEngine
+
+    _paused(monkeypatch)
+    db = MagicMock()
+    engine = WorkflowEngine(db, COMPANY)
+    with pytest.raises(AutomationPausedError):
+        engine.start("low_stock_reorder", {})
+    with pytest.raises(AutomationPausedError):
+        engine.advance("run-1", {})
+    db.table.assert_not_called()
+
+
+@pytest.mark.parametrize("module", [
+    "morning_briefing", "weekly_report", "inventory_alerts",
+    "compliance_alerts", "workflow_runner", "cu_worker",
+])
+def test_acting_celery_tasks_check_kill_switch_per_company(module):
+    import importlib
+    import inspect
+
+    mod = importlib.import_module(f"tasks.{module}")
+    source = inspect.getsource(mod)
+    assert f'automation_paused_for(db, company["id"], "{module}")' in source
+
+
+def test_task_helper_skips_paused_company(monkeypatch):
+    from tasks.base import automation_paused_for
+
+    _paused(monkeypatch)
+    assert automation_paused_for(MagicMock(), COMPANY, "x") is True
+
+
+def test_task_helper_fails_closed_on_unreadable_state():
+    from tasks.base import automation_paused_for
+
+    assert automation_paused_for(BrokenDB(), COMPANY, "x") is True
+
+
+@pytest.mark.asyncio
+async def test_computer_use_engine_refuses_when_paused(monkeypatch):
+    import sys
+    import types
+
+    _paused(monkeypatch)
+    if "anthropic" not in sys.modules:
+        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(AsyncAnthropic=MagicMock()))
+    from app.computer_use import engine as cu_engine
+
+    monkeypatch.setattr(cu_engine.anthropic, "AsyncAnthropic", MagicMock())
+    eng = cu_engine.ComputerUseEngine({"id": COMPANY}, db=MagicMock())
+    eng._audit = AsyncMock()
+    with pytest.raises(AutomationPausedError):
+        await eng.extract_data("ScribeBase", "read orders")
+    eng._audit.assert_not_awaited()

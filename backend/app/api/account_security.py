@@ -1,9 +1,11 @@
-"""Staging-only password recovery and password changes for existing accounts.
+"""Password recovery and password changes for existing accounts (staging + production).
 
 Uses the current `users.hashed_password` field, not the older Pass 4 database
 layout. Reset links are short-lived, single-use opaque tokens held only as
-SHA-256 digests in Redis. No provider call is made outside the configured
-staging mailbox allowlist.
+PBKDF2 digests in Redis. Staging never emails outside its approved test
+mailbox; production emails registered users only when live identity email is
+explicitly approved (see ``identity_email_policy``). Responses never reveal
+whether an address has an account.
 """
 from __future__ import annotations
 
@@ -14,12 +16,12 @@ import logging
 import re
 import secrets
 from uuid import UUID
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
+from app.api import identity_email_policy as email_policy
 from app.auth.jwt import create_access_token, hash_password, password_session_version, verify_password
 from app.auth.rbac import get_current_user
 from app.config import get_settings
@@ -49,10 +51,7 @@ def _is_plausible_email(value: str) -> bool:
 
 
 def _settings():
-    settings = get_settings()
-    if settings.secretaryai_deployment_env.strip().lower() != "staging":
-        raise HTTPException(status_code=404, detail="Not found")
-    return settings
+    return email_policy.require_supported_env(get_settings())
 
 
 def _db():
@@ -84,25 +83,22 @@ def _reset_key(token: str) -> str:
 
 
 def _reset_url(token: str, settings) -> str:
-    address = urlsplit(settings.frontend_url)
-    if (address.scheme != "https" or address.hostname != "secretaryai-web-staging.up.railway.app"
-            or address.username or address.password or address.port is not None
-            or address.query or address.fragment):
-        raise HTTPException(status_code=503, detail="Recovery URL not configured safely")
     # The fragment stays in the browser and is not sent in the HTTP request.
-    return f"https://{address.hostname}/reset-password#token={token}"
+    return email_policy.safe_link(settings, "reset-password", token,
+                                  unsafe_detail="Recovery URL not configured safely")
 
 
 def _send_reset_mail(email: str, url: str, settings) -> None:
-    if (not settings.secretaryai_invite_delivery_enabled
-            or email != settings.secretaryai_invite_email_recipient.strip().lower()):
+    if (not email_policy.delivery_enabled(settings)
+            or not email_policy.recipient_allowed(settings, email)):
         raise HTTPException(status_code=403, detail="Password recovery email disabled")
+    account = "Lion BI account" if email_policy.is_production(settings) else "Lion BI staging account"
     message = (
-        "Someone requested a password reset for your Lion BI staging account.\n\n"
+        f"Someone requested a password reset for your {account}.\n\n"
         "Open this link within 30 minutes to choose a new password:\n"
         f"{url}\n\nIf you didn't request this, you can ignore this email.\n\nLion BI"
     )
-    subject = "Lion BI staging — Reset your password"
+    subject = f"{email_policy.brand_prefix(settings)} — Reset your password"
     resend_key = settings.resend_api_key or settings.resed_api_key
     if resend_key:
         import httpx
@@ -125,7 +121,7 @@ def _send_reset_mail(email: str, url: str, settings) -> None:
         if response.status_code not in (200, 201, 202):
             raise RuntimeError("Mail provider rejected password reset")
         return
-    raise RuntimeError("No staging identity email provider configured")
+    raise RuntimeError("No identity email provider configured")
 
 
 def _require_audit(db, *, company_id: str, actor_id: str, event_type: str) -> None:
@@ -181,9 +177,10 @@ async def forgot_password(body: ForgotPasswordRequest):
     settings = _settings()
     generic = {"status": "ok", "message": "If that email has an account, a reset link is on its way."}
     email = body.email.strip().lower()
-    # Staging: never email an unapproved test mailbox or reveal whether it exists.
-    if (not _is_plausible_email(email) or not settings.secretaryai_invite_delivery_enabled
-            or email != settings.secretaryai_invite_email_recipient.strip().lower()):
+    # Staging: never email an unapproved test mailbox. Production: only when live
+    # identity email is approved. Never reveal whether an address has an account.
+    if (not _is_plausible_email(email) or not email_policy.delivery_enabled(settings)
+            or not email_policy.recipient_allowed(settings, email)):
         return generic
     if not _EMAIL_LIMITER.is_allowed(email):
         return generic

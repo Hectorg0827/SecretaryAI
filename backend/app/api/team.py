@@ -1,8 +1,10 @@
-"""Staging-only, owner-controlled team invitations and staff management.
+"""Owner-controlled team invitations and staff management (staging + production).
 
 Unlike the public company-registration route, this flow never creates another
 company and never gives the inviting owner access to the recipient's token or
-password. General-purpose outbound email remains disabled in staging.
+password. Staging stays locked to one approved test mailbox; production sends
+to real staff addresses only when live identity email is explicitly approved
+(see ``identity_email_policy``).
 """
 
 import hashlib
@@ -11,13 +13,13 @@ import logging
 import re
 import secrets
 from typing import Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
+from app.api import identity_email_policy as email_policy
 from app.auth.jwt import hash_password
 from app.auth.rbac import get_current_user
 from app.config import get_settings
@@ -38,17 +40,24 @@ _ROLE_LABELS = {
     "ar_specialist": "Accounts Receivable Specialist",
     "ap_specialist": "Accounts Payable Specialist",
     "pricing_billbacks": "Pricing & Billbacks Specialist",
+    "sales_rep": "Sales Representative",
+    "back_office": "Back Office Operations",
 }
 InvitableRole = Literal[
     "manager", "finance_controller", "ar_specialist", "ap_specialist", "pricing_billbacks",
+    "sales_rep", "back_office",
 ]
+# New finance-department access additionally requires its own durable audit.
+_FINANCE_ROLES = frozenset({"finance_controller", "ar_specialist", "ap_specialist", "pricing_billbacks"})
 
 
-def _staging_settings():
-    settings = get_settings()
-    if settings.secretaryai_deployment_env.strip().lower() != "staging":
-        raise HTTPException(status_code=404, detail="Not found")
-    return settings
+def _team_settings():
+    """Team routes exist only on explicitly configured staging/production deploys."""
+    return email_policy.require_supported_env(get_settings())
+
+
+# Backward-compatible name used by older imports/tests.
+_staging_settings = _team_settings
 
 
 def _db():
@@ -139,32 +148,33 @@ class ChangeTeamRoleRequest(BaseModel):
 
 
 def _invitation_url(raw_token: str) -> str:
-    settings = _staging_settings()
-    url = urlsplit(settings.frontend_url)
-    if (url.scheme != "https" or url.hostname != "secretaryai-web-staging.up.railway.app"
-            or url.username or url.password or url.port is not None or url.query or url.fragment):
-        raise HTTPException(status_code=503, detail="Invitation URL not configured safely")
+    settings = _team_settings()
     # Fragment is not sent to the web server in HTTP requests or referrer headers.
-    return f"https://{url.hostname}/accept-invite#token={raw_token}"
+    return email_policy.safe_link(settings, "accept-invite", raw_token,
+                                  unsafe_detail="Invitation URL not configured safely")
 
 
 def _send_invite_email(
     email: str, full_name: str, link: str, settings, role: InvitableRole = "manager",
 ) -> None:
-    """One explicitly gated identity email; never use ordinary staging email flows."""
-    if not settings.secretaryai_invite_delivery_enabled:
+    """One explicitly gated identity email; never use ordinary business email flows."""
+    if not email_policy.delivery_enabled(settings):
         raise HTTPException(status_code=503, detail="Invitation email delivery is not enabled")
-    allowed = settings.secretaryai_invite_email_recipient.strip().lower()
-    if not allowed or email != allowed:
+    if not email_policy.recipient_allowed(settings, email):
         raise HTTPException(status_code=403, detail="Invitation recipient is not authorized in staging")
     if role not in _ROLE_LABELS:
         raise HTTPException(status_code=403, detail="Invitation role is not authorized")
 
     title = _ROLE_LABELS[role]
+    production = email_policy.is_production(settings)
+    prefix = email_policy.brand_prefix(settings)
+    subject = (_INVITATION_SUBJECT if role == "manager" and not production
+               else f"{prefix} — {title} invitation")
+    article = "an" if title[0] in "AEIOU" else "a"
     body = (
         f"Hello {full_name},\n\n"
         "You have been invited to join Lion Business Intelligence (Lion BI) "
-        f"staging as a {title}. "
+        + (f"as {article} {title}. " if production else f"staging as a {title}. ") +
         "To accept, open this link and choose your own password:\n\n"
         f"{link}\n\n"
         "This invitation expires in 48 hours and can be used only once. "
@@ -184,8 +194,7 @@ def _send_invite_email(
                 json={
                     "from": settings.from_email,
                     "to": [email],
-                    "subject": (_INVITATION_SUBJECT if role == "manager"
-                                else f"Lion BI staging — {title} invitation"),
+                    "subject": subject,
                     "text": body,
                 },
                 timeout=10.0,
@@ -193,7 +202,7 @@ def _send_invite_email(
             if response.status_code not in (200, 201, 202):
                 raise RuntimeError("Email provider rejected invitation")
         except Exception:
-            log.warning("Staging invitation provider did not accept the email")
+            log.warning("Invitation email provider did not accept the email")
             raise HTTPException(status_code=503, detail="Could not send invitation; check email provider") from None
         return
 
@@ -203,14 +212,13 @@ def _send_invite_email(
         try:
             resp = SendGridAPIClient(api_key=settings.sendgrid_api_key).send(
                 Mail(from_email=settings.from_email, to_emails=email,
-                     subject=(_INVITATION_SUBJECT if role == "manager"
-                              else f"Lion BI staging — {title} invitation"),
+                     subject=subject,
                      plain_text_content=body)
             )
             if resp.status_code not in (200, 201, 202):
                 raise RuntimeError("Email provider rejected invitation")
         except Exception:
-            log.warning("Staging invitation provider did not accept the email")
+            log.warning("Invitation email provider did not accept the email")
             raise HTTPException(status_code=503, detail="Could not send invitation; check email provider") from None
         return
     raise HTTPException(status_code=503, detail="No invitation email provider configured")
@@ -284,12 +292,12 @@ async def invite_manager(
     actor: dict = Depends(get_current_user),
     _=Depends(require_rate_limit(login_limiter)),
 ):
-    settings = _staging_settings()
+    settings = _team_settings()
     db = _db()
     _owner_record(db, actor)
-    if not settings.secretaryai_invite_delivery_enabled:
+    if not email_policy.delivery_enabled(settings):
         raise HTTPException(status_code=503, detail="Invitation email delivery is not enabled")
-    if body.email != settings.secretaryai_invite_email_recipient.strip().lower():
+    if not email_policy.recipient_allowed(settings, body.email):
         raise HTTPException(status_code=403, detail="Invitation recipient is not authorized in staging")
     try:
         existing = db.table("users").select("id").eq("email", body.email).limit(1).execute().data
@@ -298,7 +306,7 @@ async def invite_manager(
     if existing:
         raise HTTPException(status_code=409, detail="This email already has an account")
 
-    if body.role != "manager":
+    if body.role in _FINANCE_ROLES:
         _require_finance_audit(db, actor["company_id"], "finance_role_invite_attempt",
                                actor["sub"], body.role)
     _require_invitation_audit(db, actor["company_id"], actor["sub"], body.role,
@@ -332,14 +340,16 @@ async def invite_manager(
             log.warning("Could not revoke failed invitation token")
         raise
 
-    event = "manager_invited" if body.role == "manager" else "finance_role_invited"
+    event = ("manager_invited" if body.role == "manager"
+             else "finance_role_invited" if body.role in _FINANCE_ROLES
+             else "team_member_invited")
     _audit(db, actor["company_id"], event, actor["sub"], {"role": body.role})
     return {"status": "sent", "role": body.role, "expires_in_hours": 48}
 
 
 @router.post("/invitations/accept", status_code=201)
 async def accept_invitation(body: AcceptInviteRequest, _=Depends(require_rate_limit(login_limiter))):
-    _staging_settings()
+    _team_settings()
     try:
         password_hash = await run_in_threadpool(hash_password, body.password)
     except Exception:
@@ -366,7 +376,7 @@ async def accept_invitation(body: AcceptInviteRequest, _=Depends(require_rate_li
                        "company_id": invitation["company_id"], "role": "owner"})
     _require_invitation_audit(db, invitation["company_id"], invitation["invited_by"],
                               invitation["role"], "team_invitation_activation_requested")
-    if invitation["role"] != "manager":
+    if invitation["role"] in _FINANCE_ROLES:
         _require_finance_audit(db, invitation["company_id"], "finance_role_activation_attempt",
                                invitation["invited_by"], invitation["role"])
     try:
@@ -385,7 +395,8 @@ async def accept_invitation(body: AcceptInviteRequest, _=Depends(require_rate_li
     if not created:
         raise HTTPException(status_code=503, detail="Account activation unavailable")
     event = ("manager_invitation_accepted" if invitation["role"] == "manager"
-             else "finance_role_invitation_accepted")
+             else "finance_role_invitation_accepted" if invitation["role"] in _FINANCE_ROLES
+             else "team_member_invitation_accepted")
     _audit(db, invitation["company_id"], event, created[0]["id"],
            {"role": invitation["role"], "invited_by": invitation["invited_by"]})
     return {"status": "accepted", "role": invitation["role"], "message": "You can now sign in"}
@@ -393,7 +404,7 @@ async def accept_invitation(body: AcceptInviteRequest, _=Depends(require_rate_li
 
 @router.get("/members", dependencies=[Depends(require_active_subscription())])
 async def list_team_members(actor: dict = Depends(get_current_user)):
-    _staging_settings()
+    _team_settings()
     db = _db()
     _owner_record(db, actor)
     try:
@@ -411,7 +422,7 @@ async def change_team_member_role(
     member_id: UUID, body: ChangeTeamRoleRequest,
     actor: dict = Depends(get_current_user),
 ):
-    _staging_settings()
+    _team_settings()
     db = _db()
     _owner_record(db, actor)
     member = _member_record(db, actor["company_id"], member_id)
@@ -447,7 +458,7 @@ async def change_team_member_role(
 async def deactivate_team_member(
     member_id: UUID, actor: dict = Depends(get_current_user),
 ):
-    _staging_settings()
+    _team_settings()
     db = _db()
     _owner_record(db, actor)
     member = _member_record(db, actor["company_id"], member_id)

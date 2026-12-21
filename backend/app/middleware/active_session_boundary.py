@@ -1,7 +1,7 @@
-"""Gate 6C: reject stale user JWTs before legacy routes run (staging only).
+"""Gate 6C: reject stale user JWTs before legacy routes run (staging + production).
 
 Older handlers may check the JWT's signed role without looking up the current
-employee record. Every staging Bearer *user* session is checked against the
+employee record. Every staging/production Bearer *user* session is checked against the
 active database row on every request; no cache may preserve removed privileges.
 Connector tokens are separate machine credentials, permitted only on their
 exact connector endpoints and validated there by get_connector_identity.
@@ -39,6 +39,9 @@ _CONNECTOR_MACHINE_ROUTES = frozenset({
 
 
 log = logging.getLogger(__name__)
+# Team role changes, removals and password resets must revoke old sessions in
+# every real deployment. Unconfigured local/dev runs keep legacy behavior.
+_ENFORCED_ENVS = frozenset({"staging", "production"})
 
 
 def _reject(status: int, message: str) -> JSONResponse:
@@ -94,7 +97,7 @@ def _session_check(payload: dict) -> tuple[int, str] | None:
 
 class ActiveSessionBoundaryMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
-        if get_settings().secretaryai_deployment_env.strip().lower() != "staging":
+        if get_settings().secretaryai_deployment_env.strip().lower() not in _ENFORCED_ENVS:
             return await call_next(request)
         method_path = (request.method, request.url.path)
         if request.method == "OPTIONS" or method_path in _SESSION_BOOTSTRAP:

@@ -233,8 +233,11 @@ def test_invalid_invitation_role_and_password_rejected():
         team.InviteManagerRequest(email=EMAIL, full_name="Abel Garcia", role="owner")
     with pytest.raises(ValidationError):
         team.AcceptInviteRequest(token="a" * 44, password="weak")
-    with pytest.raises(ValidationError):
-        team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="back_office")
+    # Operational roles are invitable; owner and viewer never are.
+    assert team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="back_office").role == "back_office"
+    for forbidden in ("owner", "viewer", "admin"):
+        with pytest.raises(ValidationError):
+            team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role=forbidden)
     with pytest.raises(ValidationError):
         team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="ar_specialist", company_id="other")
     with pytest.raises(ValidationError):

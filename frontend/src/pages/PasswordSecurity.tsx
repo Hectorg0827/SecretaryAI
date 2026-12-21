@@ -25,7 +25,7 @@ export function ForgotPassword() {
     finally { setBusy(false); }
   };
   return <RecoveryShell title="Reset your Lion BI password">
-    <p className="text-sm text-slate-600">Staging recovery emails are limited to the approved test mailbox.</p>
+    <p className="text-sm text-slate-600">Enter the email you sign in with. We will send a secure link to choose a new password; it expires in 30 minutes.</p>
     {done ? <p role="status" className="text-emerald-700 text-sm">If that email has an account, a reset link is on its way.</p>
       : <form onSubmit={submit} className="space-y-3">
         <label htmlFor="recovery-email" className="block text-sm font-medium">Email</label>

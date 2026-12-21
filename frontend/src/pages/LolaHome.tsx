@@ -6,6 +6,8 @@ import { OnboardingChecklist } from '../components/onboarding/OnboardingChecklis
 import { LolaOrb } from '../components/lola/LolaOrb';
 import { LolaGlyph } from '../components/lola/LolaGlyph';
 import { LionUIIcon } from '../components/lola/LionUIIcon';
+import { LolaFindings } from '../components/lola/LolaFindings';
+import { WhatLolaChecked } from '../components/lola/WhatLolaChecked';
 import { BRAND_LABELS } from '../lib/brand';
 import { useAuth } from '../hooks/useAuth';
 import { useLolaVoiceStore } from '../stores/lolaVoiceStore';
@@ -291,6 +293,13 @@ export function LolaHome() {
           </section>
 
           {role === 'owner' && <OnboardingChecklist userId={userId} />}
+
+          {(role === 'owner' || role === 'manager') && (
+            <section className="grid gap-3 md:grid-cols-2" aria-label="Lola findings and checks">
+              <LolaFindings />
+              <WhatLolaChecked />
+            </section>
+          )}
 
           <section className="lola-home__overview" aria-labelledby="lola-overview-title">
             <div className="lola-home__section-heading">

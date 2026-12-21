@@ -322,6 +322,34 @@ export interface CompanySettingsData {
   alert_email?: string | null;
 }
 
+export interface OnboardingStepItem {
+  id: 'accounting' | 'briefing' | 'compliance' | 'team';
+  title: string;
+  description: string;
+  completed: boolean;
+  detail: string;
+}
+
+export interface DesktopDownloadLinks {
+  version: string;
+  release_page: string;
+  windows_exe: string;
+  windows_msi: string;
+  mac_apple_silicon_dmg: string;
+  mac_intel_dmg: string;
+}
+
+export interface OnboardingStatusResponse {
+  completed_steps: number;
+  total_steps: number;
+  is_complete: boolean;
+  owner_email: string;
+  alert_email: string;
+  preferred_language: string;
+  steps: OnboardingStepItem[];
+  desktop_downloads: DesktopDownloadLinks;
+}
+
 export interface IntegrationsResponse {
   quickbooks_online:  IntegrationStatus;
   quickbooks_desktop: IntegrationStatus;
@@ -701,6 +729,7 @@ export const api = {
     updateCompany: (patch: CompanySettingsData) =>
       api.patch<{ status: string; settings: CompanySettingsData }>('/api/settings/', patch),
     integrations: () => api.get<IntegrationsResponse>('/api/settings/integrations'),
+    onboarding: () => api.get<OnboardingStatusResponse>('/api/settings/onboarding'),
     qboConnectUrl: () => api.get<{ url: string }>('/auth/qbo/connect-url'),
     qboDisconnect: () => api.delete<{ status: string }>('/auth/qbo/disconnect'),
     gmailConnectUrl: () => api.get<{ url: string }>('/auth/gmail/connect-url'),

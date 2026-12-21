@@ -226,6 +226,145 @@ class QBDesktopAdapter(QuickBooksAdapter):
         raw = await self._paginate("/quickbooks-desktop/purchase-orders")
         return [self._normalize_purchase_order(p) for p in raw]
 
+    # ------------------------------------------------------------------
+    # Finance planning reads (GET-only via Conductor; never write)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _ref(raw: dict, key: str) -> tuple[str, str]:
+        ref = raw.get(key)
+        if not isinstance(ref, dict):
+            return "", ""
+        return str(ref.get("id") or ""), str(ref.get("fullName") or ref.get("name") or "")
+
+    @staticmethod
+    def _currency(raw: dict) -> Optional[str]:
+        ref = raw.get("currency")
+        value = ref.get("id") if isinstance(ref, dict) else None
+        return value if isinstance(value, str) and len(value) == 3 else None
+
+    async def get_open_bills_read_only(self) -> list[dict]:
+        raw = await self._paginate("/quickbooks-desktop/bills", {"paymentStatus": "not_paid"})
+        result = []
+        for item in raw:
+            balance = decimal_field(item.get("amountDue"), "Conductor bill amountDue")
+            total = optional_decimal_field(item.get("totalAmount"), "Conductor bill totalAmount") or balance
+            invoice_balance(total, balance, "Conductor bill amountDue")
+            if balance <= 0:
+                continue
+            vendor_id, vendor_name = self._ref(item, "vendor")
+            accounts = [str((line.get("account") or {}).get("fullName") or "")
+                        for line in item.get("expenseLines") or [] if isinstance(line, dict)]
+            descriptions = [str(line.get("memo") or line.get("description") or "")
+                            for line in [*(item.get("expenseLines") or []), *(item.get("itemLines") or [])]
+                            if isinstance(line, dict)]
+            result.append({
+                "source_bill_id": str(item["id"]), "doc_number": item.get("refNumber"),
+                "vendor_id": vendor_id, "vendor_name": vendor_name,
+                "txn_date": item.get("transactionDate"), "due_date": item.get("dueDate"),
+                "total": total, "balance": balance, "currency": self._currency(item),
+                "line_accounts": [a for a in accounts if a][:20],
+                "line_descriptions": [d for d in descriptions if d][:20],
+            })
+        return result
+
+    async def get_vendor_credits_read_only(self) -> list[dict]:
+        raw = await self._paginate("/quickbooks-desktop/vendor-credits")
+        result = []
+        for item in raw:
+            vendor_id, vendor_name = self._ref(item, "vendor")
+            remaining = item.get("openAmount", item.get("creditRemaining"))
+            result.append({
+                "source_credit_id": str(item["id"]), "vendor_id": vendor_id, "vendor_name": vendor_name,
+                "total": optional_decimal_field(item.get("totalAmount"), "Conductor vendor credit total"),
+                "balance": optional_decimal_field(remaining, "Conductor vendor credit remaining"),
+                "currency": self._currency(item),
+            })
+        return result
+
+    async def get_bank_balances_read_only(self) -> list[dict]:
+        raw = await self._paginate("/quickbooks-desktop/accounts", {"accountType": "bank"})
+        result = []
+        for item in raw:
+            if item.get("isActive") is False or str(item.get("accountType", "bank")).lower() != "bank":
+                continue
+            result.append({
+                "id": str(item["id"]), "name": item.get("fullName") or item.get("name") or "",
+                "balance": decimal_field(item.get("currentBalance", item.get("balance")),
+                                         "Conductor account balance", signed=True),
+                "currency": self._currency(item),
+            })
+        return result
+
+    async def get_customer_payments_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        raw = await self._paginate("/quickbooks-desktop/receive-payments", {
+            "transactionDateFrom": date_from.isoformat(), "transactionDateTo": date_to.isoformat(),
+        })
+        result = []
+        for item in raw:
+            customer_id, _ = self._ref(item, "customer")
+            invoice_ids = [str(t.get("transactionId")) for t in item.get("appliedToTransactions") or []
+                           if isinstance(t, dict) and t.get("transactionId")]
+            result.append({"source_payment_id": str(item["id"]), "customer_id": customer_id,
+                           "paid_date": item.get("transactionDate"), "invoice_ids": invoice_ids})
+        return result
+
+    async def get_credit_memos_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        raw = await self._paginate("/quickbooks-desktop/credit-memos", {
+            "transactionDateFrom": date_from.isoformat(), "transactionDateTo": date_to.isoformat(),
+        })
+        result = []
+        for item in raw:
+            customer_id, customer_name = self._ref(item, "customer")
+            lines = []
+            for line in item.get("lines") or item.get("lineItems") or []:
+                if not isinstance(line, dict) or line.get("amount") in (None, ""):
+                    continue
+                lines.append({
+                    "item_id": str((line.get("item") or {}).get("id") or line.get("itemId") or ""),
+                    "quantity": optional_decimal_field(line.get("quantity"), "Conductor credit memo qty") or Decimal("0"),
+                    "amount": decimal_field(line.get("amount"), "Conductor credit memo amount", signed=True),
+                })
+            result.append({
+                "source_credit_memo_id": str(item["id"]), "customer_id": customer_id,
+                "customer_name": customer_name, "txn_date": item.get("transactionDate"),
+                "total": decimal_field(item.get("totalAmount"), "Conductor credit memo total"),
+                "currency": self._currency(item), "line_items": lines,
+            })
+        return result
+
+    async def get_item_costs_read_only(self) -> dict[str, dict]:
+        raw = await self._paginate("/quickbooks-desktop/inventory-items")
+        result: dict[str, dict] = {}
+        for item in raw:
+            cost = optional_decimal_field(item.get("purchaseCost"), "Conductor purchaseCost")
+            result[str(item["id"])] = {
+                "name": " ".join(str(item.get("name") or "").split())[:120],
+                "sku": " ".join(str(item.get("salesDescription") or "").split())[:60],
+                "brand": None,
+                "unit_cost": cost if cost else None,
+            }
+        return result
+
+    async def get_open_purchase_orders_read_only(self) -> list[dict]:
+        raw = await self._paginate("/quickbooks-desktop/purchase-orders")
+        result = []
+        for item in raw:
+            if item.get("isFullyReceived") or item.get("isManuallyClosed"):
+                continue
+            vendor_id, vendor_name = self._ref(item, "vendor")
+            billed = any(
+                isinstance(t, dict) and str(t.get("transactionType", "")).lower() == "bill"
+                for t in item.get("linkedTransactions") or []
+            )
+            result.append({
+                "source_po_id": str(item["id"]), "vendor_id": vendor_id, "vendor_name": vendor_name,
+                "total": decimal_field(item.get("totalAmount"), "Conductor PO totalAmount"),
+                "expected_date": item.get("expectedDate"), "billed": billed,
+                "currency": self._currency(item),
+            })
+        return result
+
     async def test_connection(self) -> bool:
         try:
             await self._get("/quickbooks-desktop/customers", {"limit": 1})

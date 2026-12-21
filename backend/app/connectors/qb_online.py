@@ -686,6 +686,178 @@ class QBOnlineAdapter(QuickBooksAdapter):
             raise ValueError("QBO Bill identifier mismatch")
         return bill
 
+    # ------------------------------------------------------------------
+    # Finance planning reads (GET-only; never create/update/delete)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _ref(raw: dict, key: str) -> tuple[str, str]:
+        ref = raw.get(key)
+        if not isinstance(ref, dict):
+            return "", ""
+        return str(ref.get("value") or ""), str(ref.get("name") or "")
+
+    @staticmethod
+    def _currency(raw: dict) -> str | None:
+        ref = raw.get("CurrencyRef")
+        value = ref.get("value") if isinstance(ref, dict) else None
+        return value if isinstance(value, str) and value.strip() else None
+
+    def _normalize_open_bill(self, raw: dict) -> dict:
+        for required in ("Id", "TotalAmt", "Balance"):
+            if raw.get(required) in (None, ""):
+                raise ValueError(f"QBO bill missing {required}")
+        total = decimal_field(raw["TotalAmt"], "QBO Bill TotalAmt")
+        balance = decimal_field(raw["Balance"], "QBO Bill Balance")
+        invoice_balance(total, balance, "QBO Bill Balance")
+        vendor_id, vendor_name = self._ref(raw, "VendorRef")
+        accounts: list[str] = []
+        descriptions: list[str] = []
+        for line in raw.get("Line") or []:
+            if not isinstance(line, dict):
+                continue
+            detail = line.get("AccountBasedExpenseLineDetail") or {}
+            account = detail.get("AccountRef") if isinstance(detail, dict) else None
+            if isinstance(account, dict) and account.get("name"):
+                accounts.append(str(account["name"]))
+            item_detail = line.get("ItemBasedExpenseLineDetail") or {}
+            item = item_detail.get("ItemRef") if isinstance(item_detail, dict) else None
+            if isinstance(item, dict) and item.get("name"):
+                descriptions.append(str(item["name"]))
+            if line.get("Description"):
+                descriptions.append(str(line["Description"]))
+        return {
+            "source_bill_id": str(raw["Id"]), "doc_number": raw.get("DocNumber"),
+            "vendor_id": vendor_id, "vendor_name": vendor_name,
+            "txn_date": raw.get("TxnDate"), "due_date": raw.get("DueDate"),
+            "total": total, "balance": balance, "currency": self._currency(raw),
+            "line_accounts": accounts[:20], "line_descriptions": descriptions[:20],
+        }
+
+    async def get_open_bills_read_only(self) -> list[dict]:
+        """Every bill with an open balance, normalized; bounded GET-only read."""
+        raw = await self._query_all("Bill", record_limit=20000)
+        bills = [self._normalize_open_bill(item) for item in raw]
+        return [b for b in bills if b["balance"] > 0]
+
+    async def get_vendor_credits_read_only(self) -> list[dict]:
+        """Vendor credits; ``balance`` is the unapplied amount or None if absent."""
+        raw = await self._query_all("VendorCredit", record_limit=20000)
+        result = []
+        for item in raw:
+            vendor_id, vendor_name = self._ref(item, "VendorRef")
+            result.append({
+                "source_credit_id": str(item["Id"]), "vendor_id": vendor_id,
+                "vendor_name": vendor_name,
+                "total": optional_decimal_field(item.get("TotalAmt"), "QBO VendorCredit TotalAmt"),
+                "balance": optional_decimal_field(item.get("Balance"), "QBO VendorCredit Balance"),
+                "currency": self._currency(item),
+            })
+        return result
+
+    async def get_bank_balances_read_only(self) -> list[dict]:
+        """Active bank accounts and their current QuickBooks balance (read-only)."""
+        raw = await self._query_all("Account", "AccountType = 'Bank'", record_limit=500)
+        result = []
+        for item in raw:
+            if item.get("Active") is False:
+                continue
+            result.append({
+                "id": str(item["Id"]), "name": item.get("Name") or "",
+                "balance": decimal_field(item.get("CurrentBalance"), "QBO Account CurrentBalance",
+                                         signed=True),
+                "currency": self._currency(item),
+            })
+        return result
+
+    async def get_customer_payments_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        """Customer payments with the invoices each one was applied to."""
+        raw = await self._query_all(
+            "Payment",
+            f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'",
+            record_limit=20000,
+        )
+        result = []
+        for item in raw:
+            customer_id, _ = self._ref(item, "CustomerRef")
+            invoice_ids = []
+            for line in item.get("Line") or []:
+                for linked in (line.get("LinkedTxn") or []) if isinstance(line, dict) else []:
+                    if isinstance(linked, dict) and linked.get("TxnType") == "Invoice" and linked.get("TxnId"):
+                        invoice_ids.append(str(linked["TxnId"]))
+            result.append({
+                "source_payment_id": str(item["Id"]), "customer_id": customer_id,
+                "paid_date": item.get("TxnDate"), "invoice_ids": invoice_ids,
+            })
+        return result
+
+    async def get_credit_memos_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        """Credit memos (credits and returns) with their product lines."""
+        raw = await self._query_all(
+            "CreditMemo",
+            f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'",
+            record_limit=20000,
+        )
+        result = []
+        for item in raw:
+            customer_id, customer_name = self._ref(item, "CustomerRef")
+            lines = []
+            for line in item.get("Line") or []:
+                if not isinstance(line, dict) or line.get("DetailType") != "SalesItemLineDetail":
+                    continue
+                detail = line.get("SalesItemLineDetail") or {}
+                item_ref = detail.get("ItemRef") or {}
+                lines.append({
+                    "item_id": str(item_ref.get("value") or ""),
+                    "quantity": optional_decimal_field(detail.get("Qty"), "QBO CreditMemo Qty") or Decimal("0"),
+                    "amount": decimal_field(line.get("Amount"), "QBO CreditMemo line Amount", signed=True),
+                })
+            result.append({
+                "source_credit_memo_id": str(item["Id"]), "customer_id": customer_id,
+                "customer_name": customer_name, "txn_date": item.get("TxnDate"),
+                "total": decimal_field(item.get("TotalAmt"), "QBO CreditMemo TotalAmt"),
+                "currency": self._currency(item), "line_items": lines,
+            })
+        return result
+
+    async def get_item_costs_read_only(self) -> dict[str, dict]:
+        """Item name/SKU/brand hint and current PurchaseCost (None when unset)."""
+        raw = await self._query_all("Item", record_limit=20000)
+        result: dict[str, dict] = {}
+        for item in raw:
+            item_id = item.get("Id")
+            if not isinstance(item_id, str) or item.get("Type") == "Category":
+                continue
+            cost = optional_decimal_field(item.get("PurchaseCost"), "QBO Item PurchaseCost")
+            result[item_id] = {
+                "name": " ".join(str(item.get("Name") or "").split())[:120],
+                "sku": " ".join(str(item.get("Sku") or "").split())[:60],
+                "brand": item_brand_hint(item),
+                # Zero usually means "never entered" in QBO; treat it as unknown.
+                "unit_cost": cost if cost else None,
+            }
+        return result
+
+    async def get_open_purchase_orders_read_only(self) -> list[dict]:
+        """Open POs with expected (due) date and whether a bill is already linked."""
+        raw = await self._query_all("PurchaseOrder", record_limit=20000)
+        result = []
+        for item in raw:
+            if item.get("POStatus") not in (None, "Open"):
+                continue
+            vendor_id, vendor_name = self._ref(item, "VendorRef")
+            billed = any(
+                isinstance(linked, dict) and linked.get("TxnType") == "Bill"
+                for linked in item.get("LinkedTxn") or []
+            )
+            result.append({
+                "source_po_id": str(item["Id"]), "vendor_id": vendor_id, "vendor_name": vendor_name,
+                "total": decimal_field(item.get("TotalAmt"), "QBO PurchaseOrder TotalAmt"),
+                "expected_date": item.get("DueDate"), "billed": billed,
+                "currency": self._currency(item),
+            })
+        return result
+
     async def test_connection(self) -> bool:
         try:
             await self._query("SELECT COUNT(*) FROM Customer")

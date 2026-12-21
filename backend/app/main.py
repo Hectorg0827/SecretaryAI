@@ -370,6 +370,10 @@ from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])
 from app.api import team as team_router
 app.include_router(team_router.router,          prefix="/api/team",           tags=["team"])
+# Safety controls are deliberately NOT paywalled: an owner must always be able
+# to stop automation, even with a lapsed subscription.
+from app.api import safety as safety_router
+app.include_router(safety_router.router,        prefix="/api/safety",         tags=["safety"])
 
 register_error_handlers(app)
 

@@ -122,6 +122,9 @@ class Settings(BaseSettings):
     # v1 module switches — off by default until module-specific launch gates pass
     logistics_enabled: bool = False
     compliance_enabled: bool = False
+    # Finance: create AR collection-reminder DRAFTS in the approval queue.
+    # Off by default. Drafts are never sent automatically.
+    finance_collection_reminder_drafts_enabled: bool = False
 
     # Computer Use safety (off by default in v1; see issue #53)
     computer_use_enabled: bool = False

@@ -396,7 +396,13 @@ jobs:
         env:
           SECRETARYAI_TEST_DATABASE_ONLY: "1"
           PYTHONPATH: backend
-        run: python scripts/test_runtime_db_role_audit_integration.py
+        run: |
+          # The reviewed migration creates a NOLOGIN role holding only ledger
+          # read/append; applying it twice must be safe.
+          psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261203030547_secretary_runtime_role.sql
+          psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261203030547_secretary_runtime_role.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/test_secretary_runtime_role.sql
+          python scripts/test_runtime_db_role_audit_integration.py
       - name: Run V13 disposable PostgreSQL execution integration
         env:
           SECRETARYAI_TEST_DATABASE_ONLY: "1"

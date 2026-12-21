@@ -81,6 +81,57 @@ async def update_settings(
     return {"status": "updated", "settings": updates}
 
 
+# ─── Per-person language ──────────────────────────────────────────────────────
+
+class LanguagePreference(BaseModel):
+    preferred_language: str
+
+    @field_validator("preferred_language")
+    @classmethod
+    def validate_language(cls, value: str) -> str:
+        from app.i18n import normalize_language
+        normalized = normalize_language(value, default=None)
+        if normalized is None:
+            raise ValueError("Language must be English or Spanish")
+        return normalized
+
+
+@router.get("/me/language")
+async def get_my_language(
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    """The signed-in person's language (own choice, else company's, else English)."""
+    from app.i18n import resolve_user_language
+    return {"preferred_language": resolve_user_language(db, user)}
+
+
+@router.patch("/me/language")
+async def update_my_language(
+    body: LanguagePreference,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    """Save the signed-in person's own language. Any role may change their own."""
+    user_id = user.get("sub")
+    company_id = user.get("company_id")
+    if not user_id or not company_id:
+        raise HTTPException(status_code=401, detail="Not signed in")
+    try:
+        (
+            db.table("users")
+            .update({"preferred_language": body.preferred_language})
+            .eq("id", user_id)
+            .eq("company_id", company_id)
+            .execute()
+        )
+    except Exception as exc:
+        log.error("Language update failed for user in company %s (%s)",
+                  _sanitize_for_log(company_id), type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Could not save language right now")
+    return {"status": "updated", "preferred_language": body.preferred_language}
+
+
 @router.get("/modules")
 async def get_enabled_modules(user: dict = Depends(get_current_user)):
     """Which optional modules this server has switched on (v1 launch scope).

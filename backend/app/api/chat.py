@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
+from app.i18n import resolve_user_language
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user, require_permission
 from app.ai.secretary import classify_intent, stream_chat, chat as ai_chat, detect_action_in_response
@@ -737,7 +738,9 @@ async def send_message(
         "business_type": user.get("business_type", "importer/distributor"),
         "user_role": user.get("role", "viewer"),
         "timezone": user.get("timezone", "America/New_York"),
-        "preferred_language": user.get("preferred_language", "English"),
+        # The session token does not carry a language, so read the person's
+        # own preference, then the company's, then English. Never raises.
+        "preferred_language": resolve_user_language(db, user),
     }
 
     # Load memory context

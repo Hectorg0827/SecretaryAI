@@ -181,21 +181,23 @@ def build_briefing_alerts(
     }
 
 
-def alerts_to_text(result: dict) -> str:
+def alerts_to_text(result: dict, language: str = "English") -> str:
     """Plain-text section appended to the briefing data for the model."""
+    from app.i18n import t
+
     new = result.get("new") or []
     ongoing = result.get("ongoing") or []
     if not new and not ongoing:
-        return "Proactive alerts: none active."
-    lines = ["Proactive alerts (duplicates merged, most severe first):"]
+        return t("alerts.none", language)
+    lines = [t("alerts.header", language)]
     if new:
-        lines.append("NEW since the last briefing:")
+        lines.append(t("alerts.new", language))
         lines += [f"- [{a['severity']}] {a['entity_name']}: {a['description']}" for a in new]
     if ongoing:
-        lines.append("STILL OPEN (already reported, not yet resolved):")
+        lines.append(t("alerts.ongoing", language))
         lines += [f"- [{a['severity']}] {a['entity_name']}: {a['description']}" for a in ongoing]
     if result.get("omitted_count"):
-        lines.append(f"(+{result['omitted_count']} more alerts not listed)")
+        lines.append(t("alerts.omitted", language, count=result["omitted_count"]))
     return "\n".join(lines)
 
 

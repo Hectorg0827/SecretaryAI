@@ -48,3 +48,22 @@ def test_tools_return_grounded_text(tool, needle):
     out = run(rt.execute(tool, {"confirmed_currency": "USD", "days": 30}))
     assert needle in out
     assert "quickbooks_online" in out
+
+
+def test_cash_alert_feeds_owner_briefing_red_section():
+    from test_gate_a_briefing_api import NOW, snapshot
+    from app.api import briefing
+    from app.domain.briefing_wire import BriefingTodayResponseV1
+
+    alert = {"severity": "high", "week": 2, "week_start": "2026-10-28", "projected_closing": "-1700.00",
+             "threshold": "1000.00", "currency": "USD", "source_system": "quickbooks_online",
+             "as_of": "2026-10-26", "generated_at": NOW.isoformat()}
+    result = briefing.build_owner_briefing(company_id="company-a", role="owner", snapshot=snapshot(),
+                                           now=NOW, cash_alert=alert)
+    titles = [e["title"] for e in result["sections"]["red_alerts"]]
+    assert any("Cash forecast: projected USD -1700.00 in week 2" in t for t in titles)
+    BriefingTodayResponseV1.model_validate(result)
+    # A malformed optional alert never breaks the briefing.
+    broken = briefing.build_owner_briefing(company_id="company-a", role="owner", snapshot=snapshot(),
+                                           now=NOW, cash_alert={"generated_at": "bad"})
+    assert len(broken["sections"]["red_alerts"]) == 1

@@ -5,7 +5,7 @@
 --
 -- Three tenant-scoped tables:
 --   lola_alert_taps        - every one-tap action a person took on an alert
---                            (feed event, inbox item or briefing entry).
+--                            (feed event, inbox item, briefing entry or compliance finding).
 --   lola_alert_preferences - one row per user: quiet hours and time zone.
 --   lola_deferred_alerts   - routine alerts held during a user's quiet hours,
 --                            released with the next morning briefing.
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS public.lola_alert_taps (
     snooze_until  timestamptz,
     draft_id      uuid,
     created_at    timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT ck_lola_alert_taps_source CHECK (item_source IN ('feed', 'inbox', 'briefing')),
+    CONSTRAINT ck_lola_alert_taps_source CHECK (item_source IN ('feed', 'inbox', 'briefing', 'compliance')),
     CONSTRAINT ck_lola_alert_taps_action CHECK (action IN (
         'do_it', 'edit', 'snooze', 'tell_me_more', 'not_relevant'
     )),

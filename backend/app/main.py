@@ -326,6 +326,8 @@ app.include_router(notifications.router,    prefix="/api/notifications", tags=["
 app.include_router(inbox.router,            prefix="/api/inbox",         tags=["inbox"],         dependencies=_PAID)
 app.include_router(workflows.router,        prefix="/api/workflows",     tags=["workflows"],     dependencies=_PAID)
 app.include_router(feed.router,             prefix="/api/feed",          tags=["feed"],          dependencies=_PAID)
+from app.api import alert_actions as alert_actions_router
+app.include_router(alert_actions_router.router, prefix="/api/alerts", tags=["lola-alerts"], dependencies=_PAID)
 app.include_router(
     computer_use_router.router,
     prefix="/api/computer-use",

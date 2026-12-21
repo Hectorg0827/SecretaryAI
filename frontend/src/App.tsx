@@ -23,6 +23,7 @@ import { AuditLog } from './pages/AuditLog';
 import { AdminDiag } from './pages/AdminDiag';
 import { Insights } from './pages/Insights';
 import { FinanceWorkspace } from './pages/FinanceWorkspace';
+import { FinancePlanning } from './pages/FinancePlanning';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 
 function RoleHome() {
@@ -112,6 +113,11 @@ function AppShell() {
           <Route path="/finance" element={
             <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}>
               <FinanceWorkspace />
+            </RoleGuard>
+          } />
+          <Route path="/finance/planning" element={
+            <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}>
+              <FinancePlanning />
             </RoleGuard>
           } />
           <Route

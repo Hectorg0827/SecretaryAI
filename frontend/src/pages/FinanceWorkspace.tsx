@@ -40,6 +40,7 @@ export function FinanceWorkspace() {
       <header>
         <h1 className="text-3xl font-semibold tracking-[-0.035em] text-[#f5f2ff]">Lola · Finance Workspace</h1>
         <p className="mt-2 text-sm text-[#a9b7cf]">Secure, department-scoped financial intelligence · Read-only staging evidence.</p>
+        <a href="/finance/planning" className="mt-3 inline-block text-sm text-[#e9c787] underline">Open finance planning (bills, cash forecast, margins, brand P&amp;L)</a>
       </header>
       {error && <div role="alert" className="rounded-xl border border-[#916a37] bg-[#3a2a24] p-4 text-[#fce7c2]">
         Finance evidence is unavailable or your current access could not be verified. No zero balances are implied.

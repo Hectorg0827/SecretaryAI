@@ -703,10 +703,15 @@ class VeteranToolRuntime:
             if self.adapter is not None:
                 allowed.append("inspect_pricing_and_margin_benchmarks")
 
+        # Read-only finance planning tools, gated by exact finance scopes.
+        from app.ai.finance_tools import authorized_finance_tools
+        allowed.extend(authorized_finance_tools(role, has_adapter=self.adapter is not None))
         return allowed
 
     def tool_schemas(self) -> list[dict[str, Any]]:
-        return [_ALL_TOOL_SCHEMAS[name] for name in self.authorized_tool_names()]
+        from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS
+        schemas = {**_ALL_TOOL_SCHEMAS, **FINANCE_TOOL_SCHEMAS}
+        return [schemas[name] for name in self.authorized_tool_names()]
 
     async def _get_customers_and_invoices_365(self) -> tuple[list, list]:
         from app.connectors.unified_adapter import read_invoice_summaries
@@ -747,6 +752,11 @@ class VeteranToolRuntime:
                 return self._tool_logistics(str(params.get("question") or "shipment overview"))
             if tool_name == "inspect_compliance_readiness":
                 return await self._tool_compliance()
+            from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS, execute_finance_tool
+            if tool_name in FINANCE_TOOL_SCHEMAS:
+                return await execute_finance_tool(
+                    tool_name, params, user=self.user, adapter=self.adapter, db=self.db,
+                )
         except Exception as exc:
             log.warning("Veteran tool '%s' unavailable: %s", tool_name, type(exc).__name__)
             return (

@@ -273,6 +273,11 @@ async def test_veteran_tool_runtime_rbac_and_module_switches(monkeypatch):
         "inspect_pricing_and_margin_benchmarks",
         "inspect_logistics_shipments",
         "inspect_compliance_readiness",
+        # Read-only finance planning tools (owner holds every finance scope).
+        "inspect_accounts_payable",
+        "inspect_cash_forecast",
+        "inspect_margins",
+        "inspect_brand_pnl",
     }
 
     rep_rt = VeteranToolRuntime(
@@ -471,7 +476,7 @@ async def test_veteran_tools_execute_cross_department_and_stream_with_untrusted_
     assert "MSCU7654321" in full_text
     assert "FL Importer License Renewal" in full_text
     assert len(round_calls) == 2
-    assert len(round_calls[0]["tools"]) == 6
+    assert len(round_calls[0]["tools"]) == 10  # 6 department + 4 finance planning tools
 
     # Second round must carry untrusted-context delimiters around every tool_result
     tool_result_msg = round_calls[1]["messages"][-1]

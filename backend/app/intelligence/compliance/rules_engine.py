@@ -9,6 +9,7 @@ Core method: can_sell_product_in_state()
 from __future__ import annotations
 
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from .entity_registry import EntityRegistry
@@ -94,7 +95,8 @@ class RulesEngine:
         self._check_franchise_law(result, product, state)
         self._calculate_excise_tax(result, product, state, quantity_cases)
 
-        result.total_compliance_cost = sum(result.fees.values())
+        result.total_compliance_cost = sum(
+            (Decimal(str(v)) for v in result.fees.values()), Decimal("0"))
         result.approved = len(result.blockers) == 0
         return result
 
@@ -346,12 +348,14 @@ class RulesEngine:
         state: StateRules,
         quantity_cases: int,
     ) -> None:
-        total_gallons = product.gallons_per_case * quantity_cases
+        # Exact Decimal arithmetic. The seed rate is UNVERIFIED, so this is an
+        # estimate only; excise report drafts use verified rulebook rates.
+        total_gallons = Decimal(str(product.gallons_per_case)) * quantity_cases
         rate_attr = f"{product.product_type.value}_per_gallon"
-        rate = getattr(state.excise_tax, rate_attr, 0.0)
+        rate = getattr(state.excise_tax, rate_attr, Decimal("0"))
         if rate > 0:
-            tax = rate * total_gallons
-            result.fees["state_excise_tax"] = round(tax, 2)
+            tax = (rate * total_gallons).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            result.fees["state_excise_tax"] = tax
 
     # ── Fee calculator ────────────────────────────────────────────────────────
 
@@ -432,8 +436,9 @@ class RulesEngine:
 
     def get_state_excise_rate(
         self, state_code: str, product_type: ProductType
-    ) -> float:
+    ) -> Decimal:
+        """UNVERIFIED seed rate (exact Decimal); not a verified legal value."""
         state = get_state_rules(state_code)
         if state is None:
-            return 0.0
-        return getattr(state.excise_tax, f"{product_type.value}_per_gallon", 0.0)
+            return Decimal("0")
+        return getattr(state.excise_tax, f"{product_type.value}_per_gallon", Decimal("0"))

@@ -34,6 +34,7 @@ app = Celery(
         "tasks.connector_health",
         "tasks.ingestion_scheduler",
         "tasks.cu_worker",
+        "tasks.alert_release",
     ],
 )
 
@@ -129,5 +130,10 @@ app.conf.beat_schedule = {
     "cu-worker": {
         "task": "tasks.cu_worker.process_pending_jobs",
         "schedule": crontab(minute="*/2"),
+    },
+    # Held alerts — every 15 minutes, releases routine alerts after quiet hours
+    "alert-release": {
+        "task": "tasks.alert_release.release_due",
+        "schedule": crontab(minute="*/15"),
     },
 }

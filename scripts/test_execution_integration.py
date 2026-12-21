@@ -16,6 +16,22 @@ from app.workflows.execution_gateway import PostgresDurableGateway
 from app.workflows.approved_email_worker import simulate_approved_email
 
 
+class _PassingWatchdog:
+    """This script proves claim/finalize semantics on a disposable database.
+
+    The outbound watchdog and kill switch are proven separately in
+    backend/tests/test_outbound_watchdog.py and backend/tests/test_kill_switch.py;
+    the disposable execution database has no tenant allowlist tables.
+    """
+
+    def enforce(self, message):
+        return None
+
+
+def _running(company_id, operation):
+    return None
+
+
 async def main() -> None:
     if (os.environ.get("SECRETARYAI_TEST_DATABASE_ONLY") != "1"
             or os.environ.get("PGHOST") not in ("localhost", "127.0.0.1")
@@ -80,12 +96,14 @@ async def main() -> None:
         first = await simulate_approved_email(
             gateway=gateway, company_id=str(company_a),
             execution_id=str(approval_a["execution_id"]),
-            worker_id="v13-worker-one", synthetic_delivery=synthetic_action
+            worker_id="v13-worker-one", synthetic_delivery=synthetic_action,
+            watchdog=_PassingWatchdog(), automation_guard=_running,
         )
         second = await simulate_approved_email(
             gateway=gateway, company_id=str(company_a),
             execution_id=str(approval_a["execution_id"]),
-            worker_id="v13-worker-two", synthetic_delivery=synthetic_action
+            worker_id="v13-worker-two", synthetic_delivery=synthetic_action,
+            watchdog=_PassingWatchdog(), automation_guard=_running,
         )
         assert first.state == "completed" and first.claimed
         assert second.state == "not_claimed" and not second.claimed
@@ -102,6 +120,7 @@ async def main() -> None:
                 execution_id=str(approval_b["execution_id"]),
                 worker_id="v13-worker-three",
                 synthetic_delivery=uncertain_action,
+                watchdog=_PassingWatchdog(), automation_guard=_running,
             )
         except ExecutionReconciliationRequired:
             pass
@@ -112,6 +131,7 @@ async def main() -> None:
             gateway=gateway, company_id=str(company_b),
             execution_id=str(approval_b["execution_id"]),
             worker_id="v13-worker-four", synthetic_delivery=synthetic_action,
+            watchdog=_PassingWatchdog(), automation_guard=_running,
         )
         assert replay.state == "not_claimed"
         assert effects == 2, "uncertain action was run again"

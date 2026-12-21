@@ -83,6 +83,22 @@ class ActionEngine:
     ) -> dict[str, Any]:
         level = self.AUTONOMY_RULES.get(action_type, "prohibited")
 
+        # Kill switch: when the owner has paused automation, nothing Lola
+        # proposes is executed, notified or drafted. Fails closed.
+        from app.safety.kill_switch import AutomationPausedError, KillSwitch
+        state = KillSwitch(self._db).state(company_id)
+        if state.paused:
+            try:
+                await log_action(
+                    self._db, company_id=company_id, actor="system",
+                    action_type=action_type, autonomy_level=level,
+                    payload={"blocked_by": "kill_switch", "source": state.source},
+                    status="blocked", reason="Automation is paused",
+                )
+            except Exception:
+                log.warning("Could not audit kill-switch block for %s", action_type)
+            raise AutomationPausedError(company_id, action_type, state.source)
+
         await log_action(
             self._db,
             company_id=company_id,

@@ -1,0 +1,300 @@
+"""Automation kill switch: state reading, fail-closed, audit and enforcement points."""
+from __future__ import annotations
+
+import json
+from unittest.mock import AsyncMock, MagicMock
+
+import fakeredis
+import pytest
+
+from app.safety.kill_switch import (
+    AutomationPausedError,
+    KillSwitch,
+    KillSwitchPermissionError,
+)
+
+pytestmark = pytest.mark.real_kill_switch
+
+COMPANY = "11111111-1111-4111-8111-111111111111"
+
+
+class FakeTable:
+    def __init__(self, store, name):
+        self.store, self.name = store, name
+        self._filters = {}
+        self._op = None
+        self._payload = None
+
+    def select(self, *_a, **_k):
+        self._op = "select"
+        return self
+
+    def eq(self, col, val):
+        self._filters[col] = val
+        return self
+
+    def limit(self, *_a):
+        return self
+
+    def upsert(self, row, **_k):
+        self._op, self._payload = "upsert", row
+        return self
+
+    def insert(self, row):
+        self._op, self._payload = "insert", row
+        return self
+
+    def execute(self):
+        rows = self.store.setdefault(self.name, [])
+        if self._op == "select":
+            data = [r for r in rows if all(r.get(k) == v for k, v in self._filters.items())]
+            return MagicMock(data=[dict(r) for r in data])
+        if self._op == "upsert":
+            for r in rows:
+                if r["company_id"] == self._payload["company_id"]:
+                    r.update(self._payload)
+                    break
+            else:
+                rows.append({"paused": False, "allow_manager_toggle": False, **self._payload})
+            return MagicMock(data=[self._payload])
+        if self._op == "insert":
+            rows.append(dict(self._payload))
+            return MagicMock(data=[self._payload])
+        raise AssertionError(self._op)
+
+
+class FakeDB:
+    def __init__(self):
+        self.store: dict[str, list] = {}
+
+    def table(self, name):
+        return FakeTable(self.store, name)
+
+
+class BrokenDB:
+    def table(self, name):
+        raise ConnectionError("database down")
+
+
+class BrokenRedis:
+    def get(self, *_a):
+        raise ConnectionError("redis down")
+
+    set = delete = get
+
+
+@pytest.fixture
+def redis():
+    return fakeredis.FakeRedis(decode_responses=True)
+
+
+@pytest.fixture(autouse=True)
+def no_emergency_stop(monkeypatch):
+    monkeypatch.delenv("SECRETARYAI_EMERGENCY_STOP", raising=False)
+
+
+def test_no_row_means_running_and_is_cached(redis):
+    ks = KillSwitch(FakeDB(), redis)
+    assert ks.is_paused(COMPANY) is False
+    cached = json.loads(redis.get(f"lionbi:automation:{COMPANY}"))
+    assert cached["paused"] is False
+    assert 0 < redis.ttl(f"lionbi:automation:{COMPANY}") <= 30
+
+
+def test_owner_pause_and_resume_are_audited(redis):
+    db = FakeDB()
+    ks = KillSwitch(db, redis)
+    state = ks.set_paused(COMPANY, paused=True, actor_id="owner-1",
+                          actor_role="owner", reason="Something looks wrong")
+    assert state.paused and state.reason == "Something looks wrong"
+    with pytest.raises(AutomationPausedError):
+        ks.ensure_allowed(COMPANY, "send_low_stock_alert")
+    ks.set_paused(COMPANY, paused=False, actor_id="owner-1", actor_role="owner")
+    assert ks.is_paused(COMPANY) is False
+    audit = db.store["action_log"]
+    assert [a["action_type"] for a in audit] == ["automation_paused", "automation_resumed"]
+    assert audit[0]["actor"] == "owner-1"
+    assert audit[0]["reason"] == "Something looks wrong"
+    assert audit[0]["autonomy_level"] == "control"
+
+
+def test_pause_invalidates_stale_cache_immediately(redis):
+    db = FakeDB()
+    other_worker = KillSwitch(db, redis)
+    assert other_worker.is_paused(COMPANY) is False  # caches "running"
+    KillSwitch(db, redis).set_paused(COMPANY, paused=True, actor_id="o", actor_role="owner")
+    # The other worker must see the pause at once, not after the TTL.
+    assert other_worker.is_paused(COMPANY) is True
+
+
+def test_manager_needs_owner_permission(redis):
+    db = FakeDB()
+    ks = KillSwitch(db, redis)
+    with pytest.raises(KillSwitchPermissionError):
+        ks.set_paused(COMPANY, paused=True, actor_id="m", actor_role="manager")
+    with pytest.raises(KillSwitchPermissionError):
+        ks.set_manager_allowed(COMPANY, allowed=True, actor_id="m", actor_role="manager")
+    ks.set_manager_allowed(COMPANY, allowed=True, actor_id="o", actor_role="owner")
+    assert ks.set_paused(COMPANY, paused=True, actor_id="m", actor_role="manager").paused
+    for role in ("sales_rep", "viewer", "back_office", ""):
+        with pytest.raises(KillSwitchPermissionError):
+            ks.set_paused(COMPANY, paused=False, actor_id="x", actor_role=role)
+
+
+def test_fail_closed_when_state_unreadable():
+    ks = KillSwitch(BrokenDB(), BrokenRedis())
+    state = ks.state(COMPANY)
+    assert state.paused is True and state.source == "unavailable"
+
+
+def test_fail_closed_on_malformed_db_response(redis):
+    db = MagicMock()  # .data is a MagicMock, not a list
+    assert KillSwitch(db, redis).is_paused(COMPANY) is True
+
+
+def test_redis_down_falls_back_to_database():
+    db = FakeDB()
+    db.store["automation_controls"] = [{"company_id": COMPANY, "paused": True,
+                                        "allow_manager_toggle": False}]
+    assert KillSwitch(db, BrokenRedis()).is_paused(COMPANY) is True
+    db.store["automation_controls"][0]["paused"] = False
+    assert KillSwitch(db, BrokenRedis()).is_paused(COMPANY) is False
+
+
+def test_missing_company_is_paused(redis):
+    assert KillSwitch(FakeDB(), redis).is_paused("") is True
+    assert KillSwitch(FakeDB(), redis).is_paused(None) is True
+
+
+def test_platform_emergency_stop(monkeypatch, redis):
+    monkeypatch.setenv("SECRETARYAI_EMERGENCY_STOP", "true")
+    state = KillSwitch(FakeDB(), redis).state(COMPANY)
+    assert state.paused and state.source == "platform"
+
+
+def test_emergency_stop_applies_even_with_autouse_override(monkeypatch):
+    """The suite-wide 'running' fixture must never mask the platform stop."""
+    monkeypatch.setenv("SECRETARYAI_EMERGENCY_STOP", "1")
+    assert KillSwitch(FakeDB(), fakeredis.FakeRedis(decode_responses=True)).is_paused(COMPANY)
+
+
+# ── Enforcement points ──────────────────────────────────────────────────────
+
+def _paused(monkeypatch):
+    from app.safety import kill_switch as ks_mod
+    from app.safety.kill_switch import AutomationState
+
+    monkeypatch.setattr(ks_mod.KillSwitch, "state",
+                        lambda self, cid: AutomationState(True, "company", "stop"))
+
+
+@pytest.mark.asyncio
+async def test_action_engine_blocks_every_level_when_paused(monkeypatch):
+    from app.actions.engine import ActionEngine
+
+    _paused(monkeypatch)
+    db = FakeDB()
+    engine = ActionEngine(db)
+    engine._execute = AsyncMock()
+    engine._create_draft = AsyncMock()
+    for action in ("calculate_health_score", "send_low_stock_alert", "draft_customer_email"):
+        with pytest.raises(AutomationPausedError):
+            await engine.process(action, {}, COMPANY, "user-1")
+    engine._execute.assert_not_awaited()
+    engine._create_draft.assert_not_awaited()
+    statuses = {r["status"] for r in db.store["action_log"]}
+    assert statuses == {"blocked"}
+
+
+@pytest.mark.asyncio
+async def test_policy_engine_denies_non_reads_but_allows_reads(monkeypatch):
+    from app.domain.contracts import ActionClass, ActionProposal
+    from app.domain.policy import PolicyEngine
+
+    _paused(monkeypatch)
+    db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.eq.return_value \
+        .order.return_value.execute.return_value = MagicMock(data=[])
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value = MagicMock(data=[])
+    engine = PolicyEngine(COMPANY, db)
+    for cls in (ActionClass.DRAFT, ActionClass.COMMIT, ActionClass.DESTRUCTIVE):
+        decision = await engine.evaluate(ActionProposal(
+            action_type="send_email", action_class=cls, description="x",
+            company_id=COMPANY, requested_by="system"))
+        assert decision.effect == "deny" and decision.rule_name == "automation_paused"
+    decision = await engine.evaluate(ActionProposal(
+        action_type="read_invoices", action_class=ActionClass.READ, description="x",
+        company_id=COMPANY, requested_by="system"))
+    assert decision.effect == "allow"
+
+
+@pytest.mark.asyncio
+async def test_execution_gateway_stops_before_enqueue_when_paused(monkeypatch):
+    from app.safety.outbound_watchdog import OutboundMessage
+    from app.workflows.approved_execution import run_approved_external_action
+
+    _paused(monkeypatch)
+    gateway = MagicMock()
+    gateway.enqueue = AsyncMock()
+    effect = AsyncMock()
+    with pytest.raises(AutomationPausedError):
+        await run_approved_external_action(
+            gateway=gateway, company_id=COMPANY, draft_id="d", idempotency_key="k",
+            worker_id="w", external_action=effect,
+            outbound=OutboundMessage(company_id=COMPANY, channel="email",
+                                     recipients=("a@b.test",), approval_id="d"),
+            watchdog=MagicMock(),
+        )
+    gateway.enqueue.assert_not_called()
+    effect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_execution_gateway_rechecks_after_claim(monkeypatch):
+    """A pause pressed while the job waited in the queue still stops the send."""
+    from app.safety.outbound_watchdog import OutboundMessage
+    from app.workflows.approved_execution import run_approved_external_action
+
+    calls = []
+
+    def guard(company_id, op):
+        calls.append(op)
+        if len(calls) > 1:
+            raise AutomationPausedError(company_id, op, "company")
+
+    gateway = MagicMock()
+    gateway.enqueue = AsyncMock(return_value="e1")
+    gateway.claim = AsyncMock(return_value="t1")
+    gateway.finish = AsyncMock(return_value=True)
+    effect = AsyncMock()
+    with pytest.raises(AutomationPausedError):
+        await run_approved_external_action(
+            gateway=gateway, company_id=COMPANY, draft_id="d", idempotency_key="k",
+            worker_id="w", external_action=effect,
+            outbound=OutboundMessage(company_id=COMPANY, channel="email",
+                                     recipients=("a@b.test",), approval_id="d"),
+            watchdog=MagicMock(), automation_guard=guard,
+        )
+    effect.assert_not_awaited()
+    gateway.finish.assert_awaited_once_with(COMPANY, "e1", "t1", "failed")
+
+
+@pytest.mark.asyncio
+async def test_approved_email_worker_stops_when_paused(monkeypatch):
+    from app.workflows.approved_email_worker import simulate_approved_email
+
+    monkeypatch.setenv("SECRETARYAI_EMAIL_WORKER_MODE", "simulate")
+    monkeypatch.setenv("SECRETARYAI_TEST_DATABASE_ONLY", "1")
+    _paused(monkeypatch)
+    g = MagicMock()
+    g.claim_email = AsyncMock(return_value={
+        "claimed": True, "claim_token": "c", "recipient": "a@b.test",
+        "subject": "s", "body": "b", "payload_sha256": "a" * 64})
+    g.finish = AsyncMock(return_value=True)
+    send = AsyncMock()
+    with pytest.raises(AutomationPausedError):
+        await simulate_approved_email(gateway=g, company_id=COMPANY, execution_id="e",
+                                      worker_id="w", synthetic_delivery=send,
+                                      watchdog=MagicMock())
+    send.assert_not_awaited()
+    g.finish.assert_awaited_once_with(COMPANY, "e", "c", "failed")

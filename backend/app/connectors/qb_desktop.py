@@ -169,6 +169,7 @@ class QBDesktopAdapter(QuickBooksAdapter):
             balance=balance,
             status="open" if balance > 0 else "paid",
             line_items=line_items,
+            currency=self._currency(raw),
         )
 
     def _normalize_inventory_item(self, raw: dict) -> InventoryItem:

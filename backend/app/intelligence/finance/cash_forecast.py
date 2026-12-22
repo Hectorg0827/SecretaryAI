@@ -99,6 +99,7 @@ def build_cash_forecast(
     doubtful: list[dict] = []
     beyond = {"ar": ZERO, "ap": ZERO, "po": ZERO}
     basis_counts = {"customer_history": 0, "company_history": 0, "due_date": 0}
+    foreign_invoices: list[dict] = []
 
     for inv in open_invoices:
         get = (lambda k: inv.get(k)) if isinstance(inv, dict) else (lambda k: getattr(inv, k, None))
@@ -112,6 +113,11 @@ def build_cash_forecast(
             continue
         ref = {"type": "invoice", "id": str(get("qb_id") or get("id")),
                "name": clean_text(get("customer_name")), "amount": money(balance)}
+        invoice_currency = get("currency")
+        if invoice_currency and invoice_currency != currency:
+            # No exchange rate is available: keep it out rather than mix currencies.
+            foreign_invoices.append({**ref, "currency": clean_text(invoice_currency, 3)})
+            continue
         if due is None:
             unscheduled.append({**ref, "reason": "no due date"})
             continue
@@ -178,6 +184,8 @@ def build_cash_forecast(
         else:
             outflow_po[idx] += amount
 
+    if foreign_invoices:
+        exceptions.append("foreign_currency_invoices_excluded")
     threshold = low_cash_threshold
     weeks: list[dict] = []
     running = opening
@@ -234,6 +242,7 @@ def build_cash_forecast(
         "doubtful_receivables_excluded": doubtful,
         "doubtful_total": money(sum((Decimal(d["amount"]) for d in doubtful), ZERO)),
         "unscheduled": unscheduled,
+        "foreign_currency_invoices_excluded": foreign_invoices,
         "purchase_orders_excluded_already_billed": po_excluded_billed,
         "collection_timing_basis": basis_counts,
         "exceptions": sorted(set(exceptions)),

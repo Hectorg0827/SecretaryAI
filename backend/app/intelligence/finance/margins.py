@@ -58,7 +58,12 @@ def build_margin_report(
     currency = check_currency(currency)
     groups: dict[str, dict] = {}
     lines_skipped = 0
+    foreign_documents = 0
+    credits_rep_unattributed = 0
     seen_invoices: set[str] = set()
+    # Rep for a credit memo with no rep of its own: the customer's rep when every
+    # in-period invoice for that customer carries the same single rep.
+    reps_by_customer: dict[str, set[str]] = {}
 
     def group(key: str, label: str) -> dict:
         return groups.setdefault(key, {
@@ -106,19 +111,37 @@ def build_margin_report(
         seen_invoices.add(inv_id)
         if str(field(inv, "status") or "").lower() in _EXCLUDED:
             continue
+        if field(inv, "currency") and field(inv, "currency") != currency:
+            foreign_documents += 1  # No exchange rate: never mix currencies.
+            continue
         inv_date = field(inv, "date")
         if isinstance(inv_date, date) and not (start <= inv_date <= end):
             continue
+        inv_customer = str(field(inv, "customer_id") or "")
+        reps_by_customer.setdefault(inv_customer, set()).add(
+            clean_text(field(inv, "sales_rep")) or clean_text(customers.get(inv_customer, {}).get("rep"))
+            or UNASSIGNED)
         for line in field(inv, "line_items") or []:
-            add_line(sign=1, line=line, customer_id=str(field(inv, "customer_id") or ""),
+            add_line(sign=1, line=line, customer_id=inv_customer,
                      rep=field(inv, "sales_rep"), invoice_id=inv_id)
 
     credit_total = ZERO
     for memo in credit_memos:
         memo_id = str(memo.get("source_credit_memo_id") or "")
+        if memo.get("currency") and memo.get("currency") != currency:
+            foreign_documents += 1
+            continue
+        memo_customer = str(memo.get("customer_id") or "")
+        memo_rep = clean_text(memo.get("sales_rep")) or None
+        if memo_rep is None:
+            customer_reps = reps_by_customer.get(memo_customer, set())
+            if len(customer_reps) == 1:
+                memo_rep = next(iter(customer_reps))
+            elif dimension == "rep" and memo.get("line_items"):
+                credits_rep_unattributed += 1
         for line in memo.get("line_items") or []:
-            add_line(sign=-1, line=line, customer_id=str(memo.get("customer_id") or ""),
-                     rep=None, invoice_id=memo_id)
+            add_line(sign=-1, line=line, customer_id=memo_customer,
+                     rep=memo_rep, invoice_id=memo_id)
         try:
             credit_total += to_decimal(memo.get("total"), "credit memo total")
         except ValueError:
@@ -155,6 +178,10 @@ def build_margin_report(
         exceptions.append("lines_skipped_invalid")
     if totals["uncosted_revenue"]:
         exceptions.append("items_without_cost")
+    if foreign_documents:
+        exceptions.append("foreign_currency_documents_excluded")
+    if credits_rep_unattributed:
+        exceptions.append("credit_memos_rep_unattributed")
     public_rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
     return {
         "dimension": dimension, "start": start.isoformat(), "end": end.isoformat(),
@@ -173,6 +200,8 @@ def build_margin_report(
         "rows": public_rows,
         "_rows_exact": rows,
         "lines_skipped": lines_skipped,
+        "foreign_currency_documents_excluded": foreign_documents,
+        "credit_memos_rep_unattributed": credits_rep_unattributed,
         "exceptions": exceptions,
         "cost_basis": "current_quickbooks_purchase_cost_not_landed",
         "notes": [

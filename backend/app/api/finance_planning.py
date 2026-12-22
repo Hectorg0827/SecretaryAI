@@ -412,10 +412,14 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
             currency=currency,
         )
 
-    rows, skipped = [], 0
+    rows, skipped, foreign = [], 0, 0
     seen: set[str] = set()
     for inv in invoices:
         source_id = str(row_value(inv, "qb_id") or row_value(inv, "id") or "")
+        invoice_currency = row_value(inv, "currency")
+        if invoice_currency and invoice_currency != currency:
+            foreign += 1  # No exchange rate: never age a foreign balance as home currency.
+            continue
         row = {
             "tenant_id": tenant_id, "source_connection_id": SOURCE_CONNECTION,
             "source_invoice_id": source_id, "source_ref": f"quickbooks:invoice:{source_id}",
@@ -442,7 +446,7 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
         if c["bucket"] not in ("current", "unaged"):
             overdue_counts[c["customer_id"]] = overdue_counts.get(c["customer_id"], 0) + 1
     return {"result": result, "emails": emails, "overdue_counts": overdue_counts,
-            "skipped": skipped, "source_system": source_system}
+            "skipped": skipped, "foreign": foreign, "source_system": source_system}
 
 
 def _serialize_priority(row: dict) -> dict:
@@ -477,7 +481,9 @@ async def ar_collections(
         "totals": {k: money(v) for k, v in (result["totals"] or {}).items()} or None,
         "priorities": [_serialize_priority(r) for r in result["priorities"]],
         "invoice_rows_skipped": data["skipped"],
-        "exceptions": result["exceptions"] + (["invoice_rows_skipped"] if data["skipped"] else []),
+        "foreign_currency_invoices_excluded": data["foreign"],
+        "exceptions": result["exceptions"] + (["invoice_rows_skipped"] if data["skipped"] else [])
+        + (["foreign_currency_invoices_excluded"] if data["foreign"] else []),
         "reminder_drafts_enabled": get_settings().finance_collection_reminder_drafts_enabled,
     }, source="connected_data")
 

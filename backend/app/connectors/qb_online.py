@@ -43,6 +43,15 @@ def _is_sales_rep_field(name: object) -> bool:
     return isinstance(name, str) and " ".join(name.casefold().split()) in _SALES_REP_FIELD_NAMES
 
 
+def _source_currency(raw: dict) -> str | None:
+    """QBO CurrencyRef.value when present (multicurrency companies), else None."""
+    ref = raw.get("CurrencyRef")
+    value = ref.get("value") if isinstance(ref, dict) else None
+    if isinstance(value, str) and len(value.strip()) == 3 and value.strip().isalpha():
+        return value.strip().upper()
+    return None
+
+
 def _invoice_sales_rep(raw: dict) -> str | None:
     """Value of the invoice's 'Sales Rep' custom field, or None when blank/absent."""
     fields = raw.get("CustomField")
@@ -449,6 +458,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             status=self._invoice_status(raw, total, balance),
             line_items=line_items,
             sales_rep=_invoice_sales_rep(raw),
+            currency=_source_currency(raw),
         )
 
     def _normalize_invoice_summary(self, raw: dict) -> Invoice:
@@ -484,6 +494,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             status=self._invoice_status(raw, total, balance),
             line_items=[],  # Not loaded by this explicitly header-only method.
             line_items_observed=False,
+            currency=_source_currency(raw),
         )
 
     def _normalize_inventory_item(self, raw: dict) -> InventoryItem:
@@ -815,6 +826,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             result.append({
                 "source_credit_memo_id": str(item["Id"]), "customer_id": customer_id,
                 "customer_name": customer_name, "txn_date": item.get("TxnDate"),
+                "sales_rep": _invoice_sales_rep(item),
                 "total": decimal_field(item.get("TotalAmt"), "QBO CreditMemo TotalAmt"),
                 "currency": self._currency(item), "line_items": lines,
             })

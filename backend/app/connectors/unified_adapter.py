@@ -430,6 +430,52 @@ class UnifiedDataAdapter:
             raise RuntimeError("QuickBooks Online sandbox connection unavailable")
         return await self._qb.get_profit_loss_report_read_only(date_from, date_to)
 
+    # ------------------------------------------------------------------
+    # Finance planning (read-only QuickBooks Online / Desktop)
+    # ------------------------------------------------------------------
+
+    def finance_source_system(self) -> str:
+        if isinstance(self._qb, QBOnlineAdapter):
+            return "quickbooks_online"
+        if isinstance(self._qb, QBDesktopAdapter):
+            return "quickbooks_desktop"
+        raise RuntimeError("No QB connector configured")
+
+    async def _finance_read(self, method: str, *args):
+        if not self._qb:
+            raise RuntimeError("No QB connector configured")
+        reader = getattr(self._qb, method, None)
+        if reader is None:
+            raise RuntimeError("This QuickBooks connection cannot provide that finance data")
+        return await reader(*args)
+
+    async def get_open_bills_read_only(self) -> list[dict]:
+        return await self._finance_read("get_open_bills_read_only")
+
+    async def get_vendor_credits_read_only(self) -> list[dict]:
+        return await self._finance_read("get_vendor_credits_read_only")
+
+    async def get_bank_balances_read_only(self) -> list[dict]:
+        return await self._finance_read("get_bank_balances_read_only")
+
+    async def get_customer_payments_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        return await self._finance_read("get_customer_payments_read_only", date_from, date_to)
+
+    async def get_credit_memos_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        return await self._finance_read("get_credit_memos_read_only", date_from, date_to)
+
+    async def get_item_costs_read_only(self) -> dict[str, dict]:
+        return await self._finance_read("get_item_costs_read_only")
+
+    async def get_open_purchase_orders_read_only(self) -> list[dict]:
+        return await self._finance_read("get_open_purchase_orders_read_only")
+
+    async def get_invoices_between(self, date_from: date, date_to: date) -> list[Invoice]:
+        """Full invoices (with product lines) issued in [date_from, date_to]."""
+        if not self._qb:
+            raise RuntimeError("No QB connector configured")
+        return await self._qb.get_invoices(date_from, date_to)
+
     async def get_purchase_orders(self) -> list[PurchaseOrder]:
         if not self._qb:
             raise RuntimeError("No QB connector configured")

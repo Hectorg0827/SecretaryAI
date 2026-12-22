@@ -703,6 +703,10 @@ class VeteranToolRuntime:
             if self.adapter is not None:
                 allowed.append("inspect_pricing_and_margin_benchmarks")
 
+        # Read-only finance planning tools, gated by exact finance scopes.
+        from app.ai.finance_tools import authorized_finance_tools
+        allowed.extend(authorized_finance_tools(role, has_adapter=self.adapter is not None))
+
         # Pricing & cost tools (app.ai.pricing_tools): owner, manager, pricing_billbacks.
         from app.ai.pricing_tools import authorized_pricing_tools
 
@@ -717,9 +721,10 @@ class VeteranToolRuntime:
 
     def tool_schemas(self) -> list[dict[str, Any]]:
         from app.ai.brand_portfolio_tools import TOOL_SCHEMAS as brand_schemas
+        from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS
         from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS
 
-        schemas = {**_ALL_TOOL_SCHEMAS, **PRICING_TOOL_SCHEMAS, **brand_schemas}
+        schemas = {**_ALL_TOOL_SCHEMAS, **FINANCE_TOOL_SCHEMAS, **PRICING_TOOL_SCHEMAS, **brand_schemas}
         return [schemas[name] for name in self.authorized_tool_names()]
 
     async def _get_customers_and_invoices_365(self) -> tuple[list, list]:
@@ -767,6 +772,11 @@ class VeteranToolRuntime:
                 return self._tool_logistics(str(params.get("question") or "shipment overview"))
             if tool_name == "inspect_compliance_readiness":
                 return await self._tool_compliance()
+            from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS, execute_finance_tool
+            if tool_name in FINANCE_TOOL_SCHEMAS:
+                return await execute_finance_tool(
+                    tool_name, params, user=self.user, adapter=self.adapter, db=self.db,
+                )
             from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS, run_pricing_tool
 
             if tool_name in PRICING_TOOL_SCHEMAS:

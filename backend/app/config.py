@@ -122,6 +122,9 @@ class Settings(BaseSettings):
     # v1 module switches — off by default until module-specific launch gates pass
     logistics_enabled: bool = False
     compliance_enabled: bool = False
+    # Finance: create AR collection-reminder DRAFTS in the approval queue.
+    # Off by default. Drafts are never sent automatically.
+    finance_collection_reminder_drafts_enabled: bool = False
 
     # Ocean container tracking (Logistics v1.1). Off by default; also requires
     # logistics_enabled. Keys come only from the environment, never the client.

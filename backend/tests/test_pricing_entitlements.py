@@ -17,10 +17,11 @@ from fastapi import HTTPException
 
 from app.services import entitlements as ent
 
-MIGRATION = (
-    Path(__file__).resolve().parents[1]
-    / "supabase" / "migrations" / "20261221150000_pricing_tiers_and_entitlements.sql"
-)
+_MIGRATIONS = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
+# The table, RLS and grants come from the first pricing migration.
+MIGRATION_SCHEMA = _MIGRATIONS / "20261221150000_pricing_tiers_and_entitlements.sql"
+# Prices and plan contents come from the latest pricing seed.
+MIGRATION = _MIGRATIONS / "20261222160000_pricing_update_2026_12_22.sql"
 
 
 class _Query:
@@ -55,10 +56,13 @@ def test_public_tiers_and_prices_in_integer_cents():
     public = [p for p in ent.PLANS.values() if p.is_public]
     assert [p.id for p in sorted(public, key=lambda p: p.sort_order)] == [
         "starter", "professional", "enterprise"]
-    assert ent.PLANS["starter"].price_monthly_cents == 29_900
-    assert ent.PLANS["professional"].price_monthly_cents == 59_900
-    assert ent.PLANS["enterprise"].price_monthly_cents == 99_900
-    assert ent.PLANS["enterprise"].price_monthly_max_cents == 149_900
+    assert ent.PLANS["starter"].price_monthly_cents == 39_900
+    assert ent.PLANS["professional"].price_monthly_cents == 69_900
+    assert ent.PLANS["enterprise"].price_monthly_cents == 109_900
+    assert ent.PLANS["enterprise"].price_monthly_max_cents == 159_900
+    # Yearly is exactly ten months (two months free) on every public plan.
+    for plan in public:
+        assert plan.price_yearly_cents == plan.price_monthly_cents * 10, plan.id
     for plan in ent.PLANS.values():
         for value in (plan.price_monthly_cents, plan.price_yearly_cents,
                       plan.revenue_band_min_cents):
@@ -81,6 +85,9 @@ def test_tiers_are_strict_supersets_and_logistics_is_professional():
     assert ent.minimum_plan_for("logistics_pipeline").id == "professional"
     assert ent.minimum_plan_for("api_access").id == "enterprise"
     assert ent.minimum_plan_for("dashboard").id == "starter"
+    # 2026-12-22 owner decision: Desktop helper in every plan, WhatsApp from Professional.
+    assert ent.minimum_plan_for("qb_desktop").id == "starter"
+    assert ent.minimum_plan_for("whatsapp").id == "professional"
     for plan in ent.PLANS.values():
         assert set(plan.features) <= set(ent.FEATURE_LABELS)
 
@@ -129,10 +136,18 @@ def test_migration_seed_matches_catalog_entitlements():
 
 
 def test_migration_is_backend_only_and_has_no_price_ids():
-    sql = _sql()
+    sql = MIGRATION_SCHEMA.read_text()
     assert "enable row level security" in sql
     assert "revoke all on table public.plan_entitlements from public, anon, authenticated" in sql
-    assert not re.search(r"price_[A-Za-z0-9]{8,}", sql.replace("price_monthly", "").replace("price_yearly", ""))
+    for text in (sql, _sql()):
+        assert not re.search(r"price_[A-Za-z0-9]{8,}", text.replace("price_monthly", "").replace("price_yearly", ""))
+
+
+def test_price_update_changes_data_only():
+    code = [line.split("--", 1)[0] for line in _sql().lower().splitlines()]
+    sql = "\n".join(code)
+    for forbidden in ("grant ", "revoke ", "create table", "alter table", "drop ", "policy", "truncate"):
+        assert forbidden not in sql, forbidden
     assert "truncate" not in sql.lower()
 
 
@@ -344,10 +359,10 @@ def test_plans_endpoint_hides_legacy_and_price_ids():
         _restore(saved)
     assert [p["id"] for p in body["plans"]] == ["starter", "enterprise"]
     starter = body["plans"][0]
-    assert starter["price_monthly_cents"] == 29_900
+    assert starter["price_monthly_cents"] == 39_900
     assert "logistics_pipeline" not in starter["entitlements"]
     assert "stripe_price_id_monthly" not in starter
-    assert body["plans"][1]["price_monthly_max_cents"] == 149_900
+    assert body["plans"][1]["price_monthly_max_cents"] == 159_900
 
 
 def test_entitlements_endpoint_reports_current_plan_and_upgrades():

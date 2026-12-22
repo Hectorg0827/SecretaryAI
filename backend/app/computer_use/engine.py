@@ -80,7 +80,7 @@ class ComputerUseEngine:
             Extracted data as a structured dict, or {} if extraction failed.
         """
         # Kill switch: no screen control at all while automation is paused.
-        from app.safety.kill_switch import ensure_automation_allowed
+        from app.safety.kill_switch import AutomationPausedError, ensure_automation_allowed
         ensure_automation_allowed(self.company_config.get("id"), "computer_use", db=self._db)
 
         await self._audit("computer_use_start", {"app": app_name, "task": task})
@@ -165,6 +165,16 @@ class ComputerUseEngine:
                         "content": f"ACTION BLOCKED: {reason}. Please try a different approach.",
                     })
                     continue
+
+                # Kill switch again, right before every click/keystroke, so a
+                # pause also stops a session that is already running.
+                try:
+                    ensure_automation_allowed(
+                        self.company_config.get("id"), "computer_use_action", db=self._db)
+                except AutomationPausedError:
+                    await self._audit("computer_use_stopped_by_kill_switch",
+                                      {"app": app_name, "steps": steps})
+                    raise
 
                 # Execute the action
                 from app.computer_use.action_executor import ActionExecutor

@@ -382,3 +382,51 @@ async def test_computer_use_engine_refuses_when_paused(monkeypatch):
     with pytest.raises(AutomationPausedError):
         await eng.extract_data("ScribeBase", "read orders")
     eng._audit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_computer_use_pause_mid_session_stops_before_next_action(monkeypatch):
+    """Pausing while a session is running must stop the very next click."""
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    from app.safety import kill_switch as ks_mod
+    from app.safety.kill_switch import AutomationState
+
+    if "anthropic" not in sys.modules:
+        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(AsyncAnthropic=MagicMock()))
+    from app.computer_use import engine as cu_engine
+    from app.computer_use import action_executor, screenshot_manager
+
+    checks = []
+
+    def state(self, cid):
+        checks.append(cid)
+        # Running at session start, paused from then on.
+        return AutomationState(len(checks) > 1, "company")
+
+    monkeypatch.setattr(ks_mod.KillSwitch, "state", state)
+    monkeypatch.setattr(cu_engine.anthropic, "AsyncAnthropic", MagicMock())
+    shots = MagicMock()
+    shots.capture_b64 = AsyncMock(return_value="png")
+    monkeypatch.setattr(screenshot_manager, "ScreenshotManager", lambda: shots)
+    execute = AsyncMock()
+    monkeypatch.setattr(action_executor.ActionExecutor, "execute", execute)
+
+    eng = cu_engine.ComputerUseEngine({"id": COMPANY}, db=MagicMock())
+    eng._audit = AsyncMock()
+    eng.safety = MagicMock()
+    eng.safety.check_action.return_value = (True, "")
+    click = SimpleNamespace(type="tool_use", name="computer", id="t1",
+                            input={"action": "left_click", "coordinate": [10, 10]})
+    eng.client = MagicMock()
+    eng.client.messages.create = AsyncMock(
+        return_value=SimpleNamespace(content=[click], stop_reason="tool_use"))
+
+    with pytest.raises(AutomationPausedError):
+        await eng.extract_data("ScribeBase", "read orders")
+    execute.assert_not_awaited()
+    assert len(checks) == 2
+    events = [c.args[0] for c in eng._audit.await_args_list]
+    assert "computer_use_stopped_by_kill_switch" in events

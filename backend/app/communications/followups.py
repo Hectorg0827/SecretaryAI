@@ -23,10 +23,10 @@ MAX_ITEMS = 50
 _MARKER_RE = re.compile(
     r"^\s*(?:[-*•]\s*)?(?:\[\s?\]\s*)?"
     r"(?:action(?:\s+item)?s?|todo|to-do|follow[- ]?up|next\s+step|ai|"
-    r"acci[oó]n|pendiente|seguimiento|tarea|pr[oó]ximo\s+paso)\s*[:\-–]\s*(.+)$",
+    r"acci[oó]n|pendiente|seguimiento|tarea|pr[oó]ximo\s+paso)\s*[:\-–](.+)$",
     re.I,
 )
-_CHECKBOX_RE = re.compile(r"^\s*[-*•]?\s*\[\s?\]\s*(.+)$")
+_CHECKBOX_RE = re.compile(r"^\s*(?:[-*•]\s*)?\[\s?\](.+)$")
 _OWNER_VERB_RE = re.compile(
     r"^\s*(?:[-*•]\s*)?@?([A-ZÁÉÍÓÚÑ][\wáéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][\wáéíóúñ]+)?)\s+"
     r"(to|will|needs\s+to|should|must|va\s+a|debe|tiene\s+que|se\s+encarga\s+de)\s+(.{4,})$"

@@ -16,7 +16,7 @@ from typing import Awaitable, Callable, Optional
 from app.communications.untrusted import DATA_ONLY_PREAMBLE, fence
 
 LANGUAGES = ("en", "es")
-_EMAIL_RE = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
+_EMAIL_FORBIDDEN = frozenset(" \t\r\n\f\v<>,;@")
 
 AICall = Callable[[str], Awaitable[str]]
 
@@ -26,7 +26,16 @@ class DraftValidationError(ValueError):
 
 
 def valid_recipient(address: str) -> bool:
-    return isinstance(address, str) and 3 <= len(address) <= 320 and bool(_EMAIL_RE.match(address.strip()))
+    """Linear-time check (no regex) so hostile input cannot cause slow matching."""
+    if not isinstance(address, str) or not 3 <= len(address) <= 320:
+        return False
+    local, sep, domain = address.strip().partition("@")
+    if not sep or not local or not domain:
+        return False
+    if any(ch in _EMAIL_FORBIDDEN for ch in local) or any(ch in _EMAIL_FORBIDDEN for ch in domain):
+        return False
+    head, dot, tail = domain.rpartition(".")
+    return bool(dot and head and tail)
 
 
 def reply_subject(subject: str, language: str) -> str:

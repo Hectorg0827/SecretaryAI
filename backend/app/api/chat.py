@@ -615,6 +615,28 @@ def _verified_finance_chat_context(user: dict, db) -> str:
     }, ensure_ascii=False, default=str)
 
 
+def _company_knowledge_context(db, company_id: str, role: str, question: str) -> str:
+    """Role-visible company docs for Lola's grounding (BM25, cited, data-only)."""
+    from app.auth.rbac import ROLE_PERMISSIONS
+    from app.intelligence.team import knowledge, role_home
+
+    if "use_team_workspace" not in ROLE_PERMISSIONS.get(role, set()):
+        return ""
+    try:
+        docs = (db.table("knowledge_docs")
+                .select("id,company_id,title,body,category,visible_roles,archived_at")
+                .eq("company_id", company_id).is_("archived_at", "null")
+                .limit(500).execute().data)
+    except Exception:
+        log.warning("Company knowledge base unavailable for chat grounding")
+        return ""
+    if not isinstance(docs, list):
+        return ""
+    docs = [d for d in docs if isinstance(d, dict) and d.get("company_id") == company_id]
+    block = knowledge.chat_context(docs, question, role=role)
+    return f"{block}\n{role_home.lola_scope_note(role)}" if block else ""
+
+
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
 @router.post("/message")
@@ -720,6 +742,10 @@ async def send_message(
         )
         if extra_dept_context:
             data_summary = f"{data_summary}\n\n{extra_dept_context}"
+
+    # Company knowledge base: only documents this role may see, as delimited
+    # data with [doc:<id>] citations. Never fails the chat if unavailable.
+    data_summary += _company_knowledge_context(db, company_id, role, focus + request.message)
 
     if ui_context is not None:
         data_summary += (

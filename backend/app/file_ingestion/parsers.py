@@ -60,10 +60,13 @@ _ORDER_COLUMN_MAP: dict[str, str] = {
     "fulfillment status": "status",
 }
 
+# Order matters: the most specific kind first. A sub-distributor's
+# "warehouse depletion report" with a "Qty" column is a depletion report, not
+# an inventory report.
 _REPORT_TYPE_KEYWORDS: dict[str, list[str]] = {
-    "inventory": ["inventory", "stock", "warehouse", "on_hand", "onhand", "qty"],
+    "depletion_report": ["depletion", "deplete", "velocity"],
+    "inventory": ["inventory", "stock", "warehouse", "on_hand", "onhand", "on hand", "qty"],
     "orders": ["order", "invoice", "sales", "shipment"],
-    "depletion_report": ["depletion", "deplete", "movement", "velocity"],
     "customs": ["customs", "cbp", "import", "entry", "broker", "duty"],
 }
 
@@ -161,10 +164,23 @@ def parse_file(path: str) -> dict | None:
         headers = list(rows[0].keys()) if rows else []
         report_type = detect_report_type(p.name, headers)
 
-        if report_type == "inventory":
+        if suffix == ".pdf" and report_type == "unknown":
+            report_type = detect_report_type(p.name, raw_text.lower().split()[:200])
+
+        # Structured, Decimal-quantity records for warehouse inventory and
+        # sub-distributor depletion reports (CSV, Excel or PDF text).
+        from app.file_ingestion.supply_reports import parse_supply_pdf_text, parse_supply_rows
+        supply: dict = {"records": [], "warnings": [], "as_of": None}
+        if report_type in ("inventory", "depletion_report"):
+            supply = (parse_supply_pdf_text(raw_text, report_type, p.name) if suffix == ".pdf"
+                      else parse_supply_rows(rows, report_type, p.name))
+
+        if report_type == "inventory" and suffix != ".pdf":
             rows = normalize_inventory_report(rows)
         elif report_type == "orders":
             rows = normalize_order_report(rows)
+        if suffix == ".pdf" and supply["records"]:
+            rows = supply["records"]
 
         return {
             "filename": p.name,
@@ -172,6 +188,9 @@ def parse_file(path: str) -> dict | None:
             "rows": rows,
             "raw_text": raw_text,
             "row_count": len(rows),
+            "records": supply["records"],
+            "parse_warnings": supply["warnings"],
+            "as_of": supply["as_of"],
         }
     except Exception as exc:
         log.warning("parse_file: failed for %s: %s", path, exc)

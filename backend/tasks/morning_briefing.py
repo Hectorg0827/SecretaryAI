@@ -69,6 +69,19 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             if held_text:
                 data_summary = f"{data_summary}\n\n{held_text}"
 
+            from app.leadership.briefing import leadership_briefing_additions
+            data_summary, briefed_findings = leadership_briefing_additions(
+                db, company["id"], data_summary,
+            )
+            # Pricing health + cost creep from stored results (no QB calls).
+            try:
+                from app.scheduler.pricing_health import pricing_briefing_section
+                pricing_text = pricing_briefing_section(db, company["id"])
+                if pricing_text:
+                    data_summary = f"{data_summary}\n\n{pricing_text}"
+            except Exception:
+                log.warning("Briefing pricing section skipped")
+
             asyncio.run(
                 generate_morning_briefing(
                     company_id=company["id"],
@@ -81,6 +94,12 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             # Only after the briefing was produced: remember what it reported.
             if alert_result is not None:
                 save_alert_history(db, company["id"], alert_result)
+            if briefed_findings:
+                try:
+                    from app.leadership.research import mark_briefed
+                    mark_briefed(db, company["id"], briefed_findings)
+                except Exception:
+                    log.warning("Briefing research findings not marked as shown")
             log.info(
                 "Morning briefing + dashboard snapshot stored for company %s",
                 company["id"],

@@ -234,7 +234,8 @@ Include:
 2. Inventory status (any critical or low items)
 3. Account health (accounts that are slowing, at risk or dormant)
 4. Open issues / anomalies detected
-5. Recommended actions for next week (max 3 bullets)
+5. Progress on company goals, if any are listed in the data (on track / behind)
+6. Recommended actions for next week (max 3 bullets)
 
 Use only the business data below. If a figure is not in it, say it is not
 available; never estimate or invent numbers.

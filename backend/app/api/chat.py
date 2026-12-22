@@ -764,6 +764,8 @@ async def send_message(
         else VeteranToolRuntime(user=user, adapter=adapter, db=db)
     )
     full_response: list[str] = []
+    from app.team_link.chat_hook import team_link_chat_suggestion
+    team_link_offer = team_link_chat_suggestion(db, user, request.message)
 
     async def generate():
         with veteran_tool_scope(tool_runtime):
@@ -805,6 +807,10 @@ async def send_message(
         if action:
             log.info("Action detected in chat response: %s", action.get("action_type"))
             yield f"data: {json.dumps({'action': action, 'conversation_id': conversation_id})}\n\n"
+
+        # 8. Team Link: offer to ask a teammate who holds this data (never auto-sent).
+        if team_link_offer:
+            yield f"data: {json.dumps({'team_link': team_link_offer, 'conversation_id': conversation_id})}\n\n"
 
         yield f"data: {json.dumps({'done': True, 'conversation_id': conversation_id})}\n\n"
 

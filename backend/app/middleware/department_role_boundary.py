@@ -36,7 +36,8 @@ _BY_ROLE: dict[str, tuple[tuple[str, str], ...]] = {
         ("GET", r"/api/inventory/?"),
         ("GET", r"/api/inventory/alerts"),
         ("GET", r"/api/inventory/[^/]+/forecast"),
-        ("POST", r"/api/warehouse/(pick-plan|cycle-count|capacity|claim-preview)"),
+        # Read-only warehouse previews, mounted under the logistics router.
+        ("POST", r"/api/logistics/warehouse/(pick-plan|cycle-count|capacity|claim-preview)"),
     ),
     "compliance": (),
     "accounting": (

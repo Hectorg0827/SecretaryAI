@@ -46,7 +46,11 @@ def test_finance_roles_unchanged():
 @pytest.mark.parametrize("role,method,path,allowed", [
     ("warehouse", "GET", "/api/inventory", True),
     ("warehouse", "GET", "/api/inventory/alerts", True),
-    ("warehouse", "POST", "/api/warehouse/pick-plan", True),
+    ("warehouse", "POST", "/api/logistics/warehouse/pick-plan", True),
+    ("warehouse", "POST", "/api/logistics/warehouse/claim-preview", True),
+    ("warehouse", "POST", "/api/warehouse/pick-plan", False),  # no such route
+    ("warehouse", "POST", "/api/logistics/orders", False),
+    ("warehouse", "GET", "/api/logistics/warehouse/pick-plan", False),
     ("warehouse", "GET", "/api/accounts", False),
     ("warehouse", "GET", "/api/finance/workspace", False),
     ("warehouse", "POST", "/api/inventory", False),
@@ -116,3 +120,18 @@ def test_invite_flow_accepts_new_roles_only():
     for role in ("owner", "back_office", "viewer"):
         with pytest.raises(ValidationError):
             team.InviteTeamRequest(email="a@b.co", full_name="Ana Test", role=role)
+
+
+
+@pytest.mark.parametrize("name", ["pick-plan", "cycle-count", "capacity", "claim-preview"])
+def test_warehouse_role_reaches_the_real_mounted_preview_routes(name):
+    """The allowlist must name routes the app actually serves: the boundary
+    must not 403, so the route's own body validation (422) answers."""
+    from app.main import app
+    token = create_access_token({"sub": "u1", "company_id": "c1", "role": "warehouse"})
+    with TestClient(app) as client:
+        real = client.post(f"/api/logistics/warehouse/{name}", json={},
+                           headers={"Authorization": f"Bearer {token}"})
+        assert real.status_code == 422, real.text
+        legacy = client.get("/api/accounts", headers={"Authorization": f"Bearer {token}"})
+        assert legacy.status_code == 403

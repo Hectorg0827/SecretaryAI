@@ -34,6 +34,7 @@ app = Celery(
         "tasks.connector_health",
         "tasks.ingestion_scheduler",
         "tasks.cu_worker",
+        "tasks.pricing_health",
     ],
 )
 
@@ -129,5 +130,15 @@ app.conf.beat_schedule = {
     "cu-worker": {
         "task": "tasks.cu_worker.process_pending_jobs",
         "schedule": crontab(minute="*/2"),
+    },
+    # Pricing health report for the month that ended — 1st of month, 5:10 AM UTC
+    "pricing-health-monthly": {
+        "task": "tasks.pricing_health.monthly_report_all",
+        "schedule": crontab(day_of_month=1, hour=5, minute=10),
+    },
+    # Cost creep check from stored shipment costs — daily 5:40 AM UTC (DB only)
+    "pricing-cost-creep": {
+        "task": "tasks.pricing_health.cost_creep_all",
+        "schedule": crontab(hour=5, minute=40),
     },
 }

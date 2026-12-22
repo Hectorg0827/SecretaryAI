@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
-  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, OctagonPause,
+  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, OctagonPause, Bell,
 } from 'lucide-react';
 import { AutomationKillSwitch } from '../components/safety/AutomationKillSwitch';
 import { api, IntegrationsResponse } from '../lib/api';
@@ -11,7 +11,9 @@ import { DEFAULT_DESKTOP_DOWNLOADS, detectUserOS } from '../components/onboardin
 import { BillingStatus, type BillingReturn } from '../components/BillingStatus';
 import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
+import { AlertChannelsSection } from './AlertChannelsSection';
 import { ARPreviewCheck } from '../components/ARPreviewCheck';
+import { QuietHoursSettings } from '../components/lola/QuietHoursSettings';
 import toast from 'react-hot-toast';
 
 interface Section { id: string; label: string; icon: React.ElementType; }
@@ -22,6 +24,7 @@ const SECTIONS: Section[] = [
   { id: 'briefing',     label: 'Briefing',        icon: Mail         },
   { id: 'automation',   label: 'Stop automation',  icon: OctagonPause },
   { id: 'security',     label: 'Security',         icon: ShieldCheck  },
+  { id: 'alerts',       label: 'Alerts',           icon: Bell         },
   { id: 'team',         label: 'Team',             icon: Users        },
   { id: 'billing',      label: 'Billing',          icon: CreditCard   },
 ];
@@ -777,8 +780,8 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
 function readInitialTab(role: string, billingReturn: BillingReturn | null): string {
   if (billingReturn && role === 'owner') return 'billing';
   const requested = new URLSearchParams(window.location.search).get('tab');
-  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'automation', 'security', 'team', 'billing']);
-  const validForManager = new Set(['integrations', 'desktop', 'automation', 'security']);
+  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'automation', 'security', 'alerts', 'team', 'billing']);
+  const validForManager = new Set(['integrations', 'desktop', 'automation', 'security', 'alerts']);
   const allowed = role === 'owner' ? validForOwner : validForManager;
   return requested && allowed.has(requested) ? requested : 'integrations';
 }
@@ -1124,7 +1127,13 @@ export function Settings() {
             </div>
           )}
           {active === 'security' && (
-            <TwoFASection />
+            <>
+              <TwoFASection />
+              <div className="mt-4 rounded-xl border border-slate-200 bg-white p-5"><QuietHoursSettings /></div>
+            </>
+          )}
+          {active === 'alerts' && (
+            <AlertChannelsSection />
           )}
           {active === 'team' && role === 'owner' && (
             <TeamSection />

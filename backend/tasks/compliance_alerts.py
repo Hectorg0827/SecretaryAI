@@ -12,14 +12,19 @@ async def _notify_compliance(db, company_id: str, critical: int, warning: int) -
     Send a push notification to all devices in the company when there are
     critical or warning compliance alerts.
     """
-    from app.api.notifications import send_push_notifications
+    from app.scheduler.alert_routing import dispatch_company_alert
+
+    async def _routed_push(*, db, company_id, title, body, data):
+        # Honours each user's quiet hours; critical alerts are urgent and go now.
+        await dispatch_company_alert(db, company_id, title=title, body=body,
+                                     data=data, alert_type="compliance_alert")
 
     if critical > 0:
         parts = [f"{critical} critical"]
         if warning > 0:
             parts.append(f"{warning} warning")
         body = f"{', '.join(parts)} alert{'s' if (critical + warning) > 1 else ''} require your attention."
-        await send_push_notifications(
+        await _routed_push(
             db=db,
             company_id=company_id,
             title="Compliance alerts",
@@ -27,7 +32,7 @@ async def _notify_compliance(db, company_id: str, critical: int, warning: int) -
             data={"type": "compliance_alert", "critical": critical, "warning": warning},
         )
     elif warning > 0:
-        await send_push_notifications(
+        await _routed_push(
             db=db,
             company_id=company_id,
             title="Compliance reminders",

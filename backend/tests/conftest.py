@@ -77,9 +77,10 @@ def _subscription_dependencies():
     found = {}
 
     def collect(call):
-        if callable(call) and "require_active_subscription" in getattr(
-            call, "__qualname__", ""
-        ):
+        qualname = getattr(call, "__qualname__", "") if callable(call) else ""
+        # Plan entitlements are covered explicitly (without this override) in
+        # tests/test_pricing_entitlements.py, like the paywall in test_paywall.py.
+        if "require_active_subscription" in qualname or qualname.startswith("require_entitlement"):
             found[call] = True
 
     def walk(dependant):

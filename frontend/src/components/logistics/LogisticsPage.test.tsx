@@ -120,7 +120,8 @@ describe('logistics reorder queue', () => {
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
 
     await click(button(container, 'Refresh'));
-    expect(get).toHaveBeenCalledTimes(2);
+    // The page also reads the plan once (PlanGate); count inventory reads only.
+    expect(get.mock.calls.filter(([path]) => path === '/api/inventory/alerts')).toHaveLength(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.querySelectorAll('tbody tr')).toHaveLength(3);
   });

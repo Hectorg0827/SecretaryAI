@@ -16,19 +16,21 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "view_financials", "trigger_actions", "run_reports", "draft_purchase_orders",
         "view_inventory", "view_orders", "view_customers", "view_own_accounts",
         "view_dashboard", "manage_inventory", "view_finance_workspace", "view_pricing",
+        "use_team_workspace", "manage_team_tasks", "manage_knowledge",
     },
     "manager": {
         "view_all", "approve_actions", "trigger_actions", "view_financials",
         "run_reports", "draft_purchase_orders", "view_inventory", "view_orders",
         "view_customers", "view_own_accounts", "view_dashboard", "manage_inventory",
         "view_finance_workspace", "view_pricing",
+        "use_team_workspace", "manage_team_tasks", "manage_knowledge",
     },
     "sales_rep": {
-        "view_own_accounts", "view_inventory",
+        "view_own_accounts", "view_inventory", "use_team_workspace",
     },
     "back_office": {
         "view_inventory", "view_orders", "run_reports", "view_customers",
-        "draft_purchase_orders",
+        "draft_purchase_orders", "use_team_workspace",
     },
     "viewer": {
         "view_dashboard",
@@ -39,6 +41,15 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "ar_specialist": {"view_finance_workspace"},
     "ap_specialist": {"view_finance_workspace"},
     "pricing_billbacks": {"view_finance_workspace", "view_pricing"},
+    # Department staff roles (2026-12-21). Each is least-privilege and is also
+    # confined to an explicit endpoint allowlist by DepartmentRoleBoundary
+    # middleware, so a legacy route that only authenticates cannot leak data.
+    # warehouse: receipts, inbound purchase orders, stock and pick/count tools.
+    "warehouse": {"view_inventory", "view_orders", "use_team_workspace"},
+    # compliance: the compliance calendar snapshot, tasks and company docs.
+    "compliance": {"view_compliance_calendar", "use_team_workspace"},
+    # accounting: AR/AP document counts only (finance scopes ar + ap).
+    "accounting": {"view_finance_workspace", "use_team_workspace"},
 }
 
 

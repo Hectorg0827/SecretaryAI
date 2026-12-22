@@ -123,6 +123,12 @@ echo '::warning::Logistics release NO-GO: service-role parent company deletion c
 echo '── testing REVIEW-ONLY parent DELETE revocation mitigation in disposable PostgreSQL'
 psql -v ON_ERROR_STOP=1 -f scripts/test_company_delete_revoke_proposal.sql
 echo '::warning::Parent grant-only mitigation is NOT deployable until service-role registration cleanup and lawful-erasure workflow are refactored.'
+echo '── issue #206: company FK RESTRICT keeps logistics history (rolled back in disposable PostgreSQL)'
+psql -v ON_ERROR_STOP=1 -f scripts/test_logistics_company_delete_restrict.sql
+echo '✓ A company with logistics history cannot be hard-deleted by service_role or owner; no-history deletion and explicit erasure still work.'
+echo '── lot ledger, SKU supply profiles and vessel tracking tables (rolled back in disposable PostgreSQL)'
+psql -v ON_ERROR_STOP=1 -f scripts/test_import_inventory_traceability.sql
+echo '✓ Server-only, tenant-policied, append-only lot ledger with RESTRICT company FK.'
 
 
 
@@ -135,6 +141,12 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20250327000006_qbo_token_
 psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261024053100_private_morning_briefings.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_procurement_briefing_schema.sql
 echo '✓ Procurement, QBO expiry and briefing checks passed.'
+
+echo '── validating staff roles and team workspace (tasks, onboarding, knowledge, office)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221110000_department_staff_roles.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221110100_team_workspace.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_team_workspace.sql
+echo '✓ Team workspace tenant isolation, same-company people and grants passed.'
 
 
 
@@ -195,6 +207,22 @@ echo '── validating product brand overrides (sales report)'
 psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129130000_product_brand_overrides.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_product_brand_overrides.sql
 echo '✓ Product brand overrides are server-only, tenant-keyed and non-deletable.'
+
+echo '── validating owner goals, watch items and research findings'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221020000_owner_goals_watch_research.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_owner_goals_watch_research.sql
+echo '✓ Goals, watch items and findings are server-only, tenant-keyed and non-deletable.'
+
+echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090100_compliance_rulebook_seed.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_compliance_department.sql
+echo '✓ Unverified seeds, verified-evidence rules, tenant isolation and append-only history passed.'
+
+echo '── validating email triage, attachment extraction and follow-up tables'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221100000_email_communications.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_email_communications.sql
+echo '✓ Email communication tables are server-only, tenant-scoped and non-truncatable.'
 
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql

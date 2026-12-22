@@ -72,3 +72,6 @@ logs/
 
 # Local Redis snapshots written by test runs
 dump.rdb
+
+# QuickBooks Desktop connector staged for the Windows installer (built, never committed)
+desktop/src-tauri/resources/SecretaryAIConnector*

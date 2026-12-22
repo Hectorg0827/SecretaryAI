@@ -48,6 +48,7 @@ class ActionEngine:
         "draft_customer_email": "draft_and_wait",
         "draft_purchase_order": "draft_and_wait",
         "draft_rep_assignment": "draft_and_wait",
+        "draft_collection_reminder": "draft_and_wait",
         "generate_external_report": "draft_and_wait",
         # Computer Use — any action that changes data or submits a form
         "cu_submit_form": "draft_and_wait",

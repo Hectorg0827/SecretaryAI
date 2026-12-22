@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { api, FeedEvent } from '../../lib/api';
 import { verifiedDashboardFeed } from '../../lib/sourceEvidence';
+import { AlertActionBar } from '../lola/AlertActionBar';
+import { FindingLines } from '../lola/FindingLines';
 
 const PRIORITY_COLORS = {
   high:   'border-l-red-400 bg-red-50',
@@ -70,7 +72,9 @@ export function ProactiveFeed() {
                   <span className={`w-2 h-2 rounded-full flex-shrink-0 ${PRIORITY_DOT[ev.priority]}`} />
                   <p className="text-sm text-slate-800 truncate">{ev.title}</p>
                 </div>
-                <p className="text-xs text-slate-500 pl-3.5">{ev.body}</p>
+                {ev.finding && Array.isArray(ev.finding.sources)
+                  ? <div className="pl-3.5"><FindingLines finding={ev.finding} /></div>
+                  : <p className="text-xs text-slate-500 pl-3.5">{ev.body}</p>}
               </div>
               <button
                 onClick={(e) => { e.stopPropagation(); dismiss(ev.id); }}
@@ -79,11 +83,15 @@ export function ProactiveFeed() {
                 ✕
               </button>
             </div>
-            {ev.action_label && (
+            {ev.action_label && !(ev.finding && Array.isArray(ev.finding.sources)) && (
               <div className="pl-3.5 mt-1.5">
                 <p className="text-xs text-slate-600">Suggested next step: {ev.action_label}</p>
               </div>
             )}
+            <div className="pl-3.5">
+              <AlertActionBar source="feed" itemId={ev.id} canAct={!ev.finding?.needs_human_confirmation}
+                onDone={(out) => { if (out.status === 'snoozed' || out.status === 'noted') setEvents(list => list.filter(e => e.id !== ev.id)); }} />
+            </div>
           </div>
         ))}
       </div>

@@ -137,6 +137,25 @@ jobs:
             Write-Warning "WebView2 not found in registry — installer will bundle the bootstrapper"
           }
 
+      # ── Windows-only: build and stage the QuickBooks Desktop connector ──────
+      # tauri.windows.conf.json bundles resources/SecretaryAIConnector.exe, so
+      # the Windows build fails loudly if this step did not produce it.
+      # The executable is NOT code-signed here (no signing step for it yet).
+      - name: Set up Python for the QuickBooks Desktop connector (Windows)
+        if: matrix.platform == 'windows-latest'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build, selfcheck and stage the QuickBooks Desktop connector (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install pyinstaller -r connector/requirements.txt
+          python scripts/build_qb_connector.py
+          test -f desktop/src-tauri/resources/SecretaryAIConnector.exe
+
       # ── Install JS deps ─────────────────────────────────────────────────────
       - name: Install Node dependencies
         working-directory: desktop
@@ -280,7 +299,7 @@ jobs:
 
             The app signs in to the cloud backend configured at build time (`VITE_API_URL`); it needs that backend to be deployed and reachable.
 
-            QuickBooks Desktop connects through Intuit Web Connector and Conductor setup. The separate local Python connector is NOT included in this installer.
+            QuickBooks Desktop (Windows only): the installer includes the QuickBooks Desktop helper (`SecretaryAIConnector.exe`). Start it from the app's QuickBooks Desktop setup screen; see `docs/QB_DESKTOP_CONNECTOR.md`. The helper is not yet code-signed.
           # IMPORTANT: build to a DRAFT release. This repo has GitHub
           # "immutable releases" enabled — once a release is *published* its
           # assets are frozen and uploads fail with "Cannot upload assets to an

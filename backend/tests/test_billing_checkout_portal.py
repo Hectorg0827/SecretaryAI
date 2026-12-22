@@ -175,6 +175,19 @@ def test_manager_is_refused_by_permission_gate(stripe):
 
 # ── Checkout ──────────────────────────────────────────────────────────────────
 
+def test_hidden_legacy_plan_cannot_be_bought_even_with_a_configured_price(stripe, monkeypatch):
+    """PR #277 review: 'growth' is hidden from sale; checkout must refuse it too."""
+    monkeypatch.setenv("STRIPE_PRICE_GROWTH_MONTHLY", "price_LegacyGrowth1")
+    db = FakeDB(subscription_plans=[{**PLAN, "is_public": False}], company_subscriptions=[],
+                companies=[{"alert_email": "owner@a.example"}])
+    response = checkout(client_for(db))
+    assert response.status_code == 404
+    assert response.json()["detail"] == "That plan is not available"
+    assert db.rpc_calls == []
+    stripe.Customer.create.assert_not_called()
+    stripe.checkout.Session.create.assert_not_called()
+
+
 def test_owner_checkout_returns_the_provider_url(stripe):
     db = FakeDB(subscription_plans=[PLAN], company_subscriptions=[], companies=[{"alert_email": "owner@a.example"}])
     response = checkout(client_for(db))

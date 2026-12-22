@@ -61,6 +61,32 @@ class ShopifyConnector:
             log.error("Shopify get_recent_orders failed: %s", exc)
             return []
 
+    async def get_recent_orders_with_lines(self, days: int = 7) -> list[dict]:
+        """Read-only: recent orders in Shopify's REST shape, line items included.
+
+        Used by the order queue. Unlike get_recent_orders, a failure is raised
+        (not turned into an empty list) so the caller can report an outage.
+        """
+        import httpx
+        since = (date.today() - timedelta(days=days)).isoformat() + "T00:00:00Z"
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                f"{self._base}/orders.json",
+                headers=self._headers(),
+                params={
+                    "status": "open",
+                    "created_at_min": since,
+                    "limit": 250,
+                    "fields": "id,name,created_at,email,line_items,customer,shipping_address",
+                },
+                timeout=15,
+            )
+            resp.raise_for_status()
+            orders = resp.json().get("orders", [])
+        if not isinstance(orders, list):
+            raise ValueError("Shopify orders response is not a list")
+        return [o for o in orders if isinstance(o, dict)]
+
     def _customer_name(self, order: dict) -> str:
         c = order.get("customer") or {}
         first = c.get("first_name", "")

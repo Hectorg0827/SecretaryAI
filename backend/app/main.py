@@ -356,6 +356,8 @@ app.include_router(
     tags=["compliance"],
     dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance"))],
 )
+from app.api import sales_ops as sales_ops_router
+app.include_router(sales_ops_router.router,    prefix="/api/sales-ops",      dependencies=_PAID)
 from app.api import insights as insights_router
 app.include_router(insights_router.router,     prefix="/api/insights",       tags=["insights"],   dependencies=_PAID)
 # connectors is NOT gated at the router level: /heartbeat, /tasks, /task-result,

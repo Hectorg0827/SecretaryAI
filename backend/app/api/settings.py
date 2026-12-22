@@ -126,8 +126,8 @@ async def update_my_language(
             .execute()
         )
     except Exception as exc:
-        log.error("Language update failed for user in company %s (%s)",
-                  _sanitize_for_log(company_id), type(exc).__name__)
+        # Exception class only: no caller-derived value is written to the log.
+        log.error("Language preference update failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Could not save language right now")
     return {"status": "updated", "preferred_language": body.preferred_language}
 

@@ -37,12 +37,17 @@ class FakeQuery:
         if self.payload is not None:
             self.db.updates.append((self.table, dict(self.filters), self.payload))
             return SimpleNamespace(data=[])
-        return SimpleNamespace(data=self.db.rows.get(self.table, []))
+        # Apply the recorded filters, so a lookup with a wrong or missing
+        # id/company_id filter returns nothing (or the wrong tenant) here too.
+        rows = [row for row in self.db.rows.get(self.table, [])
+                if all(row.get(k) == v for k, v in self.filters.items())]
+        self.db.reads.append((self.table, dict(self.filters)))
+        return SimpleNamespace(data=rows)
 
 
 class FakeDB:
     def __init__(self, rows=None, broken=()):
-        self.rows, self.broken, self.updates = rows or {}, set(broken), []
+        self.rows, self.broken, self.updates, self.reads = rows or {}, set(broken), [], []
 
     def table(self, name):
         return FakeQuery(self, name)
@@ -60,15 +65,71 @@ def test_normalize_language(raw, expected):
 
 
 def test_user_choice_wins_over_company():
-    db = FakeDB({"users": [{"preferred_language": "Spanish"}],
-                 "companies": [{"preferred_language": "English"}]})
+    db = FakeDB({"users": [{"id": "user-1", "company_id": "co-1", "preferred_language": "Spanish"}],
+                 "companies": [{"id": "co-1", "preferred_language": "English"}]})
     assert resolve_user_language(db, USER) == "Spanish"
 
 
 def test_company_language_used_when_user_has_none():
-    db = FakeDB({"users": [{"preferred_language": None}],
-                 "companies": [{"preferred_language": "Spanish"}]})
+    db = FakeDB({"users": [{"id": "user-1", "company_id": "co-1", "preferred_language": None}],
+                 "companies": [{"id": "co-1", "preferred_language": "Spanish"}]})
     assert resolve_user_language(db, USER) == "Spanish"
+
+
+def test_user_lookup_is_tenant_scoped():
+    # Same user id under another company must never be read for this tenant.
+    db = FakeDB({"users": [{"id": "user-1", "company_id": "co-OTHER", "preferred_language": "Spanish"}],
+                 "companies": [{"id": "co-1", "preferred_language": "English"},
+                               {"id": "co-OTHER", "preferred_language": "Spanish"}]})
+    assert resolve_user_language(db, USER) == "English"
+    assert ("users", {"id": "user-1", "company_id": "co-1"}) in db.reads
+    assert ("companies", {"id": "co-1"}) in db.reads
+    # No authenticated company: no lookup at all.
+    db2 = FakeDB({"users": [{"id": "user-1", "preferred_language": "Spanish"}]})
+    assert resolve_user_language(db2, {"sub": "user-1"}) == "English"
+    assert db2.reads == []
+
+
+def test_lookup_failure_is_logged_as_warning(caplog):
+    import logging
+    caplog.set_level(logging.WARNING, logger="app.i18n")
+    db = FakeDB(broken={"users"}, rows={"companies": [{"id": "co-1", "preferred_language": "Spanish"}]})
+    assert resolve_user_language(db, USER) == "Spanish"
+    assert "Language preference lookup on users failed (RuntimeError)" in caplog.text
+    assert "column does not exist" not in caplog.text
+
+
+def test_personal_language_ignores_company_default():
+    from app.i18n import personal_language
+    db = FakeDB({"users": [{"id": "user-1", "company_id": "co-1", "preferred_language": None}],
+                 "companies": [{"id": "co-1", "preferred_language": "English"}]})
+    assert personal_language(db, USER) is None
+    db.rows["users"][0]["preferred_language"] = "Spanish"
+    assert personal_language(db, USER) == "Spanish"
+
+
+def test_transcribe_uses_saved_personal_language():
+
+    from unittest.mock import MagicMock
+    from app.api.chat import transcribe_audio
+
+    class Upload:
+        filename = "note.m4a"
+        async def read(self, _n):
+            return b"audio"
+
+    create = AsyncMock(return_value=SimpleNamespace(text="hola"))
+    client = MagicMock(return_value=SimpleNamespace(
+        audio=SimpleNamespace(transcriptions=SimpleNamespace(create=create))))
+    db = FakeDB({"users": [{"id": "user-1", "company_id": "co-1", "preferred_language": "Spanish"}]})
+    with patch("app.config.get_settings", return_value=SimpleNamespace(openai_api_key="sk-test")), \
+         patch.dict("sys.modules", {"openai": SimpleNamespace(AsyncOpenAI=client)}):
+        asyncio.run(transcribe_audio(Upload(), user=dict(USER), db=db))
+        assert create.await_args.kwargs["language"] == "es"
+        db.rows["users"][0]["preferred_language"] = None
+        asyncio.run(transcribe_audio(Upload(), user=dict(USER), db=db))
+        assert "language" not in create.await_args.kwargs
+
 
 
 def test_resolution_fails_safe_to_english_when_column_missing():
@@ -124,7 +185,7 @@ def test_briefing_html_marks_language():
 
 def test_language_endpoints_scope_update_to_own_row():
     from app.api.settings import LanguagePreference, get_my_language, update_my_language
-    db = FakeDB({"users": [{"preferred_language": "Spanish"}]})
+    db = FakeDB({"users": [{"id": "user-1", "company_id": "co-1", "preferred_language": "Spanish"}]})
     assert asyncio.run(get_my_language(user=USER, db=db)) == {"preferred_language": "Spanish"}
     out = asyncio.run(update_my_language(LanguagePreference(preferred_language="es"),
                                          user=USER, db=db))
@@ -139,5 +200,18 @@ def test_language_endpoint_rejects_unknown_and_reports_save_failure():
         LanguagePreference(preferred_language="French")
     with pytest.raises(HTTPException) as err:
         asyncio.run(update_my_language(LanguagePreference(preferred_language="English"),
-                                       user=USER, db=FakeDB(broken={"users"})))
+                                       user={**USER, "company_id": "co-1\nFORGED"},
+                                       db=FakeDB(broken={"users"})))
     assert err.value.status_code == 503
+
+
+def test_language_update_failure_log_has_no_caller_values(caplog):
+    import logging
+    from app.api.settings import LanguagePreference, update_my_language
+    caplog.set_level(logging.ERROR)
+    with pytest.raises(HTTPException):
+        asyncio.run(update_my_language(LanguagePreference(preferred_language="English"),
+                                       user={**USER, "company_id": "co-CANARY"},
+                                       db=FakeDB(broken={"users"})))
+    assert "Language preference update failed (RuntimeError)" in caplog.text
+    assert "co-CANARY" not in caplog.text

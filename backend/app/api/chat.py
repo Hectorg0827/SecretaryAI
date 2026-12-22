@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app.i18n import resolve_user_language
+from app.i18n import personal_language, resolve_user_language
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user, require_permission
 from app.ai.secretary import classify_intent, stream_chat, chat as ai_chat, detect_action_in_response
@@ -918,6 +918,7 @@ MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB Whisper limit
 async def transcribe_audio(
     audio: UploadFile,
     user: dict = Depends(require_permission("view_own_accounts")),
+    db=Depends(get_db),
 ):
     """
     Transcribe an audio file to text using OpenAI Whisper.
@@ -947,7 +948,9 @@ async def transcribe_audio(
         audio_file = io.BytesIO(audio_bytes)
         safe_name = os.path.basename(audio.filename or "audio.m4a") or "audio.m4a"
         audio_file.name = safe_name[:120]
-        language = _whisper_language(user.get("preferred_language"))
+        # The session token carries no language: use the person's saved choice
+        # (no choice keeps Whisper's automatic language detection).
+        language = _whisper_language(personal_language(db, user))
         create_kwargs = {
             "model": "whisper-1",
             "file": audio_file,

@@ -49,34 +49,65 @@ def is_spanish(value: object) -> bool:
     return normalize_language(value) == SPANISH
 
 
-def _first_value(db, table: str, column: str, row_id: str) -> str | None:
+def _first_value(db, table: str, column: str, filters: dict[str, str]) -> str | None:
+    """Read one language column. Lookup failures are logged (class name only)
+    at WARNING so operators can see them; callers still fall back safely."""
     try:
-        res = db.table(table).select(column).eq("id", row_id).limit(1).execute()
+        query = db.table(table).select(column)
+        for key, value in filters.items():
+            query = query.eq(key, value)
+        res = query.limit(1).execute()
         rows = getattr(res, "data", None) or []
         if rows and isinstance(rows[0], dict):
             return normalize_language(rows[0].get(column), default=None)
     except Exception as exc:  # missing column, network, fake test DB
-        log.debug("Language lookup on %s skipped (%s)", table, type(exc).__name__)
+        log.warning("Language preference lookup on %s failed (%s); using fallback",
+                    table, type(exc).__name__)
     return None
 
 
+def personal_language(db, user: dict) -> str | None:
+    """The person's own saved choice (token claim or users row), else None.
+
+    Used where "no preference" must stay distinguishable, e.g. speech-to-text
+    keeps automatic language detection unless the person chose a language.
+    The users row is read only by (id, company_id).
+    """
+    claimed = normalize_language(user.get("preferred_language"), default=None)
+    if claimed:
+        return claimed
+    company_id = user.get("company_id")
+    user_id = user.get("sub") or user.get("user_id")
+    if (db is None or not isinstance(company_id, str) or not company_id
+            or not isinstance(user_id, str) or not user_id):
+        return None
+    return _first_value(db, "users", "preferred_language",
+                        {"id": user_id, "company_id": company_id})
+
+
 def resolve_user_language(db, user: dict) -> str:
-    """Return 'English' or 'Spanish' for this signed-in person. Never raises."""
+    """Return 'English' or 'Spanish' for this signed-in person. Never raises.
+
+    Both lookups are scoped to the authenticated company: the person's row is
+    read only by (id, company_id), the company row only by its own id.
+    """
     claimed = normalize_language(user.get("preferred_language"), default=None)
     if claimed:
         return claimed
     if db is None:
         return ENGLISH
+    company_id = user.get("company_id")
+    if not isinstance(company_id, str) or not company_id:
+        return ENGLISH
     user_id = user.get("sub") or user.get("user_id")
     if isinstance(user_id, str) and user_id:
-        found = _first_value(db, "users", "preferred_language", user_id)
+        found = _first_value(db, "users", "preferred_language",
+                             {"id": user_id, "company_id": company_id})
         if found:
             return found
-    company_id = user.get("company_id")
-    if isinstance(company_id, str) and company_id:
-        found = _first_value(db, "companies", "preferred_language", company_id)
-        if found:
-            return found
+    found = _first_value(db, "companies", "preferred_language", {"id": company_id})
+    if found:
+        return found
     return ENGLISH
 
 

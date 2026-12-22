@@ -9,7 +9,7 @@ than guessed. The composite score reuses ``supplier_scorecard``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.intelligence.brands.scorecards import (
@@ -82,8 +82,15 @@ def price_changes(prices: list[PriceObservation], *, min_change_pct: Decimal = D
 
 
 def supplier_performance(company_id: str, history: SupplierHistory,
-                         weights: SupplierScoreWeights = SupplierScoreWeights()) -> dict:
+                         weights: SupplierScoreWeights = SupplierScoreWeights(),
+                         *, as_of: datetime | None = None) -> dict:
+    """Fill rate counts fully received orders and short orders that are past
+    the promised lead time (the shortfall is late, so it counts against the
+    supplier). Short orders still inside the promise are not judged yet; with
+    no promise set they are left out and reported as a gap."""
+    as_of = as_of or datetime.now(timezone.utc)
     gaps: list[str] = []
+    unjudged_short = 0
     lead_days: list[Decimal] = []
     on_time = 0
     timed = 0
@@ -96,9 +103,14 @@ def supplier_performance(company_id: str, history: SupplierHistory,
                 timed += 1
                 if days <= history.promised_lead_days:
                     on_time += 1
-        if po.closed:
+        overdue = (po.approved_at is not None and history.promised_lead_days is not None
+                   and po.approved_at + timedelta(days=history.promised_lead_days) < as_of)
+        if po.closed or (po.first_receipt_at is not None and overdue):
             ordered += po.qty_ordered
             filled += po.qty_received
+        elif po.first_receipt_at is not None and po.qty_received < po.qty_ordered \
+                and history.promised_lead_days is None:
+            unjudged_short += 1
     accepted = sum((r.accepted for r in history.receipts), ZERO)
     damaged = sum((r.damaged + r.quarantined for r in history.receipts), ZERO)
     delivered = accepted + damaged
@@ -108,6 +120,8 @@ def supplier_performance(company_id: str, history: SupplierHistory,
         gaps.append("no_received_purchase_orders")
     if delivered == 0:
         gaps.append("no_inspected_receipts")
+    if unjudged_short:
+        gaps.append("short_orders_not_scored_without_promised_lead_time")
     card = supplier_scorecard(SupplierObservation(
         company_id=company_id, supplier_id=history.supplier,
         units_ordered=ordered, units_filled=filled,

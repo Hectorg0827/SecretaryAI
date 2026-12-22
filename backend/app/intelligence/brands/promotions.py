@@ -18,6 +18,10 @@ HUNDRED = Decimal("100")
 class PeriodSales:
     cases: Decimal
     net_sales: Decimal
+    # Cost of the cases sold, from each line's own product cost. When given
+    # for both baseline and promotion it is used instead of ``unit_cost``, so
+    # a changed product mix is costed correctly in each period.
+    cost_of_goods: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -47,11 +51,17 @@ def promotion_results(
     incremental_profit = None
     net_return = None
     roi = None
-    if unit_cost is None:
+    if baseline.cost_of_goods is not None and promo.cost_of_goods is not None:
+        promo_cogs, base_cogs = promo.cost_of_goods, baseline.cost_of_goods
+    elif unit_cost is not None:
+        promo_cogs, base_cogs = promo.cases * unit_cost, baseline.cases * unit_cost
+    else:
+        promo_cogs = base_cogs = None
+    if promo_cogs is None:
         gaps.append("unavailable_product_cost")
     else:
-        promo_gp = promo.net_sales - promo.cases * unit_cost
-        base_gp = baseline.net_sales - baseline.cases * unit_cost
+        promo_gp = promo.net_sales - promo_cogs
+        base_gp = baseline.net_sales - base_cogs
         incremental_profit = promo_gp - base_gp
         # Net sales on invoices are already after any on-invoice discount, so
         # only off-invoice allowances and fixed costs are subtracted here.

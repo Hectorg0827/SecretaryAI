@@ -141,7 +141,7 @@ async def run(tool: str, params: Mapping[str, Any], *, user: dict, adapter: Any,
                 "channels": [{k: r[k] for k in keep} for r in report["channels"][:MAX_ROWS]],
                 "channels_set_up": report["channels_set_up"], "basis": report["basis"],
             })
-        ds = await load_brand_dataset(adapter, db, company_id, days=12 * 31)
+        ds = await load_brand_dataset(adapter, db, company_id, days=(12 + 1) * 31)  # complete months plus this month
         report = analyses.lifecycle_report(ds, months=12)
         return _dump(tool, {
             "stage_counts": report["stage_counts"],

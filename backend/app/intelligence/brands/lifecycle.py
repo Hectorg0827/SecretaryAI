@@ -78,8 +78,15 @@ def classify_lifecycle(
     *,
     history_starts_in_window: bool = False,
     policy: LifecyclePolicy = LifecyclePolicy(),
+    month_to_date_cases: Decimal | None = None,
 ) -> LifecycleResult:
-    """Classify one brand. ``monthly_cases`` is oldest first, current month last."""
+    """Classify one brand.
+
+    ``monthly_cases`` holds complete calendar months only, oldest first, so a
+    partly elapsed month never reads as a fall. ``month_to_date_cases`` (the
+    current, incomplete month) is only used to recognise a brand whose first
+    sales are this month; it never enters the trend comparison.
+    """
     for value in monthly_cases:
         if not isinstance(value, Decimal) or not value.is_finite():
             raise ValueError("Monthly cases must be finite Decimals")
@@ -106,8 +113,13 @@ def classify_lifecycle(
 
     if months < policy.min_months:
         return result("insufficient_history", f"Only {months} month(s) of sales history are available.")
+    if month_to_date_cases is not None and (
+            not isinstance(month_to_date_cases, Decimal) or not month_to_date_cases.is_finite()):
+        raise ValueError("Month-to-date cases must be a finite Decimal")
     if first is None:
-        return result("inactive", f"No sales in the last {months} months.")
+        if month_to_date_cases is not None and month_to_date_cases > 0:
+            return result("launch", f"First sales this month after {months} complete month(s) without sales.")
+        return result("inactive", f"No sales in the last {months} complete months.")
     threshold = policy.growth_threshold_pct
     # A first sale after at least three observed empty months, inside the
     # launch window, is a launch. A first sale in month 0 may be older than

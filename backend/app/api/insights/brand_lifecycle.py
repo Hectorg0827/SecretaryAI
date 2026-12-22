@@ -27,7 +27,7 @@ async def brand_lifecycle(
     adapter=Depends(get_adapter),
     db=Depends(get_db),
 ):
-    ds = await load_brand_dataset(adapter, db, user["company_id"], days=months * 31, with_purchases=True)
+    ds = await load_brand_dataset(adapter, db, user["company_id"], days=(months + 1) * 31, with_purchases=True)
     return advisory_response(
         lifecycle_report(ds, months=months, growth_threshold_pct=growth_threshold_pct),
         source="connected_data",

@@ -44,31 +44,40 @@ def _brand_suppliers(ds: BrandDataset) -> dict[str, list[str]]:
 
 
 def lifecycle_report(ds: BrandDataset, *, months: int, growth_threshold_pct: int = 15) -> dict:
-    starts = month_starts(ds.today, months)
+    # Trends use complete calendar months only: the current month is partly
+    # elapsed and would otherwise read as a fall early in the month.
+    current_month = (ds.today.year, ds.today.month)
+    starts = month_starts(ds.today.replace(day=1) - timedelta(days=1), months)
     index = {(s.year, s.month): i for i, s in enumerate(starts)}
     series: dict[str, list[Decimal]] = {}
+    month_to_date: dict[str, Decimal] = {}
     sales: dict[str, Decimal] = {}
     for fact in ds.facts:
-        position = index.get((fact.day.year, fact.day.month))
-        if position is None:
-            continue
-        series.setdefault(fact.brand, [ZERO] * months)[position] += fact.cases
+        key = (fact.day.year, fact.day.month)
+        if key == current_month:
+            series.setdefault(fact.brand, [ZERO] * months)
+            month_to_date[fact.brand] = month_to_date.get(fact.brand, ZERO) + fact.cases
+        else:
+            position = index.get(key)
+            if position is None:
+                continue
+            series.setdefault(fact.brand, [ZERO] * months)[position] += fact.cases
         sales[fact.brand] = sales.get(fact.brand, ZERO) + fact.net_sales
     for item_id, product in ds.catalog.items():
         if product.stock:
             series.setdefault(ds.brand_of[item_id], [ZERO] * months)
-    # The oldest month is only partly covered when the read window starts mid-month.
     policy = LifecyclePolicy(growth_threshold_pct=Decimal(growth_threshold_pct))
     suppliers = _brand_suppliers(ds)
     brands = []
     counts: dict[str, int] = {}
     for brand, values in series.items():
-        result = classify_lifecycle(values, policy=policy)
+        result = classify_lifecycle(values, policy=policy, month_to_date_cases=month_to_date.get(brand, ZERO))
         counts[result.stage] = counts.get(result.stage, 0) + 1
         brands.append({
             "brand": brand, "stage": result.stage, "explanation": result.explanation,
             "recommended_actions": list(result.actions),
             "monthly_cases": [num(v) for v in values],
+            "month_to_date_cases": num(month_to_date.get(brand, ZERO)),
             "last_3_months_cases": num(result.last_3_months_cases),
             "prior_3_months_cases": num(result.prior_3_months_cases),
             "change_3m_pct": num(result.change_3m_pct, 1), "change_6m_pct": num(result.change_6m_pct, 1),
@@ -76,8 +85,9 @@ def lifecycle_report(ds: BrandDataset, *, months: int, growth_threshold_pct: int
         })
     order = {"decline": 0, "launch": 1, "growth": 2, "mature": 3, "inactive": 4, "insufficient_history": 5}
     brands.sort(key=lambda b: (order[b["stage"]], -(b["net_sales"] or 0), b["brand"]))
-    return {"months": [s.isoformat() for s in starts], "stage_counts": counts, "brands": brands,
-            "basis": ds.basis()}
+    return {"months": [s.isoformat() for s in starts], "current_month_excluded_from_trend": True,
+            "oldest_month_fully_read": ds.window_start <= starts[0],
+            "stage_counts": counts, "brands": brands, "basis": ds.basis()}
 
 
 # ── 2. Supplier view / quarterly review pack ─────────────────────────────────
@@ -276,8 +286,16 @@ def portfolio_health(ds: BrandDataset, *, window_days: int) -> dict:
 # ── 5. Promotions ────────────────────────────────────────────────────────────
 
 
-def _period_sales(facts) -> PeriodSales:
-    return PeriodSales(sum((f.cases for f in facts), ZERO), sum((f.net_sales for f in facts), ZERO))
+def _period_sales(facts, ds: BrandDataset) -> PeriodSales:
+    """Cases, net sales and cost of goods from each line's own product cost.
+
+    Cost of goods is None when any product sold in the period has no cost.
+    """
+    cogs: Decimal | None = ZERO
+    for f in facts:
+        cost = ds.unit_cost(f.item_id)
+        cogs = None if cogs is None or cost is None else cogs + f.cases * cost
+    return PeriodSales(sum((f.cases for f in facts), ZERO), sum((f.net_sales for f in facts), ZERO), cogs)
 
 
 def promotion_report(ds: BrandDataset, promo: dict) -> dict:
@@ -296,25 +314,15 @@ def promotion_report(ds: BrandDataset, promo: dict) -> dict:
     def between(a, b):
         return [f for f in scoped if a <= f.day <= b]
 
-    items = {f.item_id for f in scoped} | item_ids
-    costs = [ds.unit_cost(i) for i in items if i in ds.catalog]
-    # One unit cost is only meaningful when every product in scope has the same one.
-    unit_cost = costs[0] if costs and all(c is not None and c == costs[0] for c in costs) else None
-    if unit_cost is None and costs and all(c is not None for c in costs):
-        # Several products: use the cost-weighted promo mix instead.
-        promo_facts = between(start, end)
-        cases = sum((f.cases for f in promo_facts), ZERO)
-        if cases > 0:
-            unit_cost = sum((f.cases * ds.unit_cost(f.item_id) for f in promo_facts), ZERO) / cases
     terms = PromotionTerms(
         allowance_per_case=Decimal(str(promo.get("allowance_per_case") or 0)),
         fixed_cost=Decimal(str(promo.get("fixed_cost") or 0)),
         supplier_funded=bool(promo.get("supplier_funded")),
     )
-    after = _period_sales(between(astart, aend)) if aend <= ds.today else None
-    result = promotion_results(baseline=_period_sales(between(bstart, bend)),
-                               promo=_period_sales(between(start, min(end, ds.today))),
-                               after=after, unit_cost=unit_cost, terms=terms)
+    after = _period_sales(between(astart, aend), ds) if aend <= ds.today else None
+    result = promotion_results(baseline=_period_sales(between(bstart, bend), ds),
+                               promo=_period_sales(between(start, min(end, ds.today)), ds),
+                               after=after, unit_cost=None, terms=terms)
     gaps = list(result["gaps"])
     if bstart < ds.window_start:
         gaps.append("baseline_outside_read_window")

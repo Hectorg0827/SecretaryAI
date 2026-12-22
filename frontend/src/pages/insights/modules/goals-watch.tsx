@@ -46,6 +46,23 @@ export interface WatchItem {
   status: string;
   created_via: string;
   last_checked_at: string | null;
+  feed_urls?: string[];
+}
+
+/** The shipped research adapter reads only the feed links set on an item. */
+function FeedSetup({ item, onSave }: { item: WatchItem; onSave: (urls: string[]) => void }) {
+  const [url, setUrl] = useState('');
+  return (
+    <form className="flex w-full flex-wrap items-center gap-2 text-xs text-amber-800" onSubmit={(e: FormEvent) => {
+      e.preventDefault();
+      if (url.trim()) onSave([...(item.feed_urls ?? []), url.trim()]);
+    }}>
+      <span>No source yet: research cannot check this until you add a news feed link (RSS or Atom, https).</span>
+      <input aria-label={`Feed link for ${item.topic}`} value={url} onChange={(e) => setUrl(e.target.value)}
+        placeholder="https://…/feed" className="flex-1 rounded-lg border px-2 py-1" />
+      <button type="submit" className="rounded-lg border px-2 py-1 font-semibold">Add feed</button>
+    </form>
+  );
 }
 
 export interface Finding {
@@ -170,6 +187,7 @@ function WatchSection() {
   const findings = useInsight<{ findings: Finding[] }>('/api/leadership/research/findings?status=unverified');
   const [topic, setTopic] = useState('');
   const [region, setRegion] = useState('');
+  const [feed, setFeed] = useState('');
   const [error, setError] = useState<string | null>(null);
   const reload = () => { items.reload(); findings.reload(); };
   const act = (promise: Promise<unknown>) => promise.then(reload).catch((e: unknown) =>
@@ -199,18 +217,24 @@ function WatchSection() {
                   onClick={() => act(api.patch(`/api/leadership/watch-items/${w.id}`, { status: 'archived' }))}>Remove</button>
               </span>
             )}
+            {w.status !== 'archived' && (w.feed_urls ?? []).length === 0 && (
+              <FeedSetup item={w} onSave={(urls) => act(api.patch(`/api/leadership/watch-items/${w.id}`, { feed_urls: urls }))} />
+            )}
           </li>
         ))}
       </ul>
       <form className="flex flex-wrap gap-2" onSubmit={(e: FormEvent) => {
         e.preventDefault();
-        if (topic.trim()) act(api.post('/api/leadership/watch-items', { topic: topic.trim(), region: region.trim() })
-          .then(() => { setTopic(''); setRegion(''); }));
+        if (topic.trim()) act(api.post('/api/leadership/watch-items', {
+          topic: topic.trim(), region: region.trim(), feed_urls: feed.trim() ? [feed.trim()] : [],
+        }).then(() => { setTopic(''); setRegion(''); setFeed(''); }));
       }}>
         <input aria-label="Watch topic" placeholder="Topic, e.g. RTD rules" value={topic} onChange={(e) => setTopic(e.target.value)}
           className="flex-1 rounded-lg border px-2 py-1 text-sm" />
         <input aria-label="Watch region" placeholder="Region, e.g. NJ" value={region} onChange={(e) => setRegion(e.target.value)}
           className="w-32 rounded-lg border px-2 py-1 text-sm" />
+        <input aria-label="Watch feed link" placeholder="News feed link (https, RSS/Atom)" value={feed}
+          onChange={(e) => setFeed(e.target.value)} className="flex-1 rounded-lg border px-2 py-1 text-sm" />
         <button type="submit" className="rounded-lg border text-sm font-semibold px-3">Add</button>
       </form>
       <h3 className="text-sm font-semibold text-slate-900">Findings to check (not facts until you confirm)</h3>

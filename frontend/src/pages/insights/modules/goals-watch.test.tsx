@@ -104,3 +104,37 @@ describe('business health insight', () => {
     expect(el.textContent).toContain('Only freight changes.');
   });
 });
+
+describe('watch item research sources', () => {
+  it('asks for a feed link on items without one and saves it; new items can include a feed', async () => {
+    mockGet({
+      '/api/leadership/goals': { goals: [] },
+      '/api/leadership/watch-items': { research_enabled: true, watch_items: [
+        { id: 'w1', topic: 'NJ RTD rules', region: 'NJ', product_type: '', frequency: 'weekly', status: 'active',
+          created_via: 'web', last_checked_at: null, feed_urls: [] },
+        { id: 'w2', topic: 'TTB', region: '', product_type: '', frequency: 'weekly', status: 'active',
+          created_via: 'web', last_checked_at: null, feed_urls: ['https://example.gov/feed'] },
+      ] },
+      '/api/leadership/research/findings': { findings: [] },
+    });
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({} as never);
+    const post = vi.spyOn(api, 'post').mockResolvedValue({} as never);
+    const el = await render(<GoalsWatchInsight />);
+    expect(el.textContent).toContain('No source yet');
+    expect(el.querySelector('[aria-label="Feed link for TTB"]')).toBeNull();
+    const setValue = async (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      await act(async () => { setter?.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    };
+    const feedInput = el.querySelector<HTMLInputElement>('[aria-label="Feed link for NJ RTD rules"]')!;
+    await setValue(feedInput, 'https://abc.nj.example.gov/rss');
+    await act(async () => { feedInput.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(patch).toHaveBeenCalledWith('/api/leadership/watch-items/w1', { feed_urls: ['https://abc.nj.example.gov/rss'] });
+    await setValue(el.querySelector<HTMLInputElement>('[aria-label="Watch topic"]')!, 'Excise');
+    const newFeed = el.querySelector<HTMLInputElement>('[aria-label="Watch feed link"]')!;
+    await setValue(newFeed, 'https://feeds.example.gov/tax');
+    await act(async () => { newFeed.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(post).toHaveBeenCalledWith('/api/leadership/watch-items',
+      { topic: 'Excise', region: '', feed_urls: ['https://feeds.example.gov/tax'] });
+  });
+});

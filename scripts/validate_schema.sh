@@ -196,6 +196,11 @@ psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129130000_product_brand_over
 psql -v ON_ERROR_STOP=1 -f scripts/test_product_brand_overrides.sql
 echo '✓ Product brand overrides are server-only, tenant-keyed and non-deletable.'
 
+echo '── validating email triage, attachment extraction and follow-up tables'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221100000_email_communications.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_email_communications.sql
+echo '✓ Email communication tables are server-only, tenant-scoped and non-truncatable.'
+
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql
 echo '✓ V1–V5 baseline verified.'

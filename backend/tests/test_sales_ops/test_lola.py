@@ -61,7 +61,7 @@ async def test_chat_rep_own_accounts_question_is_allowed_and_scoped():
     from app.api.chat import ChatRequest, send_message
     db = FakeDB()
 
-    async def fake_stream(_msg, _hist, data_summary, _ctx):
+    async def fake_stream(_msg, _hist, data_summary, _ctx, _industry_config=None):
         yield data_summary
 
     with patch("app.api.chat.classify_intent", new=AsyncMock(return_value="sales_report")), \

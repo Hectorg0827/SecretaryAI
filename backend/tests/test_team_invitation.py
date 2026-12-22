@@ -415,6 +415,9 @@ def test_http_routes_are_registered_and_maintain_separate_auth(setup, monkeypatc
     from app.middleware import subscription_guard
     app.dependency_overrides[get_db] = lambda: db
     monkeypatch.setattr(subscription_guard, "get_settings", lambda: SimpleNamespace(billing_enabled=False))
+    # The plan seat limit follows the same billing switch.
+    from app.services import entitlements
+    monkeypatch.setattr(entitlements, "get_settings", lambda: SimpleNamespace(billing_enabled=False))
     client = TestClient(app)
 
     response = client.post("/api/team/invitations", json={

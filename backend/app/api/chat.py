@@ -615,6 +615,26 @@ def _verified_finance_chat_context(user: dict, db) -> str:
     }, ensure_ascii=False, default=str)
 
 
+def _industry_config(db, company_id: str) -> dict | None:
+    """The token company's industry package choice, for Lola's prompts.
+
+    Reads only ``industry_module`` for the authenticated company (never a
+    client-supplied id) and returns a minimal config without any credentials.
+    Any failure returns None, which means the default module: choosing an
+    industry package must never be able to break chat.
+    """
+    try:
+        rows = (db.table("companies").select("industry_module")
+                .eq("id", company_id).limit(1).execute().data)
+    except Exception:
+        log.warning("Industry package lookup failed; using the default module")
+        return None
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    value = rows[0].get("industry_module")
+    return {"industry_module": value} if isinstance(value, str) and value else None
+
+
 def _company_knowledge_context(db, company_id: str, role: str, question: str) -> str:
     """Role-visible company docs for Lola's grounding (BM25, cited, data-only)."""
     from app.auth.rbac import ROLE_PERMISSIONS
@@ -693,7 +713,8 @@ async def send_message(
     focus = ""
     if ui_context and ui_context.entity_label:
         focus = f"Regarding the {ui_context.workspace} item named {ui_context.entity_label}: "
-    intent = await classify_intent(focus + request.message)
+    industry_config = _industry_config(db, company_id)
+    intent = await classify_intent(focus + request.message, company_config=industry_config)
     log.debug("Intent classified: %s for message: %.60s", intent, request.message)
 
     # 3. Authorize the data scope BEFORE retrieving records. Sales reps have
@@ -809,7 +830,7 @@ async def send_message(
     async def generate():
         with veteran_tool_scope(tool_runtime):
             async for chunk in stream_chat(
-                request.message, history, data_summary, company_context
+                request.message, history, data_summary, company_context, industry_config,
             ):
                 full_response.append(chunk)
                 yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"

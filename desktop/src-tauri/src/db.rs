@@ -176,6 +176,13 @@ pub fn init_local_db(app: &AppHandle) -> Result<()> {
             synced_at TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS offline_snapshots (
+            kind TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            data_json TEXT NOT NULL,
+            fetched_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS sync_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             event TEXT NOT NULL,
@@ -362,6 +369,150 @@ fn sqlite_value_to_json(val: rusqlite::types::Value) -> serde_json::Value {
     }
 }
 
+// ── Offline read-only snapshots ──────────────────────────────────────────────
+// The desktop UI keeps the last good copy of a few read-only screens so the
+// owner can still read them without a connection. Rules:
+//   * only the kinds below, each capped in size;
+//   * always AES-256-GCM encrypted — if the vault key is unavailable we do NOT
+//     fall back to plaintext, we simply do not keep an offline copy;
+//   * bound to the signed-in identity (`scope`), so another user on the same
+//     machine never sees it; cleared on sign-out;
+//   * read-only: nothing here is ever sent back to the server.
+pub const OFFLINE_KINDS: [&str; 5] = [
+    "dashboard",
+    "accounts",
+    "inventory",
+    "briefing",
+    "recent_chat",
+];
+const OFFLINE_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+pub fn validate_offline_request(kind: &str, scope: &str) -> Result<(), String> {
+    if !OFFLINE_KINDS.contains(&kind) {
+        return Err(format!("Offline kind '{}' not allowed", kind));
+    }
+    if scope.is_empty()
+        || scope.len() > 200
+        || !scope
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')
+    {
+        return Err("Invalid offline scope".to_string());
+    }
+    Ok(())
+}
+
+pub fn store_snapshot(
+    conn: &Connection,
+    key: &[u8; 32],
+    kind: &str,
+    scope: &str,
+    json: &str,
+    fetched_at: &str,
+) -> Result<(), String> {
+    validate_offline_request(kind, scope)?;
+    if json.len() > OFFLINE_MAX_BYTES {
+        return Err("Offline copy too large".to_string());
+    }
+    serde_json::from_str::<serde_json::Value>(json)
+        .map_err(|_| "Offline copy must be JSON".to_string())?;
+    chrono::DateTime::parse_from_rfc3339(fetched_at)
+        .map_err(|_| "fetched_at must be RFC 3339".to_string())?;
+    let enc = encrypt_field(json, key).map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR REPLACE INTO offline_snapshots (kind, scope, data_json, fetched_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![kind, scope, enc, fetched_at],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn read_snapshot(
+    conn: &Connection,
+    key: &[u8; 32],
+    kind: &str,
+    scope: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    validate_offline_request(kind, scope)?;
+    let row = conn.query_row(
+        "SELECT scope, data_json, fetched_at FROM offline_snapshots WHERE kind = ?1",
+        params![kind],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        },
+    );
+    let (stored_scope, data, fetched_at) = match row {
+        Ok(v) => v,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if stored_scope != scope || !data.starts_with(ENC_PREFIX) {
+        // Another user's copy, or a value that was never encrypted: never show it.
+        return Ok(None);
+    }
+    let plain = match decrypt_field(&data, key) {
+        Ok(p) => p,
+        Err(_) => return Ok(None),
+    };
+    let value: serde_json::Value = serde_json::from_str(&plain).map_err(|e| e.to_string())?;
+    Ok(Some(
+        serde_json::json!({"kind": kind, "data": value, "fetched_at": fetched_at}),
+    ))
+}
+
+fn ensure_offline_table(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS offline_snapshots (
+            kind TEXT PRIMARY KEY, scope TEXT NOT NULL,
+            data_json TEXT NOT NULL, fetched_at TEXT NOT NULL);",
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_offline_snapshot(
+    app: AppHandle,
+    kind: String,
+    scope: String,
+    json: String,
+    fetched_at: String,
+) -> Result<(), String> {
+    let Some(key) = cache_key(&app) else {
+        return Err("Secure storage unavailable; no offline copy kept".to_string());
+    };
+    let conn = open_db(&app).map_err(|e| e.to_string())?;
+    ensure_offline_table(&conn)?;
+    store_snapshot(&conn, &key, &kind, &scope, &json, &fetched_at)
+}
+
+#[tauri::command]
+pub fn load_offline_snapshot(
+    app: AppHandle,
+    kind: String,
+    scope: String,
+) -> Result<Option<serde_json::Value>, String> {
+    let Some(key) = cache_key(&app) else {
+        return Ok(None);
+    };
+    let conn = open_db(&app).map_err(|e| e.to_string())?;
+    ensure_offline_table(&conn)?;
+    read_snapshot(&conn, &key, &kind, &scope)
+}
+
+#[tauri::command]
+pub fn clear_offline_snapshots(app: AppHandle) -> Result<(), String> {
+    let conn = open_db(&app).map_err(|e| e.to_string())?;
+    ensure_offline_table(&conn)?;
+    conn.execute("DELETE FROM offline_snapshots", [])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,6 +531,94 @@ mod tests {
     fn decrypt_legacy_plaintext_passthrough() {
         let key = field_cipher_key("k");
         assert_eq!(decrypt_field("{\"a\":1}", &key).unwrap(), "{\"a\":1}");
+    }
+
+    fn mem() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        ensure_offline_table(&c).unwrap();
+        c
+    }
+
+    #[test]
+    fn offline_snapshot_roundtrip_is_encrypted_at_rest() {
+        let c = mem();
+        let k = field_cipher_key("vault-key");
+        let json = r#"{"revenue_mtd":"12500.00"}"#;
+        store_snapshot(
+            &c,
+            &k,
+            "dashboard",
+            "user-1:company-1",
+            json,
+            "2026-12-21T08:00:00Z",
+        )
+        .unwrap();
+        let raw: String = c
+            .query_row(
+                "SELECT data_json FROM offline_snapshots WHERE kind='dashboard'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(raw.starts_with(ENC_PREFIX));
+        assert!(!raw.contains("12500"));
+        let got = read_snapshot(&c, &k, "dashboard", "user-1:company-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(got["data"]["revenue_mtd"], "12500.00");
+        assert_eq!(got["fetched_at"], "2026-12-21T08:00:00Z");
+    }
+
+    #[test]
+    fn offline_snapshot_is_bound_to_the_signed_in_identity() {
+        let c = mem();
+        let k = field_cipher_key("vault-key");
+        store_snapshot(
+            &c,
+            &k,
+            "accounts",
+            "user-1:company-1",
+            "[]",
+            "2026-12-21T08:00:00Z",
+        )
+        .unwrap();
+        assert!(read_snapshot(&c, &k, "accounts", "user-2:company-2")
+            .unwrap()
+            .is_none());
+        assert!(read_snapshot(
+            &c,
+            &field_cipher_key("other"),
+            "accounts",
+            "user-1:company-1"
+        )
+        .unwrap()
+        .is_none());
+    }
+
+    #[test]
+    fn offline_snapshot_rejects_unknown_kinds_bad_scope_and_non_json() {
+        let c = mem();
+        let k = field_cipher_key("vault-key");
+        let t = "2026-12-21T08:00:00Z";
+        assert!(store_snapshot(&c, &k, "approvals", "u:c", "{}", t).is_err());
+        assert!(store_snapshot(&c, &k, "dashboard", "u c; drop", "{}", t).is_err());
+        assert!(store_snapshot(&c, &k, "dashboard", "u:c", "not json", t).is_err());
+        assert!(store_snapshot(&c, &k, "dashboard", "u:c", "{}", "yesterday").is_err());
+        let big = format!("\"{}\"", "x".repeat(OFFLINE_MAX_BYTES));
+        assert!(store_snapshot(&c, &k, "dashboard", "u:c", &big, t).is_err());
+    }
+
+    #[test]
+    fn plaintext_rows_are_never_served_offline() {
+        let c = mem();
+        c.execute(
+            "INSERT INTO offline_snapshots VALUES ('briefing','u:c','{\"a\":1}','2026-12-21T08:00:00Z')",
+            [],
+        )
+        .unwrap();
+        assert!(read_snapshot(&c, &field_cipher_key("k"), "briefing", "u:c")
+            .unwrap()
+            .is_none());
     }
 
     #[test]

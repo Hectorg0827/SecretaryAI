@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 from app.middleware.module_guard import require_module_enabled
 from app.middleware.subscription_guard import require_active_subscription
+from app.services.entitlements import require_entitlement
 from app.config import get_settings
 from app.api import chat, dashboard, accounts, inventory, settings as settings_router, webhooks, actions, auth, agent, notifications, inbox, workflows, feed, setup, computer_use as computer_use_router, billing
 from app.api import docs as docs_router
@@ -307,6 +308,9 @@ app.add_middleware(
 # route 402s and checkout hands back a mock URL. A production start with
 # billing enabled but Stripe unconfigured is refused outright in app/config.py,
 # so these two cannot drift apart silently.
+# Plan entitlements (app/services/entitlements.py) sit on top of the paywall:
+# a paying Starter tenant still gets 403 plan_upgrade_required on modules
+# that belong to Professional or Enterprise. Both are off when billing is off.
 if settings.billing_enabled:
     _PAID = [Depends(require_active_subscription())]
 else:
@@ -320,9 +324,9 @@ else:
 app.include_router(chat.router,             prefix="/api/chat",          tags=["chat"],          dependencies=_PAID)
 app.include_router(dashboard.router,        prefix="/api/dashboard",     tags=["dashboard"],     dependencies=_PAID)
 app.include_router(briefing_router.router,  prefix="/api/briefing",      tags=["briefing"],      dependencies=_PAID)
-app.include_router(finance_workspace_router.router, prefix="/api/finance", tags=["finance-workspace"], dependencies=_PAID)
+app.include_router(finance_workspace_router.router, prefix="/api/finance", tags=["finance-workspace"], dependencies=[*_PAID, Depends(require_entitlement("finance_workspace"))])
 app.include_router(finance_ar_preview_router.router, prefix="/api/finance", tags=["finance-ar-acceptance"], dependencies=_PAID)
-app.include_router(finance_planning_router.router, prefix="/api/finance/planning", tags=["finance-planning"], dependencies=_PAID)
+app.include_router(finance_planning_router.router, prefix="/api/finance/planning", tags=["finance-planning"], dependencies=[*_PAID, Depends(require_entitlement("finance_workspace"))])
 app.include_router(accounts.router,         prefix="/api/accounts",      tags=["accounts"],      dependencies=_PAID)
 app.include_router(inventory.router,        prefix="/api/inventory",     tags=["inventory"],     dependencies=_PAID)
 app.include_router(actions.router,          prefix="/api/actions",       tags=["actions"],       dependencies=_PAID)
@@ -331,7 +335,7 @@ app.include_router(notifications.router,    prefix="/api/notifications", tags=["
 app.include_router(inbox.router,            prefix="/api/inbox",         tags=["inbox"],         dependencies=_PAID)
 from app.api import communications as communications_router  # noqa: E402
 app.include_router(communications_router.router, prefix="/api/communications", tags=["communications"], dependencies=_PAID)
-app.include_router(workflows.router,        prefix="/api/workflows",     tags=["workflows"],     dependencies=_PAID)
+app.include_router(workflows.router,        prefix="/api/workflows",     tags=["workflows"],     dependencies=[*_PAID, Depends(require_entitlement("workflow_automation"))])
 app.include_router(feed.router,             prefix="/api/feed",          tags=["feed"],          dependencies=_PAID)
 from app.api import alert_actions as alert_actions_router
 app.include_router(alert_actions_router.router, prefix="/api/alerts", tags=["lola-alerts"], dependencies=_PAID)
@@ -339,7 +343,7 @@ app.include_router(
     computer_use_router.router,
     prefix="/api/computer-use",
     tags=["computer-use"],
-    dependencies=[*_PAID, Depends(require_module_enabled("computer_use_enabled", "Computer Use"))],
+    dependencies=[*_PAID, Depends(require_module_enabled("computer_use_enabled", "Computer Use")), Depends(require_entitlement("computer_use"))],
 )
 
 # Free — see the note above for why each one is not gated.
@@ -356,14 +360,14 @@ app.include_router(
     logistics_router.router,
     prefix="/api/logistics",
     tags=["logistics"],
-    dependencies=[*_PAID, Depends(require_module_enabled("logistics_enabled", "Logistics"))],
+    dependencies=[*_PAID, Depends(require_module_enabled("logistics_enabled", "Logistics")), Depends(require_entitlement("logistics_pipeline"))],
 )
 from app.api import compliance as compliance_router
 app.include_router(
     compliance_router.router,
     prefix="/api/compliance",
     tags=["compliance"],
-    dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance"))],
+    dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance")), Depends(require_entitlement("compliance"))],
 )
 from app.api import sales_ops as sales_ops_router
 app.include_router(sales_ops_router.router,    prefix="/api/sales-ops",      dependencies=_PAID)
@@ -372,7 +376,7 @@ app.include_router(
     compliance_department_router.router,
     prefix="/api/compliance/department",
     tags=["compliance-department"],
-    dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance"))],
+    dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance")), Depends(require_entitlement("compliance"))],
 )
 from app.api import insights as insights_router
 app.include_router(insights_router.router,     prefix="/api/insights",       tags=["insights"],   dependencies=_PAID)

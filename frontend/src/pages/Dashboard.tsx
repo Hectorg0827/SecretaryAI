@@ -125,7 +125,7 @@ export function Dashboard() {
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 pt-4">
         {loadError && <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           Dashboard summary unavailable. The absence of figures is not evidence of zero activity.
-          <button onClick={handleRefresh} className="ml-2 underline font-semibold" disabled={refreshing}>Try again</button>
+          <button onClick={handleRefresh} className="ml-2 inline-flex min-h-6 items-center underline font-semibold" disabled={refreshing}>Try again</button>
         </div>}
         {role === 'sales_rep' && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
           Your assigned customer portfolio is awaiting server-side assignment verification. Account details and private follow-ups remain unavailable until access can be scoped safely.

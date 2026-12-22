@@ -278,8 +278,9 @@ export function EmailInbox() {
           <div className="flex items-center gap-1">
             <button
               onClick={fetchEmails}
-              className="p-1 rounded hover:bg-slate-100 transition-colors"
+              className="inline-flex h-8 w-8 items-center justify-center rounded hover:bg-slate-100 transition-colors"
               title="Refresh"
+              aria-label="Refresh"
             >
               <RefreshCw size={13} />
             </button>

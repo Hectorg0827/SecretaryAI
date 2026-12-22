@@ -82,6 +82,52 @@ CREATE TRIGGER trg_inventory_lot_movements_append_only
     BEFORE UPDATE OR DELETE ON public.inventory_lot_movements
     FOR EACH ROW EXECUTE FUNCTION public.reject_inventory_lot_movement_rewrite();
 
+-- Outbound movements (sales, write-offs) may never oversell a lot, even when
+-- two workers allocate at once. Each insert takes a transaction-scoped
+-- advisory lock for its company + SKU + lot, then re-reads the committed
+-- balance (READ COMMITTED: a new snapshot after the lock is acquired) plus
+-- rows already inserted earlier in the same statement.
+CREATE OR REPLACE FUNCTION public.guard_inventory_lot_balance()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $lot_balance$
+DECLARE
+    available numeric;
+BEGIN
+    IF NEW.movement_type NOT IN ('sale_allocation', 'adjustment_out') THEN
+        RETURN NEW;
+    END IF;
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+        'inventory_lot:' || NEW.company_id::text || ':' || upper(btrim(NEW.sku)) || ':'
+        || upper(btrim(NEW.lot_code)), 0));
+    -- A retried, already-committed movement is skipped by ON CONFLICT DO
+    -- NOTHING; it must not be counted against its own balance.
+    IF EXISTS (SELECT 1 FROM public.inventory_lot_movements d
+                WHERE d.company_id = NEW.company_id AND d.idempotency_key = NEW.idempotency_key) THEN
+        RETURN NEW;
+    END IF;
+    SELECT COALESCE(sum(CASE WHEN m.movement_type IN ('receipt', 'customer_return')
+                             THEN m.quantity_cases ELSE -m.quantity_cases END), 0)
+      INTO available
+      FROM public.inventory_lot_movements m
+     WHERE m.company_id = NEW.company_id
+       AND upper(btrim(m.sku)) = upper(btrim(NEW.sku))
+       AND upper(btrim(m.lot_code)) = upper(btrim(NEW.lot_code));
+    IF NEW.quantity_cases > available THEN
+        RAISE EXCEPTION 'insufficient lot balance for % lot % (available %, requested %)',
+            NEW.sku, NEW.lot_code, available, NEW.quantity_cases
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$lot_balance$;
+
+DROP TRIGGER IF EXISTS trg_inventory_lot_movements_balance ON public.inventory_lot_movements;
+CREATE TRIGGER trg_inventory_lot_movements_balance
+    BEFORE INSERT ON public.inventory_lot_movements
+    FOR EACH ROW EXECUTE FUNCTION public.guard_inventory_lot_balance();
+
 -- ─── Per-SKU supply profile ──────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS public.sku_supply_profiles (
     company_id            uuid        NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,

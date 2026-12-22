@@ -22,7 +22,7 @@ from app.intelligence.wholesale_distribution.logistics.inventory_planning import
 )
 from app.intelligence.wholesale_distribution.logistics.journey import ShipmentLedger
 from app.intelligence.wholesale_distribution.logistics.lot_traceability import (
-    LotError, LotStoreUnavailable, SupabaseLotStore, receipt_movements,
+    LotBalanceConflict, LotError, LotStoreUnavailable, SupabaseLotStore, receipt_movements,
 )
 from app.intelligence.wholesale_distribution.logistics.store import SupabaseEventStore
 
@@ -226,6 +226,8 @@ async def allocate_invoice_line_to_lots(
             lot_code=request.lot_code)
         if not request.dry_run:
             store.append(result.movements)
+    except LotBalanceConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except LotError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     except LotStoreUnavailable:

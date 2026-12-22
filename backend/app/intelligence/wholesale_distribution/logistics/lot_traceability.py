@@ -140,17 +140,24 @@ class LotMovement:
 
 @dataclass
 class AllocationResult:
-    movements: list[LotMovement]
+    movements: list[LotMovement]          # NEW movements to persist
     unallocated_cases: Decimal
+    already_recorded: list[LotMovement] = field(default_factory=list)  # earlier saves of this line
 
     def to_dict(self) -> dict:
         return {
             "allocations": [{"lot_code": m.lot_code, "quantity_cases": str(m.quantity_cases),
-                             "expiry_date": m.expiry_date.isoformat() if m.expiry_date else None}
-                            for m in self.movements],
+                             "expiry_date": m.expiry_date.isoformat() if m.expiry_date else None,
+                             "previously_recorded": m in self.already_recorded}
+                            for m in [*self.already_recorded, *self.movements]],
+            "newly_recorded": len(self.movements),
             "unallocated_cases": str(self.unallocated_cases),
             "fully_traced": self.unallocated_cases == 0,
         }
+
+
+class LotBalanceConflict(LotError):
+    """The database refused an outbound movement: the lot no longer has enough stock."""
 
 
 @dataclass
@@ -265,8 +272,25 @@ class LotLedger:
                               invoice_ref: str, invoice_line_ref: str, occurred_on: date,
                               source_system: str, recorded_by: str = "",
                               lot_code: Optional[str] = None) -> AllocationResult:
-        """Assign an invoice line to lots. Does not write; returns movements."""
+        """Assign an invoice line to lots. Does not write; returns NEW movements only.
+
+        Idempotent per invoice line: allocations already recorded for the same
+        customer + invoice + line + SKU are counted first, so a retried request
+        never sells the same cases twice. Only an outstanding remainder (for
+        example after an earlier shortfall) is allocated again.
+        """
         need = to_qty(quantity)
+        sku_key = sku.strip().upper()
+        prior = [m for m in self.movements
+                 if m.movement_type == "sale_allocation" and m.key[0] == sku_key
+                 and m.customer_id == customer_id and m.invoice_ref == invoice_ref
+                 and m.invoice_line_ref == invoice_line_ref]
+        prior_qty = sum((m.quantity_cases for m in prior), Decimal(0))
+        if prior_qty > need:
+            raise LotError("this invoice line is already allocated to more cases than requested")
+        need -= prior_qty
+        if need == 0:
+            return AllocationResult([], Decimal(0), prior)
         balances = {k: v for k, v in self.balances(sku).items() if v > 0}
         if lot_code:
             balances = {k: v for k, v in balances.items() if k[1] == lot_code.strip().upper()}
@@ -283,7 +307,7 @@ class LotLedger:
                 expiry_date=self._lot_meta(key)[0], customer_id=customer_id, customer_name=customer_name,
                 invoice_ref=invoice_ref, invoice_line_ref=invoice_line_ref, recorded_by=recorded_by))
             need -= take
-        return AllocationResult(out, need)
+        return AllocationResult(out, need, prior)
 
     def recall(self, sku: str, lot_code: str) -> RecallReport:
         key = (sku.strip().upper(), lot_code.strip().upper())
@@ -362,6 +386,11 @@ class SupabaseLotStore:
         except TypeError as exc:
             raise LotStoreUnavailable("safe insert-or-ignore not supported by client") from exc
         except Exception as exc:  # noqa: BLE001
+            # The database trigger (migration 20261221071000) serializes outbound
+            # movements per lot and rejects any that would oversell it.
+            if "insufficient lot balance" in str(exc).lower():
+                raise LotBalanceConflict(
+                    "another sale used this lot's stock first; reload and try again") from exc
             log.warning("lot ledger write failed (%s)", type(exc).__name__)
             raise LotStoreUnavailable("lot ledger unavailable") from exc
 

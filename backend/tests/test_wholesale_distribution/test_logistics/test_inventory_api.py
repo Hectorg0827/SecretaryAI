@@ -155,3 +155,33 @@ def test_receipt_requires_supplier_and_positive_quantity():
 def test_recall_requires_manage_inventory():
     client, _ = _client(role="sales_rep")
     assert client.get("/api/logistics/inventory/lots/recall", params={"sku": "X", "lot": "L"}).status_code == 403
+
+
+def test_allocation_retry_over_api_is_idempotent_and_conflict_is_409():
+    client, db = _client()
+    client.post("/api/logistics/inventory/lots/receipts", json={
+        "receipt_ref": "RCV-1", "supplier_name": "Bodega Uno", "received_on": "2026-11-01",
+        "lines": [{"sku": "RIOJA", "lot": "L-A", "good_cases": "10"},
+                  {"sku": "RIOJA", "lot": "L-B", "good_cases": "10"}]})
+    body = {"sku": "RIOJA", "quantity_cases": "10", "customer_id": "c1", "invoice_ref": "INV-1",
+            "invoice_line_ref": "1", "invoice_date": "2026-12-01"}
+    first = client.post("/api/logistics/inventory/lots/allocations", json=body)
+    retry = client.post("/api/logistics/inventory/lots/allocations", json=body)
+    assert first.json()["newly_recorded"] == 1 and retry.json()["newly_recorded"] == 0
+    sold = [r for r in db.tables["inventory_lot_movements"] if r["movement_type"] == "sale_allocation"]
+    assert len(sold) == 1 and sold[0]["quantity_cases"] == "10.0000"
+
+    original = _Q.execute
+
+    def oversell(self):
+        if self.op == "upsert" and self.name == "inventory_lot_movements":
+            raise RuntimeError("insufficient lot balance for RIOJA lot L-B (available 0, requested 4)")
+        return original(self)
+
+    _Q.execute = oversell
+    try:
+        r = client.post("/api/logistics/inventory/lots/allocations", json=dict(
+            body, invoice_ref="INV-2", quantity_cases="4"))
+    finally:
+        _Q.execute = original
+    assert r.status_code == 409

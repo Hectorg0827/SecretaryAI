@@ -170,3 +170,56 @@ def test_store_round_trip_and_tenant_check():
     db.leak = True
     with pytest.raises(LotStoreUnavailable):
         store.load(CID)
+
+
+def test_retried_invoice_line_is_not_allocated_twice():
+    """Review 5010028889: same invoice line twice must not sell lot A then lot B."""
+    led = LotLedger(CID, receipt_movements(
+        CID, lines=[{"sku": "X", "lot": "A", "good_cases": 10, "expiry_date": "2027-01-01"},
+                    {"sku": "X", "lot": "B", "good_cases": 10, "expiry_date": "2028-01-01"}],
+        supplier_id="s", supplier_name="", receipt_ref="R", received_on=date(2026, 1, 1),
+        source_system="wms"))
+    kw = dict(sku="X", quantity=10, customer_id="c1", customer_name="", invoice_ref="INV-1",
+              invoice_line_ref="1", occurred_on=date(2026, 2, 1), source_system="erp")
+    first = led.allocate_invoice_line(**kw)
+    for m in first.movements:
+        led.add(m)
+    retry = led.allocate_invoice_line(**kw)
+    assert retry.movements == []
+    assert retry.unallocated_cases == 0
+    assert [m.lot_code for m in retry.already_recorded] == ["A"]
+    assert retry.to_dict()["newly_recorded"] == 0 and retry.to_dict()["fully_traced"] is True
+    assert led.balances()[("X", "B")] == Decimal(10)
+
+
+def test_retry_after_shortfall_allocates_only_outstanding_quantity():
+    led = _ledger()  # 150.5 cases across two lots
+    first = _sell(led, 160, "cust-a", "INV-7")
+    assert first.unallocated_cases == Decimal("9.5")
+    led.add(LotMovement(company_id=CID, movement_type="receipt", sku="RIOJA-12", lot_code="L-C",
+                        quantity_cases=Decimal(50), occurred_on=date(2026, 12, 2), source_system="wms",
+                        supplier_id="sup-1", receipt_ref="RCV-2"))
+    again = _sell(led, 160, "cust-a", "INV-7")
+    assert [(m.lot_code, m.quantity_cases) for m in again.movements] == [("L-C", Decimal("9.5000"))]
+    assert again.unallocated_cases == 0
+    with pytest.raises(LotError):
+        led.allocate_invoice_line(sku="RIOJA-12", quantity=5, customer_id="cust-a", customer_name="",
+                                  invoice_ref="INV-7", invoice_line_ref="1", occurred_on=date(2026, 12, 1),
+                                  source_system="erp")
+
+
+def test_database_oversell_rejection_becomes_balance_conflict():
+    from app.intelligence.wholesale_distribution.logistics.lot_traceability import LotBalanceConflict
+
+    class Boom:
+        def table(self, _):
+            return self
+
+        def upsert(self, *a, **k):
+            return self
+
+        def execute(self):
+            raise RuntimeError('insufficient lot balance for X lot A (available 2, requested 8)')
+
+    with pytest.raises(LotBalanceConflict):
+        SupabaseLotStore(Boom()).append(_ledger().movements)

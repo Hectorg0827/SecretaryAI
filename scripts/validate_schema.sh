@@ -213,6 +213,13 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221020000_owner_goal
 psql -v ON_ERROR_STOP=1 -f scripts/test_owner_goals_watch_research.sql
 echo '✓ Goals, watch items and findings are server-only, tenant-keyed and non-deletable.'
 
+echo '── validating Sales Desk order queue and order channel (applied twice: must be re-runnable)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221080000_sales_ops.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222170000_sales_order_channel.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222170000_sales_order_channel.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_sales_order_channel.sql
+echo '✓ Order channel is nullable, CHECK-limited, additive and still tenant-isolated.'
+
 echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090100_compliance_rulebook_seed.sql

@@ -320,6 +320,26 @@ export const en = {
   'pw.accountBody': 'Changing your password ends other sessions. Use 8+ characters, a letter and a number.',
   'pw.current': 'Current password',
   'pw.updating': 'Updating…',
+
+  // Sales Desk: order market / channel
+  'salesChannel.label': 'Channel',
+  'salesChannel.choose': 'Channel (optional)',
+  'salesChannel.unassigned': 'Unassigned',
+  'salesChannel.on_premise': 'On-premise',
+  'salesChannel.off_premise': 'Off-premise',
+  'salesChannel.retail_chain': 'Retail chain',
+  'salesChannel.ecommerce': 'E-commerce',
+  'salesChannel.export': 'Export',
+  'salesChannel.other': 'Other',
+  'salesChannel.title': 'Sales by channel',
+  'salesChannel.orders': 'Orders',
+  'salesChannel.value': 'Order value',
+  'salesChannel.share': 'Share',
+  'salesChannel.total': 'Total',
+  'salesChannel.empty': 'No confirmed orders yet.',
+  'salesChannel.unavailable': 'Sales by channel could not be loaded; nothing was calculated.',
+  'salesChannel.unpriced': '{count} line(s) without a price are counted but not valued.',
+  'salesChannel.basis': 'Order value from the queue (quantity × price per case), exact to the cent. Cancelled orders and orders waiting for review are left out. Not invoiced or accounting-reconciled revenue.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

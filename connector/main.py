@@ -7,7 +7,8 @@ Usage:
 
 Environment variables (set in .env or shell):
   SECRETARY_CLOUD_URL      Cloud API base URL
-  SECRETARY_INSTALL_SECRET One-time install secret (only needed for first registration)
+  SECRETARY_REGISTRATION_CODE One-time code from the desktop app (first registration)
+  SECRETARY_INSTALL_SECRET One-time install secret (manual first registration)
   SECRETARY_COMPANY_ID     Company UUID
   CONDUCTOR_API_KEY        Conductor API key for QuickBooks Desktop
   CONDUCTOR_END_USER_ID    Conductor end-user ID
@@ -79,6 +80,10 @@ RETRY_BACKOFF_BASE = 5   # seconds; doubles on each consecutive failure, max 300
 MAX_RETRY_BACKOFF = 300
 
 
+class RegistrationRefused(RuntimeError):
+    """The cloud refused the one-time code; retrying the same code cannot work."""
+
+
 class Connector:
     def __init__(self, cfg: ConnectorConfig):
         self.cfg = cfg
@@ -133,17 +138,29 @@ class Connector:
             try:
                 await self._register()
                 return
+            except RegistrationRefused as exc:
+                log.error("%s", exc)
+                raise
             except Exception as exc:
                 backoff = min(RETRY_BACKOFF_BASE * (2 ** (attempt - 1)), MAX_RETRY_BACKOFF)
                 log.error("Registration attempt %d failed: %s — retrying in %ds", attempt, exc, backoff)
                 await asyncio.sleep(backoff)
 
     async def _register(self) -> None:
-        """Call POST /api/connectors/register and persist the token."""
+        """Register once and persist the token.
+
+        Preferred: the one-time code the desktop app passed in
+        (POST /api/connectors/register-with-code, no user token needed).
+        Fallback: the manual install secret + user token (POST /register).
+        """
+        if self.cfg.registration_code:
+            await self._register_with_code()
+            return
         if not self.cfg.install_secret:
             raise RuntimeError(
-                "SECRETARY_INSTALL_SECRET is required for first registration. "
-                "Get it from Settings > Connectors in the web app."
+                "No registration code or install secret. Start the helper from the "
+                "Lion BI desktop app (Connect QuickBooks Desktop), or set "
+                "SECRETARY_INSTALL_SECRET from Settings > Connectors in the web app."
             )
 
         async with _client(self.cfg) as client:
@@ -164,6 +181,37 @@ class Connector:
             resp.raise_for_status()
             data = resp.json()
 
+        self.cfg.save_token(data["connector_token"], data["registration_id"])
+        self._poll_interval = data.get("task_poll_interval_seconds", TASK_POLL_INTERVAL)
+        log.info("Registered successfully. Registration ID: %s", data["registration_id"])
+
+    async def _register_with_code(self) -> None:
+        """Redeem the desktop app's one-time code. The code is never logged."""
+        code = self.cfg.registration_code
+        async with _client(self.cfg) as client:
+            resp = await client.post(
+                "/api/connectors/register-with-code",
+                json={
+                    "company_id": self.cfg.company_id,
+                    "connector_type": self.cfg.connector_type,
+                    "connector_id": self.cfg.connector_id,
+                    "version": self.cfg.version,
+                    "registration_code": code,
+                    "capabilities": [
+                        "customers", "invoices", "inventory", "payments", "vendors",
+                    ],
+                },
+            )
+        if resp.status_code in (402, 403):
+            # A code works once and expires; retrying it cannot succeed.
+            self.cfg.registration_code = ""
+            raise RegistrationRefused(
+                "The one-time registration code was refused or has expired. "
+                "Click Connect QuickBooks Desktop in the Lion BI app again."
+            )
+        resp.raise_for_status()
+        data = resp.json()
+        self.cfg.registration_code = ""
         self.cfg.save_token(data["connector_token"], data["registration_id"])
         self._poll_interval = data.get("task_poll_interval_seconds", TASK_POLL_INTERVAL)
         log.info("Registered successfully. Registration ID: %s", data["registration_id"])
@@ -385,6 +433,8 @@ def main() -> int:
         asyncio.run(connector.run())
     except KeyboardInterrupt:
         log.info("Connector stopped by user.")
+    except RegistrationRefused:
+        return 3
     return 0
 
 

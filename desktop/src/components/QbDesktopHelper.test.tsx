@@ -247,6 +247,25 @@ describe('Connect QuickBooks Desktop button', () => {
     expect(state()).toBe('error');
   });
 
+  it('shows the plain-words reason when the helper cannot be registered', async () => {
+    routeFetch([PENDING]);
+    invokeMock.mockRejectedValue('Only an owner or manager can connect QuickBooks Desktop, and the QuickBooks Desktop helper must be switched on for your company.');
+    await render();
+    await click();
+    expect(state()).toBe('error');
+    expect(text()).toContain('Only an owner or manager can connect QuickBooks Desktop');
+    expect(button()?.textContent).toBe('Try again');
+  });
+
+  it('only ever passes the company id and setup id to the native command (no code, token or server address)', async () => {
+    routeFetch([PENDING]);
+    invokeMock.mockResolvedValue('started');
+    await render();
+    await click();
+    const [, args] = invokeMock.mock.calls[0];
+    expect(Object.keys(args as object).sort()).toEqual(['companyId', 'endUserId']);
+  });
+
   it('gives up waiting after the polling cap', async () => {
     routeFetch([PENDING]);
     invokeMock.mockResolvedValue('started');

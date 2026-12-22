@@ -50,20 +50,58 @@ pub struct ConnectorStatus {
 }
 
 /// Per-user data directory the connector uses for its state and log file.
-/// Must match `default_state_dir()` in `connector/config.py`.
+/// Mirrors `default_state_dir()` in `connector/config.py` exactly, including
+/// the `SECRETARY_STATE_DIR` override (which the helper inherits from us).
 fn connector_data_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        dirs_next::data_dir().map(|d| d.join("SecretaryAI"))
+    resolve_state_dir(|k| std::env::var(k).ok(), dirs_next::home_dir())
+}
+
+/// Pure version of the helper's state-directory rule, for tests.
+fn resolve_state_dir(
+    env: impl Fn(&str) -> Option<String>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let set = |k: &str| env(k).filter(|v| !v.is_empty());
+    if let Some(over) = set("SECRETARY_STATE_DIR") {
+        // Python: Path(override).expanduser()
+        if over == "~" {
+            return home;
+        }
+        if let Some(rest) = over.strip_prefix("~/").or_else(|| over.strip_prefix("~\\")) {
+            return home.map(|h| h.join(rest));
+        }
+        return Some(PathBuf::from(over));
     }
-    #[cfg(target_os = "macos")]
-    {
-        dirs_next::home_dir().map(|h| h.join("Library/Application Support/SecretaryAI"))
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        dirs_next::data_dir().map(|d| d.join("SecretaryAI"))
-    }
+    let base = if cfg!(target_os = "windows") {
+        set("APPDATA")
+            .or_else(|| set("LOCALAPPDATA"))
+            .map(PathBuf::from)
+            .or_else(|| home.map(|h| h.join("AppData").join("Roaming")))?
+    } else if cfg!(target_os = "macos") {
+        home?.join("Library").join("Application Support")
+    } else {
+        set("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.map(|h| h.join(".local").join("share")))?
+    };
+    Some(base.join("SecretaryAI"))
+}
+
+/// Whether a helper state file holds a usable connector token. Mirrors
+/// `ConnectorConfig._load_state()` + `is_registered`: a missing, unreadable or
+/// invalid file, or a missing/empty token, means "not registered".
+pub(crate) fn state_file_has_token(path: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    value
+        .get("connector_token")
+        .and_then(|t| t.as_str())
+        .map(|t| !t.is_empty())
+        .unwrap_or(false)
 }
 
 fn connector_path(app: &AppHandle) -> Option<PathBuf> {
@@ -83,7 +121,7 @@ pub fn connector_status(app: AppHandle) -> ConnectorStatus {
     let data_dir = connector_data_dir();
     let registered = data_dir
         .as_ref()
-        .map(|d| d.join("connector_state.json").is_file())
+        .map(|d| state_file_has_token(&d.join("connector_state.json")))
         .unwrap_or(false);
     let log_path = data_dir
         .as_ref()
@@ -131,21 +169,24 @@ pub fn connector_status(app: AppHandle) -> ConnectorStatus {
     }
 }
 
-/// Start the connector.
+/// Start the connector (manual setup with an install secret).
 ///
-/// `install_secret` is only needed for the very first registration; afterwards
-/// the connector authenticates with the token it persisted, so the caller may
-/// pass an empty string.
+/// The server address is NOT taken from the caller: it comes from this build,
+/// exactly as for `launch_qb_helper`, so web content cannot point the helper
+/// (and the company's QuickBooks data) at another server. `install_secret` is
+/// only needed for the very first registration; afterwards the connector
+/// authenticates with the token it persisted, so the caller may pass "".
 #[tauri::command]
 pub fn start_connector(
     app: AppHandle,
-    cloud_url: String,
     company_id: String,
     install_secret: String,
 ) -> Result<(), String> {
-    if cloud_url.is_empty() || company_id.is_empty() {
-        return Err("cloud_url and company_id are both required".to_string());
+    validate_company_id(&company_id)?;
+    if install_secret.len() > 200 || install_secret.chars().any(|c| c.is_control()) {
+        return Err("The install secret is not valid.".to_string());
     }
+    let cloud_url = helper_cloud_url()?;
 
     let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
 
@@ -166,27 +207,23 @@ pub fn start_connector(
         }
     })?;
 
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.env("SECRETARY_CLOUD_URL", &cloud_url)
-        .env("SECRETARY_COMPANY_ID", &company_id);
-    if !install_secret.is_empty() {
-        cmd.env("SECRETARY_INSTALL_SECRET", &install_secret);
-    }
+    // First registration needs the install secret plus the signed-in user's
+    // token (POST /register checks both). Already registered: pass neither.
+    let user_token;
+    let first_registration = if !install_secret.is_empty() && !helper_is_registered() {
+        user_token = vault_user_token()?;
+        Some((install_secret.as_str(), user_token.as_str()))
+    } else {
+        None
+    };
+    let envs = manual_launch_envs(&cloud_url, &company_id, first_registration);
+    let child = spawn_helper(&exe, &envs)?;
 
-    // Don't flash a console window on Windows — the connector logs to a file in
-    // per-user appdata, which is what support actually reads.
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Could not start the connector ({}): {e}", exe.display()))?;
-
-    log::info!("connector started: {}", exe.display());
+    log::info!(
+        "connector started: {} (first registration: {})",
+        exe.display(),
+        first_registration.is_some()
+    );
     *slot = Some(child);
     Ok(())
 }
@@ -295,8 +332,169 @@ fn helper_cloud_url() -> Result<String, String> {
     validate_cloud_url(&raw, cfg!(debug_assertions))
 }
 
+/// A registration code from the server: `lbrc_` + 43 URL-safe characters.
+/// Checked before it is put in the helper's environment.
+pub(crate) fn validate_registration_code(value: &str) -> Result<(), String> {
+    let ok = value.len() == 48
+        && value.starts_with("lbrc_")
+        && value[5..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err("The server sent an unexpected QuickBooks registration code.".to_string())
+    }
+}
+
+/// Plain-words message for a refused registration-code request.
+pub(crate) fn registration_code_error(status: u16) -> String {
+    match status {
+        401 => "Your Lion BI session has expired. Sign out, sign in again, and try again.",
+        402 => "Your Lion BI subscription is not active, so QuickBooks cannot be connected.",
+        403 => "Only an owner or manager can connect QuickBooks Desktop, and the QuickBooks Desktop helper must be switched on for your company.",
+        429 => "Too many QuickBooks setup attempts. Wait 15 minutes and try again.",
+        _ => "Could not prepare the QuickBooks helper. Please try again.",
+    }
+    .to_string()
+}
+
+/// Whether the helper on this computer already holds a connector token.
+fn helper_is_registered() -> bool {
+    connector_data_dir()
+        .map(|d| state_file_has_token(&d.join("connector_state.json")))
+        .unwrap_or(false)
+}
+
+/// Ask the server for a one-time registration code with the signed-in
+/// person's session from the OS credential vault. The code goes only to the
+/// helper's environment: it is never returned to the webview or logged.
+async fn fetch_registration_code(cloud_url: &str) -> Result<String, String> {
+    let token = vault_user_token()?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|_| registration_code_error(0))?;
+    let response = client
+        .post(format!("{cloud_url}/api/connectors/registration-code"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .map_err(|_| {
+            "Could not reach the Lion BI server. Check the internet connection.".to_string()
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        log::warn!(
+            "registration code request refused: HTTP {}",
+            status.as_u16()
+        );
+        return Err(registration_code_error(status.as_u16()));
+    }
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|_| registration_code_error(0))?;
+    let code = body
+        .get("registration_code")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    validate_registration_code(&code)?;
+    Ok(code)
+}
+
+/// Credentials that are never inherited from this app's own environment. A
+/// launch passes one of them only when it sets it explicitly.
+pub(crate) const STRIPPED_CREDENTIALS: [&str; 3] = [
+    "SECRETARY_REGISTRATION_CODE",
+    "SECRETARY_INSTALL_SECRET",
+    "SECRETARY_USER_TOKEN",
+];
+
+/// Environment for the button's launch (`launch_qb_helper`). The one-time
+/// code, if any, is the only credential; no user token.
+pub(crate) fn code_launch_envs<'a>(
+    cloud_url: &'a str,
+    company_id: &'a str,
+    end_user_id: &'a str,
+    code: Option<&'a str>,
+) -> Vec<(&'static str, &'a str)> {
+    let mut envs = vec![
+        ("SECRETARY_CLOUD_URL", cloud_url),
+        ("SECRETARY_COMPANY_ID", company_id),
+        ("CONDUCTOR_END_USER_ID", end_user_id),
+    ];
+    if let Some(code) = code {
+        envs.push(("SECRETARY_REGISTRATION_CODE", code));
+    }
+    envs
+}
+
+/// Environment for the manual launch (`start_connector`). POST /register
+/// needs the install secret AND the signed-in user's token, so on a first
+/// registration both are passed explicitly; once registered, neither is.
+pub(crate) fn manual_launch_envs<'a>(
+    cloud_url: &'a str,
+    company_id: &'a str,
+    first_registration: Option<(&'a str, &'a str)>,
+) -> Vec<(&'static str, &'a str)> {
+    let mut envs = vec![
+        ("SECRETARY_CLOUD_URL", cloud_url),
+        ("SECRETARY_COMPANY_ID", company_id),
+    ];
+    if let Some((install_secret, user_token)) = first_registration {
+        envs.push(("SECRETARY_INSTALL_SECRET", install_secret));
+        envs.push(("SECRETARY_USER_TOKEN", user_token));
+    }
+    envs
+}
+
+/// The signed-in user's session token from the OS vault (never the webview).
+fn vault_user_token() -> Result<String, String> {
+    crate::credentials::get_credential("secretary-auth".into(), "token".into())?
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| "You are not signed in to Lion BI.".to_string())
+}
+
+/// Start the bundled helper with exactly these environment variables.
+fn spawn_helper(exe: &std::path::Path, envs: &[(&str, &str)]) -> Result<Child, String> {
+    let mut cmd = std::process::Command::new(exe);
+    // Never pass a stale code, secret or token inherited from this app's
+    // environment; each launch sets the one it needs explicitly.
+    for k in STRIPPED_CREDENTIALS {
+        cmd.env_remove(k);
+    }
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    // Don't flash a console window on Windows — the connector logs to a file in
+    // per-user appdata, which is what support actually reads.
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Could not start the QuickBooks helper: {e}"))
+}
+
+/// Whether this app already has a live helper process.
+fn helper_running() -> Result<bool, String> {
+    let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
+    if let Some(child) = slot.as_mut() {
+        if let Ok(None) = child.try_wait() {
+            return Ok(true);
+        }
+        *slot = None;
+    }
+    Ok(false)
+}
+
 #[tauri::command]
-pub fn launch_qb_helper(
+pub async fn launch_qb_helper(
     app: AppHandle,
     company_id: String,
     end_user_id: String,
@@ -310,32 +508,34 @@ pub fn launch_qb_helper(
     }
     let cloud_url = helper_cloud_url()?;
 
-    let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
-    if let Some(child) = slot.as_mut() {
-        match child.try_wait() {
-            Ok(None) => return Ok(HelperLaunch::AlreadyRunning),
-            _ => *slot = None,
-        }
+    if helper_running()? {
+        return Ok(HelperLaunch::AlreadyRunning);
     }
-
     let Some(exe) = connector_path(&app) else {
         return Ok(HelperLaunch::NotInstalled);
     };
 
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.env("SECRETARY_CLOUD_URL", &cloud_url)
-        .env("SECRETARY_COMPANY_ID", &company_id)
-        .env("CONDUCTOR_END_USER_ID", &end_user_id);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+    // First run on this computer: get a one-time registration code (no mutex
+    // is held across this network call).
+    let code = if helper_is_registered() {
+        None
+    } else {
+        Some(fetch_registration_code(&cloud_url).await?)
+    };
+
+    let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
+    if let Some(child) = slot.as_mut() {
+        if let Ok(None) = child.try_wait() {
+            return Ok(HelperLaunch::AlreadyRunning);
+        }
     }
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Could not start the QuickBooks helper: {e}"))?;
-    log::info!("QuickBooks helper started: {}", exe.display());
+    let envs = code_launch_envs(&cloud_url, &company_id, &end_user_id, code.as_deref());
+    let child = spawn_helper(&exe, &envs)?;
+    log::info!(
+        "QuickBooks helper started: {} (first registration: {})",
+        exe.display(),
+        code.is_some()
+    );
     *slot = Some(child);
     Ok(HelperLaunch::Started)
 }
@@ -475,6 +675,140 @@ mod tests {
             serde_json::to_string(&HelperLaunch::UnsupportedOs).unwrap(),
             "\"unsupported_os\""
         );
+    }
+
+    #[test]
+    fn registration_code_must_have_the_server_shape() {
+        let good = format!("lbrc_{}", "aZ09_-".repeat(7) + "x");
+        assert_eq!(good.len(), 48);
+        assert!(validate_registration_code(&good).is_ok());
+        for bad in [
+            String::new(),
+            "lbrc_".to_string(),
+            format!("lbrc_{}", "a".repeat(42)),
+            format!("lbrc_{}", "a".repeat(44)),
+            format!("xbrc_{}", "a".repeat(43)),
+            format!("lbrc_{}=", "a".repeat(42)),
+            format!("lbrc_{} ", "a".repeat(42)),
+            format!("lbrc_{}\n", "a".repeat(42)),
+            format!("lbrc_{}ñ", "a".repeat(41)),
+        ] {
+            assert!(
+                validate_registration_code(&bad).is_err(),
+                "accepted {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn refused_code_requests_get_plain_messages() {
+        assert!(registration_code_error(401).contains("sign in again"));
+        assert!(registration_code_error(402).contains("subscription"));
+        assert!(registration_code_error(403).contains("owner or manager"));
+        assert!(registration_code_error(429).contains("15 minutes"));
+        assert!(registration_code_error(500).contains("try again"));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "lionbi-connector-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn only_a_state_file_with_a_non_empty_token_counts_as_registered() {
+        let dir = scratch("state");
+        let file = dir.join("connector_state.json");
+
+        assert!(!state_file_has_token(&file), "missing file");
+
+        // Unreadable: a directory where the file should be.
+        std::fs::create_dir_all(&file).unwrap();
+        assert!(!state_file_has_token(&file), "unreadable");
+        std::fs::remove_dir_all(&file).unwrap();
+
+        for (label, text) in [
+            ("invalid json", "{ this is not json"),
+            ("not an object", "[1, 2]"),
+            ("no token", r#"{"registration_id": "reg-1"}"#),
+            (
+                "empty token",
+                r#"{"connector_token": "", "registration_id": "reg-1"}"#,
+            ),
+            ("null token", r#"{"connector_token": null}"#),
+            ("non-string token", r#"{"connector_token": 5}"#),
+            ("empty file", ""),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert!(!state_file_has_token(&file), "{label}");
+        }
+
+        std::fs::write(
+            &file,
+            r#"{"connector_token": "tok-1", "registration_id": "reg-1"}"#,
+        )
+        .unwrap();
+        assert!(state_file_has_token(&file), "valid");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn state_dir_follows_the_helper_rules() {
+        let home = Some(PathBuf::from("/home/u"));
+        let none = |_: &str| None;
+        // SECRETARY_STATE_DIR wins, with ~ expanded like Python's expanduser.
+        let over =
+            |v: &'static str| move |k: &str| (k == "SECRETARY_STATE_DIR").then(|| v.to_string());
+        assert_eq!(
+            resolve_state_dir(over("/srv/state"), home.clone()),
+            Some(PathBuf::from("/srv/state"))
+        );
+        assert_eq!(
+            resolve_state_dir(over("~/x"), home.clone()),
+            Some(PathBuf::from("/home/u/x"))
+        );
+        // An empty override is ignored.
+        let default = resolve_state_dir(none, home.clone()).unwrap();
+        assert_eq!(resolve_state_dir(over(""), home.clone()).unwrap(), default);
+        assert!(default.ends_with("SecretaryAI"));
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            assert_eq!(default, PathBuf::from("/home/u/.local/share/SecretaryAI"));
+            let xdg = |k: &str| (k == "XDG_DATA_HOME").then(|| "/xdg".to_string());
+            assert_eq!(
+                resolve_state_dir(xdg, home.clone()),
+                Some(PathBuf::from("/xdg/SecretaryAI"))
+            );
+        }
+    }
+
+    #[test]
+    fn the_code_launch_never_carries_a_user_token() {
+        let envs = code_launch_envs("https://api.example.com", "c", "e", Some("lbrc_x"));
+        let keys: Vec<&str> = envs.iter().map(|(k, _)| *k).collect();
+        assert!(keys.contains(&"SECRETARY_REGISTRATION_CODE"));
+        assert!(!keys.contains(&"SECRETARY_USER_TOKEN"));
+        assert!(!keys.contains(&"SECRETARY_INSTALL_SECRET"));
+        // ...and an inherited one is stripped before launch.
+        assert!(STRIPPED_CREDENTIALS.contains(&"SECRETARY_USER_TOKEN"));
+        let registered = code_launch_envs("https://api.example.com", "c", "e", None);
+        assert!(registered
+            .iter()
+            .all(|(k, _)| !STRIPPED_CREDENTIALS.contains(k)));
+    }
+
+    #[test]
+    fn the_manual_first_registration_gets_the_user_token_explicitly() {
+        let envs = manual_launch_envs("https://api.example.com", "c", Some(("secret", "jwt")));
+        assert!(envs.contains(&("SECRETARY_INSTALL_SECRET", "secret")));
+        assert!(envs.contains(&("SECRETARY_USER_TOKEN", "jwt")));
+        // Already registered: no secret and no token.
+        let later = manual_launch_envs("https://api.example.com", "c", None);
+        assert!(later.iter().all(|(k, _)| !STRIPPED_CREDENTIALS.contains(k)));
     }
 
     #[test]

@@ -123,6 +123,13 @@ class Settings(BaseSettings):
     logistics_enabled: bool = False
     compliance_enabled: bool = False
 
+    # Ocean container tracking (Logistics v1.1). Off by default; also requires
+    # logistics_enabled. Keys come only from the environment, never the client.
+    vessel_tracking_enabled: bool = False
+    vessel_tracking_provider: str = "terminal49"   # terminal49 | vizion
+    terminal49_api_key: str = ""
+    vizion_api_key: str = ""
+
     # Computer Use safety (off by default in v1; see issue #53)
     computer_use_enabled: bool = False
     computer_use_max_steps: int = 50

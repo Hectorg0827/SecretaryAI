@@ -34,6 +34,7 @@ app = Celery(
         "tasks.connector_health",
         "tasks.ingestion_scheduler",
         "tasks.cu_worker",
+        "tasks.vessel_tracking",
         "tasks.pricing_health",
     ],
 )
@@ -130,6 +131,11 @@ app.conf.beat_schedule = {
     "cu-worker": {
         "task": "tasks.cu_worker.process_pending_jobs",
         "schedule": crontab(minute="*/2"),
+    },
+    # Ocean container ETA poll — every 6 hours; no-op unless explicitly enabled
+    "vessel-tracking": {
+        "task": "tasks.vessel_tracking.poll_all",
+        "schedule": crontab(minute=20, hour="*/6"),
     },
     # Pricing health report for the month that ended — 1st of month, 5:10 AM UTC
     "pricing-health-monthly": {

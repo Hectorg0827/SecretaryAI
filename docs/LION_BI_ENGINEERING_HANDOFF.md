@@ -15,7 +15,7 @@
 - **Mobile Client (`mobile/`):** Expo / React Native client (`VERSION=1.0.6`, deferred to post-v1; mobile users can use the responsive web app in v1).
 - **Cloud Backend (`backend/`):** Python 3.12 FastAPI (`fastapi==0.143.3`, `starlette==1.8.0`), `PyJWT==2.15.1` (HS256, fail-closed Redis JTI revocation and single-use refresh rotation), `PolicyEngine` + durable approval queue, exact-`Decimal` financial/inventory calculation services, and Anthropic Claude orchestration for Lola.
 - **v1 Module & Security Switches (`backend/app/config.py`, `backend/app/middleware/module_guard.py`):**
-  - `LOGISTICS_ENABLED=false` (default off in v1; company deletion cascade risk `#206` remains open)
+  - `LOGISTICS_ENABLED=false` (default off in v1; owner decides when to enable). Company deletion cascade risk `#206`: **fixed in code** by migration `20261221070000` (company FK on `logistics_events` → `ON DELETE RESTRICT`, disposable-PG test `scripts/test_logistics_company_delete_restrict.sql`) plus app guard `app/company_erasure/deletion_guard.py`; **NOT applied to any hosted Supabase project**
   - `COMPLIANCE_ENABLED=false` (default off in v1; regulatory price-posting requires counsel sign-off)
   - `COMPUTER_USE_ENABLED=false` (default off in v1; multi-worker Redis session proof `#53` pending live verification)
   - `SECRETARYAI_AR_PAYMENT_PREVIEW_ENABLED=false` (owner-only staging gate)
@@ -79,6 +79,12 @@
 | **G6 — Final Release** | Signed macOS/Windows installers, published legal docs, GO signoff | **NO-GO** | Obtain Apple Developer ID + Windows Authenticode certs, publish v1.0.7 installers (`Phase 3`, `Checks 2–4, 12`), publish lawyer-approved Terms/Privacy/LICENSE (`Phase 5`, `Check 10`). |
 
 ---
+
+## 4b. Logistics v1.1 import / inventory workstream (2026-12-22, code only, NOT deployed)
+
+- Migrations (backend root only, not in the 56-file production set): `20261221070000_logistics_company_delete_restrict.sql`, `20261221071000_import_inventory_traceability.sql` (append-only `inventory_lot_movements` with RESTRICT FK, `sku_supply_profiles`, `vessel_tracking_subscriptions`; RLS + tenant SELECT policies, no client grants). Both are tested only in rolled-back disposable PostgreSQL via `scripts/validate_schema.sh`.
+- Ocean tracking: `logistics/vessel_tracking.py` (Terminal49 + Vizion adapters, 6-hourly Celery job `tasks.vessel_tracking.poll_all`). Off unless `LOGISTICS_ENABLED` and `VESSEL_TRACKING_ENABLED` are true and `TERMINAL49_API_KEY` / `VIZION_API_KEY` is set. Live provider acceptance: **NOT RUN** (mocked HTTP only).
+- Lot traceability, inventory planning and recall API under `/api/logistics/inventory/*`; Stock Planning tab in the web Logistics page; depletion/inventory report parsing in `app/file_ingestion/supply_reports.py`; 9-stage end-to-end test `test_nine_stage_end_to_end.py`.
 
 ## 5. Immediate Next Actions (Phase 2)
 

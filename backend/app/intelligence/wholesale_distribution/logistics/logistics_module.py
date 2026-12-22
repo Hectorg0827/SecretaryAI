@@ -97,7 +97,11 @@ class LogisticsModule:
         self,
         company_id: str,
         config: Optional[LogisticsConfig] = None,
+        vessel_adapter=None,
     ):
+        """``vessel_adapter``: optional Stage 5 tracking backend, e.g.
+        ``vessel_tracking.ProviderVesselAdapter`` (Terminal49/Vizion). Without
+        one, transit tracking reports that no live feed is configured."""
         self.company_id = company_id
         self.config = config or LogisticsConfig()
 
@@ -124,6 +128,7 @@ class LogisticsModule:
         self._freight_capture = FreightCostCapture(company_id=company_id)
         self._transit_tracker = TransitTracker(
             company_id=company_id,
+            vessel_adapter=vessel_adapter,
             delay_alert_days=cfg.delay_alert_days,
         )
 

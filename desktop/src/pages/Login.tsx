@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { login } from '../auth';
+import { tr, useT } from '../i18n';
+import { LanguageToggle } from '../i18n/LanguageToggle';
 
 /**
  * Native desktop login. Talks to the backend /auth/login directly and stores
@@ -7,6 +9,7 @@ import { login } from '../auth';
  * page, no localStorage.
  */
 export default function Login({ onSuccess }: { onSuccess: () => void }) {
+  const { t } = useT();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totp, setTotp] = useState('');
@@ -18,11 +21,11 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!needs2fa && (!email.trim() || !password)) {
-      setError('Enter your email and password.');
+      setError(tr('login.errMissing'));
       return;
     }
     if (needs2fa && !/^\d{6}$/.test(totp)) {
-      setError('Enter the six-digit code from your authenticator app.');
+      setError(tr('login.errCode'));
       return;
     }
     setLoading(true);
@@ -41,7 +44,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
       }
       onSuccess();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Sign-in could not be completed.');
+      setError(err instanceof Error ? err.message : tr('login.errGeneric'));
     } finally {
       setLoading(false);
     }
@@ -59,13 +62,14 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
     <div style={s.container}>
       <form onSubmit={handleSubmit} style={s.card}>
         <div style={s.logo}>SecretaryAI</div>
-        <div style={s.subtitle}>Sign in to your account</div>
+        <div style={{ alignSelf: 'flex-end' }}><LanguageToggle signedIn={false} /></div>
+        <div style={s.subtitle}>{t('login.subtitle')}</div>
 
         {error && <div style={s.error} role="alert">{error}</div>}
 
         {!needs2fa ? (
           <>
-            <label htmlFor="desktop-login-email" style={s.label}>Email</label>
+            <label htmlFor="desktop-login-email" style={s.label}>{t('login.email')}</label>
             <input
               id="desktop-login-email"
               style={s.input}
@@ -75,7 +79,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
               autoFocus
               onChange={(e) => setEmail(e.target.value)}
             />
-            <label htmlFor="desktop-login-password" style={s.label}>Password</label>
+            <label htmlFor="desktop-login-password" style={s.label}>{t('login.password')}</label>
             <input
               id="desktop-login-password"
               style={s.input}
@@ -87,8 +91,8 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
           </>
         ) : (
           <>
-            <div style={s.subtitle}>Confirm sign-in for {email}</div>
-            <label htmlFor="desktop-login-totp" style={s.label}>Authenticator code</label>
+            <div style={s.subtitle}>{t('login.confirmFor', { email })}</div>
+            <label htmlFor="desktop-login-totp" style={s.label}>{t('login.authCode')}</label>
           </>
         )}
         {needs2fa && (
@@ -97,7 +101,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
             style={s.input}
             type="text"
             inputMode="numeric"
-            placeholder="6-digit authentication code"
+            placeholder={t('login.codePlaceholder')}
             autoComplete="one-time-code"
             pattern="[0-9]{6}"
             maxLength={6}
@@ -109,11 +113,11 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
         )}
 
         <button style={{ ...s.button, opacity: loading ? 0.6 : 1 }} type="submit" disabled={loading}>
-          {loading ? 'Signing in…' : needs2fa ? 'Verify' : 'Sign in'}
+          {loading ? t('login.signingIn') : needs2fa ? t('login.verify') : t('login.signIn')}
         </button>
         {needs2fa && (
           <button style={s.cancel} type="button" onClick={cancel2fa} disabled={loading}>
-            Back to sign in
+            {t('login.back')}
           </button>
         )}
       </form>

@@ -82,8 +82,10 @@ async def test_chat_passes_the_token_companys_package_to_lola():
     classifier, seen, body = await _run(db, {"sub": "alice", "company_id": "company-a", "role": "owner"})
     assert classifier.call_args.kwargs["company_config"] == {"industry_module": "food_import"}
     assert seen["stream_args"][4] == {"industry_module": "food_import"}
-    # Only the package column is read: no tokens reach the AI layer.
-    assert db.company_selects == ["industry_module"]
+    # Only named, non-secret columns are read (the package, once, and the
+    # reply language): never "*" or a token column, so no tokens reach the AI layer.
+    assert db.company_selects.count("industry_module") == 1
+    assert set(db.company_selects) <= {"industry_module", "preferred_language"}
     assert '"done": true' in body
 
 

@@ -14,6 +14,7 @@ from sendgrid.helpers.mail import Mail
 from app.config import get_settings
 from app.ai.model_router import model_for
 from app.ai.system_prompts import MORNING_BRIEFING_PROMPT
+from app.i18n import ENGLISH, SPANISH, normalize_language, t
 
 settings = get_settings()
 log = logging.getLogger(__name__)
@@ -41,10 +42,11 @@ async def generate_morning_briefing(
 ) -> str:
     """Generate and deliver the daily morning briefing."""
     client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+    language = normalize_language(preferred_language) or ENGLISH
 
     prompt = MORNING_BRIEFING_PROMPT.format(
         company_name=company_name,
-        preferred_language=preferred_language,
+        preferred_language=_prompt_language(language),
         data_summary=data_summary,
     )
 
@@ -62,8 +64,8 @@ async def generate_morning_briefing(
     resend_key = _secret_str(settings.resend_api_key) or _secret_str(settings.resed_api_key)
     sendgrid_key = _secret_str(settings.sendgrid_api_key)
     if _direct_briefing_send_enabled() and recipient_email and (resend_key or sendgrid_key):
-        subject = f"Good morning — your {company_name} briefing"
-        html_body = _to_html(briefing_text)
+        subject = t("briefing.subject", language, company_name=company_name)
+        html_body = _to_html(briefing_text, language)
         try:
             if resend_key:
                 async with httpx.AsyncClient(timeout=10.0) as http_client:
@@ -132,7 +134,19 @@ async def generate_morning_briefing(
     return briefing_text
 
 
-def _to_html(text: str) -> str:
+def _prompt_language(language: str) -> str:
+    """Language instruction for the model. Spanish means Latin-American
+    business Spanish, the register our importer/distributor customers use."""
+    if language == SPANISH:
+        return (
+            "Spanish (Latin-American business Spanish; write the whole briefing in "
+            "Spanish, using terms such as existencias, cuentas por cobrar, "
+            "contenedor, distribuidor)"
+        )
+    return ENGLISH
+
+
+def _to_html(text: str, language: str = ENGLISH) -> str:
     """Convert plain-text briefing to simple HTML for email delivery."""
     lines = text.split("\n")
     html_lines = []
@@ -150,7 +164,8 @@ def _to_html(text: str) -> str:
             html_lines.append(f"<p style='margin:4px 0'>{stripped}</p>")
     body = "\n".join(html_lines)
     return (
-        "<div style='font-family:sans-serif;max-width:600px;color:#1e293b'>"
+        f"<div lang='{'es' if language == SPANISH else 'en'}' "
+        "style='font-family:sans-serif;max-width:600px;color:#1e293b'>"
         f"{body}"
         "</div>"
     )

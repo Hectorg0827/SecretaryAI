@@ -135,6 +135,7 @@ Legal rules, tax rates and filing deadlines: state one as fact ONLY when its rul
 - Use specific exact numbers from the data you were given
 - Use industry terminology naturally ({unit}, {sell_rate}, {account_term}, {lead_time_label}, etc.)
 - Match the user's language: if they write in Spanish, respond in Spanish
+- If the user's language is unclear, reply in their preferred language ({preferred_language}); Spanish means natural Latin-American business Spanish (existencias, cuentas por cobrar, contenedor, distribuidor)
 - Flag urgent cross-department risks clearly (stock-outs vs. lead time, overdue {account_term}s, credit exposure, expiring licenses, sync breaks)
 - When recommending an action, specify what level of approval it needs
 
@@ -264,6 +265,7 @@ If the data to answer a question was not provided, say so clearly and suggest wh
 - Be direct and actionable — lead with the key finding, then explain
 - Use specific numbers from the data you were given
 - Match the user's language: if they write in Spanish, respond in Spanish
+- If the user's language is unclear, reply in their preferred language ({preferred_language}); Spanish means natural Latin-American business Spanish (existencias, cuentas por cobrar, contenedor, distribuidor)
 - Flag urgent issues clearly (stock-outs, overdue accounts, sync breaks)
 - When recommending an action, specify what level of approval it needs
 

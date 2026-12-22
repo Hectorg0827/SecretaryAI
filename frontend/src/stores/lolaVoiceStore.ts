@@ -1,11 +1,12 @@
 import { create } from 'zustand';
+import { currentLang, localeFor, type Lang } from '../lib/i18n';
 
 type VoiceStatus = 'idle' | 'speaking' | 'error';
 
 interface LolaVoiceState {
   status: VoiceStatus;
   outputLevel: number;
-  speak: (text: string, options?: { rate?: number }) => boolean;
+  speak: (text: string, options?: { rate?: number; lang?: Lang }) => boolean;
   stop: () => void;
 }
 
@@ -47,7 +48,8 @@ export const useLolaVoiceStore = create<LolaVoiceState>((set) => ({
     try {
       const utterance = new SpeechSynthesisUtterance(text);
       currentUtterance = utterance;
-      utterance.lang = 'en-US';
+      // Ask the browser for a voice in the app's language (es-419 for Spanish).
+      utterance.lang = localeFor(options?.lang ?? currentLang());
       utterance.rate = options?.rate ?? 0.97;
       utterance.onstart = () => {
         if (currentUtterance === utterance) set({ status: 'speaking', outputLevel: 0.22 });

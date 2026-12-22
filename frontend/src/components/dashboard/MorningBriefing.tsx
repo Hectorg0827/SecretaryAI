@@ -3,31 +3,33 @@ import { Link } from 'react-router-dom';
 import { api, type BriefingEntryV1, type BriefingSectionV1, type BriefingTodayResponseV1 } from '../../lib/api';
 import { BRIEFING_SECTIONS, verifiedBriefingToday } from '../../lib/sourceEvidence';
 import { useAuth } from '../../hooks/useAuth';
+import { localeFor, useT, type TranslationKey } from '../../lib/i18n';
 import { AlertActionBar } from '../lola/AlertActionBar';
 
 type BriefingState = { status: 'loading' | 'ready' | 'unavailable'; data: BriefingTodayResponseV1 | null };
 
-const SECTION_TEXT: Record<BriefingSectionV1, string> = {
-  red_alerts: 'No risk entries in this partial snapshot. This is not an all-clear.',
-  yellow_alerts: 'No watchlist entries in this partial snapshot. Other sources are not covered.',
-  opportunities: 'Opportunity sources are not covered by the current snapshot.',
-  scoreboard: 'Scoreboard evidence unavailable; no financial conclusion is supported.',
-  todays_priorities: 'Current task and approval sources are not covered by this partial snapshot.',
-  actions_taken: 'No verified execution receipts are covered. A queue is not proof of delivery.',
+const SECTION_TEXT: Record<BriefingSectionV1, TranslationKey> = {
+  red_alerts: 'mb.empty.red_alerts',
+  yellow_alerts: 'mb.empty.yellow_alerts',
+  opportunities: 'mb.empty.opportunities',
+  scoreboard: 'mb.empty.scoreboard',
+  todays_priorities: 'mb.empty.todays_priorities',
+  actions_taken: 'mb.empty.actions_taken',
 };
 
 function Entries({ section, data }: { section: BriefingSectionV1; data: BriefingTodayResponseV1 }) {
+  const { t, lang } = useT();
   const entries: BriefingEntryV1[] = data.sections[section];
-  if (!entries.length) return <p>{SECTION_TEXT[section]}</p>;
+  if (!entries.length) return <p>{t(SECTION_TEXT[section])}</p>;
   return <ul className="space-y-3">
     {entries.map((entry) => <li key={entry.entry_id} className="space-y-1">
       <p className="font-semibold">{entry.title}</p>
       <p className="text-xs text-amber-800">{entry.status === 'source_unavailable'
-        ? 'Source unavailable' : entry.status === 'needs_review' ? 'Needs review — not independently verified'
-          : `Reported status: ${entry.status} (partial evidence)`}</p>
+        ? t('mb.sourceUnavailable') : entry.status === 'needs_review' ? t('mb.needsReview')
+          : t('mb.reportedStatus', { status: entry.status })}</p>
       {entry.evidence.map((evidence) => <p key={`${evidence.source_system}:${evidence.source_record_id}`}
         className="text-[11px] text-slate-600">
-        Evidence: {evidence.source_system} · {evidence.quality} · {new Date(evidence.fetched_at).toLocaleString()} · confidence {evidence.confidence}/100
+        {t('mb.evidence', { source: evidence.source_system, quality: evidence.quality, time: new Date(evidence.fetched_at).toLocaleString(localeFor(lang)), confidence: evidence.confidence })}
       </p>)}
       <AlertActionBar source="briefing" itemId={entry.entry_id} canAct={false} />
     </li>)}
@@ -58,14 +60,16 @@ function BriefingCard({ title, tone, children, source, link }: {
 }
 
 function SourceUnavailable({ status }: { status: BriefingState['status'] }) {
+  const { t } = useT();
   return <p className="text-sm text-amber-800" role="status">
-    {status === 'loading' ? 'Checking canonical source…' : 'Source unavailable. No operational conclusion can be drawn.'}
+    {status === 'loading' ? t('mb.checkingCanonical') : t('mb.noConclusion')}
   </p>;
 }
 
 /** Canonical executive read; browser aggregates are not allowed to synthesize this digest. */
 export function MorningBriefing() {
   const { role } = useAuth();
+  const { t, lang } = useT();
   const [state, setState] = useState<BriefingState>({ status: 'loading', data: null });
   const requestEpoch = useRef(0);
 
@@ -91,50 +95,49 @@ export function MorningBriefing() {
   const status = state.status;
   const contents = (section: BriefingSectionV1) => data
     ? <Entries section={section} data={data} /> : <SourceUnavailable status={status} />;
-  const evidenceSource = data ? 'Canonical v1 · dashboard snapshot only · partial source quality'
-    : 'Canonical v1 · source unavailable';
+  const evidenceSource = data ? t('mb.sourcePartial') : t('mb.sourceNone');
 
   return <section className="space-y-3" aria-labelledby="briefing-heading">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <h2 id="briefing-heading" className="text-lg font-bold text-slate-900">Your five-minute morning briefing</h2>
-        <p className="text-xs text-slate-600">Six canonical sections · server-scoped executive read · no outbound actions</p>
+        <h2 id="briefing-heading" className="text-lg font-bold text-slate-900">{t('mb.title')}</h2>
+        <p className="text-xs text-slate-600">{t('mb.subtitle')}</p>
       </div>
       <button type="button" onClick={() => void load()} disabled={status === 'loading'}
         className="text-xs rounded-full border border-slate-300 px-3 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-50">
-        {status === 'loading' ? 'Checking source…' : 'Retry briefing read'}
+        {status === 'loading' ? t('mb.checkingSource') : t('mb.retry')}
       </button>
     </div>
     {status === 'unavailable' && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-      Canonical briefing unavailable. The source may be missing, stale, unauthorized, or incomplete (including HTTP 503).
-      No zero activity, cleared risks, or completed actions can be inferred.
+      {t('mb.unavailable')}{' '}
+      {t('mb.noInference')}
     </div>}
     {data && <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-      <strong>Partial briefing — not a complete daily digest.</strong>{' '}
+      <strong>{t('mb.partialTitle')}</strong>{' '}
       Contract {data.contract_version} · source_coverage: {data.source_coverage} ·
       source_quality: {data.source_quality} · complete_digest: {String(data.complete_digest)}.
       <span className="block mt-1">
-        Snapshot {new Date(data.snapshot_generated_at).toLocaleString()} ({Math.round(data.snapshot_age_seconds / 60)} minutes old).
-        Independent provider completeness, current sales, live tasks and execution receipts are not verified.
+        {t('mb.snapshotAge', { time: new Date(data.snapshot_generated_at).toLocaleString(localeFor(lang)), minutes: Math.round(data.snapshot_age_seconds / 60) })}{' '}
+        {t('mb.notVerified')}
       </span>
     </div>}
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
-      <BriefingCard title="1 · Red flags" tone="red" source={evidenceSource} link={{ to: '/inventory', label: 'Review inventory' }}>
+      <BriefingCard title={t('mb.card.red')} tone="red" source={evidenceSource} link={{ to: '/inventory', label: t('mb.link.inventory') }}>
         {contents(BRIEFING_SECTIONS[0])}
       </BriefingCard>
-      <BriefingCard title="2 · Yellow watchlist" tone="yellow" source={evidenceSource} link={{ to: '/accounts', label: 'Review accounts' }}>
+      <BriefingCard title={t('mb.card.yellow')} tone="yellow" source={evidenceSource} link={{ to: '/accounts', label: t('mb.link.accounts') }}>
         {contents(BRIEFING_SECTIONS[1])}
       </BriefingCard>
-      <BriefingCard title="3 · Opportunities" tone="green" source={evidenceSource}>
+      <BriefingCard title={t('mb.card.opps')} tone="green" source={evidenceSource}>
         {contents(BRIEFING_SECTIONS[2])}
       </BriefingCard>
-      <BriefingCard title="4 · Scoreboard" tone="blue" source={evidenceSource}>
+      <BriefingCard title={t('mb.card.score')} tone="blue" source={evidenceSource}>
         {contents(BRIEFING_SECTIONS[3])}
       </BriefingCard>
-      <BriefingCard title="5 · Today’s decisions" tone="yellow" source={evidenceSource} link={{ to: '/inbox', label: 'Open approval inbox' }}>
+      <BriefingCard title={t('mb.card.decisions')} tone="yellow" source={evidenceSource} link={{ to: '/inbox', label: t('mb.link.inbox') }}>
         {contents(BRIEFING_SECTIONS[4])}
       </BriefingCard>
-      <BriefingCard title="6 · Actions & failures" tone="slate" source={evidenceSource} link={{ to: '/audit-log', label: 'Open audit trail' }}>
+      <BriefingCard title={t('mb.card.actions')} tone="slate" source={evidenceSource} link={{ to: '/audit-log', label: t('mb.link.audit') }}>
         {contents(BRIEFING_SECTIONS[5])}
       </BriefingCard>
     </div>

@@ -62,7 +62,10 @@ def send_morning_briefing_all(self, company_id: str | None = None):
                     history=load_alert_history(db, company["id"], now=now),
                     relevance_weights=load_company_weights(db, company["id"], now=now),
                 )
-                data_summary = f"{data_summary}\n\n{alerts_to_text(alert_result)}"
+                data_summary = (
+                    f"{data_summary}\n\n"
+                    f"{alerts_to_text(alert_result, company.get('preferred_language') or 'English')}"
+                )
             except Exception:
                 log.warning("Briefing alert section skipped for %s", company["id"])
             # Routine alerts held during quiet hours wait for this briefing.

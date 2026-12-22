@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-shell";
 import { authFetch } from "../auth";
+import { tr, useT } from "../i18n";
 
 // ── API base ──────────────────────────────────────────────────────────────────
 // Uses the shared vault-backed client (token from the OS credential store),
@@ -49,6 +50,7 @@ interface SetupProps {
 }
 
 export default function Setup({ onComplete }: SetupProps = {}) {
+  const { t } = useT();
   const [step, setStep] = useState<Step>("checking");
   const [authFlowUrl, setAuthFlowUrl] = useState<string>("");
   const [statusMessage, setStatusMessage] = useState<string>("");
@@ -88,7 +90,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         setStep("not_found");
       }
     } catch {
-      setError("Could not verify QuickBooks Desktop installation on this computer.");
+      setError(tr('setup.errVerify'));
       setStep("error");
     }
   }
@@ -101,12 +103,12 @@ export default function Setup({ onComplete }: SetupProps = {}) {
       const data = await apiFetch("/api/setup/qb-desktop/start", { method: "POST" });
       const url = new URL(data.auth_flow_url);
       if (url.protocol !== "https:" || url.username || url.password) {
-        throw new Error("The provider returned an unsafe setup link. Contact support.");
+        throw new Error(tr('setup.errUnsafe'));
       }
       setAuthFlowUrl(url.toString());
       setStep("open");
     } catch (e: any) {
-      setError(e.message ?? "Could not start QuickBooks setup.");
+      setError(e.message ?? tr('setup.errStart'));
       setStep("error");
     }
   }
@@ -121,7 +123,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
       startPolling();
       startGuidancePolling();
     } catch {
-      setError("Unable to open the provider setup page. Please retry.");
+      setError(tr('setup.errOpen'));
       setStep("error");
     }
   }
@@ -137,7 +139,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         if (status.status === "error") {
           if (pollRef.current) clearInterval(pollRef.current);
           stopGuidance();
-          setError(status.message || "The provider connection is unavailable.");
+          setError(status.message || tr('setup.errProvider'));
           setStep("error");
           return;
         }
@@ -151,7 +153,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         if (failures >= 3) {
           if (pollRef.current) clearInterval(pollRef.current);
           stopGuidance();
-          setError("Connection verification is unavailable after repeated attempts. Please retry.");
+          setError(tr('setup.errRepeated'));
           setStep("error");
         }
       }
@@ -163,10 +165,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
   // opted into AI setup guidance by reaching this step and confirming, and it
   // auto-stops (inactivity timeout in Rust + explicit stop below).
   async function startGuidancePolling() {
-    const consented = window.confirm(
-      "Allow SecretaryAI to view this screen to guide you through QuickBooks setup?\n\n" +
-        "Capture runs only during setup and stops automatically.",
-    );
+    const consented = window.confirm(tr('setup.consent'));
     if (!consented) return;
 
     const activated = await invoke<boolean>("activate_computer_use").catch(() => false);
@@ -195,13 +194,13 @@ export default function Setup({ onComplete }: SetupProps = {}) {
     <div style={styles.container}>
       <div style={styles.card}>
         <div style={styles.logo}>SecretaryAI</div>
-        <h1 style={styles.title}>Connect QuickBooks Desktop</h1>
+        <h1 style={styles.title}>{t('setup.title')}</h1>
 
         {step === "checking" && (
           <WizardStep
             icon="🔍"
-            heading="Checking your computer..."
-            body="Looking for QuickBooks Desktop installation."
+            heading={t('setup.checking')}
+            body={t('setup.checkingBody')}
             showSpinner
           />
         )}
@@ -209,14 +208,14 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "not_found" && (
           <WizardStep
             icon="⚠️"
-            heading="QuickBooks Desktop not found"
-            body="SecretaryAI requires QuickBooks Desktop to be installed on this computer. Please install QuickBooks and re-launch the setup."
+            heading={t('setup.notFound')}
+            body={t('setup.notFoundBody')}
           >
             <button style={styles.btnSecondary} onClick={() => open("https://quickbooks.intuit.com/desktop/")}>
-              Download QuickBooks
+              {t('setup.download')}
             </button>
             <button style={styles.btnPrimary} onClick={detectQB}>
-              Try Again
+              {t('setup.tryAgain')}
             </button>
           </WizardStep>
         )}
@@ -224,33 +223,33 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "connect" && (
           <WizardStep
             icon="🔗"
-            heading="Authorize a QuickBooks connection"
-            body="Starting setup creates or reuses a Conductor connection identity for your company and requests an authorization session. Nothing will be created until you choose to start."
+            heading={t('setup.connect')}
+            body={t('setup.connectBody')}
           >
             <button style={styles.btnPrimary} onClick={startSetup}>
-              Start authorization
+              {t('setup.start')}
             </button>
           </WizardStep>
         )}
 
         {step === "starting" && (
-          <WizardStep icon="⏳" heading="Preparing authorization…" body="Waiting for the provider to create the setup session." showSpinner />
+          <WizardStep icon="⏳" heading={t('setup.preparing')} body={t('setup.preparingBody')} showSpinner />
         )}
 
         {step === "open" && (
           <WizardStep
             icon="🔗"
-            heading="Ready to authorize"
-            body="A secure setup page will open in your system browser. Follow the provider's instructions to authorize access in QuickBooks."
+            heading={t('setup.ready')}
+            body={t('setup.readyBody')}
           >
             <div style={styles.steps}>
-              <StepBadge n={1} text="A browser window will open" />
-              <StepBadge n={2} text="Download the .QWC file when prompted" />
-              <StepBadge n={3} text="Open the file — QuickBooks will ask for permission" />
-              <StepBadge n={4} text='Click "Yes, always allow access"' />
+              <StepBadge n={1} text={t('setup.step1')} />
+              <StepBadge n={2} text={t('setup.step2')} />
+              <StepBadge n={3} text={t('setup.step3')} />
+              <StepBadge n={4} text={t('setup.step4')} />
             </div>
             <button style={styles.btnPrimary} onClick={openAuthFlow}>
-              Open Setup →
+              {t('setup.open')}
             </button>
           </WizardStep>
         )}
@@ -258,21 +257,21 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "authorize" && (
           <WizardStep
             icon="⏳"
-            heading="Waiting for QuickBooks..."
-            body={statusMessage || "Complete the steps in the browser window, then authorize access in QuickBooks when prompted."}
+            heading={t('setup.waiting')}
+            body={statusMessage || t('setup.waitingBody')}
             showSpinner
           >
             {guidance && (
               <div style={styles.guidanceBox}>
-                <div style={styles.guidanceLabel}>AI Assistant</div>
+                <div style={styles.guidanceLabel}>{t('setup.assistant')}</div>
                 <div style={styles.guidanceText}>{guidance.instruction}</div>
                 {guidance.detected_state && (
-                  <div style={styles.guidanceState}>I can see: {guidance.detected_state}</div>
+                  <div style={styles.guidanceState}>{t('setup.iCanSee', { state: guidance.detected_state })}</div>
                 )}
               </div>
             )}
             <button style={styles.btnSecondary} onClick={openAuthFlow}>
-              Re-open setup page
+              {t('setup.reopen')}
             </button>
           </WizardStep>
         )}
@@ -280,11 +279,11 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "done" && (
           <WizardStep
             icon="✅"
-            heading="Provider connection active"
-            body="Conductor reports an active QuickBooks Desktop connection. A completed first data sync, record freshness, and financial correctness have not yet been verified."
+            heading={t('setup.done')}
+            body={t('setup.doneBody')}
           >
             <button style={styles.btnPrimary} onClick={() => onComplete ? onComplete() : window.location.replace("/")}>
-              Continue to Dashboard →
+              {t('setup.continue')}
             </button>
           </WizardStep>
         )}
@@ -292,11 +291,11 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "error" && (
           <WizardStep
             icon="❌"
-            heading="Something went wrong"
-            body={error || "An unexpected error occurred. Please try again."}
+            heading={t('setup.error')}
+            body={error || t('setup.errorBody')}
           >
             <button style={styles.btnPrimary} onClick={detectQB}>
-              Try Again
+              {t('setup.tryAgain')}
             </button>
           </WizardStep>
         )}

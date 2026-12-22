@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-shell';
 import { clearToken } from '../auth';
+import { tr, useT } from '../i18n';
+import { LanguageToggle } from '../i18n/LanguageToggle';
+import { clearPendingLanguage, syncLanguageWithServer } from '../i18n/sync';
 import {
   clearOfflineCopies, loadWithOffline, offlineBannerText, onReconnect,
   type Loaded, type OfflineKind,
@@ -52,12 +55,14 @@ function labelOf(item: unknown): string {
  * (read-only). The full web UI is reachable via the external browser.
  */
 export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
+  const { t } = useT();
   const [state, setState] = useState<State>('loading');
   const [summary, setSummary] = useState<Record<string, any> | null>(null);
   const [offlineAsOf, setOfflineAsOf] = useState<string | null>(null);
   const [sections, setSections] = useState<Partial<Record<OfflineKind, Loaded | null>>>({});
   const [error, setError] = useState<string | null>(null);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [langSaveFailed, setLangSaveFailed] = useState(false);
 
   async function load() {
     setState('loading');
@@ -81,13 +86,15 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
       setSummary(dash.value.data as Record<string, any>);
       setState('ready');
     } else {
-      setError(dash.reason instanceof Error ? dash.reason.message : 'Could not reach the backend');
+      setError(dash.reason instanceof Error ? dash.reason.message : tr('dash.unreachable'));
       setState('error');
     }
   }
 
   useEffect(() => {
     load();
+    // Save a choice made on the login screen, or show the profile's language.
+    void syncLanguageWithServer().then((saved) => { if (!saved) setLangSaveFailed(true); });
     return onReconnect(() => { load(); });
   }, []);
 
@@ -96,9 +103,10 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
     try {
       await clearToken();
       await clearOfflineCopies();
+      clearPendingLanguage();
       onSignOut();
     } catch (e) {
-      setSignOutError(e instanceof Error ? e.message : 'Could not securely remove this session.');
+      setSignOutError(e instanceof Error ? e.message : tr('dash.signOutFailed'));
     }
   }
 
@@ -114,9 +122,10 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
       <header style={s.header}>
         <span style={s.logo}>SecretaryAI</span>
         <div style={{ display: 'flex', gap: 10 }}>
-          <button style={s.ghost} onClick={() => open(APP_URL)}>Open full app ↗</button>
-          <button style={s.ghost} onClick={load}>Refresh</button>
-          <button style={s.ghost} onClick={signOut}>Sign out</button>
+          <LanguageToggle signedIn onSaveResult={(saved) => setLangSaveFailed(!saved)} />
+          <button style={s.ghost} onClick={() => open(APP_URL)}>{t('dash.openApp')}</button>
+          <button style={s.ghost} onClick={load}>{t('dash.refresh')}</button>
+          <button style={s.ghost} onClick={signOut}>{t('dash.signOut')}</button>
         </div>
       </header>
 
@@ -125,13 +134,14 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
           <div role="status" aria-label="Offline" style={s.offlineBanner}>{offlineBannerText(offlineAsOf)}</div>
         )}
         {signOutError && <div style={s.errorBox} role="alert">{signOutError}</div>}
-        {state === 'loading' && <div style={s.muted}>Loading your dashboard…</div>}
+        {langSaveFailed && <div style={s.errorBox} role="alert">{t('dash.langSaveFailed')}</div>}
+        {state === 'loading' && <div style={s.muted}>{t('dash.loading')}</div>}
 
         {state === 'error' && (
           <div style={s.errorBox}>
-            <div style={{ fontWeight: 600, marginBottom: 6 }}>Can't load data right now</div>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>{t('dash.cantLoad')}</div>
             <div style={{ fontSize: 13, color: '#fecaca' }}>{error}</div>
-            <button style={{ ...s.ghost, marginTop: 12 }} onClick={load}>Try again</button>
+            <button style={{ ...s.ghost, marginTop: 12 }} onClick={load}>{t('dash.retry')}</button>
           </div>
         )}
 
@@ -148,7 +158,7 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
               </div>
             ) : (
               <div style={s.muted}>
-                This summary returned no usable metrics; source completeness is not verified. Open the full app to inspect individual data sources.
+                {t('dash.noMetrics')}
               </div>
             )}
             <div style={{ ...s.grid, marginTop: 20 }}>

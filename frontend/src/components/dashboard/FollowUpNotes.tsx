@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { api, FollowUpNote } from '../../lib/api';
 import { verifiedBriefingNotes } from '../../lib/sourceEvidence';
 import { Card, CardHeader } from '../ui/Card';
+import { formatDate, tr, useT } from '../../lib/i18n';
 
 function NoteRow({
   note,
@@ -13,6 +14,7 @@ function NoteRow({
   note: FollowUpNote;
   onDone: (id: string) => void;
 }) {
+  const { t, lang } = useT();
   const [marking, setMarking] = useState(false);
   const overdue = note.due_date && !note.done && new Date(note.due_date) < new Date();
 
@@ -21,7 +23,7 @@ function NoteRow({
     try {
       await api.dashboard.doneNote(note.id);
       onDone(note.id);
-    } catch { toast.error('Could not update note'); }
+    } catch { toast.error(tr('notes.updateFailed')); }
     finally   { setMarking(false); }
   };
 
@@ -33,6 +35,7 @@ function NoteRow({
       <button
         onClick={markDone}
         disabled={note.done || marking}
+        aria-label={t('notes.markDone')}
         className={clsx(
           'mt-0.5 w-4 h-4 flex-shrink-0 rounded border-2 flex items-center justify-center transition-colors',
           note.done
@@ -57,8 +60,8 @@ function NoteRow({
               overdue ? 'text-red-500 font-medium' : 'text-slate-400',
             )}>
               <CalendarDays size={10} />
-              {new Date(note.due_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-              {overdue && ' · Overdue'}
+              {formatDate(lang, note.due_date, { month: 'short', day: 'numeric' })}
+              {overdue && ` · ${t('notes.overdue')}`}
             </span>
           )}
         </div>
@@ -68,6 +71,7 @@ function NoteRow({
 }
 
 export function FollowUpNotes() {
+  const { t } = useT();
   const [notes,   setNotes]   = useState<FollowUpNote[]>([]);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState(false);
@@ -102,7 +106,7 @@ export function FollowUpNotes() {
       setNotes((prev) => [note, ...prev]);
       setText(''); setAcct(''); setDue('');
       setShowForm(false);
-    } catch { toast.error('Could not save note'); }
+    } catch { toast.error(tr('notes.saveFailed')); }
     finally   { setAdding(false); }
   };
 
@@ -116,7 +120,7 @@ export function FollowUpNotes() {
   return (
     <Card>
       <CardHeader
-        title="Follow-up Notes"
+        title={t('notes.title')}
         count={pending.length > 0 ? pending.length : undefined}
         action={
           <button
@@ -125,7 +129,7 @@ export function FollowUpNotes() {
             className="flex min-h-6 items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 disabled:opacity-40"
           >
             {showForm ? <X size={13} /> : <Plus size={13} />}
-            {showForm ? 'Cancel' : 'Add note'}
+            {showForm ? t('common.cancel') : t('notes.add')}
           </button>
         }
       />
@@ -138,14 +142,14 @@ export function FollowUpNotes() {
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && addNote()}
-            placeholder="Note text…"
+            placeholder={t('notes.textPlaceholder')}
             className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white"
           />
           <div className="flex gap-2">
             <input
               value={acct}
               onChange={(e) => setAcct(e.target.value)}
-              placeholder="Account (optional)"
+              placeholder={t('notes.accountPlaceholder')}
               className="flex-1 text-xs border border-slate-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white"
             />
             <input
@@ -161,28 +165,28 @@ export function FollowUpNotes() {
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50"
           >
             {adding ? <Loader2 size={11} className="animate-spin" /> : <Plus size={11} />}
-            Save note
+            {t('notes.save')}
           </button>
         </div>
       )}
 
       {loading ? (
-        <div className="px-5 py-4 text-sm text-slate-400">Loading…</div>
+        <div className="px-5 py-4 text-sm text-slate-400">{t('common.loading')}</div>
       ) : error ? (
         <p role="alert" className="px-5 py-4 text-sm text-amber-900 bg-amber-50">
-          Follow-up source unavailable. Pending status is unknown.
+          {t('notes.unavailable')}
         </p>
       ) : notes.length === 0 ? (
         <div className="flex flex-col items-center py-8 text-slate-400">
           <StickyNote size={24} className="mb-2 opacity-40" />
-          <p className="text-sm">No follow-up notes yet.</p>
+          <p className="text-sm">{t('notes.empty')}</p>
         </div>
       ) : (
         <div className="divide-y divide-slate-50">
           {pending.map((n) => <NoteRow key={n.id} note={n} onDone={markDone} />)}
           {done.length > 0 && (
             <>
-              <div className="px-5 py-2 text-xs font-medium text-slate-400 bg-slate-50">Completed</div>
+              <div className="px-5 py-2 text-xs font-medium text-slate-400 bg-slate-50">{t('notes.completed')}</div>
               {done.slice(0, 3).map((n) => <NoteRow key={n.id} note={n} onDone={markDone} />)}
             </>
           )}

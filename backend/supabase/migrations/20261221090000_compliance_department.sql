@@ -310,7 +310,11 @@ BEGIN
              WHERE d.id = NEW.excise_draft_id AND d.company_id = NEW.company_id) THEN
             RAISE EXCEPTION 'Excise draft belongs to another company' USING ERRCODE = '42501';
         END IF;
-        IF NEW.due_rule_id IS NOT NULL AND NOT EXISTS (
+        -- Check the deadline rule when it is assigned or changed. A packet keeps
+        -- its historical deadline evidence after that rule is re-verified/retired.
+        IF NEW.due_rule_id IS NOT NULL
+           AND (TG_OP = 'INSERT' OR NEW.due_rule_id IS DISTINCT FROM OLD.due_rule_id)
+           AND NOT EXISTS (
             SELECT 1 FROM public.compliance_rulebook_rules r
              WHERE r.id = NEW.due_rule_id AND r.company_id = NEW.company_id AND r.status = 'verified') THEN
             RAISE EXCEPTION 'Packet deadline must come from this company''s verified rule' USING ERRCODE = '42501';

@@ -171,6 +171,29 @@ BEGIN
   EXCEPTION WHEN check_violation THEN denied := true; END;
   IF NOT denied THEN RAISE EXCEPTION 'Submitted packet without reference accepted'; END IF;
 
+  -- A packet keeps its deadline evidence after the deadline rule is re-verified
+  -- (old version retired), and can still advance; a retired rule cannot be
+  -- newly assigned.
+  INSERT INTO public.compliance_rulebook_rules (company_id, rule_key, rule_kind, jurisdiction_code,
+    title, value_json, status, checked_by, source_url, last_checked_at, created_by)
+  VALUES (a,'excise_return.due_rule','filing_deadline','US','Synthetic deadline',
+          '{"day_of_following_month": 15}', 'verified', owner_a,
+          'https://example.invalid/due', now(), owner_a)
+  RETURNING id INTO rule_id;
+  INSERT INTO public.compliance_filing_packets (company_id, packet_type, jurisdiction_code,
+    due_rule_id, due_on, created_by)
+  VALUES (a,'ttb_excise_return_prep','US', rule_id, '2026-12-15', owner_a) RETURNING id INTO packet_id;
+  UPDATE public.compliance_rulebook_rules SET status = 'retired' WHERE id = rule_id;
+  UPDATE public.compliance_filing_packets SET status = 'ready_for_review' WHERE id = packet_id;
+  UPDATE public.compliance_filing_packets SET status = 'void' WHERE id = packet_id;
+  denied := false;
+  BEGIN
+    INSERT INTO public.compliance_filing_packets (company_id, packet_type, jurisdiction_code,
+      due_rule_id, created_by)
+    VALUES (a,'ttb_excise_return_prep','US', rule_id, owner_a);
+  EXCEPTION WHEN insufficient_privilege THEN denied := true; END;
+  IF NOT denied THEN RAISE EXCEPTION 'Retired deadline rule was newly assigned'; END IF;
+
   -- Journey and recalls: tenant-bound, no deletion.
   INSERT INTO public.compliance_journey_items (company_id, stage, item_type, title, created_by)
   VALUES (a,'labels','cola_application','COLA for Brand X', owner_a) RETURNING id INTO item_id;

@@ -60,6 +60,7 @@ from app.domain.connector_protocol import (
     TaskStatus,
 )
 from app.domain.contracts import ConnectorStatus
+from app.utils.log_safety import sanitize_log_value
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -287,9 +288,9 @@ def _complete_registration(
 
     log.info(
         "Connector registered: type=%s id=%s company=%s",
-        connector_type,
-        connector_id,
-        company_id,
+        sanitize_log_value(connector_type),
+        sanitize_log_value(connector_id),
+        sanitize_log_value(company_id),
     )
     return RegisterResponse(
         registration_id=registration_id,

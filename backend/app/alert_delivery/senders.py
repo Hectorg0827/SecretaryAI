@@ -64,7 +64,11 @@ async def send_whatsapp(settings, recipient, rendered, *, language="en", title="
             language=language,
             parameters=[clean_text(title, 160) or "-", clean_text(body, 900) or "-"],
         )
-    return await twilio.send_message(settings, channel=WHATSAPP, to=recipient["address"], body=rendered["text"])
+    return await twilio.send_message(
+        settings, channel=WHATSAPP, to=recipient["address"],
+        content_sid=settings.twilio_whatsapp_alert_content_sid or "",
+        content_variables={"1": clean_text(title, 160) or "-", "2": clean_text(body, 900) or "-"},
+    )
 
 
 async def send_telegram(settings, recipient, rendered, **_):
@@ -86,16 +90,19 @@ async def send_direct_text(settings: Any, channel: str, address: str, text: str,
     if channel == SMS:
         return await twilio.send_message(settings, channel=SMS, to=address, body=text)
     if channel == WHATSAPP:
+        if code is None:
+            # Free-form WhatsApp text is only allowed inside the 24-hour
+            # session; service messages here are codes, so nothing else is sent.
+            return SendResult(ok=False, error_code="whatsapp_freeform_not_used")
         if whatsapp_provider(settings) == "meta":
-            if code is None:
-                # Free-form replies are only allowed inside the 24-hour window;
-                # the webhook does not need to reply, so skip.
-                return SendResult(ok=False, error_code="meta_freeform_not_used")
             return await meta_whatsapp.send_template(
                 settings, to=address, template=settings.meta_whatsapp_code_template or "",
                 language=language, parameters=[code],
             )
-        return await twilio.send_message(settings, channel=WHATSAPP, to=address, body=text)
+        return await twilio.send_message(
+            settings, channel=WHATSAPP, to=address,
+            content_sid=settings.twilio_whatsapp_code_content_sid or "", content_variables={"1": code},
+        )
     if channel == TELEGRAM:
         return await telegram.send_message(settings, chat_id=address, text=text)
     return SendResult(ok=False, error_code="unsupported_channel")

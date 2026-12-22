@@ -254,3 +254,42 @@ async def test_direct_text_uses_meta_code_template(monkeypatch):
     s = settings(whatsapp_alert_provider="meta", meta_whatsapp_code_template="lion_code")
     assert (await senders.send_direct_text(s, "whatsapp", "+13055550123", "x", code="123456")).ok
     assert seen["template"] == "lion_code" and seen["parameters"] == ["123456"]
+
+
+# ── review fix: a revocation cannot be undone by an older code ────────────────
+
+def test_inbound_stop_invalidates_an_outstanding_phone_code(sent):
+    db = FakeDB()
+    client = make_client(db)
+    client.post("/api/alert-channels/phone/start",
+                json={"channel": "sms", "phone": "+13055550123", "consent": True})
+    code = code_from(sent)
+    assert twilio_post(client, {"From": "+13055550123", "Body": "STOP"}).status_code == 200
+    late = client.post("/api/alert-channels/phone/verify", json={"channel": "sms", "code": code})
+    assert late.status_code == 400
+    point = db.tables["alert_contact_points"][0]
+    assert point["status"] == "revoked" and point["revoked_via"] == "inbound_stop"
+
+
+def test_user_revoke_invalidates_an_outstanding_telegram_link_code(sent):
+    db = FakeDB({"alert_contact_points": [{"company_id": "co-a", "user_id": "user-a", "channel": "telegram",
+                                           "status": "active", "address": "4242"}]})
+    client = make_client(db)
+    link = client.post("/api/alert-channels/telegram/link-code").json()
+    client.post("/api/alert-channels/telegram/revoke")
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "tg-secret"}
+    linked = client.post("/webhooks/alerts/telegram", headers=headers,
+                         json={"message": {"chat": {"id": 4242, "type": "private"}, "text": f"/start {link['code']}"}})
+    assert linked.json()["linked"] is False
+    assert db.tables["alert_contact_points"][0]["status"] == "revoked"
+
+
+def test_revocation_leaves_already_consumed_codes_untouched(sent):
+    db = FakeDB()
+    client = make_client(db)
+    client.post("/api/alert-channels/phone/start",
+                json={"channel": "sms", "phone": "+13055550123", "consent": True})
+    client.post("/api/alert-channels/phone/verify", json={"channel": "sms", "code": code_from(sent)})
+    used_at = db.tables["alert_verification_codes"][0]["consumed_at"]
+    client.post("/api/alert-channels/sms/revoke")
+    assert db.tables["alert_verification_codes"][0]["consumed_at"] == used_at

@@ -84,11 +84,19 @@ def active_contact(db, company_id: str, user_id: str, channel: str) -> dict | No
     return found[0] if found else None
 
 
+def invalidate_pending_codes(db, company_id: str, user_id: str, channel: str, now: str) -> None:
+    """A revocation must not be undone by a code issued before it (phone or Telegram link)."""
+    db.table("alert_verification_codes").update({"consumed_at": now}) \
+        .eq("company_id", company_id).eq("user_id", user_id).eq("channel", channel) \
+        .is_("consumed_at", "null").execute()
+
+
 def revoke_contact(db, company_id: str, user_id: str, channel: str, via: str) -> None:
     now = iso(utcnow())
     db.table("alert_contact_points").update(
         {"status": "revoked", "revoked_at": now, "revoked_via": via, "updated_at": now}
     ).eq("company_id", company_id).eq("user_id", user_id).eq("channel", channel).execute()
+    invalidate_pending_codes(db, company_id, user_id, channel, now)
 
 
 def revoke_by_address(db, channel: str, address: str, via: str) -> list[tuple[str, str]]:
@@ -107,6 +115,7 @@ def revoke_by_address(db, channel: str, address: str, via: str) -> list[tuple[st
         db.table("alert_contact_points").update(
             {"status": "revoked", "revoked_at": now, "revoked_via": via, "updated_at": now}
         ).eq("id", row["id"]).eq("company_id", row["company_id"]).execute()
+        invalidate_pending_codes(db, row["company_id"], row["user_id"], channel, now)
     return [(row["company_id"], row["user_id"]) for row in matches]
 
 

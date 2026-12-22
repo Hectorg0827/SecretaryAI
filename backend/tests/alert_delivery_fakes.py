@@ -51,6 +51,11 @@ class Query:
         self.filters.append(lambda r, f=f: r.get(f) in vs)
         return self
 
+    def is_(self, f, v):
+        assert v == "null"
+        self.filters.append(lambda r, f=f: r.get(f) is None)
+        return self
+
     def gte(self, f, v):
         self.filters.append(lambda r, f=f, v=v: r.get(f) is not None and str(r.get(f)) >= str(v))
         return self
@@ -126,6 +131,7 @@ def settings(**overrides):
         sms_alerts_enabled=False, whatsapp_alerts_enabled=False, whatsapp_alert_provider="twilio",
         telegram_alerts_enabled=False,
         twilio_account_sid="", twilio_auth_token="", twilio_sms_from="", twilio_whatsapp_from="",
+        twilio_whatsapp_alert_content_sid="", twilio_whatsapp_code_content_sid="",
         meta_whatsapp_access_token="", meta_whatsapp_phone_number_id="", meta_whatsapp_app_secret="",
         meta_whatsapp_verify_token="", meta_whatsapp_alert_template="", meta_whatsapp_code_template="",
         meta_whatsapp_graph_version="v21.0",
@@ -140,6 +146,7 @@ TWILIO_ON = dict(
     sms_alerts_enabled=True, whatsapp_alerts_enabled=True,
     twilio_account_sid="AC123", twilio_auth_token="twilio-token", twilio_sms_from="+13055550100",
     twilio_whatsapp_from="+13055550101",
+    twilio_whatsapp_alert_content_sid="HXalert", twilio_whatsapp_code_content_sid="HXcode",
 )
 TELEGRAM_ON = dict(
     telegram_alerts_enabled=True, telegram_bot_token="123:abc", telegram_bot_username="LionBIAlertsBot",

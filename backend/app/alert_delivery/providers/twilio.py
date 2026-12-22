@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import logging
 from typing import Any, Iterable, Mapping
 
@@ -14,8 +15,10 @@ from app.alert_delivery.providers import SendResult, classify_status, http_clien
 log = logging.getLogger(__name__)
 
 TWILIO_API = "https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
-# Twilio error codes meaning the recipient has opted out / is unreachable by policy.
-OPT_OUT_CODES = {21610, 63016}
+# Twilio error codes meaning the recipient has opted out. 63016 (WhatsApp
+# message outside the 24-hour session without a template) is a delivery /
+# configuration failure, NOT an opt-out, so it must never revoke consent.
+OPT_OUT_CODES = {21610}
 
 
 async def send_message(
@@ -23,16 +26,28 @@ async def send_message(
     *,
     channel: str,
     to: str,
-    body: str,
+    body: str = "",
+    content_sid: str | None = None,
+    content_variables: dict[str, str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> SendResult:
+    """SMS sends free-form Body. WhatsApp sends ONLY an approved Content
+    template (ContentSid + ContentVariables): business-initiated WhatsApp
+    messages outside the 24-hour session are rejected otherwise (63016)."""
     sid = (settings.twilio_account_sid or "").strip()
     token = (settings.twilio_auth_token or "").strip()
     sender = (settings.twilio_whatsapp_from if channel == "whatsapp" else settings.twilio_sms_from) or ""
     if not sid or not token or not sender.strip():
         return SendResult(ok=False, error_code="provider_not_configured")
     prefix = "whatsapp:" if channel == "whatsapp" else ""
-    data = {"To": f"{prefix}{to}", "From": f"{prefix}{sender.strip()}", "Body": body}
+    data = {"To": f"{prefix}{to}", "From": f"{prefix}{sender.strip()}"}
+    if channel == "whatsapp":
+        if not (content_sid or "").strip():
+            return SendResult(ok=False, error_code="template_not_configured")
+        data["ContentSid"] = content_sid.strip()
+        data["ContentVariables"] = json.dumps(content_variables or {})
+    else:
+        data["Body"] = body
     try:
         async with http_client(transport) as client:
             response = await client.post(TWILIO_API.format(sid=sid), data=data, auth=(sid, token))

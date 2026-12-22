@@ -180,6 +180,10 @@ class Settings(BaseSettings):
     twilio_auth_token: str = ""
     twilio_sms_from: str = ""          # E.164 sender number
     twilio_whatsapp_from: str = ""     # E.164 WhatsApp Business sender
+    # Approved Twilio Content template SIDs (HX...). WhatsApp alerts and codes
+    # are only sent through these; blank means WhatsApp-via-Twilio stays off.
+    twilio_whatsapp_alert_content_sid: str = ""   # variables {{1}} title, {{2}} details
+    twilio_whatsapp_code_content_sid: str = ""    # variable {{1}} the 6-digit code
     meta_whatsapp_access_token: str = ""
     meta_whatsapp_phone_number_id: str = ""
     meta_whatsapp_app_secret: str = ""

@@ -76,7 +76,8 @@ async def test_twilio_sms_success_uses_form_and_basic_auth():
 
 async def test_twilio_whatsapp_prefix_and_opt_out_and_retry_classification():
     seen = []
-    await twilio.send_message(settings(**TWILIO_ON), channel="whatsapp", to="+13055550123", body="hi",
+    await twilio.send_message(settings(**TWILIO_ON), channel="whatsapp", to="+13055550123",
+                              content_sid="HXalert", content_variables={"1": "t"},
                               transport=transport(201, {"sid": "SM2"}, seen))
     assert "whatsapp%3A%2B13055550123" in seen[0].content.decode()
     stopped = await twilio.send_message(settings(**TWILIO_ON), channel="sms", to="+1", body="x",
@@ -146,3 +147,56 @@ async def test_telegram_plain_text_and_blocked_bot():
                                           transport=transport(403, {"ok": False}))
     assert blocked.recipient_opted_out and not blocked.retryable
     assert telegram.verify_secret("s", "s") and not telegram.verify_secret("", "") and not telegram.verify_secret("s", "t")
+
+
+# ── review fixes: WhatsApp templates via Twilio, 63016 is not an opt-out ─────
+
+async def test_twilio_whatsapp_uses_only_approved_content_template():
+    seen = []
+    missing = await twilio.send_message(settings(**TWILIO_ON), channel="whatsapp", to="+13055550123",
+                                        body="free text", transport=transport(201, {"sid": "SM"}, seen))
+    assert not missing.ok and missing.error_code == "template_not_configured" and not missing.retryable
+    assert seen == []  # nothing sent without a template
+    await twilio.send_message(settings(**TWILIO_ON), channel="whatsapp", to="+13055550123",
+                              content_sid="HXalert", content_variables={"1": "Malta", "2": "low"},
+                              transport=transport(201, {"sid": "SM"}, seen))
+    from urllib.parse import parse_qs
+    form = parse_qs(seen[0].content.decode())
+    assert form["ContentSid"] == ["HXalert"] and "Body" not in form
+    assert json.loads(form["ContentVariables"][0]) == {"1": "Malta", "2": "low"}
+
+
+async def test_twilio_63016_is_a_delivery_failure_not_an_opt_out():
+    result = await twilio.send_message(settings(**TWILIO_ON), channel="sms", to="+1", body="x",
+                                       transport=transport(400, {"code": 63016}))
+    assert not result.ok and result.error_code == "twilio_63016"
+    assert result.recipient_opted_out is False
+
+
+def test_twilio_whatsapp_channel_needs_alert_content_template():
+    s = settings(**TWILIO_ON)
+    assert channels.channel_enabled(s, "whatsapp")
+    s.twilio_whatsapp_alert_content_sid = ""
+    assert not channels.channel_enabled(s, "whatsapp")
+    assert channels.channel_enabled(s, "sms")
+
+
+async def test_whatsapp_senders_pass_template_sids(monkeypatch):
+    from app.alert_delivery import senders
+    from app.alert_delivery.providers import SendResult
+    calls = []
+
+    async def fake(settings_, **kw):
+        calls.append(kw)
+        return SendResult(ok=True)
+
+    monkeypatch.setattr(senders.twilio, "send_message", fake)
+    s = settings(**TWILIO_ON)
+    await senders.send_whatsapp(s, {"address": "+13055550123"}, {"text": "x", "subject": "y"},
+                                title="Malta", body="low")
+    assert calls[-1]["content_sid"] == "HXalert"
+    assert calls[-1]["content_variables"] == {"1": "Malta", "2": "low"}
+    await senders.send_direct_text(s, "whatsapp", "+13055550123", "code text", code="123456")
+    assert calls[-1]["content_sid"] == "HXcode" and calls[-1]["content_variables"] == {"1": "123456"}
+    refused = await senders.send_direct_text(s, "whatsapp", "+13055550123", "free text")
+    assert not refused.ok and len(calls) == 2

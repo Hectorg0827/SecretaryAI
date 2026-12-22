@@ -70,7 +70,10 @@ def channel_enabled(settings: Any, channel: str) -> bool:
                     "meta_whatsapp_alert_template",
                 )
             )
-        return _twilio_ready(settings, getattr(settings, "twilio_whatsapp_from", ""))
+        # Twilio WhatsApp needs an approved Content template (ContentSid).
+        return _twilio_ready(settings, getattr(settings, "twilio_whatsapp_from", "")) and bool(
+            (getattr(settings, "twilio_whatsapp_alert_content_sid", "") or "").strip()
+        )
     if channel == TELEGRAM:
         return bool(getattr(settings, "telegram_alerts_enabled", False)) and all(
             (getattr(settings, name, "") or "").strip()

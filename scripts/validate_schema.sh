@@ -211,3 +211,6 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120200_outbound_r
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120300_feature_builder_recipes.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_safety_trust_tables.sql
 echo '✓ Outbound allowlist and feature-builder recipes are tenant-scoped, server-written and trust-gated.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120400_atomic_kill_switch_change.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_atomic_kill_switch_change.sql
+echo '✓ Kill-switch state changes and their audit rows commit atomically.'

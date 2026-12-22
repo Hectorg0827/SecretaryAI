@@ -22,7 +22,6 @@ import json
 import logging
 import os
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 log = logging.getLogger(__name__)
@@ -187,12 +186,30 @@ class KillSwitch:
         rows = result.data if isinstance(result.data, list) else []
         return rows[0] if rows else {}
 
-    def _write(self, company_id: str, row: dict) -> None:
-        self._database().table("automation_controls").upsert(
-            {"company_id": company_id, **row}, on_conflict="company_id",
-        ).execute()
-        # Drop the cache so the next read reloads the DB truth; overwrite with
-        # the new value when possible.
+    def _change(
+        self, company_id: str, *, actor_id: str, actor_role: str,
+        paused: bool | None = None, allow_manager_toggle: bool | None = None,
+        reason: str | None = None,
+    ) -> None:
+        """Change the state and write its audit row in ONE database transaction.
+
+        ``public.change_automation_control`` (migration 20261221120400) updates
+        automation_controls and inserts the action_log row together and
+        re-checks the owner/manager permission under a row lock. If the audit
+        insert fails, the state change is rolled back.
+        """
+        result = self._database().rpc("change_automation_control", {
+            "p_company_id": company_id,
+            "p_actor_id": actor_id,
+            "p_actor_role": actor_role,
+            "p_paused": paused,
+            "p_allow_manager_toggle": allow_manager_toggle,
+            "p_reason": reason,
+        }).execute()
+        if not isinstance(getattr(result, "data", None), dict):
+            raise RuntimeError("unexpected automation-control response")
+        # Only after the transaction committed: drop the cache so every worker
+        # reloads the DB truth (the TTL bounds staleness if Redis is down).
         try:
             self._r().delete(_REDIS_PREFIX + company_id)
         except Exception:
@@ -204,35 +221,17 @@ class KillSwitch:
     ) -> AutomationState:
         self._authorize(company_id, actor_role, owner_only=False)
         reason = (reason or "").strip()[:500] or None
-        now = datetime.now(timezone.utc).isoformat()
-        self._write(company_id, {
-            "paused": paused, "reason": reason, "changed_by": actor_id,
-            "changed_by_role": actor_role, "changed_at": now,
-        })
-        _audit(self._database(), company_id, actor_id,
-               "automation_paused" if paused else "automation_resumed",
-               {"role": actor_role}, reason)
+        self._change(company_id, actor_id=actor_id, actor_role=actor_role,
+                     paused=bool(paused), reason=reason)
         return self.state(company_id)
 
     def set_manager_allowed(
         self, company_id: str, *, allowed: bool, actor_id: str, actor_role: str,
     ) -> AutomationState:
         self._authorize(company_id, actor_role, owner_only=True)
-        self._write(company_id, {"allow_manager_toggle": bool(allowed)})
-        _audit(self._database(), company_id, actor_id, "automation_manager_toggle_changed",
-               {"allow_manager_toggle": bool(allowed)}, None)
+        self._change(company_id, actor_id=actor_id, actor_role=actor_role,
+                     allow_manager_toggle=bool(allowed))
         return self.state(company_id)
-
-
-def _audit(db, company_id: str, actor_id: str, action_type: str,
-           data: dict, reason: str | None) -> None:
-    from app.actions.audit import log_action_sync
-
-    log_action_sync(
-        db, company_id=company_id, actor=actor_id, action_type=action_type,
-        autonomy_level="control", payload=data, status="executed",
-        reason=reason,
-    )
 
 
 # ── Module-level helpers used at every enforcement point ────────────────────

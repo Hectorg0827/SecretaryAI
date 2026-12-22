@@ -113,3 +113,11 @@ def test_verify_audit_chain_unavailable_is_503():
         assert call("GET", "/api/safety/audit/verify", "owner").status_code == 503
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+def test_resume_with_failed_audit_returns_503_and_stays_paused(env):
+    call("POST", "/api/safety/automation/pause", "owner", {"reason": "stop"})
+    env.fail_audit = True
+    assert call("POST", "/api/safety/automation/resume", "owner", {}).status_code == 503
+    env.fail_audit = False
+    assert call("GET", "/api/safety/automation", "viewer").json()["paused"] is True

@@ -64,11 +64,53 @@ class FakeTable:
 
 
 class FakeDB:
+    """In-memory stand-in. ``rpc('change_automation_control')`` mirrors the SQL
+    function: state change and audit row commit together or not at all
+    (the real transaction is proven in scripts/test_atomic_kill_switch_change.sql)."""
+
     def __init__(self):
         self.store: dict[str, list] = {}
+        self.fail_audit = False
 
     def table(self, name):
         return FakeTable(self.store, name)
+
+    def rpc(self, name, params):
+        assert name == "change_automation_control"
+        db = self
+
+        class Call:
+            def execute(self_inner):
+                return MagicMock(data=db._change_control(**params))
+        return Call()
+
+    def _change_control(self, p_company_id, p_actor_id, p_actor_role, p_paused,
+                        p_allow_manager_toggle, p_reason):
+        rows = self.store.setdefault("automation_controls", [])
+        current = next((r for r in rows if r["company_id"] == p_company_id),
+                       {"company_id": p_company_id, "paused": False,
+                        "allow_manager_toggle": False})
+        new = dict(current)
+        if p_allow_manager_toggle is not None:
+            if p_actor_role != "owner":
+                raise PermissionError("owner only")
+            new["allow_manager_toggle"] = p_allow_manager_toggle
+            action = "automation_manager_toggle_changed"
+        else:
+            if p_actor_role == "manager" and not current.get("allow_manager_toggle"):
+                raise PermissionError("manager not allowed")
+            new.update(paused=p_paused, reason=p_reason, changed_by=p_actor_id,
+                       changed_by_role=p_actor_role)
+            action = "automation_paused" if p_paused else "automation_resumed"
+        if self.fail_audit:  # transaction rolls back: nothing is stored
+            raise ConnectionError("audit store down")
+        rows[:] = [r for r in rows if r["company_id"] != p_company_id] + [new]
+        self.store.setdefault("action_log", []).append({
+            "company_id": p_company_id, "actor": p_actor_id, "action_type": action,
+            "autonomy_level": "control", "status": "executed", "reason": p_reason,
+            "data_involved": {"role": p_actor_role},
+        })
+        return dict(new)
 
 
 class BrokenDB:
@@ -430,3 +472,31 @@ async def test_computer_use_pause_mid_session_stops_before_next_action(monkeypat
     assert len(checks) == 2
     events = [c.args[0] for c in eng._audit.await_args_list]
     assert "computer_use_stopped_by_kill_switch" in events
+
+
+def test_failed_audit_leaves_state_unchanged_and_cache_valid(redis):
+    """A restart whose audit record cannot be written must not take effect."""
+    db = FakeDB()
+    ks = KillSwitch(db, redis)
+    ks.set_paused(COMPANY, paused=True, actor_id="owner-1", actor_role="owner", reason="stop")
+    db.fail_audit = True
+    with pytest.raises(ConnectionError):
+        ks.set_paused(COMPANY, paused=False, actor_id="owner-1", actor_role="owner")
+    assert ks.is_paused(COMPANY) is True
+    assert KillSwitch(db, fakeredis.FakeRedis(decode_responses=True)).is_paused(COMPANY) is True
+    assert [a["action_type"] for a in db.store["action_log"]] == ["automation_paused"]
+
+
+def test_change_uses_single_atomic_call_not_separate_writes(redis):
+    db = MagicMock()
+    db.rpc.return_value.execute.return_value = MagicMock(data={"paused": True})
+    db.table.return_value.select.return_value.eq.return_value.limit.return_value \
+        .execute.return_value = MagicMock(data=[{"paused": True, "allow_manager_toggle": False}])
+    KillSwitch(db, redis).set_paused(COMPANY, paused=True, actor_id="o", actor_role="owner",
+                                     reason="r")
+    db.rpc.assert_called_once_with("change_automation_control", {
+        "p_company_id": COMPANY, "p_actor_id": "o", "p_actor_role": "owner",
+        "p_paused": True, "p_allow_manager_toggle": None, "p_reason": "r"})
+    for call in db.table.call_args_list:
+        assert call.args[0] != "action_log"
+    assert not db.table.return_value.upsert.called

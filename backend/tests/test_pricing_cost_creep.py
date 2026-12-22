@@ -114,3 +114,30 @@ def test_cost_creep_alert_type_composes_ui_only_logistics_alert():
     assert "Cost creep" in built.subject and "Freight per case rose 8.0%." in built.body
     assert built.severity == "alert"
     assert built.recipients == [] and built.digest_recipients == []   # UI only
+
+
+def test_different_currencies_are_never_compared_as_one_trend():
+    snaps = [snap(1), snap(2), snap(3)]
+    snaps[0]["currency"], snaps[1]["currency"], snaps[2]["currency"] = "USD", "EUR", "CAD"
+    lines = [cl(1, "international_freight", "2.00"), cl(2, "international_freight", "2.10"),
+             cl(3, "international_freight", "2.20")]
+    points, _ = points_from_cost_lines(snaps, lines)
+    out = detect_cost_creep(points, today=TODAY)
+    assert out["alerts"] == []   # USD 2.00 -> EUR 2.10 -> CAD 2.20 is not a 10% rise
+    assert sorted(t["currency"] for t in out["trends"]) == ["CAD", "EUR", "USD"]
+    assert {t["status"] for t in out["trends"]} == {"insufficient_history"}
+
+
+def test_same_currency_series_still_alerts_with_its_currency_and_full_volume():
+    snaps = [snap(i) for i in range(1, 5)]
+    for s in snaps:
+        s["currency"] = "EUR"
+    snaps[3]["currency"] = "USD"   # one USD shipment must not break the EUR trend
+    lines = [cl(1, "duty", "2.00"), cl(2, "duty", "2.10"), cl(3, "duty", "2.20"), cl(4, "duty", "9.00")]
+    points, _ = points_from_cost_lines(snaps, lines)
+    out = detect_cost_creep(points, today=TODAY)
+    [alert] = out["alerts"]
+    assert alert["currency"] == "EUR" and alert["change_pct"] == "10.0"
+    # 4 shipments x 1,000 cases received (cases are currency-independent) x EUR 0.20
+    assert alert["yearly_impact"] == "800.00"
+    assert "EUR 2.00 to EUR 2.20" in alert["message"] and "$" not in alert["message"]

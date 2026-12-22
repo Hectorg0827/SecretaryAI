@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import PricingIntegrity, { dollars, meta as integrityMeta, type PricingIntegrityResponse } from './pricing-integrity';
 import PricingHealth, { type PricingHealthResponse } from './pricing-health';
-import CostCreep, { type CostCreepResponse } from './cost-creep';
+import CostCreep, { inCurrency, type CostCreepResponse } from './cost-creep';
 import LandedPriceBuilder, { type LadderResponse, type LandedResponse } from './landed-price-builder';
 
 let root: Root | undefined;
@@ -122,6 +122,12 @@ describe('pricing workstream insights', () => {
     expect(text).toContain('Includes costs not yet verified.');
     expect(text).toContain('$2.50 → $2.70');
     expect(text).toContain('Volume needed');
+  });
+
+  it('keeps each cost trend in its own currency', () => {
+    expect(inCurrency('2.5000', 'EUR')).toBe('EUR 2.50');
+    expect(inCurrency('2.5', 'USD')).toBe('$2.50');
+    expect(inCurrency('2.5')).toBe('$2.50');
   });
 
   it('builds a state ladder and shows rate needed instead of inventing tax', async () => {

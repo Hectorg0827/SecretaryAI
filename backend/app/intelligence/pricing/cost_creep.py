@@ -60,6 +60,8 @@ class CostPoint:
     cases: Decimal
     source: str           # pricing_cost_lines | logistics_ledger
     verified: bool
+    # Costs are only ever compared within one currency (no FX conversion).
+    currency: str = "USD"
 
 
 # ─── Readers (pure, over raw rows) ───────────────────────────────────────────
@@ -103,6 +105,7 @@ def points_from_cost_lines(snapshots: Iterable[Mapping], lines: Iterable[Mapping
             as_of=parse_day(snap["cost_as_of"]), group=group, per_case=per_case,
             cases=to_decimal(snap["accepted_cases"]), source="pricing_cost_lines",
             verified=snap.get("evidence_status") == "reconciled",
+            currency=str(snap.get("currency") or "USD").strip().upper(),
         ))
     return points, skipped
 
@@ -193,28 +196,38 @@ def detect_cost_creep(
     points: Iterable[CostPoint], *, today: date, window: int = 3,
     threshold_pct: Decimal = Decimal("5"), annual_volume: Optional[Mapping[str, Decimal]] = None,
 ) -> dict:
-    """Series per (source, scope, group); flags a steady rise over ``window`` shipments."""
+    """Series per (source, scope, group, currency); flags a steady rise over ``window`` shipments.
+
+    Shipments costed in different currencies are separate series: a USD 2.00
+    then EUR 2.10 cost is never read as a 5% increase.
+    """
     if window < 2:
         raise ValueError("window must be at least 2 shipments")
-    series: dict[tuple[str, str, str], dict[str, CostPoint]] = defaultdict(dict)
+    series: dict[tuple[str, str, str, str], dict[str, CostPoint]] = defaultdict(dict)
     for p in points:
-        key = (p.source, p.scope, p.group)
+        key = (p.source, p.scope, p.group, p.currency)
         existing = series[key].get(p.shipment_ref)
         if existing is None or p.as_of > existing.as_of:
             series[key][p.shipment_ref] = p
     year_ago = today - timedelta(days=365)
+    # Cases are currency-independent: received volume counts every shipment once.
+    received_cases: dict[tuple[str, str, str], dict[str, Decimal]] = defaultdict(dict)
+    for (source, scope, group, _currency), by_ship in series.items():
+        for p in by_ship.values():
+            if p.as_of > year_ago:
+                received_cases[(source, scope, group)][p.shipment_ref] = p.cases
     trends, alerts = [], []
-    for (source, scope, group), by_ship in sorted(series.items()):
+    for (source, scope, group, currency), by_ship in sorted(series.items()):
         ordered = sorted(by_ship.values(), key=lambda p: (p.as_of, p.shipment_ref))
         # Annual volume: company-supplied when given, else cases received in 365 days.
-        received = sum((p.cases for p in ordered if p.as_of > year_ago), ZERO)
+        received = sum(received_cases[(source, scope, group)].values(), ZERO)
         supplied = (annual_volume or {}).get(scope)
         volume = supplied if supplied is not None else (received if received > 0 else None)
         volume_basis = "company_supplied" if supplied is not None else (
             "cases_received_last_365_days" if volume is not None else "unknown")
         recent = ordered[-window:]
         entry = {
-            "source": source, "scope": scope, "component": group,
+            "source": source, "scope": scope, "component": group, "currency": currency,
             "component_label": GROUP_LABELS.get(group, group.replace("_", " ").title()),
             "shipments": [{"shipment_ref": p.shipment_ref, "as_of": p.as_of.isoformat(),
                            "per_case": str(p.per_case.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)),
@@ -241,13 +254,14 @@ def detect_cost_creep(
                 entry["status"] = "creeping_up"
                 severity = "critical" if impact is not None and impact >= CRITICAL_YEARLY_IMPACT else "alert"
                 scope_text = "all products" if scope == "ALL" else scope
-                impact_text = f"about ${money(impact)} a year" if impact is not None else "yearly impact unknown (volume not recorded)"
+                cur = "$" if currency == "USD" else f"{currency} "
+                impact_text = f"about {cur}{money(impact)} a year" if impact is not None else "yearly impact unknown (volume not recorded)"
                 alerts.append({
                     "alert_type": ALERT_TYPE, "severity": severity,
                     "title": f"{entry['component_label']} cost creeping up for {scope_text}",
                     "message": (f"{entry['component_label']} per case rose {entry['change_pct']}% over the last "
-                                f"{len(recent)} shipments (${money(first)} to ${money(last)}); {impact_text}."),
-                    "scope": scope, "component": group, "source": source,
+                                f"{len(recent)} shipments ({cur}{money(first)} to {cur}{money(last)}); {impact_text}."),
+                    "scope": scope, "component": group, "source": source, "currency": currency,
                     "per_case_change": entry["per_case_change"], "change_pct": entry["change_pct"],
                     "yearly_impact": entry["yearly_impact"],
                     "includes_unverified_costs": entry["includes_unverified_costs"],

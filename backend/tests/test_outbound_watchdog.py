@@ -259,3 +259,77 @@ async def test_email_worker_watchdog_checks_the_claimed_snapshot(monkeypatch):
                                       worker_id="w", synthetic_delivery=send, watchdog=wd())
     send.assert_not_awaited()
     g.finish.assert_awaited_once_with(COMPANY, "e", "c", "failed")
+
+
+def _resend_settings():
+    return MagicMock(alert_email_allowlist="", resend_api_key="re_test_123", resed_api_key="",
+                     sendgrid_api_key="", from_email="lola@lionbi.app")
+
+
+@pytest.mark.asyncio
+async def test_real_alert_email_delivery_passes_the_watchdog():
+    """send_alert_email (the live Resend/SendGrid path) is checked before sending."""
+    from unittest.mock import patch
+    from app.actions import email_actions
+
+    db = AuditDB()
+    watchdog = wd(db)
+    client_factory = MagicMock(side_effect=AssertionError("must not reach the provider"))
+    with patch.object(email_actions, "settings", _resend_settings()), \
+         patch.object(email_actions, "_outbound_watchdog", return_value=watchdog), \
+         patch("app.actions.email_actions.httpx.AsyncClient", client_factory):
+        out = await email_actions.send_alert_email(
+            {"to_email": "stranger@evil.test", "subject": "Stock", "body": "Low stock"}, COMPANY)
+    assert out["status"] == "blocked" and out["rule"] == "W4_recipients"
+    client_factory.assert_not_called()
+    assert db.rows[0]["status"] == "blocked" and db.rows[0]["actor"] == "outbound_watchdog"
+
+
+@pytest.mark.asyncio
+async def test_alert_email_with_pii_blocked_even_to_team():
+    from unittest.mock import patch
+    from app.actions import email_actions
+
+    client_factory = MagicMock(side_effect=AssertionError("must not reach the provider"))
+    with patch.object(email_actions, "settings", _resend_settings()), \
+         patch.object(email_actions, "_outbound_watchdog", return_value=wd()), \
+         patch("app.actions.email_actions.httpx.AsyncClient", client_factory):
+        out = await email_actions.send_alert_email(
+            {"to_email": "owner@ourco.test", "subject": "x", "body": "SSN 123-45-6789"}, COMPANY)
+    assert out["rule"] == "W6_pii"
+    client_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_alert_email_to_team_member_is_sent_after_watchdog():
+    from unittest.mock import patch
+    from app.actions import email_actions
+
+    db = AuditDB()
+    client = AsyncMock()
+    client.post.return_value = MagicMock(status_code=200)
+    cm = AsyncMock()
+    cm.__aenter__.return_value = client
+    with patch.object(email_actions, "settings", _resend_settings()), \
+         patch.object(email_actions, "_outbound_watchdog", return_value=wd(db)), \
+         patch("app.actions.email_actions.httpx.AsyncClient", return_value=cm):
+        out = await email_actions.send_alert_email(
+            {"to_email": "owner@ourco.test", "subject": "Stock", "body": "Low stock"}, COMPANY)
+    assert out["status"] == "sent"
+    assert db.rows[0]["status"] == "approved"
+    client.post.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_alert_email_fails_closed_when_watchdog_unavailable():
+    from unittest.mock import patch
+    from app.actions import email_actions
+
+    client_factory = MagicMock(side_effect=AssertionError("must not reach the provider"))
+    with patch.object(email_actions, "settings", _resend_settings()), \
+         patch.object(email_actions, "_outbound_watchdog", side_effect=RuntimeError("no db")), \
+         patch("app.actions.email_actions.httpx.AsyncClient", client_factory):
+        out = await email_actions.send_alert_email(
+            {"to_email": "owner@ourco.test", "subject": "s", "body": "b"}, COMPANY)
+    assert out["status"] == "blocked"
+    client_factory.assert_not_called()

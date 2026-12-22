@@ -35,6 +35,14 @@ def _recipient_allowed(to_email: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _outbound_watchdog():
+    """Factory so tests can substitute the watchdog; production uses the service client."""
+    from app.api.deps import get_db
+    from app.safety.outbound_watchdog import OutboundWatchdog
+
+    return OutboundWatchdog(get_db())
+
+
 async def send_alert_email(payload: dict, company_id: str) -> dict:
     """Send a pre-approved alert email (NOTIFY level)."""
     to_email = payload.get("to_email")
@@ -56,6 +64,26 @@ async def send_alert_email(payload: dict, company_id: str) -> dict:
     sendgrid_key = _secret_str(settings.sendgrid_api_key)
     if not resend_key and not sendgrid_key:
         return {"status": "error", "message": "Email provider not configured"}
+
+    # Independent outbound watchdog on the real delivery path: allowlist,
+    # sensitive data, financial data to outsiders, rate limit, kill switch.
+    # NOTIFY alerts are pre-approved by the autonomy rules, recorded as a
+    # standing approval reference; recipients still have to be team members
+    # or on the company allowlist.
+    from app.safety.outbound_watchdog import OutboundMessage
+    try:
+        verdict = _outbound_watchdog().check(OutboundMessage(
+            company_id=company_id, channel="email", recipients=(str(to_email),),
+            subject=str(subject), body=str(body),
+            approval_id="standing:notify_alert", action_ref=payload.get("alert_type"),
+            actor="alert_email",
+        ))
+    except Exception:
+        log.error("Outbound watchdog unavailable for company %s; alert not sent", company_id)
+        return {"status": "blocked", "message": "Outbound safety check unavailable"}
+    if not verdict.allowed:
+        return {"status": "blocked", "message": "Blocked by outbound safety check",
+                "rule": verdict.rule}
 
     try:
         if resend_key:

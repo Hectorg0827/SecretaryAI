@@ -175,6 +175,37 @@ class Settings(BaseSettings):
     # Leave empty to disable /docs entirely in production (docs still available in debug mode)
     docs_api_key: str = ""
 
+    # Alert delivery channels (app/alert_delivery). Internal alerts to the
+    # company's own users only. Every outside channel is OFF by default; all
+    # provider keys come from the environment only.
+    email_alerts_enabled: bool = False
+    sms_alerts_enabled: bool = False
+    whatsapp_alerts_enabled: bool = False
+    whatsapp_alert_provider: str = "twilio"  # "twilio" or "meta"
+    telegram_alerts_enabled: bool = False
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_sms_from: str = ""          # E.164 sender number
+    twilio_whatsapp_from: str = ""     # E.164 WhatsApp Business sender
+    # Approved Twilio Content template SIDs (HX...). WhatsApp alerts and codes
+    # are only sent through these; blank means WhatsApp-via-Twilio stays off.
+    twilio_whatsapp_alert_content_sid: str = ""   # variables {{1}} title, {{2}} details
+    twilio_whatsapp_code_content_sid: str = ""    # variable {{1}} the 6-digit code
+    meta_whatsapp_access_token: str = ""
+    meta_whatsapp_phone_number_id: str = ""
+    meta_whatsapp_app_secret: str = ""
+    meta_whatsapp_verify_token: str = ""
+    meta_whatsapp_alert_template: str = ""   # Meta-approved template name
+    meta_whatsapp_code_template: str = ""    # Meta-approved authentication template
+    meta_whatsapp_graph_version: str = "v21.0"
+    telegram_bot_token: str = ""
+    telegram_bot_username: str = ""
+    telegram_webhook_secret: str = ""
+    # Public base URL the providers call (Twilio signs the exact URL).
+    alert_webhook_base_url: str = ""
+    alert_user_channel_max_per_hour: int = 10
+    alert_company_text_max_per_hour: int = 200
+
     class Config:
         env_file = ".env"
         case_sensitive = False

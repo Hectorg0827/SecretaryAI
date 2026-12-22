@@ -253,6 +253,10 @@ class ComplianceModule:
                 "spirits": rules.excise_tax.spirits_per_gallon,
                 "beer": rules.excise_tax.beer_per_gallon,
             },
+            # Seed values have never been checked by a person. Present them as
+            # "needs confirmation with the official link", never as fact.
+            "excise_tax_status": rules.excise_tax.status,
+            "excise_tax_source_url": rules.regulator_url,
             "reporting_frequency": rules.reporting_frequency,
             "local_restrictions": rules.local_restrictions,
             "local_notes": rules.local_notes,

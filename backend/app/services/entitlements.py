@@ -1,8 +1,8 @@
 """Pricing tiers and plan -> feature entitlements.
 
 This module is the single application-side source of truth for what each
-plan includes. The seed in
-``backend/supabase/migrations/20261221150000_pricing_tiers_and_entitlements.sql``
+plan includes. The latest pricing seed,
+``backend/supabase/migrations/20261222160000_pricing_update_2026_12_22.sql``,
 mirrors it, and ``tests/test_pricing_entitlements.py`` fails if they drift.
 
 Money is held as integer US cents. Stripe price IDs never live here or in a
@@ -57,17 +57,19 @@ FEATURE_LABELS: dict[str, str] = {
     "dedicated_support": "Dedicated support",
 }
 
+# 2026-12-22: QuickBooks Desktop moved into every plan (many small
+# distributors still run Desktop) and WhatsApp moved down to Professional.
 _STARTER = (
     "qb_sync", "ai_chat", "dashboard", "morning_briefing", "inventory_alerts",
-    "insights_reports", "email_inbox",
+    "insights_reports", "email_inbox", "qb_desktop",
 )
 _PROFESSIONAL = _STARTER + (
     "logistics_pipeline", "purchasing", "proactive_intelligence",
-    "workflow_automation", "qb_desktop", "finance_workspace",
+    "workflow_automation", "finance_workspace", "whatsapp",
 )
 _ENTERPRISE = _PROFESSIONAL + (
     "compliance", "multi_location", "api_access", "computer_use",
-    "whatsapp", "dedicated_support",
+    "dedicated_support",
 )
 
 
@@ -96,7 +98,7 @@ class Plan:
 PLANS: dict[str, Plan] = {
     "starter": Plan(
         id="starter", name="Starter",
-        price_monthly_cents=29_900, price_yearly_cents=299_000,
+        price_monthly_cents=39_900, price_yearly_cents=399_000,
         audience="Distributors with $1M-$3M annual revenue",
         revenue_band_min_cents=100_000_000, revenue_band_max_cents=300_000_000,
         max_users=5, max_skus=1_000, max_locations=1,
@@ -104,7 +106,7 @@ PLANS: dict[str, Plan] = {
     ),
     "professional": Plan(
         id="professional", name="Professional",
-        price_monthly_cents=59_900, price_yearly_cents=599_000,
+        price_monthly_cents=69_900, price_yearly_cents=699_000,
         audience="Importers with $3M-$10M annual revenue",
         revenue_band_min_cents=300_000_000, revenue_band_max_cents=1_000_000_000,
         max_users=15, max_skus=5_000, max_locations=3,
@@ -112,8 +114,8 @@ PLANS: dict[str, Plan] = {
     ),
     "enterprise": Plan(
         id="enterprise", name="Enterprise",
-        price_monthly_cents=99_900, price_monthly_max_cents=149_900,
-        price_yearly_cents=999_000,
+        price_monthly_cents=109_900, price_monthly_max_cents=159_900,
+        price_yearly_cents=1_099_000,
         audience="Importers and distributors with $10M-$50M+ annual revenue",
         revenue_band_min_cents=1_000_000_000, revenue_band_max_cents=None,
         max_users=100, max_skus=50_000, max_locations=25,

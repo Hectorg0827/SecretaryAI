@@ -78,6 +78,7 @@ export const salesOps = {
   addOrder: (body: unknown) => api.post<QueueOrder>(`${base}/orders`, body),
   importEmail: () => api.post<{ imported: QueueOrder[]; duplicates: number }>(`${base}/orders/import/email`, {}),
   importShopify: () => api.post<{ imported: QueueOrder[]; duplicates: number }>(`${base}/orders/import/shopify`, {}),
+  confirmOrder: (id: string, body: unknown) => api.post<QueueOrder>(`${base}/orders/${id}/confirm`, body),
   checkOrder: (id: string) => api.post<QueueOrder>(`${base}/orders/${id}/check`, {}),
   setStatus: (id: string, body: Record<string, unknown>) => api.post<QueueOrder>(`${base}/orders/${id}/status`, body),
   plan: (date: string) => api.get<{ plans: DeliveryPlan[]; geocoder_enabled: boolean }>(`${base}/delivery/plan?${q({ date })}`),

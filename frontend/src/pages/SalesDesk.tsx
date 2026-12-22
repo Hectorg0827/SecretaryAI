@@ -229,11 +229,78 @@ export function CheckSummary({ check }: { check: QueueOrder['check_result'] }) {
   );
 }
 
+type EditLine = { sku: string; qty: string; unit_price: string };
+
+/** A person confirms an email/Shopify order's details; only then can it be checked. */
+export function ConfirmOrderForm({ order, onSubmit }: { order: QueueOrder; onSubmit: (body: unknown) => void }) {
+  const [account, setAccount] = useState({ account_ref: order.account_ref, account_name: order.account_name, ship_state: order.ship_state });
+  const [lines, setLines] = useState<EditLine[]>(
+    order.lines.length
+      ? order.lines.map((l) => ({ sku: l.sku, qty: l.qty, unit_price: l.unit_price ?? '' }))
+      : [{ sku: '', qty: '', unit_price: '' }],
+  );
+  const setLine = (i: number, patch: Partial<EditLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onSubmit({
+      account_ref: account.account_ref.trim(), account_name: account.account_name.trim(),
+      ship_state: account.ship_state.trim().toUpperCase(),
+      lines: lines.filter((l) => l.sku.trim()).map((l) => ({ sku: l.sku.trim(), qty: l.qty.trim(), unit_price: l.unit_price.trim() || null })),
+    });
+  };
+  return (
+    <form onSubmit={submit} aria-label="Confirm order" className="mt-2 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm">
+      <div className="flex flex-wrap gap-2">
+        <input aria-label="Confirm account" placeholder="Account id" required className={input} value={account.account_ref} onChange={(e) => setAccount({ ...account, account_ref: e.target.value })} />
+        <input aria-label="Confirm account name" placeholder="Account name" className={input} value={account.account_name} onChange={(e) => setAccount({ ...account, account_name: e.target.value })} />
+        <input aria-label="Confirm ship state" placeholder="State" required maxLength={2} className={`${input} w-16`} value={account.ship_state} onChange={(e) => setAccount({ ...account, ship_state: e.target.value })} />
+      </div>
+      {lines.map((l, i) => (
+        <div key={i} className="flex flex-wrap gap-2">
+          <input aria-label={`Line ${i + 1} SKU`} placeholder="SKU" className={input} value={l.sku} onChange={(e) => setLine(i, { sku: e.target.value })} />
+          <input aria-label={`Line ${i + 1} cases`} placeholder="Cases" className={`${input} w-20`} value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} />
+          <input aria-label={`Line ${i + 1} price`} placeholder="Price/case" className={`${input} w-24`} value={l.unit_price} onChange={(e) => setLine(i, { unit_price: e.target.value })} />
+          <button type="button" className={btnLight} onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>
+        </div>
+      ))}
+      <div className="flex gap-2">
+        <button type="button" className={btnLight} onClick={() => setLines([...lines, { sku: '', qty: '', unit_price: '' }])}>Add line</button>
+        <button type="submit" className={btn}>Confirm details</button>
+      </div>
+    </form>
+  );
+}
+
+/** Approval collects the delivery details Delivery Planning needs to route the order. */
+export function ApproveOrderForm({ onSubmit }: { onSubmit: (body: Record<string, unknown>) => void }) {
+  const [d, setD] = useState({ delivery_date: today(), delivery_zone: '', delivery_address: '', lat: '', lng: '' });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const body: Record<string, unknown> = { status: 'approved', delivery_date: d.delivery_date };
+    if (d.delivery_zone.trim()) body.delivery_zone = d.delivery_zone.trim();
+    if (d.delivery_address.trim()) body.delivery_address = d.delivery_address.trim();
+    if (d.lat.trim() && d.lng.trim()) { body.lat = d.lat.trim(); body.lng = d.lng.trim(); }
+    onSubmit(body);
+  };
+  return (
+    <form onSubmit={submit} aria-label="Approve and schedule" className="mt-2 flex flex-wrap gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-sm">
+      <input aria-label="Delivery date" type="date" required className={input} value={d.delivery_date} onChange={(e) => setD({ ...d, delivery_date: e.target.value })} />
+      <input aria-label="Delivery zone" placeholder="Zone (blank = ship state)" className={input} value={d.delivery_zone} onChange={(e) => setD({ ...d, delivery_zone: e.target.value })} />
+      <input aria-label="Delivery address" placeholder="Address" className={`${input} w-56`} value={d.delivery_address} onChange={(e) => setD({ ...d, delivery_address: e.target.value })} />
+      <input aria-label="Latitude" placeholder="Lat" className={`${input} w-24`} value={d.lat} onChange={(e) => setD({ ...d, lat: e.target.value })} />
+      <input aria-label="Longitude" placeholder="Lng" className={`${input} w-24`} value={d.lng} onChange={(e) => setD({ ...d, lng: e.target.value })} />
+      <button type="submit" className={btn}>Approve</button>
+      <p className="w-full text-xs text-slate-600">Without latitude/longitude the stop is listed as unrouted on the route plan.</p>
+    </form>
+  );
+}
+
 function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean }) {
   const [orders, setOrders] = useState<QueueOrder[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({ account_ref: '', ship_state: '', sku: '', qty: '', unit_price: '' });
+  const [approving, setApproving] = useState<string | null>(null);
   const load = useCallback(() => {
     salesOps.orders().then((r) => { setOrders(r.orders); setCounts(r.counts); }).catch((e) => setError(errText(e)));
   }, []);
@@ -281,14 +348,18 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
                   <span className="ml-auto flex gap-1">
                     {['new', 'checked', 'on_hold'].includes(o.status) && <button className={btnLight} onClick={() => run(salesOps.checkOrder(o.id))}>Check before ship</button>}
                     {canApprove && o.status === 'checked' && o.check_result?.verdict === 'ok' && (
-                      <button className={btn} onClick={() => run(salesOps.setStatus(o.id, { status: 'approved' }))}>Approve</button>)}
+                      <button className={btn} onClick={() => setApproving(approving === o.id ? null : o.id)}>Approve…</button>)}
                     {!['delivered', 'cancelled', 'shipped'].includes(o.status) && (
                       <button className={btnLight} onClick={() => run(salesOps.setStatus(o.id, { status: 'cancelled' }))}>Cancel</button>)}
                   </span>
                 )}
               </div>
-              {o.status === 'needs_review' && (
+              {o.status === 'needs_review' && (<>
                 <p className="mt-1 text-xs text-amber-800">Read from {o.source}: confirm the account, items and quantities before checking. {o.intake_warnings.join(' ')}</p>
+                {desk && <ConfirmOrderForm order={o} onSubmit={(body) => run(salesOps.confirmOrder(o.id, body))} />}
+              </>)}
+              {desk && canApprove && approving === o.id && o.status === 'checked' && (
+                <ApproveOrderForm onSubmit={(body) => { setApproving(null); run(salesOps.setStatus(o.id, body)); }} />
               )}
               {o.raw_excerpt && (
                 <details className="mt-1 text-xs text-slate-500"><summary>Original message (untrusted text)</summary>

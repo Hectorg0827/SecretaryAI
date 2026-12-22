@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../lib/api';
 import { checkBadge } from '../lib/salesOps';
 import { CheckSummary, SalesDesk } from './SalesDesk';
+import { Simulate } from 'react-dom/test-utils';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -93,5 +94,79 @@ describe('order check display', () => {
     }} />);
     expect(el.textContent).toContain('unknown — verify');
     expect(el.textContent).not.toContain('OK to ship');
+  });
+});
+
+function setInput(el: HTMLElement, label: string, value: string) {
+  const node = el.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  if (!node) throw new Error(`missing input ${label}`);
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  setter.call(node, value);
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const ORDER = {
+  id: 'o1', source: 'email', source_ref: 'm1', account_ref: '', account_name: '', ship_state: '',
+  requested_date: null, delivery_date: null, hold_reason: '', raw_excerpt: 'Subject: PO', intake_warnings: [],
+  lines: [{ sku: 'W1', qty: '5', unit_price: null, parsed_unverified: true }], check_result: null,
+};
+
+async function openOrders(role: string, order: Record<string, unknown>) {
+  signIn(role);
+  vi.spyOn(api, 'get').mockImplementation(async (path: string) => (path.includes('/orders')
+    ? { orders: [order], counts: {} }
+    : { scorecards: [], rows: [], total_revenue: '0.00', basis: {} }));
+  const post = vi.spyOn(api, 'post').mockResolvedValue({});
+  const el = await mount(<SalesDesk />);
+  const tab = Array.from(el.querySelectorAll<HTMLButtonElement>('[role=tab]')).find((t) => t.textContent === 'Order Queue');
+  await act(async () => { tab?.click(); });
+  await flush();
+  return { el, post };
+}
+
+describe('order queue review flows', () => {
+  it('lets the desk confirm an imported email order through the confirm endpoint', async () => {
+    const { el, post } = await openOrders('back_office', { ...ORDER, status: 'needs_review' });
+    const form = el.querySelector('form[aria-label="Confirm order"]');
+    expect(form).not.toBeNull();
+    expect(el.querySelector<HTMLInputElement>('[aria-label="Line 1 SKU"]')?.value).toBe('W1');
+    await act(async () => {
+      setInput(el, 'Confirm account', 'c1');
+      setInput(el, 'Confirm ship state', 'ny');
+      setInput(el, 'Line 1 price', '12.50');
+    });
+    await act(async () => { Simulate.submit(form!); });
+    await flush();
+    expect(post).toHaveBeenCalledWith('/api/sales-ops/orders/o1/confirm', {
+      account_ref: 'c1', account_name: '', ship_state: 'NY',
+      lines: [{ sku: 'W1', qty: '5', unit_price: '12.50' }],
+    });
+  });
+
+  it('collects delivery details when approving a checked order', async () => {
+    const checked = { ...ORDER, source: 'phone', status: 'checked', check_result: {
+      verdict: 'ok', verdict_label: 'OK to ship', lines: [],
+      customer_license: { status: 'ok', label: 'ok', message: 'ok' } } };
+    const { el, post } = await openOrders('manager', checked);
+    const approve = Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === 'Approve…');
+    await act(async () => { approve?.click(); });
+    const form = el.querySelector('form[aria-label="Approve and schedule"]');
+    expect(form).not.toBeNull();
+    await act(async () => {
+      setInput(el, 'Delivery date', '2026-12-30');
+      setInput(el, 'Delivery zone', 'Z1');
+      setInput(el, 'Latitude', '40.7');
+      setInput(el, 'Longitude', '-74.0');
+    });
+    await act(async () => { Simulate.submit(form!); });
+    await flush();
+    expect(post).toHaveBeenCalledWith('/api/sales-ops/orders/o1/status', {
+      status: 'approved', delivery_date: '2026-12-30', delivery_zone: 'Z1', lat: '40.7', lng: '-74.0',
+    });
+  });
+
+  it('a sales rep gets no confirm or approve controls', async () => {
+    const { el } = await openOrders('sales_rep', { ...ORDER, status: 'needs_review' });
+    expect(el.querySelector('form[aria-label="Confirm order"]')).toBeNull();
   });
 });

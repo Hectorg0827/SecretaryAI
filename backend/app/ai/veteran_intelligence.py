@@ -703,10 +703,19 @@ class VeteranToolRuntime:
             if self.adapter is not None:
                 allowed.append("inspect_pricing_and_margin_benchmarks")
 
+        # Pricing & cost tools (app.ai.pricing_tools): owner, manager, pricing_billbacks.
+        from app.ai.pricing_tools import authorized_pricing_tools
+
+        allowed.extend(authorized_pricing_tools(
+            role, has_adapter=self.adapter is not None, has_db=self.db is not None,
+        ))
         return allowed
 
     def tool_schemas(self) -> list[dict[str, Any]]:
-        return [_ALL_TOOL_SCHEMAS[name] for name in self.authorized_tool_names()]
+        from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS
+
+        schemas = {**_ALL_TOOL_SCHEMAS, **PRICING_TOOL_SCHEMAS}
+        return [schemas[name] for name in self.authorized_tool_names()]
 
     async def _get_customers_and_invoices_365(self) -> tuple[list, list]:
         from app.connectors.unified_adapter import read_invoice_summaries
@@ -747,6 +756,12 @@ class VeteranToolRuntime:
                 return self._tool_logistics(str(params.get("question") or "shipment overview"))
             if tool_name == "inspect_compliance_readiness":
                 return await self._tool_compliance()
+            from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS, run_pricing_tool
+
+            if tool_name in PRICING_TOOL_SCHEMAS:
+                return await run_pricing_tool(
+                    tool_name, params, user=self.user, adapter=self.adapter, db=self.db, today=date.today(),
+                )
         except Exception as exc:
             log.warning("Veteran tool '%s' unavailable: %s", tool_name, type(exc).__name__)
             return (

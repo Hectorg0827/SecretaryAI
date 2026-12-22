@@ -273,6 +273,10 @@ async def test_veteran_tool_runtime_rbac_and_module_switches(monkeypatch):
         "inspect_pricing_and_margin_benchmarks",
         "inspect_logistics_shipments",
         "inspect_compliance_readiness",
+        "inspect_pricing_integrity",
+        "inspect_pricing_health",
+        "inspect_cost_creep",
+        "build_state_price_ladder",
     }
 
     rep_rt = VeteranToolRuntime(
@@ -287,6 +291,10 @@ async def test_veteran_tool_runtime_rbac_and_module_switches(monkeypatch):
         "inspect_pricing_and_margin_benchmarks",
         "inspect_logistics_shipments",
         "inspect_compliance_readiness",
+        "inspect_pricing_integrity",
+        "inspect_pricing_health",
+        "inspect_cost_creep",
+        "build_state_price_ladder",
     ):
         denied = await rep_rt.execute(forbidden_tool, {})
         assert "[ACCESS DENIED]" in denied
@@ -471,7 +479,7 @@ async def test_veteran_tools_execute_cross_department_and_stream_with_untrusted_
     assert "MSCU7654321" in full_text
     assert "FL Importer License Renewal" in full_text
     assert len(round_calls) == 2
-    assert len(round_calls[0]["tools"]) == 6
+    assert len(round_calls[0]["tools"]) == 10  # 6 department tools + 4 pricing & cost tools
 
     # Second round must carry untrusted-context delimiters around every tool_result
     tool_result_msg = round_calls[1]["messages"][-1]

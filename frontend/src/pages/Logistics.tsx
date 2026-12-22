@@ -11,6 +11,7 @@ import { StockReconciliation } from '../components/logistics/StockReconciliation
 import { WarehousePreviews } from '../components/logistics/WarehousePreviews';
 import { ReturnPreview } from '../components/logistics/ReturnPreview';
 import { LogisticsTools } from '../components/logistics/LogisticsTools';
+import { PlanGate } from '../components/PlanUpgrade';
 
 // ── Tab definitions ───────────────────────────────────────────────────────────
 
@@ -30,7 +31,16 @@ const TABS: { id: TabId; label: string; icon: React.ElementType }[] = [
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
+/** Logistics is part of the Professional plan and above. */
 export function Logistics() {
+  return (
+    <PlanGate feature="logistics_pipeline" featureLabel="The logistics pipeline">
+      <LogisticsWorkspace />
+    </PlanGate>
+  );
+}
+
+function LogisticsWorkspace() {
   const [activeTab, setActiveTab] = useState<TabId>('reorder');
 
   // Products to reorder, as last loaded by the Reorder Queue tab (null = not known).

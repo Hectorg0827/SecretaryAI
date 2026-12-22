@@ -39,6 +39,18 @@ async function responseError(response: Response): Promise<Error> {
   const payload = await response.json().catch(() => null);
   const detail = payload?.detail;
   if (typeof detail === 'string') return new Error(detail);
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)
+      && typeof (detail as { message?: unknown }).message === 'string') {
+    // Structured refusals such as plan_upgrade_required keep their fields so
+    // the UI can show an upgrade prompt instead of a bare error.
+    const error = new Error((detail as { message: string }).message) as Error & {
+      code?: string; detail?: Record<string, unknown>; status?: number;
+    };
+    error.code = typeof (detail as { code?: unknown }).code === 'string' ? (detail as { code: string }).code : undefined;
+    error.detail = detail as Record<string, unknown>;
+    error.status = response.status;
+    return error;
+  }
   if (Array.isArray(detail)) {
     const messages = detail.map((item: { msg?: unknown }) => item.msg)
       .filter((message: unknown): message is string => typeof message === 'string');

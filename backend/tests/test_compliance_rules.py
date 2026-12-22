@@ -9,6 +9,8 @@ Tests cover:
 """
 from __future__ import annotations
 
+from decimal import Decimal
+
 from datetime import date, timedelta
 
 import pytest
@@ -372,8 +374,10 @@ class TestExciseTaxCalculation:
         res_1 = rules.can_sell_product_in_state("prod-a", "NY", quantity_cases=1)
         res_10 = rules.can_sell_product_in_state("prod-a", "NY", quantity_cases=10)
         assert res_10.fees["state_excise_tax"] == pytest.approx(
-            res_1.fees["state_excise_tax"] * 10, rel=0.01
+            res_1.fees["state_excise_tax"] * 10, rel=Decimal("0.01")
         )
+        # Money is exact Decimal, never binary float.
+        assert isinstance(res_10.fees["state_excise_tax"], Decimal)
 
     def test_get_state_excise_rate(self):
         rules = RulesEngine(registry=_make_registry())

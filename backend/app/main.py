@@ -326,6 +326,8 @@ app.include_router(actions.router,          prefix="/api/actions",       tags=["
 app.include_router(agent.router,            prefix="/api/agent",         tags=["agent"],         dependencies=_PAID)
 app.include_router(notifications.router,    prefix="/api/notifications", tags=["notifications"], dependencies=_PAID)
 app.include_router(inbox.router,            prefix="/api/inbox",         tags=["inbox"],         dependencies=_PAID)
+from app.api import communications as communications_router  # noqa: E402
+app.include_router(communications_router.router, prefix="/api/communications", tags=["communications"], dependencies=_PAID)
 app.include_router(workflows.router,        prefix="/api/workflows",     tags=["workflows"],     dependencies=_PAID)
 app.include_router(feed.router,             prefix="/api/feed",          tags=["feed"],          dependencies=_PAID)
 app.include_router(
@@ -358,6 +360,15 @@ app.include_router(
     tags=["compliance"],
     dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance"))],
 )
+from app.api import sales_ops as sales_ops_router
+app.include_router(sales_ops_router.router,    prefix="/api/sales-ops",      dependencies=_PAID)
+from app.api import compliance_department as compliance_department_router
+app.include_router(
+    compliance_department_router.router,
+    prefix="/api/compliance/department",
+    tags=["compliance-department"],
+    dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance"))],
+)
 from app.api import insights as insights_router
 app.include_router(insights_router.router,     prefix="/api/insights",       tags=["insights"],   dependencies=_PAID)
 # connectors is NOT gated at the router level: /heartbeat, /tasks, /task-result,
@@ -372,6 +383,13 @@ from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])
 from app.api import team as team_router
 app.include_router(team_router.router,          prefix="/api/team",           tags=["team"])
+# Alert channels: per-user settings are free like /api/settings (a lapsed
+# account must still be able to opt out); provider webhooks hold no user JWT
+# and authenticate by provider signature.
+from app.api import alert_channels as alert_channels_router
+from app.api import alert_webhooks as alert_webhooks_router
+app.include_router(alert_channels_router.router, prefix="/api/alert-channels", tags=["alert-channels"])
+app.include_router(alert_webhooks_router.router, prefix="/webhooks/alerts",   tags=["webhooks"])
 
 register_error_handlers(app)
 

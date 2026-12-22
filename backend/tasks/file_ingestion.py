@@ -1,6 +1,7 @@
 """File ingestion task — scans watched folders for all companies every 30 minutes."""
 import asyncio
 import hashlib
+import json
 import logging
 
 from celery_app import app
@@ -10,11 +11,17 @@ log = logging.getLogger(__name__)
 
 
 def _content_hash(result: dict) -> str:
-    """Stable SHA-256 of filename + row_count + first-row fingerprint."""
-    fingerprint = f"{result['filename']}:{result['row_count']}"
-    if result.get("rows"):
-        fingerprint += f":{str(result['rows'][0])}"
-    return hashlib.sha256(fingerprint.encode()).hexdigest()
+    """Stable SHA-256 of the file name and ALL parsed content.
+
+    Hashing only the first row made next week's report (same layout, same
+    first SKU, same row count) look like a duplicate and silently dropped it.
+    """
+    basis = json.dumps(
+        [result.get("filename"), result.get("row_count"), result.get("rows") or [],
+         result.get("records") or [], result.get("raw_text") or ""],
+        sort_keys=True, default=str,
+    )
+    return hashlib.sha256(basis.encode()).hexdigest()
 
 
 async def _store_ingested_file(db, company_id: str, result: dict) -> None:
@@ -45,7 +52,9 @@ async def _store_ingested_file(db, company_id: str, result: dict) -> None:
                 "filename":    result["filename"],
                 "report_type": result["report_type"],
                 "row_count":   result["row_count"],
-                "data":        result["rows"][:500] if result.get("rows") else [],
+                # Structured supply-report records (exact quantities, as_of,
+                # source_system) when available; otherwise the raw rows.
+                "data":        (result.get("records") or result.get("rows") or [])[:5000],
                 "file_hash":   file_hash,
             }
         ).execute()

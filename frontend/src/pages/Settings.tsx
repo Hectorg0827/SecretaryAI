@@ -2,8 +2,10 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
-  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop,
+  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, Languages,
 } from 'lucide-react';
+import { tr, useT, type TranslationKey } from '../lib/i18n';
+import { LanguageSwitcher } from '../components/i18n/LanguageSwitcher';
 import { api, IntegrationsResponse } from '../lib/api';
 import { safeExternalHref } from '../lib/safeUrl';
 import { DEFAULT_DESKTOP_DOWNLOADS, detectUserOS } from '../components/onboarding/OnboardingChecklist';
@@ -13,15 +15,16 @@ import { TeamSection } from './TeamSection';
 import { ARPreviewCheck } from '../components/ARPreviewCheck';
 import toast from 'react-hot-toast';
 
-interface Section { id: string; label: string; icon: React.ElementType; }
+interface Section { id: string; label: string; labelKey: TranslationKey; icon: React.ElementType; }
 
 const SECTIONS: Section[] = [
-  { id: 'integrations', label: 'Integrations',    icon: Database     },
-  { id: 'desktop',      label: 'Desktop App',     icon: Laptop       },
-  { id: 'briefing',     label: 'Briefing',        icon: Mail         },
-  { id: 'security',     label: 'Security',         icon: ShieldCheck  },
-  { id: 'team',         label: 'Team',             icon: Users        },
-  { id: 'billing',      label: 'Billing',          icon: CreditCard   },
+  { id: 'integrations', label: 'Integrations', labelKey: 'settings.tab.integrations', icon: Database    },
+  { id: 'desktop',      label: 'Desktop App',  labelKey: 'settings.tab.desktop',      icon: Laptop      },
+  { id: 'briefing',     label: 'Briefing',     labelKey: 'settings.tab.briefing',     icon: Mail        },
+  { id: 'language',     label: 'Language',     labelKey: 'settings.tab.language',     icon: Languages   },
+  { id: 'security',     label: 'Security',     labelKey: 'settings.tab.security',     icon: ShieldCheck },
+  { id: 'team',         label: 'Team',         labelKey: 'settings.tab.team',         icon: Users       },
+  { id: 'billing',      label: 'Billing',      labelKey: 'settings.tab.billing',      icon: CreditCard  },
 ];
 
 export function isValidBriefingEmail(raw: string): boolean {
@@ -493,6 +496,7 @@ function readBillingReturn(): BillingReturn | null {
 }
 
 function BriefingSection() {
+  const { t } = useT();
   const [enabled, setEnabled] = useState(true);
   const [alertEmail, setAlertEmail] = useState('');
   const [language, setLanguage] = useState('English');
@@ -527,7 +531,7 @@ function BriefingSection() {
     e.preventDefault();
     const cleaned = alertEmail.trim();
     if (!isValidBriefingEmail(cleaned)) {
-      toast.error('Enter a valid email address for morning briefings.');
+      toast.error(tr('briefing.invalidEmail'));
       return;
     }
     setSaving(true);
@@ -538,9 +542,9 @@ function BriefingSection() {
         preferred_language: language,
       });
       setAlertEmail(cleaned);
-      toast.success('Morning briefing settings saved.');
+      toast.success(tr('briefing.saved'));
     } catch {
-      toast.error('Could not save morning briefing settings.');
+      toast.error(tr('briefing.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -549,7 +553,7 @@ function BriefingSection() {
   if (loading) {
     return (
       <div className="rounded-xl border border-slate-100 bg-white p-5 text-xs text-slate-500 flex items-center gap-2">
-        <Loader2 size={14} className="animate-spin" /> Loading morning briefing settings…
+        <Loader2 size={14} className="animate-spin" /> {t('briefing.loading')}
       </div>
     );
   }
@@ -557,21 +561,21 @@ function BriefingSection() {
   if (loadError) {
     return (
       <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        Morning briefing settings are unavailable right now.{' '}
-        <button type="button" onClick={loadSettings} className="underline font-medium">Retry</button>
+        {t('briefing.unavailable')}{' '}
+        <button type="button" onClick={loadSettings} className="underline font-medium">{t('common.retry')}</button>
       </div>
     );
   }
 
   return (
-    <form onSubmit={handleSave} aria-label="Morning briefing settings" className="rounded-xl border border-slate-100 bg-white shadow-sm p-5 space-y-5">
+    <form onSubmit={handleSave} aria-label={t('briefing.formLabel')} className="rounded-xl border border-slate-100 bg-white shadow-sm p-5 space-y-5">
       <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
         <div>
           <label htmlFor="morning-briefing-enabled" className="text-sm font-medium text-slate-800">
-            Daily Morning Briefing Email
+            {t('briefing.enabledLabel')}
           </label>
           <p className="text-xs text-slate-400 mt-0.5">
-            Send a weekday executive summary of QuickBooks sales, cash, and inventory alerts from Lola.
+            {t('briefing.enabledHelp')}
           </p>
         </div>
         <input
@@ -586,7 +590,7 @@ function BriefingSection() {
       <div className="space-y-1.5 border-b border-slate-100 pb-4">
         <div className="flex items-center justify-between gap-2">
           <label htmlFor="briefing-alert-email" className="text-sm font-medium text-slate-800">
-            Recipient Email
+            {t('briefing.recipient')}
           </label>
           {ownerEmail && alertEmail.trim() !== ownerEmail && (
             <button
@@ -594,7 +598,7 @@ function BriefingSection() {
               onClick={() => setAlertEmail(ownerEmail)}
               className="text-xs text-blue-600 hover:text-blue-700 font-medium"
             >
-              Use my login email ({ownerEmail})
+              {t('briefing.useMyEmail', { email: ownerEmail })}
             </button>
           )}
         </div>
@@ -603,17 +607,17 @@ function BriefingSection() {
           type="email"
           value={alertEmail}
           onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAlertEmail(e.target.value)}
-          placeholder="owner@yourcompany.com"
+          placeholder={t('briefing.recipientPlaceholder')}
           className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
         />
         <p className="text-xs text-slate-400">
-          Morning briefings and priority stock or account alerts are sent to this address once QuickBooks is connected.
+          {t('briefing.recipientHelp')}
         </p>
       </div>
 
       <div className="space-y-1.5 pb-1">
         <label htmlFor="briefing-language" className="text-sm font-medium text-slate-800">
-          Briefing Language
+          {t('briefing.language')}
         </label>
         <select
           id="briefing-language"
@@ -622,7 +626,7 @@ function BriefingSection() {
           className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 bg-white focus:border-blue-500 focus:outline-none"
         >
           <option value="English">English</option>
-          <option value="Spanish">Spanish</option>
+          <option value="Spanish">Español</option>
         </select>
       </div>
 
@@ -633,10 +637,22 @@ function BriefingSection() {
           className="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5"
         >
           {saving && <Loader2 size={12} className="animate-spin" />}
-          Save Briefing Settings
+          {t('briefing.save')}
         </button>
       </div>
     </form>
+  );
+}
+
+function LanguageSection() {
+  const { t } = useT();
+  return (
+    <section aria-label={t('settings.tab.language')} className="rounded-xl border border-slate-100 bg-white shadow-sm p-5 space-y-3">
+      <h2 className="text-sm font-semibold text-slate-800">{t('settings.language.title')}</h2>
+      <p className="text-xs text-slate-500">{t('language.hint')}</p>
+      <LanguageSwitcher tone="light" />
+      <p className="text-xs text-slate-400">{t('settings.language.companyNote')}</p>
+    </section>
   );
 }
 
@@ -775,14 +791,15 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
 function readInitialTab(role: string, billingReturn: BillingReturn | null): string {
   if (billingReturn && role === 'owner') return 'billing';
   const requested = new URLSearchParams(window.location.search).get('tab');
-  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'security', 'team', 'billing']);
-  const validForManager = new Set(['integrations', 'desktop', 'security']);
+  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'language', 'security', 'team', 'billing']);
+  const validForManager = new Set(['integrations', 'desktop', 'language', 'security']);
   const allowed = role === 'owner' ? validForOwner : validForManager;
   return requested && allowed.has(requested) ? requested : 'integrations';
 }
 
 export function Settings() {
   const { role } = useAuth();
+  const { t } = useT();
   const sections = role === 'owner'
     ? SECTIONS
     : SECTIONS.filter((section) => section.id !== 'billing' && section.id !== 'team' && section.id !== 'briefing');
@@ -973,10 +990,10 @@ export function Settings() {
         <div className="px-4 mb-4">
           <div className="flex items-center gap-2 text-slate-800">
             <SettingsIcon size={16} />
-            <span className="text-sm font-bold">Settings</span>
+            <span className="text-sm font-bold">{t('nav.settings')}</span>
           </div>
         </div>
-        <nav className="px-2 flex gap-1 overflow-x-auto md:block md:space-y-0.5" aria-label="Settings sections">
+        <nav className="px-2 flex gap-1 overflow-x-auto md:block md:space-y-0.5" aria-label={t('settings.sectionsLabel')}>
           {sections.map((s) => {
             const Icon = s.icon;
             return (
@@ -991,7 +1008,7 @@ export function Settings() {
                 )}
               >
                 <Icon size={14} />
-                {s.label}
+                {t(s.labelKey)}
               </button>
             );
           })}
@@ -1003,7 +1020,7 @@ export function Settings() {
         <div className="max-w-2xl">
           <div className="flex items-center gap-2.5 mb-6">
             <ActiveIcon size={18} className="text-slate-600" />
-            <h1 className="text-lg font-bold text-slate-900">{activeSection.label}</h1>
+            <h1 className="text-lg font-bold text-slate-900">{t(activeSection.labelKey)}</h1>
           </div>
 
           {active === 'integrations' && (
@@ -1115,6 +1132,9 @@ export function Settings() {
           )}
           {active === 'briefing' && role === 'owner' && (
             <BriefingSection />
+          )}
+          {active === 'language' && (
+            <LanguageSection />
           )}
           {active === 'security' && (
             <TwoFASection />

@@ -458,7 +458,13 @@ async def get_industry_module(
     return {
         "industry_module": active,
         "stored_value_valid": stored is None or is_registered(stored),
-        "available": [m for m in list_available_modules() if "error" not in m],
+        # Copy only the public fields; a module that failed to load is left out
+        # entirely so no exception text can reach the client.
+        "available": [
+            {k: str(m[k]) for k in ("slug", "name", "description", "business_model")}
+            for m in list_available_modules()
+            if "error" not in m and all(k in m for k in ("slug", "name", "description", "business_model"))
+        ],
     }
 
 
@@ -478,5 +484,5 @@ async def set_industry_module(
     if not is_registered(body.industry_module):
         raise HTTPException(status_code=422, detail="That industry package is not available")
     db.table("companies").update({"industry_module": body.industry_module}).eq("id", company_id).execute()
-    log.info("Industry module changed for company %s", _sanitize_for_log(company_id))
+    log.info("Industry module changed by an account owner")
     return {"industry_module": body.industry_module}

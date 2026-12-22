@@ -166,7 +166,7 @@ def configured_price_id(plan_id: str, billing_period: str) -> Optional[str]:
     if not value:
         return None
     if not _PRICE_ID.fullmatch(value):
-        log.error("%s is set but is not a Stripe price ID; ignoring it", name)
+        log.error("A STRIPE_PRICE_* setting is not a valid Stripe price ID; ignoring it")
         return None
     return value
 

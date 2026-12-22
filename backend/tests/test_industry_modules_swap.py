@@ -261,3 +261,19 @@ def test_stale_stored_value_reports_default():
     finally:
         _restore(saved)
     assert body["industry_module"] == DEFAULT_MODULE and body["stored_value_valid"] is False
+
+
+def test_broken_package_error_text_never_reaches_the_client(monkeypatch):
+    from app.industry_modules import loader
+    monkeypatch.setattr(loader, "list_available_modules", lambda: [
+        {"slug": "food_import", "name": "Food import", "description": "d", "business_model": "b", "extra": "x"},
+        {"slug": "broken_pkg", "error": "Traceback: secret path /srv/app"},
+    ])
+    client, saved = _client(_DB([{"industry_module": None}]))
+    try:
+        body = client.get("/api/settings/industry-module").json()
+    finally:
+        _restore(saved)
+    assert body["available"] == [
+        {"slug": "food_import", "name": "Food import", "description": "d", "business_model": "b"}]
+    assert "Traceback" not in str(body)

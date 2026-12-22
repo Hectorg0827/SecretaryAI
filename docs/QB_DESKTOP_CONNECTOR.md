@@ -47,7 +47,10 @@ python scripts/build_qb_connector.py      # build, --selfcheck, stage
 The script copies the executable to `desktop/src-tauri/resources/` (git-ignored).
 `desktop/src-tauri/tauri.windows.conf.json` bundles it into the Windows
 installer, and `desktop/src-tauri/src/connector.rs` can launch it
-(`start_connector`). A Windows installer build fails if the file was not staged,
+(`start_connector`). The dashboard's "Connect QuickBooks Desktop" button uses the
+narrower `launch_qb_helper` command instead: it accepts only a UUID company id and
+the Conductor end-user id from `/api/setup/qb-desktop/start`, and takes the server
+address from the build, never from the webview. A Windows installer build fails if the file was not staged,
 so the release workflow (`release-desktop.yml`) builds it first. macOS and Linux
 installers do not include it.
 

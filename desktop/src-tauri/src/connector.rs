@@ -191,6 +191,155 @@ pub fn start_connector(
     Ok(())
 }
 
+// ── "Connect QuickBooks Desktop" button ───────────────────────────────────────
+//
+// `launch_qb_helper` is the narrow command behind the dashboard button. Unlike
+// `start_connector` it does not let the webview choose where the helper talks
+// to: the backend address comes from this build (never from web content), and
+// the only values the webview may pass are the company id from the signed-in
+// session and the Conductor end-user id the setup endpoint returned. Both are
+// checked against strict formats before anything is launched. It launches only
+// the one bundled helper executable, with no command-line arguments.
+
+/// What happened when the button asked for the helper.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HelperLaunch {
+    /// The helper was started now.
+    Started,
+    /// This app had already started it and it is still running.
+    AlreadyRunning,
+    /// The helper executable is not in this installation.
+    NotInstalled,
+    /// This is not Windows, where QuickBooks Desktop runs.
+    UnsupportedOs,
+}
+
+/// A company id must be a canonical UUID (8-4-4-4-12 hex digits).
+pub(crate) fn validate_company_id(value: &str) -> Result<(), String> {
+    let groups: Vec<&str> = value.split('-').collect();
+    let lengths = [8, 4, 4, 4, 12];
+    let ok = groups.len() == lengths.len()
+        && groups
+            .iter()
+            .zip(lengths)
+            .all(|(g, n)| g.len() == n && g.chars().all(|c| c.is_ascii_hexdigit()));
+    if ok {
+        Ok(())
+    } else {
+        Err("The company id is not valid.".to_string())
+    }
+}
+
+/// A Conductor end-user id (e.g. `end_usr_1a2b3c`): 1–128 letters, digits,
+/// `_` or `-`. Nothing that could be read as a path, option or shell syntax.
+pub(crate) fn validate_end_user_id(value: &str) -> Result<(), String> {
+    let ok = !value.is_empty()
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err("The QuickBooks setup id is not valid.".to_string())
+    }
+}
+
+/// The backend address must be `https://host[:port]` with no user info, path,
+/// query or fragment. `allow_local` (debug builds only) also permits
+/// `http://localhost` and `http://127.0.0.1`. Returns the address without a
+/// trailing slash.
+pub(crate) fn validate_cloud_url(raw: &str, allow_local: bool) -> Result<String, String> {
+    let bad = || Err("The Lion BI server address in this build is not valid.".to_string());
+    let url = raw.trim().trim_end_matches('/');
+    let (rest, is_https) = if let Some(r) = url.strip_prefix("https://") {
+        (r, true)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (r, false)
+    } else {
+        return bad();
+    };
+    if rest.is_empty()
+        || !rest
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':')
+    {
+        return bad();
+    }
+    let host = rest.split(':').next().unwrap_or("");
+    if host.is_empty() || rest.matches(':').count() > 1 {
+        return bad();
+    }
+    if let Some(port) = rest.split(':').nth(1) {
+        if port.is_empty() || port.parse::<u16>().is_err() {
+            return bad();
+        }
+    }
+    if !is_https && !(allow_local && (host == "localhost" || host == "127.0.0.1")) {
+        return bad();
+    }
+    Ok(url.to_string())
+}
+
+/// The backend address for this build: baked in at build time (`VITE_API_URL`,
+/// the same value the UI uses), else `SECRETARY_API_URL`, else localhost in a
+/// debug build.
+fn helper_cloud_url() -> Result<String, String> {
+    let raw = option_env!("VITE_API_URL")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| std::env::var("SECRETARY_API_URL").ok())
+        .or_else(|| cfg!(debug_assertions).then(|| "http://localhost:8000".to_string()))
+        .ok_or_else(|| "This build has no Lion BI server address.".to_string())?;
+    validate_cloud_url(&raw, cfg!(debug_assertions))
+}
+
+#[tauri::command]
+pub fn launch_qb_helper(
+    app: AppHandle,
+    company_id: String,
+    end_user_id: String,
+) -> Result<HelperLaunch, String> {
+    // Validate first, so bad input is refused the same way on every OS.
+    validate_company_id(&company_id)?;
+    validate_end_user_id(&end_user_id)?;
+
+    if !cfg!(target_os = "windows") {
+        return Ok(HelperLaunch::UnsupportedOs);
+    }
+    let cloud_url = helper_cloud_url()?;
+
+    let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
+    if let Some(child) = slot.as_mut() {
+        match child.try_wait() {
+            Ok(None) => return Ok(HelperLaunch::AlreadyRunning),
+            _ => *slot = None,
+        }
+    }
+
+    let Some(exe) = connector_path(&app) else {
+        return Ok(HelperLaunch::NotInstalled);
+    };
+
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.env("SECRETARY_CLOUD_URL", &cloud_url)
+        .env("SECRETARY_COMPANY_ID", &company_id)
+        .env("CONDUCTOR_END_USER_ID", &end_user_id);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Could not start the QuickBooks helper: {e}"))?;
+    log::info!("QuickBooks helper started: {}", exe.display());
+    *slot = Some(child);
+    Ok(HelperLaunch::Started)
+}
+
 #[tauri::command]
 pub fn stop_connector() -> Result<(), String> {
     let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
@@ -236,6 +385,96 @@ mod tests {
         // A fresh install has no log yet; the diagnostics screen must not error.
         let out = connector_log_tail(50);
         assert!(out.is_ok(), "expected Ok, got {out:?}");
+    }
+
+    #[test]
+    fn company_id_must_be_a_uuid() {
+        assert!(validate_company_id("0b7c1f2e-3d4a-4b5c-8d9e-0f1a2b3c4d5e").is_ok());
+        assert!(validate_company_id("0B7C1F2E-3D4A-4B5C-8D9E-0F1A2B3C4D5E").is_ok());
+        for bad in [
+            "",
+            "company-1",
+            "0b7c1f2e3d4a4b5c8d9e0f1a2b3c4d5e",
+            "0b7c1f2e-3d4a-4b5c-8d9e-0f1a2b3c4d5",
+            "0b7c1f2e-3d4a-4b5c-8d9e-0f1a2b3c4d5ez",
+            "0b7c1f2g-3d4a-4b5c-8d9e-0f1a2b3c4d5e",
+            "0b7c1f2e-3d4a-4b5c-8d9e-0f1a2b3c4d5e;calc.exe",
+            " 0b7c1f2e-3d4a-4b5c-8d9e-0f1a2b3c4d5e",
+        ] {
+            assert!(validate_company_id(bad).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn end_user_id_allows_only_a_plain_token() {
+        assert!(validate_end_user_id("end_usr_1a2B3c").is_ok());
+        assert!(validate_end_user_id("abc-123").is_ok());
+        assert!(validate_end_user_id(&"a".repeat(128)).is_ok());
+        for bad in [
+            String::new(),
+            "a".repeat(129),
+            "end_usr 1".to_string(),
+            "a/b".to_string(),
+            "..\\..\\evil".to_string(),
+            "a&calc".to_string(),
+            "a|b".to_string(),
+            "a\nb".to_string(),
+            "a\"b".to_string(),
+            "ñ".to_string(),
+        ] {
+            assert!(validate_end_user_id(&bad).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn cloud_url_must_be_plain_https() {
+        assert_eq!(
+            validate_cloud_url("https://api.example.com/", false).unwrap(),
+            "https://api.example.com"
+        );
+        assert!(validate_cloud_url("https://api.example.com:8443", false).is_ok());
+        for bad in [
+            "",
+            "api.example.com",
+            "http://api.example.com",
+            "http://localhost:8000",
+            "https://user:pw@api.example.com",
+            "https://api.example.com/path",
+            "https://api.example.com?x=1",
+            "https://api.example.com#frag",
+            "https://",
+            "https://:443",
+            "https://api.example.com:99999",
+            "https://api.example.com:",
+            "file:///C:/evil.exe",
+            "javascript:alert(1)",
+        ] {
+            assert!(validate_cloud_url(bad, false).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn local_http_is_only_allowed_when_asked_for() {
+        assert!(validate_cloud_url("http://localhost:8000", true).is_ok());
+        assert!(validate_cloud_url("http://127.0.0.1:8000", true).is_ok());
+        assert!(validate_cloud_url("http://evil.example.com", true).is_err());
+        assert!(validate_cloud_url("http://localhost.evil.com", true).is_err());
+    }
+
+    #[test]
+    fn helper_launch_outcomes_serialize_as_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&HelperLaunch::AlreadyRunning).unwrap(),
+            "\"already_running\""
+        );
+        assert_eq!(
+            serde_json::to_string(&HelperLaunch::NotInstalled).unwrap(),
+            "\"not_installed\""
+        );
+        assert_eq!(
+            serde_json::to_string(&HelperLaunch::UnsupportedOs).unwrap(),
+            "\"unsupported_os\""
+        );
     }
 
     #[test]

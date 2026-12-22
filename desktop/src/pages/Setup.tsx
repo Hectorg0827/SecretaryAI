@@ -12,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-shell";
 import { authFetch } from "../auth";
 import { tr, useT } from "../i18n";
+import QbDesktopHelper, { safeAuthFlowUrl } from "../components/QbDesktopHelper";
 
 // ── API base ──────────────────────────────────────────────────────────────────
 // Uses the shared vault-backed client (token from the OS credential store),
@@ -101,11 +102,9 @@ export default function Setup({ onComplete }: SetupProps = {}) {
     setError("");
     try {
       const data = await apiFetch("/api/setup/qb-desktop/start", { method: "POST" });
-      const url = new URL(data.auth_flow_url);
-      if (url.protocol !== "https:" || url.username || url.password) {
-        throw new Error(tr('setup.errUnsafe'));
-      }
-      setAuthFlowUrl(url.toString());
+      const url = safeAuthFlowUrl(data.auth_flow_url);
+      if (!url) throw new Error(tr('setup.errUnsafe'));
+      setAuthFlowUrl(url);
       setStep("open");
     } catch (e: any) {
       setError(e.message ?? tr('setup.errStart'));
@@ -229,6 +228,9 @@ export default function Setup({ onComplete }: SetupProps = {}) {
             <button style={styles.btnPrimary} onClick={startSetup}>
               {t('setup.start')}
             </button>
+            {/* One-click path: opens the same authorization page, also starts
+                the bundled QuickBooks helper, and waits for the connection. */}
+            <QbDesktopHelper onConnected={() => setStep("done")} />
           </WizardStep>
         )}
 

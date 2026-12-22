@@ -1,0 +1,65 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('../lib/api', () => ({ api: { get: mocks.get } }));
+
+import { FinancePlanning, pathFor } from './FinancePlanning';
+
+let root: Root | undefined;
+let container: HTMLDivElement | undefined;
+async function render() {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root?.render(<FinancePlanning />); });
+  return container;
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.clearAllMocks();
+});
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount());
+  root = undefined;
+  container?.remove();
+  container = undefined;
+});
+
+describe('FinancePlanning', () => {
+  it('builds read-only planning paths', () => {
+    expect(pathFor('ap', 'USD', 'brand')).toBe('/api/finance/planning/ap?currency=USD');
+    expect(pathFor('cash', '', 'brand')).toBe('/api/finance/planning/cash-forecast?');
+    expect(pathFor('margins', 'USD', 'rep')).toContain('dimension=rep');
+    expect(pathFor('brand', 'USD', 'brand')).toContain('/api/finance/planning/brand-pnl?start=');
+  });
+
+  it('shows AP amounts exactly as the server sent them', async () => {
+    mocks.get.mockResolvedValue({
+      report_status: 'available_unreconciled', source_system: 'quickbooks_online', as_of: '2026-12-21',
+      currency: 'USD', open_total: '1860.49', overdue_total: '350.49', due_this_week_total: '1000.00',
+      vendor_credits_available: '100.00',
+      due_this_week: [{ due_date: '2026-12-24', vendor_name: 'Bodega Rioja', category: 'supplier', balance: '1000.00' }],
+      overdue: [],
+    });
+    const el = await render();
+    expect(mocks.get).toHaveBeenCalledWith('/api/finance/planning/ap?');
+    expect(el.textContent).toContain('1860.49');
+    expect(el.textContent).toContain('Bodega Rioja');
+    expect(el.textContent).toContain('quickbooks_online');
+  });
+
+  it('asks for currency instead of showing amounts when unverified', async () => {
+    mocks.get.mockResolvedValue({ report_status: 'unavailable', exceptions: ['currency_unverified'] });
+    const el = await render();
+    expect(el.textContent).toContain('Confirm your QuickBooks currency');
+  });
+
+  it('shows an outage message, never zeros', async () => {
+    mocks.get.mockRejectedValue(new Error('503'));
+    const el = await render();
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('No zero balances are implied');
+  });
+});

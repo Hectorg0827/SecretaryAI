@@ -65,6 +65,14 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             data_summary, briefed_findings = leadership_briefing_additions(
                 db, company["id"], data_summary,
             )
+            # Pricing health + cost creep from stored results (no QB calls).
+            try:
+                from app.scheduler.pricing_health import pricing_briefing_section
+                pricing_text = pricing_briefing_section(db, company["id"])
+                if pricing_text:
+                    data_summary = f"{data_summary}\n\n{pricing_text}"
+            except Exception:
+                log.warning("Briefing pricing section skipped")
 
             asyncio.run(
                 generate_morning_briefing(

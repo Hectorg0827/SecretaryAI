@@ -323,3 +323,30 @@ def test_calendar_only_dates_verified_deadlines():
     assert due["date"] == "2026-12-31" and due["verified_deadline"]
     assert any("deadline not verified" in n["title"] for n in cal["needs_confirmation"])
     assert "Expires: Permit" in titles and "Call lawyer" in titles
+
+
+def test_effective_dates_apply_when_no_date_is_given():
+    # Review finding: a verified rule outside its effective period must not be
+    # usable "today" just because the caller passed no explicit date.
+    future = verified(effective_from=date(2027, 6, 1))
+    ended = verified(id="r-old", effective_to=date(2026, 1, 31))
+    assert not rulebook.is_usable_as_fact(future, now=NOW)
+    assert not rulebook.is_usable_as_fact(ended, now=NOW)
+    assert rulebook.is_usable_as_fact(future, now=NOW, on_date=date(2027, 7, 1))
+    res = rulebook.resolve([future], rule_key="excise_rate", jurisdiction_code="US-NY",
+                           product_category="wine", company_id=TENANT, now=NOW)
+    assert not res.usable
+    assert rulebook.is_usable_as_fact(verified(effective_from=date(2026, 1, 1)), now=NOW)
+
+
+def test_calendar_repeats_verified_monthly_deadline_through_horizon():
+    deadline = verified(id="d", rule_key="excise_return.due_rule", rule_kind="filing_deadline",
+                        value_decimal=None, value_json={"day_of_following_month": 15},
+                        product_category="all", title="Monthly return")
+    res = rulebook.resolve([deadline], rule_key="excise_return.due_rule",
+                           jurisdiction_code="US-NY", company_id=TENANT, now=NOW)
+    cal = workflows.build_calendar(today=date(2026, 12, 22), days=120, journey_items=[],
+                                   packets=[], drafts=[], manual=[], deadline_resolutions=[res])
+    dates = [e["date"] for e in cal["entries"] if e["title"] == "Monthly return"]
+    assert cal["horizon"] == "2027-04-21"
+    assert dates == ["2027-01-15", "2027-02-15", "2027-03-15", "2027-04-15"]

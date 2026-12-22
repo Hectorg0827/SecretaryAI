@@ -187,11 +187,12 @@ def is_usable_as_fact(rule: Rule, *, now: datetime, on_date: Optional[date] = No
         return False
     if not (is_https_url(rule.source_url) and rule.checked_by and rule.last_checked_at):
         return False
-    if on_date is not None:
-        if rule.effective_from and on_date < rule.effective_from:
-            return False
-        if rule.effective_to and on_date > rule.effective_to:
-            return False
+    # With no explicit date (e.g. a historical excise period), judge today.
+    on_date = on_date or now.date()
+    if rule.effective_from and on_date < rule.effective_from:
+        return False
+    if rule.effective_to and on_date > rule.effective_to:
+        return False
     return True
 
 

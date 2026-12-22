@@ -55,6 +55,7 @@ def test_summary_is_exact_decimal_to_the_cent():
     assert [r["channel"] for r in s["channels"]] == ["on_premise", "retail_chain"]   # fixed channel order
     assert rows["on_premise"]["share_pct"] == "99.6" and rows["retail_chain"]["share_pct"] == "0.4"
     assert s["value_complete"] is True
+    _reconciles(s)
 
 
 def test_summary_rounds_half_up_once_per_bucket():
@@ -62,6 +63,23 @@ def test_summary_rounds_half_up_once_per_bucket():
                             {"status": "new", "channel": "export", "lines": [_line("1", "0.005")]}])
     # Rounded once on the exact 0.010 total, not per line (which would give 0.02).
     assert s["channels"][0]["value"] == "0.01"
+    _reconciles(s)
+
+
+def _reconciles(summary):
+    total = sum((Decimal(r["value"]) for r in summary["channels"]), Decimal("0"))
+    assert total == Decimal(summary["total_value"]), summary
+
+
+def test_total_is_sum_of_rounded_channel_rows():
+    # Each channel is 0.5 x $0.01 = $0.005 -> $0.01 per row. The total must be
+    # $0.02 (what the table shows), not $0.01 rounded from the raw $0.010.
+    s = oq.channel_summary([{"status": "new", "channel": "export", "lines": [_line("0.5", "0.01")]},
+                            {"status": "new", "channel": "other", "lines": [_line("0.5", "0.01")]}])
+    assert [r["value"] for r in s["channels"]] == ["0.01", "0.01"]
+    assert s["total_value"] == "0.02"
+    assert [r["share_pct"] for r in s["channels"]] == ["50.0", "50.0"]
+    _reconciles(s)
 
 
 def test_unassigned_bucket_unpriced_lines_and_excluded_statuses():
@@ -77,11 +95,13 @@ def test_unassigned_bucket_unpriced_lines_and_excluded_statuses():
     assert u["orders"] == 3 and u["value"] == "21.00" and u["unpriced_lines"] == 1
     assert u["value_complete"] is False and s["value_complete"] is False
     assert s["excluded_orders"] == 2 and s["total_orders"] == 3
+    _reconciles(s)
 
 
 def test_empty_summary_has_no_made_up_rows():
     s = oq.channel_summary([])
     assert s["channels"] == [] and s["total_value"] == "0.00" and s["value_complete"] is True
+    _reconciles(s)
 
 
 # ── API ───────────────────────────────────────────────────────────────────────
@@ -157,6 +177,7 @@ def test_by_channel_summary_api_math_unassigned_and_tenant_isolation(env):  # no
     assert rows["unassigned"]["value"] == "25.00"
     assert body["total_value"] == "35.29" and body["excluded_orders"] == 1
     assert body["scope"] == "all_orders" and body["source_system"] == "order_queue"
+    _reconciles(body)
 
     b = client.get("/api/sales-ops/orders/by-channel", headers=auth("manager", company=B)).json()
     assert b["total_value"] == "999990.00" and [x["channel"] for x in b["channels"]] == ["on_premise"]
@@ -193,6 +214,7 @@ def test_by_channel_pages_through_every_order(env, monkeypatch):  # noqa: F811
         _add(client, f"pg-{i}", "export", lines=[_line("1", "1.01")])
     r = client.get("/api/sales-ops/orders/by-channel", headers=auth("manager")).json()
     assert r["total_orders"] == 5 and r["total_value"] == "5.05"
+    _reconciles(r)
     monkeypatch.setattr(orders_api, "SUMMARY_MAX_PAGES", 2)
     # More orders than the cap: refuse rather than report a silently partial total.
     assert client.get("/api/sales-ops/orders/by-channel", headers=auth("manager")).status_code == 422

@@ -156,7 +156,8 @@ def channel_summary(orders: list[Mapping[str, Any]]) -> dict:
     """Order value by channel, in exact Decimal arithmetic.
 
     Value = sum of qty x unit_price over each order's lines, rounded half-up to
-    cents only once, per bucket. Lines without a price are counted, never
+    cents only once, per bucket. The total is the exact sum of those rounded
+    bucket values, so the rows always reconcile to the total. Lines without a price are counted, never
     guessed: a bucket with any unpriced line is marked ``value_complete: False``.
     Orders with no channel fall in the ``unassigned`` bucket. Cancelled and
     still-unconfirmed (needs_review) orders are left out.
@@ -186,14 +187,17 @@ def channel_summary(orders: list[Mapping[str, Any]]) -> dict:
                 b["unpriced_lines"] += 1
                 continue
             b["value"] += qty * price
-    total = sum((b["value"] for b in buckets.values()), Decimal("0"))
     order_keys = [c for c in CHANNELS if c in buckets] + ([UNASSIGNED] if UNASSIGNED in buckets else [])
+    # Round each channel once, then total the ROUNDED values so the displayed
+    # rows always add up exactly to the displayed total; shares use the same.
+    rounded = {key: Decimal(money(buckets[key]["value"])) for key in order_keys}
+    total = sum(rounded.values(), Decimal("0"))
     rows_out = []
     for key in order_keys:
         b = buckets[key]
-        share = pct(b["value"], total)
+        share = pct(rounded[key], total)
         rows_out.append({
-            "channel": key, "orders": b["orders"], "value": money(b["value"]), "cases": qty_str(b["cases"]),
+            "channel": key, "orders": b["orders"], "value": money(rounded[key]), "cases": qty_str(b["cases"]),
             "lines": b["lines"], "unpriced_lines": b["unpriced_lines"],
             "value_complete": b["unpriced_lines"] == 0, "share_pct": share,
         })

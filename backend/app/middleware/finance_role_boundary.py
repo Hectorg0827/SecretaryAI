@@ -22,6 +22,14 @@ FINANCE_EMPLOYEE_ROLES = frozenset({
 # Public login and refresh work without an Authorization header.
 FINANCE_ALLOWED_ENDPOINTS = frozenset({
     ("GET", "/api/finance/workspace"),
+    # Finance planning views; each endpoint re-checks the live role and scope.
+    ("GET", "/api/finance/planning/settings"),
+    ("GET", "/api/finance/planning/ap"),
+    ("GET", "/api/finance/planning/cash-forecast"),
+    ("GET", "/api/finance/planning/margins"),
+    ("GET", "/api/finance/planning/brand-pnl"),
+    ("GET", "/api/finance/planning/ar/collections"),
+    ("POST", "/api/finance/planning/ar/reminder-drafts"),
     ("GET", "/auth/me"),
     ("POST", "/auth/logout"),
     ("POST", "/auth/change-password"),

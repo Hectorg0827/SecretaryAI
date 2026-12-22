@@ -31,12 +31,15 @@ const ALL_NAV_ITEMS = [
   { to: '/knowledge', label: 'Company Knowledge', icon: 'insights', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting'], badge: null },
   { to: '/onboarding', label: 'Getting Started', icon: 'compliance', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting'], badge: null },
   { to: '/inbox',     label: 'Inbox',     icon: 'inbox',          exact: true,  roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: 'inbox'     },
+  { to: '/email',     label: 'Email',     icon: 'inbox',          exact: true,  roles: ['owner', 'manager'], badge: null        },
   { to: '/work',      label: 'Work',      icon: 'work',      exact: true,  roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: null        },
+  { to: '/team-link', label: 'Team Link', icon: 'user', exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'viewer', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks'], badge: null },
   { to: '/dashboard', label: 'Detailed Dashboard', icon: 'dashboard', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'viewer'], badge: null },
   { to: '/finance',   label: 'Finance Workspace', icon: 'finance', exact: true, roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting'], badge: null },
   // Rep account assignment is not yet server-verified; fail closed until the
   // domain owner provides a scoped account read contract.
   { to: '/accounts',  label: 'Accounts',  icon: 'accounts',         exact: false, roles: ['owner', 'manager', 'back_office'], badge: null        },
+  { to: '/sales-desk', label: 'Sales Desk', icon: 'accounts',      exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: null        },
   { to: '/inventory', label: 'Inventory', icon: 'inventory',       exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse'], badge: null        },
   { to: '/insights',  label: 'Insights',  icon: 'insights',     exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks'], badge: null        },
   { to: '/logistics',   label: 'Logistics',   icon: 'logistics',     exact: false, roles: ['owner', 'manager', 'back_office'],             badge: null, module: 'logistics'  },

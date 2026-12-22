@@ -15,6 +15,7 @@ import { Register } from './pages/Register';
 import { AcceptInvite } from './pages/AcceptInvite';
 import { ChangePassword, ForgotPassword, ResetPassword } from './pages/PasswordSecurity';
 import Inbox from './pages/Inbox';
+import EmailInbox from './pages/EmailInbox';
 import Work from './pages/Work';
 import { Logistics } from './pages/Logistics';
 import { Compliance } from './pages/Compliance';
@@ -26,6 +27,9 @@ import { FinanceWorkspace } from './pages/FinanceWorkspace';
 import { Tasks } from './pages/Tasks';
 import { Knowledge } from './pages/Knowledge';
 import { OnboardingPage } from './pages/OnboardingPage';
+import { FinancePlanning } from './pages/FinancePlanning';
+import { TeamLink } from './pages/TeamLink';
+import { SalesDesk } from './pages/SalesDesk';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 
 function RoleHome() {
@@ -121,6 +125,19 @@ function AppShell() {
               <FinanceWorkspace />
             </RoleGuard>
           } />
+          <Route path="/finance/planning" element={
+            <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}>
+              <FinancePlanning />
+            </RoleGuard>
+          } />
+          <Route
+            path="/email"
+            element={
+              <RoleGuard roles={['owner', 'manager']}>
+                <EmailInbox />
+              </RoleGuard>
+            }
+          />
           <Route
             path="/inbox"
             element={
@@ -148,6 +165,14 @@ function AppShell() {
             }
           />
           <Route
+            path="/sales-desk"
+            element={
+              <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office']}>
+                <SalesDesk />
+              </RoleGuard>
+            }
+          />
+          <Route
             path="/inventory"
             element={
               <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse']}>
@@ -163,6 +188,8 @@ function AppShell() {
               </RoleGuard>
             }
           />
+          {/* Every active team member can ask and answer; the server re-checks each request. */}
+          <Route path="/team-link" element={<TeamLink />} />
           <Route path="/account-security" element={<ChangePassword />} />
           <Route
             path="/logistics"

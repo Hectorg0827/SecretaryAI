@@ -60,6 +60,7 @@ def _snapshot_time(raw) -> datetime:
 
 def build_owner_briefing(
     *, company_id: str, role: str, snapshot: dict, now: datetime | None = None,
+    cash_alert: dict | None = None,
 ) -> dict:
     """Strict read-only aggregate projection; never includes rep/customer records."""
     if role not in ("owner", "manager"):
@@ -276,6 +277,27 @@ def build_owner_briefing(
             "payment application and ledger reconciliation are not verified",
             entry_evidence=evidence)
 
+    if cash_alert:
+        # Stored by /api/finance/planning/cash-forecast (13-week estimate).
+        try:
+            alert_time = _snapshot_time(cash_alert.get("generated_at"))
+            cash_evidence = (EvidenceRef(
+                source_system=str(cash_alert.get("source_system") or "quickbooks"),
+                source_record_id=f"{company_id}:cash_forecast:{cash_alert.get('as_of')}",
+                fetched_at=alert_time, quality="partial", confidence=40,
+            ),)
+            add("cash-forecast-low",
+                BriefingSection.RED_ALERTS if cash_alert.get("severity") == "high"
+                else BriefingSection.YELLOW_ALERTS,
+                f"Cash forecast: projected {cash_alert.get('currency')} "
+                f"{cash_alert.get('projected_closing')} in week {cash_alert.get('week')} "
+                f"(starting {cash_alert.get('week_start')}), below the "
+                f"{cash_alert.get('currency')} {cash_alert.get('threshold')} threshold "
+                "(estimate from QuickBooks; not reconciled)",
+                entry_evidence=cash_evidence)
+        except Exception:
+            pass  # A malformed optional alert never blocks the briefing.
+
     briefing = RoleBriefing.project(
         company_id=company_id, audience_role=role, created_at=current,
         entries=entries,
@@ -315,8 +337,10 @@ async def get_today_briefing(
             status_code=503, detail="Company briefing cache unavailable"
         ) from exc
     try:
+        from app.api.finance_planning import read_cash_alert
         return build_owner_briefing(
             company_id=company_id, role=user["role"], snapshot=snapshot,
+            cash_alert=read_cash_alert(db, company_id),
         )
     except BriefingSourceUnavailable as exc:
         raise HTTPException(

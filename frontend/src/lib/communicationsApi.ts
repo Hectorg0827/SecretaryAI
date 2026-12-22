@@ -88,7 +88,7 @@ export const communications = {
     api.get<{ items: TriagedEmail[]; counts: Record<string, number>; total: number }>(
       `${BASE}/triage${category && category !== 'all' ? `?category=${category}` : ''}`,
     ),
-  sync: () => api.post<{ created: number; skipped_existing: number; provider: string }>(
+  sync: () => api.post<{ created: number; skipped_existing: number; provider: string; more_may_remain?: boolean }>(
     `${BASE}/triage/sync`, { max_results: 25 },
   ),
   updateTriage: (id: string, update: { status?: 'done' | 'dismissed' | 'open'; category?: EmailCategory; remember_sender?: boolean }) =>

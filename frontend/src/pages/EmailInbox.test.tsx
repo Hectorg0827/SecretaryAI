@@ -106,4 +106,60 @@ describe('EmailInbox', () => {
     await click(Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.startsWith('Looks right')));
     expect(onReview).toHaveBeenCalledWith('x1', 'accepted');
   });
+
+  it('resets the reply editor when a new draft is generated', async () => {
+    vi.spyOn(communications, 'triage').mockResolvedValue({ items: [EMAIL], counts: {}, total: 1 });
+    vi.spyOn(communications, 'extractions').mockResolvedValue({ items: [] });
+    vi.spyOn(communications, 'draftReply')
+      .mockResolvedValueOnce({
+        draft_id: 'd1', status: 'pending',
+        content: { to: 'ana@cliente.example', subject: 'RE: Queja', body: 'Hola Ana:', language: 'es', generated_by: 'template' },
+      })
+      .mockResolvedValueOnce({
+        draft_id: 'd2', status: 'pending',
+        content: { to: 'ana@cliente.example', subject: 'Re: Queja', body: 'Hello Ana,', language: 'en', generated_by: 'template' },
+      });
+    const approveSpy = vi.spyOn(api.actions, 'approve').mockResolvedValue({
+      draft_id: 'd2', status: 'approved', execution_status: 'queued',
+    });
+    const el = await mount(<EmailInbox />);
+    await click(el.querySelector('[data-testid="email-row"]'));
+    await flush();
+    const draftButton = () => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Draft reply');
+    await click(draftButton());
+    await flush();
+    expect((el.querySelector('textarea[aria-label="Message"]') as HTMLTextAreaElement).value).toBe('Hola Ana:');
+    await click(draftButton());
+    await flush();
+    expect((el.querySelector('textarea[aria-label="Message"]') as HTMLTextAreaElement).value).toBe('Hello Ana,');
+    expect((el.querySelector('input[aria-label="Subject"]') as HTMLInputElement).value).toBe('Re: Queja');
+    await click(Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Approve & send'));
+    await flush();
+    expect(approveSpy).toHaveBeenCalledWith('d2', {});
+  });
+
+  it('shows every extracted price-list line with its source before acceptance', async () => {
+    const el = await mount(
+      <ExtractionCard
+        onReview={vi.fn()}
+        ex={{
+          id: 'x2', triage_id: null, filename: 'prices.csv', doc_kind: 'price_list', classification_confidence: '0.85',
+          route_module: 'cost_check', fields: { line_count: 2 }, provenance: {},
+          items: [
+            { sku: 'R1', product: 'Rioja Crianza', price: '45.50', currency: 'USD',
+              source: { file: 'prices.csv', location: "row 2, column 'FOB Price'" } },
+            { sku: 'A2', product: 'Albarino', price: '19.99', currency: 'USD',
+              source: { file: 'prices.csv', location: "row 3, column 'FOB Price'" } },
+          ],
+          warnings: [], status: 'pending_review',
+        }}
+      />,
+    );
+    const table = el.querySelector('[data-testid="extracted-lines"]');
+    expect(table?.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(table?.textContent).toContain('Rioja Crianza');
+    expect(table?.textContent).toContain('45.50');
+    expect(table?.textContent).toContain('19.99');
+    expect(table?.textContent).toContain("row 3, column 'FOB Price'");
+  });
 });

@@ -39,6 +39,40 @@ function formatValue(value: unknown): string {
   return String(value ?? '');
 }
 
+const ITEM_PREVIEW_LIMIT = 200;
+
+/** Every extracted line with its values and source, so the reviewer can check them. */
+function ExtractedLines({ ex }: { ex: AttachmentExtraction }) {
+  const columns = Array.from(new Set(ex.items.flatMap((item) => Object.keys(item))))
+    .filter((key) => key !== 'source');
+  const shown = ex.items.slice(0, ITEM_PREVIEW_LIMIT);
+  return (
+    <div className="mt-2 max-h-72 overflow-auto">
+      <table className="w-full text-xs" data-testid="extracted-lines">
+        <thead>
+          <tr className="text-left text-slate-500">
+            {columns.map((col) => <th key={col} className="py-1 pr-2">{col.replace(/_/g, ' ')}</th>)}
+            <th className="py-1">source</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((item, i) => (
+            <tr key={i} className="border-t border-slate-100">
+              {columns.map((col) => <td key={col} className="py-1 pr-2">{formatValue(item[col])}</td>)}
+              <td className="py-1 text-slate-400">{sourceText(item.source)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {ex.items.length > shown.length && (
+        <p className="mt-1 text-xs text-amber-700">
+          Showing the first {shown.length} of {ex.items.length} lines. Open the original file to check the rest before accepting.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ExtractionCard({ ex, onReview }: {
   ex: AttachmentExtraction;
   onReview: (id: string, decision: 'accepted' | 'rejected') => void;
@@ -65,9 +99,7 @@ export function ExtractionCard({ ex, onReview }: {
           </tbody>
         </table>
       )}
-      {ex.items.length > 0 && (
-        <p className="mt-2 text-xs text-slate-500">{ex.items.length} line(s) read; each keeps its source row.</p>
-      )}
+      {ex.items.length > 0 && <ExtractedLines ex={ex} />}
       {ex.warnings.map((w) => (
         <p key={w} className="mt-1 text-xs text-amber-700">⚠ {w}</p>
       ))}
@@ -246,7 +278,7 @@ function EmailDetail({ email, onChanged }: { email: TriagedEmail; onChanged: () 
           Draft reply
         </button>
       </div>
-      {draft && <DraftEditor draft={draft} onDone={() => setDraft(null)} />}
+      {draft && <DraftEditor key={draft.draft_id} draft={draft} onDone={() => setDraft(null)} />}
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <button className="rounded border px-3 py-1" onClick={() => setStatus('done')}>Mark done</button>
@@ -368,7 +400,7 @@ export default function EmailInbox() {
     setSyncing(true);
     try {
       const res = await communications.sync();
-      toast.success(`Checked ${res.provider === 'gmail' ? 'Gmail' : 'Outlook'}: ${res.created} new email(s) sorted`);
+      toast.success(`Checked ${res.provider === 'gmail' ? 'Gmail' : 'Outlook'}: ${res.created} new email(s) sorted${res.more_may_remain ? '. More are waiting: check again.' : ''}`);
       await load();
     } catch (err) {
       toast.error(errorText(err));

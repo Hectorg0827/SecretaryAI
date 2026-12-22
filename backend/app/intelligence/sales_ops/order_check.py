@@ -45,9 +45,28 @@ def check_stock(order_lines: list[dict], available: Mapping[str, Optional[Decima
     return out
 
 
-def pick_price(entries: Iterable[Mapping[str, Any]], sku: str, account_ref: str, on: date) -> Optional[dict]:
-    """Approved price-book entry in effect on ``on``; customer-specific beats general."""
-    best = None
+SCOPE_FIELDS = ("market_code", "channel", "package_label", "currency")
+
+
+def _scope(entry: Mapping[str, Any]) -> tuple[str, ...]:
+    return tuple(clean(entry.get(f), 120).upper() for f in SCOPE_FIELDS)
+
+
+def resolve_price(
+    entries: Iterable[Mapping[str, Any]], sku: str, account_ref: str, on: date,
+    scope: Optional[Mapping[str, Any]] = None,
+) -> tuple[Optional[dict], str]:
+    """Approved price-book entry for this order's full pricing scope, or a reason.
+
+    Market, channel, package and currency are independent price-book
+    dimensions. The order's known scope values filter the candidates; if the
+    remaining in-effect prices still span more than one scope, the applicable
+    price cannot be established and no entry is returned (never "the newest
+    price anywhere"). Within one scope, customer-specific beats general, then
+    the latest effective date and revision.
+    """
+    wanted = {f: clean((scope or {}).get(f), 120).upper() for f in SCOPE_FIELDS}
+    candidates = []
     for e in entries:
         if clean(e.get("sku"), 120).upper() != sku.upper() or e.get("status") != "approved":
             continue
@@ -57,27 +76,49 @@ def pick_price(entries: Iterable[Mapping[str, Any]], sku: str, account_ref: str,
         customer = clean(e.get("customer_ref"), 120)
         if customer and customer != account_ref:
             continue
-        rank = (1 if customer else 0, start, int(e.get("revision") or 0))
-        if best is None or rank > best[0]:
-            best = (rank, e)
-    return best[1] if best else None
+        key = _scope(e)
+        if any(wanted[f] and key[i] != wanted[f] for i, f in enumerate(SCOPE_FIELDS)):
+            continue
+        candidates.append((customer, start, e, key))
+    if not candidates:
+        return None, "No approved price-book price for this SKU in the order's pricing scope"
+    scopes = {key for *_, key in candidates}
+    if len(scopes) > 1:
+        return None, ("The price book has several prices for this SKU in different markets, channels, "
+                      "packages or currencies, and the order does not say which applies")
+    key = next(iter(scopes))
+    currency = key[SCOPE_FIELDS.index("currency")]
+    order_currency = wanted["currency"] or "USD"
+    if currency != order_currency:
+        return None, f"Price-book currency ({currency or 'missing'}) does not match the order ({order_currency})"
+    customer, start, entry, _ = max(
+        candidates, key=lambda c: (1 if c[0] else 0, c[1], int(c[2].get("revision") or 0)))
+    return dict(entry), ""
 
 
-def check_price(line: Mapping[str, Any], entries: list[Mapping[str, Any]], account_ref: str, on: date) -> dict:
+def pick_price(entries: Iterable[Mapping[str, Any]], sku: str, account_ref: str, on: date,
+               scope: Optional[Mapping[str, Any]] = None) -> Optional[dict]:
+    return resolve_price(entries, sku, account_ref, on, scope)[0]
+
+
+def check_price(line: Mapping[str, Any], entries: list[Mapping[str, Any]], account_ref: str, on: date,
+                scope: Optional[Mapping[str, Any]] = None) -> dict:
     price = dec(line.get("unit_price"))
-    entry = pick_price(entries, line["sku"], account_ref, on)
+    entry, reason = resolve_price(entries, line["sku"], account_ref, on, scope)
     if entry is None:
-        return _result(UNKNOWN, "No approved price-book price for this SKU",
-                       order_price=money(price) if price is not None else None)
+        return _result(UNKNOWN, reason, order_price=money(price) if price is not None else None)
     book = dec(entry.get("list_price_per_case"))
     if price is None:
         return _result(UNKNOWN, "The order has no price to compare", book_price=money(book))
     if book is None:
         return _result(UNKNOWN, "Price-book entry has no readable price")
+    scope_out = {f: entry.get(f) for f in SCOPE_FIELDS}
     if price.quantize(Decimal("0.01")) != book.quantize(Decimal("0.01")):
         return _result(PROBLEM, f"Order price {money(price)} differs from price book {money(book)}",
-                       order_price=money(price), book_price=money(book), difference=money(price - book))
-    return _result(OK, "Matches price book", order_price=money(price), book_price=money(book))
+                       order_price=money(price), book_price=money(book), difference=money(price - book),
+                       price_scope=scope_out)
+    return _result(OK, "Matches price book", order_price=money(price), book_price=money(book),
+                   price_scope=scope_out)
 
 
 def check_customer_license(licenses: list[Mapping[str, Any]], ship_state: str, on: date) -> dict:
@@ -131,7 +172,7 @@ def check_order(
         sku = line["sku"].upper()
         qty = dec(line.get("qty")) or Decimal("0")
         cases = int(qty.to_integral_value()) if qty > 0 else 1
-        price = check_price(line, price_entries, account_ref, on)
+        price = check_price(line, price_entries, account_ref, on, order.get("pricing_scope"))
         brand = check_brand_state(registry, line["sku"], ship_state, cases)
         unverified = bool(line.get("parsed_unverified"))
         parse = _result(UNKNOWN, "Line was read from an email and is not confirmed") if unverified else None

@@ -224,10 +224,11 @@ def _registry(with_reg=True, active_license=True):
     return r
 
 
+NY = {"market_code": "NY", "channel": "retail", "package_label": "12x750ml", "currency": "USD"}
 PRICE_BOOK = [
-    {"sku": "W1", "status": "approved", "list_price_per_case": "12.50", "effective_from": "2026-01-01", "customer_ref": ""},
-    {"sku": "W1", "status": "approved", "list_price_per_case": "11.00", "effective_from": "2026-01-01", "customer_ref": "vip"},
-    {"sku": "W1", "status": "draft", "list_price_per_case": "1.00", "effective_from": "2026-06-01", "customer_ref": ""},
+    {**NY, "sku": "W1", "status": "approved", "list_price_per_case": "12.50", "effective_from": "2026-01-01", "customer_ref": ""},
+    {**NY, "sku": "W1", "status": "approved", "list_price_per_case": "11.00", "effective_from": "2026-01-01", "customer_ref": "vip"},
+    {**NY, "sku": "W1", "status": "draft", "list_price_per_case": "1.00", "effective_from": "2026-06-01", "customer_ref": ""},
 ]
 LICENSES = [{"state_code": "NY", "status": "active", "license_number": "L-1", "expiration_date": "2027-12-31"}]
 
@@ -395,3 +396,47 @@ def test_suggestions_and_dormant():
     assert [d["account_id"] for d in dormant] == ["a3"]
     draft = account_intel.draft_follow_up("A3", dormant[0]["last_order"], ["Hops"])
     assert draft["status"] == "draft_requires_approval" and "Hops" in draft["body"]
+
+
+# ── pricing scope (review finding: never approve an unrelated market's price) ──
+
+def _scoped_book():
+    fl = {**NY, "market_code": "FL"}
+    return [
+        {**NY, "sku": "W1", "status": "approved", "list_price_per_case": "100.00",
+         "effective_from": "2026-01-01", "customer_ref": ""},
+        {**fl, "sku": "W1", "status": "approved", "list_price_per_case": "80.00",
+         "effective_from": "2026-06-01", "customer_ref": "", "revision": 3},
+    ]
+
+
+def test_newer_price_in_another_market_is_not_accepted():
+    line = {"sku": "W1", "qty": "1", "unit_price": "80.00"}
+    res = order_check.check_price(line, _scoped_book(), "a1", TODAY)
+    assert res["status"] == "unknown" and "several prices" in res["message"]
+    assert order_check.pick_price(_scoped_book(), "W1", "a1", TODAY) is None
+
+
+def test_known_scope_selects_the_applicable_price():
+    line = {"sku": "W1", "qty": "1", "unit_price": "80.00"}
+    res = order_check.check_price(line, _scoped_book(), "a1", TODAY, {"market_code": "ny"})
+    assert res["status"] == "problem" and res["book_price"] == "100.00" and res["difference"] == "-20.00"
+    ok = order_check.check_price({**line, "unit_price": "80.00"}, _scoped_book(), "a1", TODAY, {"market_code": "FL"})
+    assert ok["status"] == "ok" and ok["price_scope"]["market_code"] == "FL"
+
+
+def test_price_in_other_currency_or_missing_currency_is_unknown():
+    line = {"sku": "W1", "qty": "1", "unit_price": "12.50"}
+    eur = [{**NY, "currency": "EUR", "sku": "W1", "status": "approved", "list_price_per_case": "12.50",
+            "effective_from": "2026-01-01"}]
+    assert order_check.check_price(line, eur, "a1", TODAY)["status"] == "unknown"
+    bare = [{"sku": "W1", "status": "approved", "list_price_per_case": "12.50", "effective_from": "2026-01-01"}]
+    assert order_check.check_price(line, bare, "a1", TODAY)["status"] == "unknown"
+
+
+def test_whole_order_check_with_ambiguous_scope_is_not_ok():
+    res = order_check.check_order(_order(lines=[{"sku": "W1", "qty": "1", "unit_price": "80.00"}]),
+                                  available={"W1": D("5")}, price_entries=_scoped_book(),
+                                  customer_licenses=LICENSES, registry=_registry(), today=TODAY)
+    assert res["lines"][0]["checks"]["price"]["status"] == "unknown"
+    assert res["verdict"] != "ok"

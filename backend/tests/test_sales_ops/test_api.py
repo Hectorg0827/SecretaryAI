@@ -226,7 +226,9 @@ def test_check_without_records_holds_order_as_unknown_and_blocks_approval(env):
 def test_full_check_ok_then_approve_and_route(env):
     client, db, _ = env
     db.tables["pricing_price_book"] = [{"company_id": A, "sku": "W1", "status": "approved", "customer_ref": "",
-                                        "list_price_per_case": "12.50", "effective_from": "2020-01-01"}]
+                                        "list_price_per_case": "12.50", "effective_from": "2020-01-01",
+                                        "currency": "USD", "market_code": "NY", "channel": "retail",
+                                        "package_label": "12x750ml"}]
     client.post("/api/sales-ops/orders/customer-licenses", headers=auth("back_office"), json={
         "account_ref": "c1", "state_code": "ny", "license_number": "RL-1"})
     db.tables.update({

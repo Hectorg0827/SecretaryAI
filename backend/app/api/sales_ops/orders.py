@@ -242,7 +242,8 @@ async def run_check(row: dict, user: dict, adapter, db) -> dict:
         stock_source = "unavailable"
     try:
         price_entries = rows(db.table("pricing_price_book").select(
-            "sku,customer_ref,list_price_per_case,effective_from,effective_to,revision,status,currency")
+            "sku,customer_ref,list_price_per_case,effective_from,effective_to,revision,status,currency,"
+            "market_code,channel,package_label")
             .eq("company_id", company_id).eq("status", "approved").execute())
     except Exception:
         log.warning("Price book unavailable for order check")

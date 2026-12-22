@@ -10,6 +10,10 @@ from pydantic import BaseModel
 from app.api.deps import get_db
 from app.auth.rbac import get_current_user, require_permission  # noqa: F401  (tests override it)
 from app.config import get_settings
+from app.services.entitlements import (
+    PLANS, company_plan_id, configured_price_id, plan_for_id, plan_id_for_configured_price,
+    plan_payload,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -177,7 +181,17 @@ def _billing_rpc(db, name: str, params: dict) -> dict | bool:
 
 
 def _resolve_price_id(plan: dict, billing_period: str) -> Optional[str]:
-    """Return the Stripe price ID for the given plan and billing period."""
+    """Return the Stripe price ID for the given plan and billing period.
+
+    Deployment configuration (STRIPE_PRICE_<PLAN>_<PERIOD>) wins; the legacy
+    per-row database columns are only a fallback. Price IDs are never
+    hard-coded in source or migrations.
+    """
+    if billing_period not in ("monthly", "yearly"):
+        return None
+    configured = configured_price_id(str(plan.get("id") or ""), billing_period)
+    if configured:
+        return configured
     if billing_period == "yearly":
         return plan.get("stripe_price_id_yearly")
     return plan.get("stripe_price_id_monthly")
@@ -189,7 +203,50 @@ def _resolve_price_id(plan: dict, billing_period: str) -> Optional[str]:
 async def list_plans(db=Depends(get_db)):
     """List all subscription plans. Public — no auth required."""
     result = db.table("subscription_plans").select("*").execute()
-    return {"plans": result.data or []}
+    rows = [row for row in (result.data or []) if isinstance(row, dict)]
+    plans = []
+    for row in rows:
+        # Legacy plans (for example 'growth') stay valid for existing
+        # subscribers but are not offered for sale.
+        if row.get("is_public") is False:
+            continue
+        catalog = plan_for_id(row.get("id"))
+        merged = dict(row)
+        # Stripe price IDs are configuration, not something the browser needs.
+        merged.pop("stripe_price_id_monthly", None)
+        merged.pop("stripe_price_id_yearly", None)
+        if catalog is not None:
+            merged.update(plan_payload(catalog))
+        plans.append(merged)
+    plans.sort(key=lambda p: (p.get("sort_order", 100), str(p.get("id"))))
+    return {"plans": plans}
+
+
+@router.get("/entitlements")
+async def get_entitlements(
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    """The caller's plan, what it includes, and the plans above it.
+
+    Read-only and available to every role so the UI can explain why a module
+    is locked. The tenant comes only from the verified token.
+    """
+    company_id = _token_company_id(user)
+    plan_id = company_plan_id(company_id, db)
+    plan = plan_for_id(plan_id)
+    current_order = plan.sort_order if plan else 0
+    upgrades = [
+        plan_payload(p) for p in sorted(PLANS.values(), key=lambda p: p.sort_order)
+        if p.is_public and p.sort_order > current_order
+    ]
+    return {
+        "billing_enabled": bool(settings.billing_enabled),
+        "plan": plan_payload(plan) if plan else None,
+        "plan_id": plan_id,
+        "entitlements": list(plan.features) if plan else [],
+        "upgrades": upgrades,
+    }
 
 
 @router.get("/subscription")
@@ -555,9 +612,14 @@ def _reconcile_billing_event(event_type: str, obj: dict, stripe_event_id: str, d
 
     # Price metadata is authoritative for customer portal plan changes.
     items = (stripe_sub.get("items") or {}).get("data") or []
+    configured_plan = None
     if len(items) == 1:
         price = (items[0].get("price") or {}).get("id")
         if price:
+            configured_plan = plan_id_for_configured_price(price)
+            if configured_plan:
+                plan_id = configured_plan
+        if price and not configured_plan:
             for field in ("stripe_price_id_monthly", "stripe_price_id_yearly"):
                 matches = _read_rows(db.table("subscription_plans").select("id").eq(field, price).limit(1))
                 if matches:

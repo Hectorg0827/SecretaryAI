@@ -26,6 +26,8 @@ from app.utils.qbo_token_store import create_qbo_client
 from app.utils.rate_limiter import login_limiter, require_rate_limit
 
 
+from app.services.entitlements import require_user_seat_available  # noqa: E402
+
 router = APIRouter()
 log = logging.getLogger(__name__)
 _TTL_SECONDS = 48 * 60 * 60
@@ -278,7 +280,8 @@ def _require_team_mutation_audit(
 
 
 @router.post("/invitations", status_code=201,
-             dependencies=[Depends(require_active_subscription())])
+             dependencies=[Depends(require_active_subscription()),
+                           Depends(require_user_seat_available())])
 async def invite_manager(
     body: InviteTeamRequest,
     actor: dict = Depends(get_current_user),

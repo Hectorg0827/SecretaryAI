@@ -370,6 +370,13 @@ from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])
 from app.api import team as team_router
 app.include_router(team_router.router,          prefix="/api/team",           tags=["team"])
+# Alert channels: per-user settings are free like /api/settings (a lapsed
+# account must still be able to opt out); provider webhooks hold no user JWT
+# and authenticate by provider signature.
+from app.api import alert_channels as alert_channels_router
+from app.api import alert_webhooks as alert_webhooks_router
+app.include_router(alert_channels_router.router, prefix="/api/alert-channels", tags=["alert-channels"])
+app.include_router(alert_webhooks_router.router, prefix="/webhooks/alerts",   tags=["webhooks"])
 
 register_error_handlers(app)
 

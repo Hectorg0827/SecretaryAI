@@ -60,6 +60,10 @@ class Query:
         self.filters.append(lambda r, f=f, v=v: r.get(f) is not None and str(r.get(f)) >= str(v))
         return self
 
+    def lte(self, f, v):
+        self.filters.append(lambda r, f=f, v=v: r.get(f) is not None and str(r.get(f)) <= str(v))
+        return self
+
     def order(self, field, desc=False):
         self._order = (field, desc)
         return self

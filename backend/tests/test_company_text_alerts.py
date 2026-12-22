@@ -229,9 +229,11 @@ async def test_spanish_briefing_summary():
     assert "Su resumen matutino está listo" in text and "Su resumen completo está en Lion BI." in text
 
 
-async def test_routine_text_waits_for_quiet_hours_but_urgent_goes_now():
-    quiet = {"company_id": "co-a", "user_id": "owner-a", "timezone": "UTC",
-             "quiet_hours_enabled": True, "quiet_start": "08:00", "quiet_end": "18:00",
+def quiet_tables(**extra):
+    # New York quiet hours 20:00-07:00 local; NOW (12:00 UTC) is 07:00 local,
+    # so use 07:00 UTC (02:00 in New York) as the send time.
+    quiet = {"company_id": "co-a", "user_id": "owner-a", "timezone": "America/New_York",
+             "quiet_hours_enabled": True, "quiet_start": "20:00", "quiet_end": "07:00",
              "quiet_weekends": False}
     tables = {
         "users": users(),
@@ -240,11 +242,135 @@ async def test_routine_text_waits_for_quiet_hours_but_urgent_goes_now():
         "alert_contact_points": [contact("owner-a", "sms", "+13055550123")],
         "lola_alert_preferences": [quiet],
     }
+    tables.update(extra)
+    return tables
+
+
+NIGHT = datetime(2026, 12, 22, 7, 0, tzinfo=timezone.utc)      # 02:00 in New York
+MORNING = datetime(2026, 12, 22, 12, 5, tzinfo=timezone.utc)   # 07:05 in New York
+
+
+async def briefing_at(db, rec, when):
+    return await company_alerts.send_company_text_alert(
+        db, company_id="co-a", alert_type="morning_briefing", severity="routine",
+        idempotency_key=company_alerts.briefing_key(when),
+        build_text=company_alerts.briefing_text_builder(BRIEFING),
+        settings=BILLING_ON, senders=rec.all(), sleep=no_sleep, now=when,
+    )
+
+
+def release_with(monkeypatch, rec):
+    """Run the real release task logic with fake senders and test settings."""
+    from app.alert_delivery import dispatcher
+    from app.scheduler import alert_routing
+
+    monkeypatch.setattr(dispatcher, "DEFAULT_SENDERS", rec.all())
+    monkeypatch.setattr("app.config.get_settings", lambda: BILLING_ON)
+
+    async def release(db, now):
+        return await alert_routing.release_due_alerts(db, now=now)
+    return release
+
+
+async def test_routine_text_in_quiet_hours_is_held_not_dropped_and_urgent_goes_now():
     rec = Recorder()
-    routine = await send_stock(FakeDB(tables), rec, critical=(), low=["Jupiña"])
-    assert routine["sent"] == 0 and rec.calls == []
-    urgent = await send_stock(FakeDB(tables), rec, critical=["Malta Goya"])
-    assert urgent["sent"] == 1 and [c[0] for c in rec.calls] == ["sms"]
+    db = FakeDB(quiet_tables())
+    routine = await briefing_at(db, rec, NIGHT)
+    assert routine["sent"] == 0 and routine["held"] == ["owner-a"] and rec.calls == []
+    [held] = db.tables["lola_deferred_alerts"]
+    assert held["alert_type"] == "text.morning_briefing" and held["user_id"] == "owner-a"
+    assert held["release_at"] == "2026-12-22T12:00:00+00:00"  # 07:00 New York
+    assert held["data"] == {"delivery": "text", "alert_type": "morning_briefing",
+                            "idempotency_key": "morning_briefing:2026-12-22"}
+    # The company-readable row never holds a phone number or contact id.
+    assert "+1305" not in str(held) and "owner-a-sms" not in str(held)
+    assert "Morning briefing ready" in held["title"]
+
+    urgent_db = FakeDB(quiet_tables())
+    urgent = await company_alerts.send_company_text_alert(
+        urgent_db, company_id="co-a", alert_type="inventory_alert", severity="urgent",
+        idempotency_key=company_alerts.stock_alert_key(["Malta"], [], NIGHT),
+        build_text=company_alerts.stock_text_builder(["Malta"], []),
+        settings=BILLING_ON, senders=rec.all(), sleep=no_sleep, now=NIGHT,
+    )
+    assert urgent["sent"] == 1 and urgent["held"] == [] and [c[0] for c in rec.calls] == ["sms"]
+    assert "lola_deferred_alerts" not in urgent_db.tables
+
+
+async def test_quiet_hours_recipient_gets_text_after_quiet_hours_end(monkeypatch):
+    rec = Recorder()
+    db = FakeDB(quiet_tables())
+    await briefing_at(db, rec, NIGHT)
+    release = release_with(monkeypatch, rec)
+
+    early = await release(db, NIGHT.replace(hour=11))  # 06:00 New York: still quiet
+    assert rec.calls == [] and "texts" not in early
+
+    out = await release(db, MORNING)
+    assert out["texts"] == {"due": 1, "released": 1, "sent": 1, "returned_for_retry": 0}
+    assert [(c[0], c[1]) for c in rec.calls] == [("sms", "+13055550123")]
+    assert "Morning briefing ready" in rec.calls[0][2]
+    assert db.tables["lola_deferred_alerts"][0]["released_at"]
+    delivery = db.tables["alert_deliveries"][0]
+    assert delivery["idempotency_key"] == "morning_briefing:2026-12-22" and delivery["status"] == "sent"
+    # Held texts are not also listed in the morning briefing.
+    from app.scheduler.alert_routing import held_alerts_for_briefing
+    db.tables["lola_deferred_alerts"][0]["released_at"] = None
+    assert held_alerts_for_briefing(db, "co-a", now=MORNING) == []
+
+
+async def test_held_text_is_not_sent_twice(monkeypatch):
+    rec = Recorder()
+    db = FakeDB(quiet_tables())
+    # Held twice in one night (for example an on-demand briefing refresh).
+    await briefing_at(db, rec, NIGHT)
+    await briefing_at(db, rec, NIGHT.replace(hour=8))
+    assert len(db.tables["lola_deferred_alerts"]) == 2
+    release = release_with(monkeypatch, rec)
+    first = await release(db, MORNING)
+    second = await release(db, MORNING.replace(minute=20))
+    assert len(rec.calls) == 1
+    assert first["texts"]["released"] == 2 and first["texts"]["sent"] == 1
+    assert "texts" not in second  # everything already claimed
+    # Sending again later the same day is still a duplicate.
+    again = await briefing_at(db, rec, MORNING.replace(hour=14))
+    assert again["sent"] == 0 and len(rec.calls) == 1
+
+
+async def test_held_text_returned_for_retry_on_unexpected_error(monkeypatch):
+    rec = Recorder()
+    db = FakeDB(quiet_tables())
+    await briefing_at(db, rec, NIGHT)
+    release = release_with(monkeypatch, rec)
+
+    async def boom(*a, **k):
+        raise RuntimeError("dispatcher down")
+
+    monkeypatch.setattr(company_alerts, "release_held_text", boom)
+    out = await release(db, MORNING)
+    assert out["texts"]["returned_for_retry"] == 1
+    assert db.tables["lola_deferred_alerts"][0]["released_at"] is None
+
+
+async def test_held_text_sent_even_while_push_delivery_is_off(monkeypatch):
+    rec = Recorder()
+    db = FakeDB(quiet_tables())
+    await briefing_at(db, rec, NIGHT)
+    release_with(monkeypatch, rec)
+    from app.scheduler import alert_routing
+    no_push = settings(billing_enabled=True, secretaryai_push_delivery_enabled=False, **TWILIO_ON)
+    monkeypatch.setattr("app.config.get_settings", lambda: no_push)
+    out = await alert_routing.release_due_alerts(db, now=MORNING)
+    assert out["push_disabled"] is True and out["texts"]["sent"] == 1
+    assert [c[0] for c in rec.calls] == ["sms"]
+
+
+async def test_failed_hold_sends_now_instead_of_losing_the_text():
+    rec = Recorder()
+    db = FakeDB(quiet_tables())
+    db.fail_tables.add("lola_deferred_alerts")
+    out = await briefing_at(db, rec, NIGHT)
+    assert out["held"] == [] and out["sent"] == 1 and [c[0] for c in rec.calls] == ["sms"]
 
 
 async def test_stock_key_is_stable_for_the_same_products_on_the_same_day():

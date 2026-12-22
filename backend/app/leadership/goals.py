@@ -326,6 +326,8 @@ class SalesInputs:
     as_of: str
     source: str = "quickbooks"
     errors: list[str] = field(default_factory=list)
+    # Earliest invoice date that was read; None means the full window was read.
+    loaded_start: Optional[date] = None
 
 
 def product_brand(item_id: str, items: dict[str, dict], overrides: dict[str, str | None]) -> str:
@@ -352,6 +354,11 @@ def compute_goal_progress(goal: dict, inputs: SalesInputs | None, *, today: date
     if inputs is None:
         return {**base, "state": "unavailable",
                 "explanation": "Sales data could not be read; progress is not shown rather than guessed."}
+    if inputs.loaded_start is not None and start < inputs.loaded_start:
+        return {**base, "state": "unavailable",
+                "explanation": (f"This goal's period starts before {inputs.loaded_start.isoformat()}, the "
+                                "earliest sales Lion BI reads for goals; progress is not shown rather "
+                                "than understated.")}
 
     brands = {b.casefold() for b in goal.get("brands") or []}
     states = {s.upper() for s in goal.get("states") or []}
@@ -485,11 +492,13 @@ async def progress_for_goals(goals: list[dict], *, adapter, db, company_id: str,
     if not measurable:
         return []
     windows = [goal_window(g, today) for g in measurable]
-    start = max(min(w[0] for w in windows), date(today.year - 2, 1, 1))
+    earliest = date(today.year - 2, 1, 1)
+    start = max(min(w[0] for w in windows), earliest)
     end = max(w[1] for w in windows)
     inputs: SalesInputs | None
     try:
         inputs = await load_sales_inputs(adapter, db, company_id, start=start, end=end)
+        inputs.loaded_start = start if start > min(w[0] for w in windows) else None
     except Exception:
         log.warning("Goal progress source unavailable")
         inputs = None

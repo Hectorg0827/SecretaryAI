@@ -154,3 +154,24 @@ def test_alert_tagging_and_report_text():
     progress = [g.compute_goal_progress(goal(), inputs([]), today=TODAY)]
     text = g.goals_progress_text(goals, progress)
     assert "Cañita NJ" in text and "Archived" not in text
+
+
+async def test_goal_window_older_than_read_limit_is_not_understated():
+    class Adapter:
+        seen = None
+
+        async def get_sales_report_inputs(self, *, current, prior):
+            Adapter.seen = current
+            return {"current_invoices": [inv("1", "C1", date(2025, 2, 1), [line("A", 1, 10)])], "items": ITEMS}
+
+        async def get_all_customers(self):
+            return []
+
+    old = goal(id="old", period_start="2020-01-01", deadline="2026-12-31", brands=[], states=[])
+    recent = goal(id="new", period_start="2025-01-01", deadline="2026-12-31", brands=[], states=[])
+    out = await g.progress_for_goals([old, recent], adapter=Adapter(), db=FakeDB(), company_id=CO, today=TODAY)
+    assert Adapter.seen[0] == date(2024, 1, 1)
+    by_id = {p["goal_id"]: p for p in out}
+    assert by_id["old"]["state"] == "unavailable" and "percent_complete" not in by_id["old"]
+    assert "2024-01-01" in by_id["old"]["explanation"]
+    assert by_id["new"]["actual"] == "10.00"

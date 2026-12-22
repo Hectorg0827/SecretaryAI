@@ -329,3 +329,40 @@ def test_unified_adapter_reports_mail_provider():
     assert adapter.email_provider() == "outlook"
     adapter._gmail = object()
     assert adapter.email_provider() == "gmail"
+
+
+def test_repeated_sync_advances_past_already_triaged_messages(env):
+    """Syncing never marks mail read, so a second sync must reach older messages."""
+    mailbox = [{"id": f"o-{n}", "from": "Ana", "from_email": "ana@cliente.example",
+                "subject": f"New purchase order {n}", "snippet": "PO number", "labels": ["UNREAD"]}
+               for n in range(60)]
+
+    async def get_emails(query="", max_results=20):
+        return mailbox[:max_results]
+    env.adapter.get_emails.side_effect = get_emails
+
+    first = env.client.post("/api/communications/triage/sync", json={"max_results": 25}, headers=hdr()).json()
+    second = env.client.post("/api/communications/triage/sync", json={"max_results": 25}, headers=hdr()).json()
+    third = env.client.post("/api/communications/triage/sync", json={"max_results": 25}, headers=hdr()).json()
+    fourth = env.client.post("/api/communications/triage/sync", json={"max_results": 25}, headers=hdr()).json()
+    assert (first["created"], second["created"], third["created"], fourth["created"]) == (25, 25, 10, 0)
+    ids = sorted(int(r["provider_message_id"].split("-")[1]) for r in env.db.tables["email_triage"])
+    assert ids == list(range(60))
+    assert fourth["more_may_remain"] is False
+    for call in env.adapter.get_emails.call_args_list:
+        assert call.kwargs["max_results"] <= comms.SYNC_WINDOW_CAP
+    env.adapter.send_email_reply.assert_not_called()
+
+
+def test_sync_window_is_capped(env, monkeypatch):
+    monkeypatch.setattr(comms, "SYNC_WINDOW_CAP", 10)
+    mailbox = [{"id": f"o-{n}", "from_email": "a@b.example", "subject": "x"} for n in range(40)]
+
+    async def get_emails(query="", max_results=20):
+        return mailbox[:max_results]
+    env.adapter.get_emails.side_effect = get_emails
+    env.client.post("/api/communications/triage/sync", json={"max_results": 5}, headers=hdr())
+    env.client.post("/api/communications/triage/sync", json={"max_results": 5}, headers=hdr())
+    r = env.client.post("/api/communications/triage/sync", json={"max_results": 5}, headers=hdr()).json()
+    assert r["created"] == 0 and r["more_may_remain"] is True
+    assert max(c.kwargs["max_results"] for c in env.adapter.get_emails.call_args_list) == 10

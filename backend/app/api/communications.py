@@ -158,15 +158,20 @@ async def list_triage(
     return {"items": rows, "counts": counts, "total": len(rows)}
 
 
-async def _store_triaged(db, company_id: str, emails: list[triage.IncomingEmail], use_ai: bool) -> dict:
-    rules = _sender_rules(db, company_id)
-    ai_call = get_ai_call("email_priority_batch") if use_ai else None
+def _existing_keys(db, company_id: str, emails: list[triage.IncomingEmail]) -> set[tuple[str, str]]:
     ids = [e.provider_message_id for e in emails]
     existing: set[tuple[str, str]] = set()
     if ids:
         for r in _rows(db.table("email_triage").select("provider, provider_message_id")
                        .eq("company_id", company_id).in_("provider_message_id", ids).execute()):
             existing.add((r["provider"], r["provider_message_id"]))
+    return existing
+
+
+async def _store_triaged(db, company_id: str, emails: list[triage.IncomingEmail], use_ai: bool) -> dict:
+    rules = _sender_rules(db, company_id)
+    ai_call = get_ai_call("email_priority_batch") if use_ai else None
+    existing = _existing_keys(db, company_id, emails)
     created = []
     for email in emails:
         if (email.provider, email.provider_message_id) in existing:
@@ -177,6 +182,10 @@ async def _store_triaged(db, company_id: str, emails: list[triage.IncomingEmail]
         created.append(row)
         existing.add((email.provider, email.provider_message_id))
     return {"created": len(created), "skipped_existing": len(emails) - len(created), "items": created}
+
+
+# Largest read-only window one sync will request from the mailbox.
+SYNC_WINDOW_CAP = 300
 
 
 class SyncRequest(BaseModel):
@@ -193,20 +202,36 @@ async def sync_triage(body: SyncRequest, user: dict = Depends(_read), db=Depends
     provider = provider_of() if callable(provider_of) else None
     if provider not in ("gmail", "outlook"):
         raise HTTPException(status_code=409, detail="Connect Gmail or Outlook first")
-    try:
-        raw = await adapter.get_emails(query="is:unread" if body.unread_only else "in:inbox",
-                                       max_results=body.max_results)
-    except Exception:
-        log.warning("communications: mailbox read failed")
-        raise HTTPException(status_code=503, detail="Mailbox unavailable; nothing was triaged") from None
-    emails = []
-    for message in raw or []:
+    # Neither syncing nor marking an item done changes the mailbox, so the
+    # newest messages stay the same until the user reads them elsewhere. Widen
+    # the read window (read-only) until it holds max_results messages that
+    # are not triaged yet, the mailbox runs out, or the window cap is reached.
+    window = body.max_results
+    while True:
         try:
-            emails.append(triage.normalize_provider_message(provider, message))
-        except ValueError:
-            log.warning("communications: skipped a malformed %s message", provider)
+            raw = await adapter.get_emails(query="is:unread" if body.unread_only else "in:inbox",
+                                           max_results=window)
+        except Exception:
+            log.warning("communications: mailbox read failed")
+            raise HTTPException(status_code=503, detail="Mailbox unavailable; nothing was triaged") from None
+        emails = []
+        for message in raw or []:
+            try:
+                emails.append(triage.normalize_provider_message(provider, message))
+            except ValueError:
+                log.warning("communications: skipped a malformed %s message", provider)
+        known = _existing_keys(db, user["company_id"], emails)
+        new = [e for e in emails if (e.provider, e.provider_message_id) not in known]
+        mailbox_exhausted = len(raw or []) < window
+        if len(new) >= body.max_results or mailbox_exhausted or window >= SYNC_WINDOW_CAP:
+            break
+        window = min(SYNC_WINDOW_CAP, window + body.max_results)
+    emails = new[: body.max_results]
     out = await _store_triaged(db, user["company_id"], emails, body.use_ai)
     out["provider"] = provider
+    out["skipped_existing"] = len(known)
+    out["more_may_remain"] = len(new) > body.max_results or (
+        window >= SYNC_WINDOW_CAP and not mailbox_exhausted)
     return out
 
 

@@ -23,6 +23,9 @@ import { AuditLog } from './pages/AuditLog';
 import { AdminDiag } from './pages/AdminDiag';
 import { Insights } from './pages/Insights';
 import { FinanceWorkspace } from './pages/FinanceWorkspace';
+import { Tasks } from './pages/Tasks';
+import { Knowledge } from './pages/Knowledge';
+import { OnboardingPage } from './pages/OnboardingPage';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 
 function RoleHome() {
@@ -109,6 +112,10 @@ function AppShell() {
         <Routes>
           <Route path="/" element={<RoleHome />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          {/* Team workspace: every staff role; the API re-checks role and company. */}
+          <Route path="/tasks" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><Tasks /></RoleGuard>} />
+          <Route path="/knowledge" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><Knowledge /></RoleGuard>} />
+          <Route path="/onboarding" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><OnboardingPage /></RoleGuard>} />
           <Route path="/finance" element={
             <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting']}>
               <FinanceWorkspace />

@@ -27,6 +27,9 @@ const ROLE_LABELS: Record<Role, string> = {
 
 const ALL_NAV_ITEMS = [
   { to: '/',          label: BRAND_LABELS.home, icon: 'home', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'viewer', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'warehouse', 'compliance', 'accounting'], badge: null },
+  { to: '/tasks',     label: 'My Tasks',  icon: 'work',      exact: true,  roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting'], badge: null },
+  { to: '/knowledge', label: 'Company Knowledge', icon: 'insights', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting'], badge: null },
+  { to: '/onboarding', label: 'Getting Started', icon: 'compliance', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting'], badge: null },
   { to: '/inbox',     label: 'Inbox',     icon: 'inbox',          exact: true,  roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: 'inbox'     },
   { to: '/work',      label: 'Work',      icon: 'work',      exact: true,  roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: null        },
   { to: '/dashboard', label: 'Detailed Dashboard', icon: 'dashboard', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'viewer'], badge: null },

@@ -291,15 +291,20 @@ def build_calendar(*, today: date, days: int, journey_items: Iterable[dict],
         rule = res.rule
         day = rule.value_json.get("day_of_following_month") if rule else None
         if res.usable and day:
-            last_month_end = today.replace(day=1) - timedelta(days=1)
-            for period_end in (last_month_end, (today.replace(day=28) + timedelta(days=4)).replace(day=1)
-                               - timedelta(days=1)):
+            # Monthly periods, starting with last month, until the due date
+            # passes the requested horizon.
+            period_end = today.replace(day=1) - timedelta(days=1)
+            while True:
                 due = _period_due(period_end, int(day))
+                if due > horizon:
+                    break
                 if due >= today:
                     add({"date": due.isoformat(), "title": rule.title, "kind": "filing_deadline",
                          "source_type": "rulebook", "source_id": rule.id,
                          "verified_deadline": True, "source_url": rule.source_url,
                          "owner_entered": False})
+                period_end = (period_end + timedelta(days=1) + timedelta(days=31)).replace(day=1) \
+                    - timedelta(days=1)
         else:
             needs_confirmation.append({
                 "title": (rule.title if rule else res.rule_key) + " - deadline not verified",

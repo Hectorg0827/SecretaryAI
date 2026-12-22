@@ -93,7 +93,9 @@ def test_seed_is_never_usable_and_lola_says_confirm():
                            product_category="wine", company_id=TENANT, now=NOW)
     assert res.usable is False and res.reason == "unverified"
     text = rulebook.lola_statement(res, now=NOW)
-    assert "UNVERIFIED" in text and "https://example.gov" in text and "confirm" in text
+    tokens = {tok.strip("()[]<>.,;:") for tok in text.split()}
+    assert "UNVERIFIED" in text and "confirm" in text
+    assert "https://example.gov" in tokens  # official link shown as its own token
 
 
 def test_verified_company_rule_beats_seed_and_is_usable():

@@ -6,20 +6,22 @@ import { approvalNotice } from '../../lib/approvalStatus';
 import { verifiedPendingDrafts } from '../../lib/sourceEvidence';
 import { Card, CardHeader } from '../ui/Card';
 import { useAuth } from '../../hooks/useAuth';
+import { formatCurrency, localeFor, tr, useT, type TranslationKey } from '../../lib/i18n';
 
-const ACTION_META: Record<string, { label: string; icon: React.ElementType; color: string }> = {
-  draft_customer_email:    { label: 'Email',          icon: Mail,          color: 'text-blue-600'   },
-  draft_purchase_order:    { label: 'Purchase Order',  icon: ShoppingCart,  color: 'text-emerald-600'},
-  generate_external_report:{ label: 'External Report', icon: FileText,      color: 'text-purple-600' },
+const ACTION_META: Record<string, { label: TranslationKey; icon: React.ElementType; color: string }> = {
+  draft_customer_email:    { label: 'approvals.type.email',  icon: Mail,          color: 'text-blue-600'   },
+  draft_purchase_order:    { label: 'approvals.type.po',     icon: ShoppingCart,  color: 'text-emerald-600'},
+  generate_external_report:{ label: 'approvals.type.report', icon: FileText,      color: 'text-purple-600' },
 };
 
 function DraftPreview({ draft }: { draft: Draft }) {
+  const { t, lang } = useT();
   const c = draft.content;
   if (draft.action_type === 'draft_customer_email') {
     return (
       <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 space-y-0.5 mt-2">
-        <div><span className="text-slate-400">To:</span> {String(c.to ?? '')}</div>
-        <div><span className="text-slate-400">Subject:</span> {String(c.subject ?? '')}</div>
+        <div><span className="text-slate-400">{t('approvals.to')}</span> {String(c.to ?? '')}</div>
+        <div><span className="text-slate-400">{t('approvals.subject')}</span> {String(c.subject ?? '')}</div>
         <div className="line-clamp-2 text-slate-500 mt-1">{String(c.body ?? '')}</div>
       </div>
     );
@@ -27,8 +29,8 @@ function DraftPreview({ draft }: { draft: Draft }) {
   if (draft.action_type === 'draft_purchase_order') {
     return (
       <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 space-y-0.5 mt-2">
-        <div><span className="text-slate-400">Vendor:</span> {String(c.vendor_name ?? '')}</div>
-        <div><span className="text-slate-400">Total:</span> <span className="font-medium">${Number(c.subtotal ?? 0).toLocaleString()}</span></div>
+        <div><span className="text-slate-400">{t('approvals.vendor')}</span> {String(c.vendor_name ?? '')}</div>
+        <div><span className="text-slate-400">{t('approvals.total')}</span> <span className="font-medium">{formatCurrency(lang, Number(c.subtotal ?? 0))}</span></div>
       </div>
     );
   }
@@ -36,12 +38,16 @@ function DraftPreview({ draft }: { draft: Draft }) {
 }
 
 function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (id: string) => void; canApprove: boolean }) {
+  const { t, lang } = useT();
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
-  const meta = ACTION_META[draft.action_type] ?? { label: draft.action_type, icon: FileText, color: 'text-slate-600' };
+  const known = ACTION_META[draft.action_type];
+  const meta = known
+    ? { ...known, label: t(known.label) }
+    : { label: draft.action_type, icon: FileText, color: 'text-slate-600' };
   const Icon = meta.icon;
 
   const approve = async () => {
-    if (!window.confirm('Approve this draft? Approval may queue an external action. Delivery must be verified separately.')) return;
+    if (!window.confirm(tr('approvals.confirm'))) return;
     setBusy('approve');
     try {
       const result = await api.actions.approve(draft.id);
@@ -49,7 +55,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
       if (notice.severity === 'success') toast.success(notice.message);
       else toast(notice.message);
       onRemove(draft.id);
-    } catch { toast.error('Could not approve'); }
+    } catch { toast.error(tr('approvals.approveFailed')); }
     finally   { setBusy(null); }
   };
 
@@ -58,7 +64,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
     try {
       await api.actions.reject(draft.id);
       onRemove(draft.id);
-    } catch { toast.error('Could not reject'); }
+    } catch { toast.error(tr('approvals.rejectFailed')); }
     finally   { setBusy(null); }
   };
 
@@ -68,7 +74,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
         <Icon size={13} className={meta.color} />
         <span className="text-xs font-semibold text-slate-700">{meta.label}</span>
         <span className="ml-auto text-xs text-slate-400">
-          {new Date(draft.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          {new Date(draft.created_at).toLocaleTimeString(localeFor(lang), { hour: '2-digit', minute: '2-digit' })}
         </span>
       </div>
       <DraftPreview draft={draft} />
@@ -80,7 +86,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
             className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors disabled:opacity-50"
           >
             {busy === 'approve' ? <Loader2 size={11} className="animate-spin" /> : <CheckCircle size={11} />}
-            Approve
+            {t('approvals.approve')}
           </button>
           <button
             onClick={reject}
@@ -88,7 +94,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
             className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors disabled:opacity-50"
           >
             {busy === 'reject' ? <Loader2 size={11} className="animate-spin" /> : <XCircle size={11} />}
-            Reject
+            {t('approvals.reject')}
           </button>
         </div>
       )}
@@ -97,6 +103,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
 }
 
 export function PendingApprovals() {
+  const { t } = useT();
   const [drafts,  setDrafts]  = useState<Draft[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -121,31 +128,31 @@ export function PendingApprovals() {
       return;
     }
     fetch();
-    const t = setInterval(fetch, 30_000);
-    return () => clearInterval(t);
+    const timer = setInterval(fetch, 30_000);
+    return () => clearInterval(timer);
   }, [canApprove]);
 
   const remove = (id: string) => setDrafts((p) => p.filter((d) => d.id !== id));
 
   return (
     <Card>
-      <CardHeader title="Pending Approvals" count={canApprove ? drafts.length || undefined : undefined} />
+      <CardHeader title={t('dash.pendingApprovals')} count={canApprove ? drafts.length || undefined : undefined} />
       {!canApprove ? (
         <p className="px-5 py-4 text-sm text-slate-600" role="status">
-          Approval details are restricted to authorized reviewers.
+          {t('approvals.restricted')}
         </p>
       ) : loading ? (
         <div className="flex items-center gap-2 px-5 py-4 text-xs text-slate-400">
-          <Loader2 size={13} className="animate-spin" /> Loading…
+          <Loader2 size={13} className="animate-spin" /> {t('common.loading')}
         </div>
       ) : error ? (
         <p className="px-5 py-4 text-sm text-amber-800 bg-amber-50" role="alert">
-          Approvals source unavailable. Pending status is unknown.
+          {t('approvals.unavailable')}
         </p>
       ) : drafts.length === 0 ? (
         <div className="flex items-center gap-2 px-5 py-4 text-sm text-slate-400">
           <ClipboardList size={15} className="opacity-50" />
-          Nothing waiting for approval
+          {t('approvals.empty')}
         </div>
       ) : (
         <div className="divide-y divide-slate-100">

@@ -218,6 +218,7 @@ pub fn run() {
             qb_detect::check_qb_installed,
             connector::connector_status,
             connector::start_connector,
+            connector::launch_qb_helper,
             connector::stop_connector,
             connector::connector_log_tail,
         ])

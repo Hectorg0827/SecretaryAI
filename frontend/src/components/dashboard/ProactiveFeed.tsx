@@ -3,6 +3,7 @@ import { api, FeedEvent } from '../../lib/api';
 import { verifiedDashboardFeed } from '../../lib/sourceEvidence';
 import { AlertActionBar } from '../lola/AlertActionBar';
 import { FindingLines } from '../lola/FindingLines';
+import { useT } from '../../lib/i18n';
 
 const PRIORITY_COLORS = {
   high:   'border-l-red-400 bg-red-50',
@@ -17,6 +18,7 @@ const PRIORITY_DOT = {
 };
 
 export function ProactiveFeed() {
+  const { t } = useT();
   const [events, setEvents] = useState<FeedEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -45,19 +47,19 @@ export function ProactiveFeed() {
 
   if (loading) return <div className="h-32 bg-white rounded-xl border border-slate-100 animate-pulse" />;
   if (error) return <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-    Insights source unavailable. No empty-feed conclusion can be drawn.
+    {t('feed.unavailable')}
   </div>;
   if (!events.length) return (
     <div className="bg-white rounded-xl border border-slate-100 p-4 text-sm text-slate-400 text-center">
-      No new insights
+      {t('feed.empty')}
     </div>
   );
 
   return (
     <div className="bg-white rounded-xl border border-slate-100 overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-        <span className="text-sm font-semibold text-slate-700">Insights</span>
-        <span className="text-xs text-slate-400">{events.filter(e => !e.is_read).length} new</span>
+        <span className="text-sm font-semibold text-slate-700">{t('nav.insights')}</span>
+        <span className="text-xs text-slate-400">{t('feed.newCount', { count: events.filter(e => !e.is_read).length })}</span>
       </div>
       <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
         {events.map(ev => (
@@ -78,6 +80,8 @@ export function ProactiveFeed() {
               </div>
               <button
                 onClick={(e) => { e.stopPropagation(); dismiss(ev.id); }}
+                aria-label={t('feed.dismiss')}
+                title={t('feed.dismiss')}
                 className="text-slate-300 hover:text-slate-500 text-xs flex-shrink-0"
               >
                 ✕
@@ -85,7 +89,7 @@ export function ProactiveFeed() {
             </div>
             {ev.action_label && !(ev.finding && Array.isArray(ev.finding.sources)) && (
               <div className="pl-3.5 mt-1.5">
-                <p className="text-xs text-slate-600">Suggested next step: {ev.action_label}</p>
+                <p className="text-xs text-slate-600">{t('feed.nextStep', { action: ev.action_label })}</p>
               </div>
             )}
             <div className="pl-3.5">

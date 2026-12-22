@@ -170,6 +170,32 @@ _TEMPLATES: dict[str, dict[str, str]] = {
         ENGLISH: "(+{count} more alerts not listed)",
         SPANISH: "(+{count} alertas más no listadas)",
     },
+    # Short SMS / WhatsApp texts (alert_delivery.company_alerts).
+    "text.briefing.title": {
+        ENGLISH: "Morning briefing ready",
+        SPANISH: "Su resumen matutino está listo",
+    },
+    "text.briefing.body": {
+        ENGLISH: "Stock alerts: {new} new, {ongoing} still open. Full briefing in Lion BI.",
+        SPANISH: "Alertas de inventario: {new} nuevas, {ongoing} siguen abiertas. "
+                 "Resumen completo en Lion BI.",
+    },
+    "text.briefing.body_plain": {
+        ENGLISH: "Your full briefing is in Lion BI.",
+        SPANISH: "Su resumen completo está en Lion BI.",
+    },
+    "text.stock.title": {
+        ENGLISH: "Stock alert",
+        SPANISH: "Alerta de inventario",
+    },
+    "text.stock.body": {
+        ENGLISH: "{critical} critically low, {low} low. {names}",
+        SPANISH: "{critical} en nivel crítico, {low} en nivel bajo. {names}",
+    },
+    "text.stock.more": {
+        ENGLISH: "+{count} more",
+        SPANISH: "+{count} más",
+    },
 }
 
 

@@ -161,7 +161,22 @@ def check(dist: Path) -> list[str]:
                                 failures.append(f"{where}: no visible navigation button")
                             else:
                                 menu.click()
-                                page.wait_for_timeout(200)
+                                # The drawer slides in over a 200 ms CSS transition; a fixed
+                                # 200 ms wait races it on slow runners. Wait (up to 3 s) for the
+                                # slide to finish, then apply the same on-screen check below.
+                                try:
+                                    page.wait_for_function(
+                                        """(w) => {
+                                            const el = document.getElementById('secretaryai-sidebar');
+                                            if (!el) return false;
+                                            const r = el.getBoundingClientRect();
+                                            return r.left >= -1 && r.right <= w + 1;
+                                        }""",
+                                        arg=width,
+                                        timeout=3000,
+                                    )
+                                except Exception:
+                                    pass  # the bounding-box check below records the failure
                                 nav = page.locator("#secretaryai-sidebar")
                                 box = nav.bounding_box()
                                 if not box or box["x"] < -1 or box["x"] + box["width"] > width + 1:

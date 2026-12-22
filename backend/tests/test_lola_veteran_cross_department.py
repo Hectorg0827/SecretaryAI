@@ -10,6 +10,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.leadership.chat_tools import TOOL_SCHEMAS as LEADERSHIP_TOOL_SCHEMAS
 import pytest
 
 from app.ai import secretary
@@ -273,7 +274,7 @@ async def test_veteran_tool_runtime_rbac_and_module_switches(monkeypatch):
         "inspect_pricing_and_margin_benchmarks",
         "inspect_logistics_shipments",
         "inspect_compliance_readiness",
-    }
+    } | set(LEADERSHIP_TOOL_SCHEMAS)  # owner goals/watch/what-if tools (app/leadership/chat_tools.py)
 
     rep_rt = VeteranToolRuntime(
         user={"company_id": "company-a", "sub": "u-rep", "role": "sales_rep"},
@@ -471,7 +472,7 @@ async def test_veteran_tools_execute_cross_department_and_stream_with_untrusted_
     assert "MSCU7654321" in full_text
     assert "FL Importer License Renewal" in full_text
     assert len(round_calls) == 2
-    assert len(round_calls[0]["tools"]) == 6
+    assert len(round_calls[0]["tools"]) == 6 + len(LEADERSHIP_TOOL_SCHEMAS)
 
     # Second round must carry untrusted-context delimiters around every tool_result
     tool_result_msg = round_calls[1]["messages"][-1]

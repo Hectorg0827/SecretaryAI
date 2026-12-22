@@ -692,6 +692,10 @@ class VeteranToolRuntime:
                 allowed.append("inspect_logistics_shipments")
             if cfg.compliance_enabled and self.db is not None:
                 allowed.append("inspect_compliance_readiness")
+            # Owner leadership tools (goals, watch items, what-if, bottlenecks, health).
+            from app.leadership.chat_tools import tool_names_for
+
+            allowed.extend(tool_names_for(role, has_db=self.db is not None))
         elif role == "sales_rep":
             # Strict RBAC isolation: sales reps may ONLY inspect inventory availability.
             if self.adapter is not None:
@@ -706,7 +710,10 @@ class VeteranToolRuntime:
         return allowed
 
     def tool_schemas(self) -> list[dict[str, Any]]:
-        return [_ALL_TOOL_SCHEMAS[name] for name in self.authorized_tool_names()]
+        from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
+
+        schemas = {**_ALL_TOOL_SCHEMAS, **_LEADERSHIP_SCHEMAS}
+        return [schemas[name] for name in self.authorized_tool_names()]
 
     async def _get_customers_and_invoices_365(self) -> tuple[list, list]:
         from app.connectors.unified_adapter import read_invoice_summaries
@@ -747,6 +754,14 @@ class VeteranToolRuntime:
                 return self._tool_logistics(str(params.get("question") or "shipment overview"))
             if tool_name == "inspect_compliance_readiness":
                 return await self._tool_compliance()
+            from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
+
+            if tool_name in _LEADERSHIP_SCHEMAS:
+                from app.leadership.chat_tools import execute as _leadership_execute
+
+                return await _leadership_execute(
+                    tool_name, params, user=self.user, db=self.db, adapter=self.adapter,
+                )
         except Exception as exc:
             log.warning("Veteran tool '%s' unavailable: %s", tool_name, type(exc).__name__)
             return (

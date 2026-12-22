@@ -50,7 +50,7 @@ function BriefingCard({ title, tone, children, source, link }: {
       <h3 className="text-sm font-bold text-slate-900">{title}</h3>
     </div>
     <div className="flex-1 text-sm text-slate-700">{children}</div>
-    {link && <Link className="text-xs font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-600" to={link.to}>{link.label}</Link>}
+    {link && <Link className="inline-flex min-h-6 items-center self-start text-xs font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-600" to={link.to}>{link.label}</Link>}
     <SourceLine>{source}</SourceLine>
   </section>;
 }

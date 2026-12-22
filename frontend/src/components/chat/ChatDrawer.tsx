@@ -37,15 +37,17 @@ export function ChatDrawer() {
           <span className="text-white text-sm font-semibold flex-1">Live Conversations</span>
           <button
             onClick={() => setMinimized(!minimized)}
-            className="text-slate-400 hover:text-white transition-colors p-1 rounded"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center text-slate-400 hover:text-white transition-colors rounded"
             title={minimized ? 'Expand' : 'Minimize'}
+            aria-label={minimized ? 'Expand' : 'Minimize'}
           >
             <Minimize2 size={14} />
           </button>
           <button
             onClick={() => setOpen(false)}
-            className="text-slate-400 hover:text-white transition-colors p-1 rounded"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center text-slate-400 hover:text-white transition-colors rounded"
             title="Close"
+            aria-label="Close"
           >
             <X size={14} />
           </button>

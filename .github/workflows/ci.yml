@@ -171,6 +171,10 @@ jobs:
           npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/secretaryai-preview.log 2>&1 &
           cd ..
           python backend/scripts/verify_frontend_browser.py --screenshots frontend/browser-artifacts
+      - name: Phone-width layout of Lola home, Dashboard and Inbox
+        # Serves frontend/dist on loopback with synthetic API answers; checks
+        # no sideways scroll, working nav drawer and >=24px tap targets.
+        run: python e2e/verify_web_phone_viewports.py frontend/dist
       - name: Block WCAG 2.2 A/AA violations in core screens
         shell: bash
         run: |

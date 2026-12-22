@@ -513,6 +513,15 @@ class PacketBody(BaseModel):
     notes: str = Field(default="", max_length=2000)
 
 
+# Which rulebook deadline belongs to which packet type. Other packet types
+# (permit applications/amendments, other) get no rulebook deadline.
+PACKET_DEADLINE_RULES = {
+    "ttb_excise_return_prep": "excise_return.due_rule",
+    "state_excise_return_prep": "excise_return.due_rule",
+    "ttb_operations_report_prep": "operations_report.due_rule",
+}
+
+
 @router.post("/filings/packets", status_code=201)
 async def create_packet(body: PacketBody, user: dict = Depends(WRITE), db=Depends(get_db)):
     """Assemble a review-and-sign preparation packet. It is never submitted by Lion BI."""
@@ -535,13 +544,19 @@ async def create_packet(body: PacketBody, user: dict = Depends(WRITE), db=Depend
                              "blockers": draft.get("blockers")}
     due_rule_id = None
     due_on = None
-    res = _resolver(db, company_id)(rule_key="excise_return.due_rule",
-                                    jurisdiction_code=body.jurisdiction_code.upper())
-    if res.usable and res.rule and res.rule.value_json.get("day_of_following_month") and body.period_end:
-        due_rule_id = res.rule.id
-        due_on = workflows._period_due(body.period_end,
-                                       int(res.rule.value_json["day_of_following_month"])).isoformat()
-    payload["deadline"] = res.to_public(now=_now())["lola_statement"]
+    deadline_key = PACKET_DEADLINE_RULES.get(body.packet_type)
+    if deadline_key is None:
+        payload["deadline"] = ("No rulebook deadline applies to this packet type. "
+                               "A person must confirm any deadline with the official source.")
+    else:
+        res = _resolver(db, company_id)(rule_key=deadline_key,
+                                        jurisdiction_code=body.jurisdiction_code.upper())
+        if (res.usable and res.rule and res.rule.value_json.get("day_of_following_month")
+                and body.period_end):
+            due_rule_id = res.rule.id
+            due_on = workflows._period_due(
+                body.period_end, int(res.rule.value_json["day_of_following_month"])).isoformat()
+        payload["deadline"] = res.to_public(now=_now())["lola_statement"]
     saved = _insert(db, T_PACKETS, {
         "company_id": company_id, "packet_type": body.packet_type,
         "jurisdiction_code": body.jurisdiction_code.upper(),

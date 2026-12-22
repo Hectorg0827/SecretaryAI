@@ -278,3 +278,27 @@ def test_calculator_endpoint_exact(env):
                                                      "abv_pct": "40"}]).json()
     assert out["lines"][0]["wine_gallons"] == "2.3775"
     assert out["lines"][0]["proof_gallons"] == "1.9020"
+
+
+def _verify_deadline(client, db, key, day):
+    seed_id = db.seed_id(key, "US", "all")
+    r = client.post(f"/d/rulebook/rules/{seed_id}/verify",
+                    json={"source_url": "https://example.gov/due", "value_json":
+                          {"day_of_following_month": day},
+                          "note": "Synthetic test deadline, not a real legal fact"})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_packet_deadline_rule_follows_packet_type(env):
+    # Review finding: operations report packets used the excise-return deadline.
+    client, db, _ = env
+    excise_rule = _verify_deadline(client, db, "excise_return.due_rule", 14)
+    ops_rule = _verify_deadline(client, db, "operations_report.due_rule", 15)
+    base = {"jurisdiction_code": "US", "period_start": "2026-11-01", "period_end": "2026-11-30"}
+    ops = client.post("/d/filings/packets", json=dict(base, packet_type="ttb_operations_report_prep")).json()
+    assert ops["due_rule_id"] == ops_rule and ops["due_on"] == "2026-12-15"
+    exc = client.post("/d/filings/packets", json=dict(base, packet_type="ttb_excise_return_prep")).json()
+    assert exc["due_rule_id"] == excise_rule and exc["due_on"] == "2026-12-14"
+    permit = client.post("/d/filings/packets", json=dict(base, packet_type="permit_amendment_prep")).json()
+    assert permit["due_rule_id"] is None and permit["due_on"] is None

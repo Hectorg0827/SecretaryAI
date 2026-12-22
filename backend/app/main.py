@@ -374,6 +374,8 @@ app.include_router(team_router.router,          prefix="/api/team",           ta
 # to stop automation, even with a lapsed subscription.
 from app.api import safety as safety_router
 app.include_router(safety_router.router,        prefix="/api/safety",         tags=["safety"])
+from app.api import feature_builder as feature_builder_router
+app.include_router(feature_builder_router.router, prefix="/api/feature-builder", tags=["feature-builder"], dependencies=_PAID)
 
 register_error_handlers(app)
 

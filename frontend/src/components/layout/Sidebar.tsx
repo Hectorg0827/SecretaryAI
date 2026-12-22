@@ -203,6 +203,7 @@ export function Sidebar({
           )}
         </div>
 
+        <LanguageSwitcher className="mx-1" />
         <button
           onClick={logout}
           className="flex items-center gap-2 w-full px-3 py-2 rounded-lg text-xs text-slate-300 hover:text-red-400 hover:bg-slate-800/60 transition-colors"
@@ -210,7 +211,6 @@ export function Sidebar({
           <LionUIIcon kind="logout" size={12} />
           {t('sidebar.signOut')}
         </button>
-        <LanguageSwitcher className="mx-1" />
         <div className="text-[10px] text-slate-300 px-1">v1.0.0</div>
       </div>
     </aside>

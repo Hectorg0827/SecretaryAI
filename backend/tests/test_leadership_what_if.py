@@ -64,9 +64,9 @@ def test_component_validation_and_bounds():
 async def test_loader_prefers_landed_cost_and_single_approved_price():
     db = FakeDB(
         pricing_cost_snapshots=[
-            {"id": "s1", "company_id": CO, "sku": "CAN-750", "cost_as_of": "2026-01-01", "evidence_status": "provisional"},
-            {"id": "s2", "company_id": CO, "sku": "CAN-750", "cost_as_of": "2026-06-01", "evidence_status": "reconciled"},
-            {"id": "sx", "company_id": "other", "sku": "CAN-750", "cost_as_of": "2026-09-01", "evidence_status": "reconciled"},
+            {"id": "s1", "company_id": CO, "sku": "CAN-750", "cost_as_of": "2026-01-01", "evidence_status": "provisional", "currency": "USD"},
+            {"id": "s2", "company_id": CO, "sku": "CAN-750", "cost_as_of": "2026-06-01", "evidence_status": "reconciled", "currency": "USD"},
+            {"id": "sx", "company_id": "other", "sku": "CAN-750", "cost_as_of": "2026-09-01", "evidence_status": "reconciled", "currency": "USD"},
         ],
         pricing_cost_lines=[
             {"company_id": CO, "cost_snapshot_id": "s2", "component": "product", "cost_per_case": "50.000001"},
@@ -99,3 +99,32 @@ async def test_loader_prefers_landed_cost_and_single_approved_price():
     assert rum.price_per_case == Decimal("80") and rum.price_source == "QuickBooks item list price"
     assert rum.notes and rum.cost_components == {"product": Decimal("40")}
     assert warnings == []
+
+
+async def test_non_usd_landed_cost_is_not_mixed_with_usd_prices():
+    db = FakeDB(
+        pricing_cost_snapshots=[
+            {"id": "u1", "company_id": CO, "sku": "CAN-750", "cost_as_of": "2026-01-01",
+             "evidence_status": "reconciled", "currency": "USD"},
+            {"id": "e1", "company_id": CO, "sku": "CAN-750", "cost_as_of": "2026-06-01",
+             "evidence_status": "reconciled", "currency": "EUR"},
+        ],
+        pricing_cost_lines=[
+            {"company_id": CO, "cost_snapshot_id": "u1", "component": "product", "cost_per_case": "70"},
+            {"company_id": CO, "cost_snapshot_id": "e1", "component": "product", "cost_per_case": "40"},
+        ],
+        pricing_price_book=[], product_brand_overrides=[],
+    )
+
+    class Adapter:
+        async def get_inventory_merged(self):
+            return [{"qb_id": "1", "sku": "CAN-750", "product_name": "Cañita", "unit_price": 100, "purchase_cost": 55}]
+
+        async def get_orders_last_n_days(self, days):
+            return []
+
+    products, warnings = await wi.load_economics(Adapter(), db, CO, today=date(2026, 12, 1))
+    # Neither the EUR amount nor the stale older USD snapshot is used.
+    assert products[0].cost_components == {"product": Decimal("55")}
+    assert products[0].cost_source.startswith("QuickBooks")
+    assert any("currency other than USD" in w and "CAN-750" in w for w in warnings)

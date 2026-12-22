@@ -179,8 +179,12 @@ def _field(row: Any, name: str, default: Any = None) -> Any:
     return row.get(name, default) if isinstance(row, dict) else getattr(row, name, default)
 
 
-def _landed_costs(db, company_id: str) -> dict[str, tuple[dict[str, Decimal], str]]:
-    snaps = (db.table("pricing_cost_snapshots").select("id,company_id,sku,cost_as_of,evidence_status")
+def _landed_costs(db, company_id: str, warnings: Optional[list[str]] = None,
+                  ) -> dict[str, tuple[dict[str, Decimal], str]]:
+    """Latest USD landed cost per SKU. Prices are USD and no exchange rate is
+    on record, so a SKU whose latest snapshot is in another currency gets no
+    landed cost (it falls back to QuickBooks cost) and a warning is added."""
+    snaps = (db.table("pricing_cost_snapshots").select("id,company_id,sku,cost_as_of,evidence_status,currency")
              .eq("company_id", company_id).execute().data) or []
     latest: dict[str, dict] = {}
     for s in snaps:
@@ -189,6 +193,12 @@ def _landed_costs(db, company_id: str) -> dict[str, tuple[dict[str, Decimal], st
         cur = latest.get(s["sku"])
         if cur is None or str(s.get("cost_as_of")) > str(cur.get("cost_as_of")):
             latest[s["sku"]] = s
+    foreign = sorted(sku for sku, snap in latest.items() if snap.get("currency") != "USD")
+    if foreign and warnings is not None:
+        warnings.append(
+            f"{len(foreign)} product(s) have their latest landed cost in a currency other than USD "
+            f"({', '.join(foreign[:5])}); no exchange rate is on record, so QuickBooks cost was used instead.")
+    latest = {sku: snap for sku, snap in latest.items() if sku not in foreign}
     if not latest:
         return {}
     ids = [s["id"] for s in latest.values()]
@@ -237,7 +247,7 @@ async def load_economics(adapter, db, company_id: str, *, today: date) -> tuple[
     warnings: list[str] = []
     inventory = list(await adapter.get_inventory_merged() or [])
     try:
-        landed = _landed_costs(db, company_id)
+        landed = _landed_costs(db, company_id, warnings)
     except Exception:
         landed = {}
         warnings.append("Landed cost records unavailable; using QuickBooks purchase cost.")

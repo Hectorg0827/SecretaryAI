@@ -635,6 +635,28 @@ def _industry_config(db, company_id: str) -> dict | None:
     return {"industry_module": value} if isinstance(value, str) and value else None
 
 
+def _company_knowledge_context(db, company_id: str, role: str, question: str) -> str:
+    """Role-visible company docs for Lola's grounding (BM25, cited, data-only)."""
+    from app.auth.rbac import ROLE_PERMISSIONS
+    from app.intelligence.team import knowledge, role_home
+
+    if "use_team_workspace" not in ROLE_PERMISSIONS.get(role, set()):
+        return ""
+    try:
+        docs = (db.table("knowledge_docs")
+                .select("id,company_id,title,body,category,visible_roles,archived_at")
+                .eq("company_id", company_id).is_("archived_at", "null")
+                .limit(500).execute().data)
+    except Exception:
+        log.warning("Company knowledge base unavailable for chat grounding")
+        return ""
+    if not isinstance(docs, list):
+        return ""
+    docs = [d for d in docs if isinstance(d, dict) and d.get("company_id") == company_id]
+    block = knowledge.chat_context(docs, question, role=role)
+    return f"{block}\n{role_home.lola_scope_note(role)}" if block else ""
+
+
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
 @router.post("/message")
@@ -699,7 +721,12 @@ async def send_message(
     # view_inventory but no verified account assignment or financial scope.
     # A general-question intent previously loaded all company invoices and
     # customers; never let it do that for a rep.
-    if role == "sales_rep" and intent not in {"inventory_check", "general_question"}:
+    # A rep asking about THEIR OWN accounts or orders gets a context built only
+    # from accounts assigned to them (app/api/sales_ops/lola.py); company-wide
+    # questions keep failing closed.
+    from app.api.sales_ops.lola import is_own_scope_question, is_order_status_question
+    rep_own_scope = role == "sales_rep" and is_own_scope_question(request.message)
+    if role == "sales_rep" and intent not in {"inventory_check", "general_question"} and not rep_own_scope:
         raise HTTPException(status_code=403, detail="This business data requires a higher permission")
     # Route logistics questions to provenance-backed shipment records, while
     # preserving the independently hardened compliance registry lookup.
@@ -711,7 +738,10 @@ async def send_message(
         bool(ui_context and ui_context.workspace == "finance")
         and intent == "general_question"
     )
-    if role == "sales_rep" and intent == "general_question":
+    if rep_own_scope:
+        from app.api.sales_ops.lola import rep_scoped_chat_context
+        data_summary = await rep_scoped_chat_context(user, adapter, db, request.message)
+    elif role == "sales_rep" and intent == "general_question":
         data_summary = build_query_context(intent, {})
     elif intent == "compliance_check":
         data = await _verified_compliance_context(user, db)
@@ -723,7 +753,9 @@ async def send_message(
     else:
         data = await _fetch_data_for_intent(intent, focus + request.message, adapter)
         data_summary = build_query_context(intent, data)
-    if role == "sales_rep" and intent == "general_question":
+    if rep_own_scope:
+        pass
+    elif role == "sales_rep" and intent == "general_question":
         data_summary = (
             "No business data was retrieved for this question. "
             "Do not infer or invent company-wide sales, customer, account, or financial records. "
@@ -741,6 +773,13 @@ async def send_message(
         )
         if extra_dept_context:
             data_summary = f"{data_summary}\n\n{extra_dept_context}"
+        if is_order_status_question(request.message):
+            from app.api.sales_ops.lola import order_status_chat_context
+            data_summary = f"{data_summary}\n\n{order_status_chat_context(user, db, request.message)}"
+
+    # Company knowledge base: only documents this role may see, as delimited
+    # data with [doc:<id>] citations. Never fails the chat if unavailable.
+    data_summary += _company_knowledge_context(db, company_id, role, focus + request.message)
 
     if ui_context is not None:
         data_summary += (
@@ -781,10 +820,12 @@ async def send_message(
 
     tool_runtime = (
         None
-        if (role == "sales_rep" and intent == "general_question")
+        if (role == "sales_rep" and (intent == "general_question" or rep_own_scope))
         else VeteranToolRuntime(user=user, adapter=adapter, db=db)
     )
     full_response: list[str] = []
+    from app.team_link.chat_hook import team_link_chat_suggestion
+    team_link_offer = team_link_chat_suggestion(db, user, request.message)
 
     async def generate():
         with veteran_tool_scope(tool_runtime):
@@ -826,6 +867,10 @@ async def send_message(
         if action:
             log.info("Action detected in chat response: %s", action.get("action_type"))
             yield f"data: {json.dumps({'action': action, 'conversation_id': conversation_id})}\n\n"
+
+        # 8. Team Link: offer to ask a teammate who holds this data (never auto-sent).
+        if team_link_offer:
+            yield f"data: {json.dumps({'team_link': team_link_offer, 'conversation_id': conversation_id})}\n\n"
 
         yield f"data: {json.dumps({'done': True, 'conversation_id': conversation_id})}\n\n"
 

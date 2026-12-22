@@ -34,6 +34,12 @@ app = Celery(
         "tasks.connector_health",
         "tasks.ingestion_scheduler",
         "tasks.cu_worker",
+        "tasks.alert_release",
+        "tasks.team_task_reminders",
+        "tasks.leadership",
+        "tasks.team_link_sweep",
+        "tasks.vessel_tracking",
+        "tasks.pricing_health",
     ],
 )
 
@@ -110,10 +116,20 @@ app.conf.beat_schedule = {
         "task": "tasks.qbo_token_refresh.refresh_expiring_tokens",
         "schedule": crontab(minute="*/50"),
     },
+    # Team task reminders — hourly, in-app history entries only (no email/SMS)
+    "team-task-reminders": {
+        "task": "tasks.team_task_reminders.send_all",
+        "schedule": crontab(minute=20),
+    },
     # Workflow reaper — every 30 minutes, fails stuck runs
     "workflow-reaper": {
         "task": "tasks.workflow_reaper.reap_stuck_runs",
         "schedule": crontab(minute="*/30"),
+    },
+    # Team Link — every 15 minutes: expiry, one reminder, opt-in escalation
+    "team-link-sweep": {
+        "task": "tasks.team_link_sweep.run",
+        "schedule": crontab(minute="*/15"),
     },
     # Connector health — every 5 minutes, marks stale connectors
     "connector-health": {
@@ -129,5 +145,36 @@ app.conf.beat_schedule = {
     "cu-worker": {
         "task": "tasks.cu_worker.process_pending_jobs",
         "schedule": crontab(minute="*/2"),
+    },
+    # Held alerts — every 15 minutes, releases routine alerts after quiet hours
+    "alert-release": {
+        "task": "tasks.alert_release.release_due",
+        "schedule": crontab(minute="*/15"),
+    },
+    # Watch-item research — 5:20 AM UTC daily; the task itself does nothing
+    # unless RESEARCH_WATCH_ENABLED is true. Items are checked per their frequency.
+    "leadership-research-watch": {
+        "task": "tasks.leadership.run_research_watch_all",
+        "schedule": crontab(hour=5, minute=20),
+    },
+    # Monthly portfolio health report — 1st of the month, 6:40 AM UTC (stored in-app only)
+    "leadership-portfolio-report": {
+        "task": "tasks.leadership.monthly_portfolio_report_all",
+        "schedule": crontab(hour=6, minute=40, day_of_month=1),
+    },
+    # Ocean container ETA poll — every 6 hours; no-op unless explicitly enabled
+    "vessel-tracking": {
+        "task": "tasks.vessel_tracking.poll_all",
+        "schedule": crontab(minute=20, hour="*/6"),
+    },
+    # Pricing health report for the month that ended — 1st of month, 5:10 AM UTC
+    "pricing-health-monthly": {
+        "task": "tasks.pricing_health.monthly_report_all",
+        "schedule": crontab(day_of_month=1, hour=5, minute=10),
+    },
+    # Cost creep check from stored shipment costs — daily 5:40 AM UTC (DB only)
+    "pricing-cost-creep": {
+        "task": "tasks.pricing_health.cost_creep_all",
+        "schedule": crontab(hour=5, minute=40),
     },
 }

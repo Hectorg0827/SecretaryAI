@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, type BriefingEntryV1, type BriefingSectionV1, type BriefingTodayResponseV1 } from '../../lib/api';
 import { BRIEFING_SECTIONS, verifiedBriefingToday } from '../../lib/sourceEvidence';
 import { useAuth } from '../../hooks/useAuth';
+import { AlertActionBar } from '../lola/AlertActionBar';
 
 type BriefingState = { status: 'loading' | 'ready' | 'unavailable'; data: BriefingTodayResponseV1 | null };
 
@@ -28,6 +29,7 @@ function Entries({ section, data }: { section: BriefingSectionV1; data: Briefing
         className="text-[11px] text-slate-600">
         Evidence: {evidence.source_system} · {evidence.quality} · {new Date(evidence.fetched_at).toLocaleString()} · confidence {evidence.confidence}/100
       </p>)}
+      <AlertActionBar source="briefing" itemId={entry.entry_id} canAct={false} />
     </li>)}
   </ul>;
 }

@@ -121,6 +121,8 @@ export interface FeedEvent {
   entity_name: string | null;
   is_read: boolean;
   created_at: string;
+  /** Lola's 3-line finding with source links (added by the server). */
+  finding?: import('./alertActions').Finding;
 }
 
 export interface DashboardSummary {

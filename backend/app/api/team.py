@@ -40,10 +40,41 @@ _ROLE_LABELS = {
     "ar_specialist": "Accounts Receivable Specialist",
     "ap_specialist": "Accounts Payable Specialist",
     "pricing_billbacks": "Pricing & Billbacks Specialist",
+    "warehouse": "Warehouse",
+    "compliance": "Compliance",
+    "accounting": "Accounting",
 }
 InvitableRole = Literal[
     "manager", "finance_controller", "ar_specialist", "ap_specialist", "pricing_billbacks",
+    "warehouse", "compliance", "accounting",
 ]
+# Department staff roles: least-privilege sets in app/auth/rbac.py plus the
+# DepartmentRoleBoundary endpoint allowlist. Not finance roles.
+_STAFF_ROLES = frozenset({"warehouse", "compliance", "accounting"})
+
+
+def _require_role_gate_audit(db, company_id: str, stage: str, actor: str, role: str) -> None:
+    """Finance roles keep their existing gate; staff roles get their own audit."""
+    if role == "manager":
+        return
+    if role in _STAFF_ROLES:
+        _require_staff_role_audit(db, company_id, f"staff_role_{stage}_attempt", actor, role)
+    else:
+        _require_finance_audit(db, company_id, f"finance_role_{stage}_attempt", actor, role)
+
+
+def _require_staff_role_audit(db, company_id: str, event: str, actor: str, role: str) -> None:
+    """A missing audit record must block new staff-role access."""
+    try:
+        from app.utils.audit import write_audit_event
+        audit_id = write_audit_event(
+            db, company_id=company_id, event_type=event, actor_id=actor,
+            metadata={"role": role, "gate": "staging_staff_role"},
+        )
+    except Exception:
+        audit_id = None
+    if not audit_id:
+        raise HTTPException(status_code=503, detail="Staff role audit unavailable")
 
 
 def _staging_settings():
@@ -301,9 +332,7 @@ async def invite_manager(
     if existing:
         raise HTTPException(status_code=409, detail="This email already has an account")
 
-    if body.role != "manager":
-        _require_finance_audit(db, actor["company_id"], "finance_role_invite_attempt",
-                               actor["sub"], body.role)
+    _require_role_gate_audit(db, actor["company_id"], "invite", actor["sub"], body.role)
     _require_invitation_audit(db, actor["company_id"], actor["sub"], body.role,
                               "team_invitation_requested")
 
@@ -335,7 +364,8 @@ async def invite_manager(
             log.warning("Could not revoke failed invitation token")
         raise
 
-    event = "manager_invited" if body.role == "manager" else "finance_role_invited"
+    event = ("manager_invited" if body.role == "manager"
+             else "staff_role_invited" if body.role in _STAFF_ROLES else "finance_role_invited")
     _audit(db, actor["company_id"], event, actor["sub"], {"role": body.role})
     return {"status": "sent", "role": body.role, "expires_in_hours": 48}
 
@@ -369,9 +399,8 @@ async def accept_invitation(body: AcceptInviteRequest, _=Depends(require_rate_li
                        "company_id": invitation["company_id"], "role": "owner"})
     _require_invitation_audit(db, invitation["company_id"], invitation["invited_by"],
                               invitation["role"], "team_invitation_activation_requested")
-    if invitation["role"] != "manager":
-        _require_finance_audit(db, invitation["company_id"], "finance_role_activation_attempt",
-                               invitation["invited_by"], invitation["role"])
+    _require_role_gate_audit(db, invitation["company_id"], "activation",
+                             invitation["invited_by"], invitation["role"])
     try:
         created = (
             db.table("users").insert({
@@ -388,6 +417,7 @@ async def accept_invitation(body: AcceptInviteRequest, _=Depends(require_rate_li
     if not created:
         raise HTTPException(status_code=503, detail="Account activation unavailable")
     event = ("manager_invitation_accepted" if invitation["role"] == "manager"
+             else "staff_role_invitation_accepted" if invitation["role"] in _STAFF_ROLES
              else "finance_role_invitation_accepted")
     _audit(db, invitation["company_id"], event, created[0]["id"],
            {"role": invitation["role"], "invited_by": invitation["invited_by"]})

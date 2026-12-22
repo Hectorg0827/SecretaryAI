@@ -8,6 +8,9 @@ const INVITE_ROLES = [
   ['ar_specialist', 'Accounts Receivable (AR only)'],
   ['ap_specialist', 'Accounts Payable (AP only)'],
   ['pricing_billbacks', 'Pricing & Billbacks (pricing only)'],
+  ['warehouse', 'Warehouse (receiving, inbound, stock)'],
+  ['compliance', 'Compliance (compliance calendar)'],
+  ['accounting', 'Accounting (AR and AP counts)'],
 ] as const;
 type InviteRole = (typeof INVITE_ROLES)[number][0];
 

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import clsx from 'clsx';
-import { Truck, ClipboardList, FileText, PackageCheck, Warehouse, Undo2, Wrench, Ship } from 'lucide-react';
+import { Truck, ClipboardList, FileText, PackageCheck, Warehouse, Undo2, Wrench, Ship, Container } from 'lucide-react';
 
 import { ReorderQueue } from '../components/logistics/ReorderQueue';
+import { StockPlanning } from '../components/logistics/StockPlanning';
 import { ShipmentControlTower } from '../components/logistics/ShipmentControlTower';
 import { PurchaseCoveragePanel } from '../components/logistics/PurchaseCoveragePanel';
 import { PurchasingRecords } from '../components/logistics/PurchasingRecords';
@@ -17,10 +18,11 @@ import { PlanGate } from '../components/PlanUpgrade';
 
 // Shipment journeys have a provenance-backed ledger; no claims are made about live carrier feeds.
 // Final landed-cost analysis remains unavailable until financial sources are reconciled.
-type TabId = 'reorder' | 'pos' | 'receiving' | 'shipments' | 'warehouse' | 'returns' | 'tools';
+type TabId = 'reorder' | 'planning' | 'pos' | 'receiving' | 'shipments' | 'warehouse' | 'returns' | 'tools';
 
 const TABS: { id: TabId; label: string; icon: React.ElementType }[] = [
   { id: 'reorder',   label: 'Reorder Queue',    icon: ClipboardList },
+  { id: 'planning',  label: 'Stock Planning',   icon: Container     },
   { id: 'pos',       label: 'Purchase Orders',  icon: FileText      },
   { id: 'receiving', label: 'Receiving',         icon: PackageCheck  },
   { id: 'shipments', label: 'Shipments',         icon: Ship          },
@@ -110,6 +112,8 @@ function LogisticsWorkspace() {
       <div className="flex-1 overflow-auto">
         <div className="bg-white min-h-full shadow-sm">
           {activeTab === 'reorder' && <ReorderQueue onCountChange={setReorderCount} />}
+
+          {activeTab === 'planning' && <StockPlanning />}
 
           {activeTab === 'pos' && (
             <PurchasingRecords />

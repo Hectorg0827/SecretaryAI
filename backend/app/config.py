@@ -125,6 +125,10 @@ class Settings(BaseSettings):
 
     # Computer Use safety (off by default in v1; see issue #53)
     computer_use_enabled: bool = False
+    # Background research for owner watch items (reads public RSS/Atom feeds
+    # the owner configured). Off by default; findings stay unverified until a
+    # person confirms them.
+    research_watch_enabled: bool = False
     computer_use_max_steps: int = 50
     computer_use_screenshot_width: int = 1280
     computer_use_screenshot_height: int = 720

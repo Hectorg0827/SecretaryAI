@@ -55,6 +55,8 @@ jobs:
         run: .venv/bin/python -m pytest -q
       - name: Mutation-test Phase 4 security guards
         run: backend/.venv/bin/python scripts/mutation_phase4.py
+      - name: Mutation-test safety guards (kill switch, watchdog, submit guard, recipe trust)
+        run: backend/.venv/bin/python scripts/mutation_safety.py
 
   backend-browser-container:
     name: Backend Chromium container (non-root smoke)

@@ -58,6 +58,9 @@ export function AlertChannelsSection() {
   if (!state) return <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm">{error || 'Loading…'}</div>;
 
   const byId = Object.fromEntries(state.channels.map((c) => [c.channel, c])) as Record<ChannelId, ChannelState>;
+  // Follow what the server offers: if SMS is off, the only option is WhatsApp.
+  const selectedPhoneChannel: 'sms' | 'whatsapp' = byId[phoneChannel]?.available
+    ? phoneChannel : (byId.sms?.available ? 'sms' : 'whatsapp');
   const usable = (c: ChannelState) => c.available && (!c.needs_consent || c.consent?.status === 'active');
 
   const toggle = (list: 'urgent_channels' | 'routine_channels', channel: ChannelId) => {
@@ -68,11 +71,11 @@ export function AlertChannelsSection() {
 
   const save = () => run(async () => { await api.put('/api/alert-channels/preferences', state.preferences); }, 'Alert choices saved.');
   const sendCode = () => run(async () => {
-    await api.post('/api/alert-channels/phone/start', { channel: phoneChannel, phone: phone.trim(), consent: agree });
+    await api.post('/api/alert-channels/phone/start', { channel: selectedPhoneChannel, phone: phone.trim(), consent: agree });
     setCodeSent(true);
   }, 'We sent you a 6-digit code. It expires in 10 minutes.');
   const verify = () => run(async () => {
-    await api.post('/api/alert-channels/phone/verify', { channel: phoneChannel, code: code.trim() });
+    await api.post('/api/alert-channels/phone/verify', { channel: selectedPhoneChannel, code: code.trim() });
     setCodeSent(false); setCode(''); setAgree(false);
   }, 'Phone verified. You can now choose it for alerts.');
   const revoke = (channel: ChannelId) => run(async () => { await api.post(`/api/alert-channels/${channel}/revoke`, {}); }, `${CHANNEL_LABELS[channel]} alerts turned off.`);
@@ -130,7 +133,7 @@ export function AlertChannelsSection() {
       {phoneAvailable && (
         <div className="space-y-3 border-t border-slate-100 pt-4">
           <h3 className="font-semibold text-slate-800">Add your phone for text or WhatsApp alerts</h3>
-          <select aria-label="Phone channel" value={phoneChannel} onChange={(e) => setPhoneChannel(e.target.value as 'sms' | 'whatsapp')}
+          <select aria-label="Phone channel" value={selectedPhoneChannel} onChange={(e) => setPhoneChannel(e.target.value as 'sms' | 'whatsapp')}
             className="border rounded-lg px-2 py-1">
             {byId.sms?.available && <option value="sms">Text message (SMS)</option>}
             {byId.whatsapp?.available && <option value="whatsapp">WhatsApp</option>}

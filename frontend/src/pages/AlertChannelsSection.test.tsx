@@ -91,4 +91,19 @@ describe('alert channel settings', () => {
     await act(async () => off.click());
     expect(mocks.post).toHaveBeenCalledWith('/api/alert-channels/telegram/revoke', {});
   });
+
+  it('sends WhatsApp when it is the only phone channel switched on', async () => {
+    const state = baseState();
+    state.channels[2].available = false;  // sms off
+    state.channels[3].available = true;   // whatsapp on
+    mocks.get.mockResolvedValue(state);
+    const node = await render();
+    expect(node.querySelector<HTMLSelectElement>('select[aria-label="Phone channel"]')!.value).toBe('whatsapp');
+    await act(async () => setInput(node.querySelector<HTMLInputElement>('#alert-phone')!, '+13055550123'));
+    await act(async () => node.querySelector<HTMLInputElement>('#alert-consent')!.click());
+    const send = [...node.querySelectorAll('button')].find((b) => b.textContent === 'Send code')!;
+    await act(async () => send.click());
+    expect(mocks.post).toHaveBeenCalledWith('/api/alert-channels/phone/start',
+      { channel: 'whatsapp', phone: '+13055550123', consent: true });
+  });
 });

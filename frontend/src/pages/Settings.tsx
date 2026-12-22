@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
-  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, Languages, OctagonPause, Bell,
+  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, Languages, OctagonPause, Bell, Briefcase,
 } from 'lucide-react';
 import { tr, useT, type TranslationKey } from '../lib/i18n';
 import { LanguageSwitcher } from '../components/i18n/LanguageSwitcher';
@@ -14,6 +14,7 @@ import { BillingStatus, type BillingReturn } from '../components/BillingStatus';
 import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
 import { AlertChannelsSection } from './AlertChannelsSection';
+import { IndustryPackageSection } from './IndustryPackageSection';
 import { ARPreviewCheck } from '../components/ARPreviewCheck';
 import { QuietHoursSettings } from '../components/lola/QuietHoursSettings';
 import toast from 'react-hot-toast';
@@ -28,6 +29,7 @@ const SECTIONS: Section[] = [
   { id: 'language',     label: 'Language',     labelKey: 'settings.tab.language',     icon: Languages   },
   { id: 'security',     label: 'Security',     labelKey: 'settings.tab.security',     icon: ShieldCheck },
   { id: 'alerts',       label: 'Alerts',       labelKey: 'settings.tab.alerts',       icon: Bell        },
+  { id: 'industry',     label: 'Industry package', labelKey: 'settings.tab.industry', icon: Briefcase   },
   { id: 'team',         label: 'Team',         labelKey: 'settings.tab.team',         icon: Users       },
   { id: 'billing',      label: 'Billing',      labelKey: 'settings.tab.billing',      icon: CreditCard  },
 ];
@@ -796,7 +798,7 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
 function readInitialTab(role: string, billingReturn: BillingReturn | null): string {
   if (billingReturn && role === 'owner') return 'billing';
   const requested = new URLSearchParams(window.location.search).get('tab');
-  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'automation', 'language', 'security', 'alerts', 'team', 'billing']);
+  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'automation', 'language', 'security', 'alerts', 'industry', 'team', 'billing']);
   const validForManager = new Set(['integrations', 'desktop', 'automation', 'language', 'security', 'alerts']);
   const allowed = role === 'owner' ? validForOwner : validForManager;
   return requested && allowed.has(requested) ? requested : 'integrations';
@@ -807,7 +809,7 @@ export function Settings() {
   const { t } = useT();
   const sections = role === 'owner'
     ? SECTIONS
-    : SECTIONS.filter((section) => section.id !== 'billing' && section.id !== 'team' && section.id !== 'briefing');
+    : SECTIONS.filter((section) => section.id !== 'billing' && section.id !== 'team' && section.id !== 'briefing' && section.id !== 'industry');
   const [billingReturn] = useState(readBillingReturn);
   const [active, setActive] = useState(() => readInitialTab(role, billingReturn));
 
@@ -1154,6 +1156,9 @@ export function Settings() {
           )}
           {active === 'alerts' && (
             <AlertChannelsSection />
+          )}
+          {active === 'industry' && role === 'owner' && (
+            <IndustryPackageSection />
           )}
           {active === 'team' && role === 'owner' && (
             <TeamSection />

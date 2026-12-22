@@ -14,6 +14,7 @@ class _Query:
         self.payload = None
         self._limit = None
         self._order = None
+        self._single = False
 
     def select(self, *_a, **_k):
         self.op = "select"
@@ -66,6 +67,7 @@ class _Query:
         return self
 
     def maybe_single(self):
+        self._single = True
         return self
 
     def _match(self, row):
@@ -107,6 +109,8 @@ class _Query:
             matched = sorted(matched, key=lambda r: str(r.get(col) or ""), reverse=desc)
         if self._limit is not None:
             matched = matched[: self._limit]
+        if self._single:
+            return SimpleNamespace(data=copy.deepcopy(matched[0])) if matched else None
         return SimpleNamespace(data=copy.deepcopy(matched))
 
 

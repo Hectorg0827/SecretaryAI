@@ -4,6 +4,7 @@ import './lion-workspace.css';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { Sidebar } from './components/layout/Sidebar';
+import { AutomationPausedIndicator } from './components/safety/AutomationPausedIndicator';
 import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
 import { Dashboard } from './pages/Dashboard';
 import { LolaHome } from './pages/LolaHome';
@@ -106,6 +107,7 @@ function AppShell() {
       </header>
       <Sidebar mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} />
       <main className="lion-workspace min-h-0 min-w-0 flex-1 overflow-hidden">
+        <AutomationPausedIndicator />
         <Routes>
           <Route path="/" element={<RoleHome />} />
           <Route path="/dashboard" element={<Dashboard />} />

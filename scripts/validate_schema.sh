@@ -142,6 +142,12 @@ psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261024053100_private_morning_br
 psql -v ON_ERROR_STOP=1 -f scripts/test_procurement_briefing_schema.sql
 echo '✓ Procurement, QBO expiry and briefing checks passed.'
 
+echo '── validating staff roles and team workspace (tasks, onboarding, knowledge, office)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221110000_department_staff_roles.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221110100_team_workspace.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_team_workspace.sql
+echo '✓ Team workspace tenant isolation, same-company people and grants passed.'
+
 
 
 

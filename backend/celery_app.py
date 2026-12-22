@@ -34,6 +34,7 @@ app = Celery(
         "tasks.connector_health",
         "tasks.ingestion_scheduler",
         "tasks.cu_worker",
+        "tasks.team_task_reminders",
         "tasks.leadership",
         "tasks.team_link_sweep",
         "tasks.vessel_tracking",
@@ -113,6 +114,11 @@ app.conf.beat_schedule = {
     "qbo-token-refresh": {
         "task": "tasks.qbo_token_refresh.refresh_expiring_tokens",
         "schedule": crontab(minute="*/50"),
+    },
+    # Team task reminders — hourly, in-app history entries only (no email/SMS)
+    "team-task-reminders": {
+        "task": "tasks.team_task_reminders.send_all",
+        "schedule": crontab(minute=20),
     },
     # Workflow reaper — every 30 minutes, fails stuck runs
     "workflow-reaper": {

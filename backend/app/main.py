@@ -24,6 +24,7 @@ from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.middleware.request_id import RequestIDMiddleware
 from app.middleware.tenant import TenantMiddleware
 from app.middleware.finance_role_boundary import FinanceRoleBoundaryMiddleware
+from app.middleware.department_role_boundary import DepartmentRoleBoundaryMiddleware
 from app.middleware.active_session_boundary import ActiveSessionBoundaryMiddleware
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.utils.log_safety import configure_safe_transport_logging
@@ -252,6 +253,8 @@ app.add_middleware(ActiveSessionBoundaryMiddleware)
 app.add_middleware(RateLimitMiddleware, redis_url=settings.redis_url)
 app.add_middleware(TenantMiddleware)
 app.add_middleware(FinanceRoleBoundaryMiddleware)
+# Warehouse / compliance / accounting staff: same deny-by-default idea.
+app.add_middleware(DepartmentRoleBoundaryMiddleware)
 # Hard wall-clock guard against hung upstreams (DB/LLM). Generous on purpose:
 # it is a hang guard, not a latency budget — long LLM turns must not be cut.
 app.add_middleware(TimeoutMiddleware, timeout_seconds=120)
@@ -383,6 +386,8 @@ from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])
 from app.api import team as team_router
 app.include_router(team_router.router,          prefix="/api/team",           tags=["team"])
+from app.api import workspace as workspace_router
+app.include_router(workspace_router.router,     prefix="/api/workspace",      tags=["workspace"], dependencies=_PAID)
 from app.api import leadership as leadership_router
 app.include_router(leadership_router.router,    prefix="/api/leadership",     tags=["leadership"], dependencies=_PAID)
 from app.api import team_link as team_link_router

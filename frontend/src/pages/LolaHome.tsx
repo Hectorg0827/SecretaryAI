@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChatInterface } from '../components/chat/ChatInterface';
 import { OnboardingChecklist } from '../components/onboarding/OnboardingChecklist';
+import { RoleHomePanel } from '../components/workspace/RoleHomePanel';
 import { LolaOrb } from '../components/lola/LolaOrb';
 import { LolaGlyph } from '../components/lola/LolaGlyph';
 import { LionUIIcon } from '../components/lola/LionUIIcon';
@@ -46,9 +47,9 @@ function welcomeText(quality: 'ready' | 'missing' | 'unknown'): string {
 }
 
 const workspaces = [
-  { label: 'Finance', to: '/finance', roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks'] },
+  { label: 'Finance', to: '/finance', roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting'] },
   { label: 'Sales & accounts', to: '/accounts', roles: ['owner', 'manager', 'back_office'] },
-  { label: 'Inventory', to: '/inventory', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
+  { label: 'Inventory', to: '/inventory', roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse'] },
   { label: 'Logistics', to: '/logistics', roles: ['owner', 'manager', 'back_office'], module: 'logistics' },
   { label: 'Compliance', to: '/compliance', roles: ['owner', 'manager'], module: 'compliance' },
   { label: 'Insights', to: '/insights', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
@@ -291,6 +292,8 @@ export function LolaHome() {
           </section>
 
           {role === 'owner' && <OnboardingChecklist userId={userId} />}
+
+          {hasPermission('use_team_workspace') && <RoleHomePanel />}
 
           <section className="lola-home__overview" aria-labelledby="lola-overview-title">
             <div className="lola-home__section-heading">

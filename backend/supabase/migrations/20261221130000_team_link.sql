@@ -186,9 +186,19 @@ CREATE POLICY team_link_events_participant_read ON team_link_events FOR SELECT
 REVOKE ALL ON team_link_requests, team_link_preferences, team_link_auto_rules,
     team_link_company_policy, team_link_suggestions, team_link_events
     FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON team_link_requests, team_link_preferences, team_link_auto_rules,
+GRANT SELECT ON team_link_preferences, team_link_auto_rules,
     team_link_company_policy, team_link_suggestions, team_link_events
     TO authenticated;
+-- Requests: column-level SELECT only. The prepared draft (draft_answer,
+-- draft_sources, draft_prepared_at) is the responder's private working copy
+-- and is never readable by a client role, so a requester cannot see an
+-- answer before Accept/Edit, or after Decline. Only final_answer, which is
+-- set on delivery, is shared.
+GRANT SELECT (id, company_id, kind, audience, requester_user_id, responder_user_id,
+    topic, question, record_ref, urgency, trigger_kind, status, final_answer,
+    decision, decided_by, decided_at, delivered_at, requester_seen_at, expires_at,
+    reminder_sent_at, escalated_to, escalated_at, created_at, updated_at)
+    ON team_link_requests TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON team_link_requests, team_link_preferences,
     team_link_company_policy, team_link_suggestions
     TO service_role;

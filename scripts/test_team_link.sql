@@ -117,24 +117,51 @@ BEGIN
 END
 $t$;
 
+-- 3b. Unapproved drafts are never readable by client roles (requester or not).
+DO $t$
+BEGIN
+    IF has_table_privilege('authenticated', 'team_link_requests', 'SELECT') THEN
+        RAISE EXCEPTION 'FAIL: authenticated has table-wide SELECT on requests';
+    END IF;
+    IF has_column_privilege('authenticated', 'team_link_requests', 'draft_answer', 'SELECT')
+       OR has_column_privilege('authenticated', 'team_link_requests', 'draft_sources', 'SELECT')
+       OR has_column_privilege('authenticated', 'team_link_requests', 'draft_prepared_at', 'SELECT') THEN
+        RAISE EXCEPTION 'FAIL: authenticated can read draft columns';
+    END IF;
+    IF NOT has_column_privilege('authenticated', 'team_link_requests', 'final_answer', 'SELECT') THEN
+        RAISE EXCEPTION 'FAIL: participants cannot read delivered answers';
+    END IF;
+END
+$t$;
+
 -- 4. RLS: participants see their exchange; a teammate and another tenant do not.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000a002","company_id":"00000000-0000-0000-0000-0000000000a1"}', true);
 DO $t$ BEGIN
-    IF (SELECT count(*) FROM team_link_requests) <> 1 THEN RAISE EXCEPTION 'FAIL: responder cannot read'; END IF;
+    IF (SELECT count(id) FROM team_link_requests) <> 1 THEN RAISE EXCEPTION 'FAIL: responder cannot read'; END IF;
     IF (SELECT count(*) FROM team_link_events) <> 1 THEN RAISE EXCEPTION 'FAIL: responder cannot read events'; END IF;
+END $t$;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000a001","company_id":"00000000-0000-0000-0000-0000000000a1"}', true);
+DO $t$ BEGIN
+    IF (SELECT count(id) FROM team_link_requests) <> 1 THEN RAISE EXCEPTION 'FAIL: requester cannot read own request'; END IF;
+    BEGIN
+        PERFORM draft_answer FROM team_link_requests;
+        RAISE EXCEPTION 'FAIL: requester read draft_answer';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
 END $t$;
 SELECT set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000a003","company_id":"00000000-0000-0000-0000-0000000000a1"}', true);
 DO $t$ BEGIN
-    IF (SELECT count(*) FROM team_link_requests) <> 0 THEN RAISE EXCEPTION 'FAIL: bystander teammate reads'; END IF;
+    IF (SELECT count(id) FROM team_link_requests) <> 0 THEN RAISE EXCEPTION 'FAIL: bystander teammate reads'; END IF;
     IF (SELECT count(*) FROM team_link_events) <> 0 THEN RAISE EXCEPTION 'FAIL: bystander reads events'; END IF;
 END $t$;
 SELECT set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000a002","company_id":"00000000-0000-0000-0000-0000000000b1"}', true);
 DO $t$ BEGIN
-    IF (SELECT count(*) FROM team_link_requests) <> 0 THEN RAISE EXCEPTION 'FAIL: cross-tenant read'; END IF;
+    IF (SELECT count(id) FROM team_link_requests) <> 0 THEN RAISE EXCEPTION 'FAIL: cross-tenant read'; END IF;
 END $t$;
 RESET ROLE;
 

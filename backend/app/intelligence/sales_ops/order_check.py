@@ -1,0 +1,159 @@
+"""Order check before ship: stock, price book, customer licence, brand registration.
+
+Each check answers ``ok``, ``problem`` or ``unknown``. Unknown (shown as
+"unknown — verify") is used whenever the record that would prove the answer is
+missing. A missing record is never treated as OK. The overall verdict is ``ok``
+only when every check on every line is ``ok``.
+
+Brand/state rules use the existing compliance ``RulesEngine`` over the
+company's STORED registry records, so the check also works while the
+compliance module switch is off. These are registry records, not regulator
+certification.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+from typing import Any, Iterable, Mapping, Optional
+
+from .common import as_date, clean, dec, money, qty_str
+
+OK, PROBLEM, UNKNOWN = "ok", "problem", "unknown"
+UNKNOWN_LABEL = "unknown — verify"
+
+
+def _result(status: str, message: str, **extra: Any) -> dict:
+    return {"status": status, "label": UNKNOWN_LABEL if status == UNKNOWN else status,
+            "message": message, **extra}
+
+
+def check_stock(order_lines: list[dict], available: Mapping[str, Optional[Decimal]]) -> dict[str, dict]:
+    wanted: dict[str, Decimal] = defaultdict(Decimal)
+    for line in order_lines:
+        wanted[line["sku"].upper()] += dec(line.get("qty")) or Decimal("0")
+    out = {}
+    for sku, qty in wanted.items():
+        have = available.get(sku)
+        if have is None:
+            out[sku] = _result(UNKNOWN, "No stock record for this SKU", ordered=qty_str(qty))
+        elif have < qty:
+            out[sku] = _result(PROBLEM, f"Only {qty_str(have)} on hand; order needs {qty_str(qty)}",
+                               ordered=qty_str(qty), on_hand=qty_str(have))
+        else:
+            out[sku] = _result(OK, "In stock", ordered=qty_str(qty), on_hand=qty_str(have))
+    return out
+
+
+def pick_price(entries: Iterable[Mapping[str, Any]], sku: str, account_ref: str, on: date) -> Optional[dict]:
+    """Approved price-book entry in effect on ``on``; customer-specific beats general."""
+    best = None
+    for e in entries:
+        if clean(e.get("sku"), 120).upper() != sku.upper() or e.get("status") != "approved":
+            continue
+        start, end = as_date(e.get("effective_from")), as_date(e.get("effective_to"))
+        if start is None or start > on or (end is not None and end < on):
+            continue
+        customer = clean(e.get("customer_ref"), 120)
+        if customer and customer != account_ref:
+            continue
+        rank = (1 if customer else 0, start, int(e.get("revision") or 0))
+        if best is None or rank > best[0]:
+            best = (rank, e)
+    return best[1] if best else None
+
+
+def check_price(line: Mapping[str, Any], entries: list[Mapping[str, Any]], account_ref: str, on: date) -> dict:
+    price = dec(line.get("unit_price"))
+    entry = pick_price(entries, line["sku"], account_ref, on)
+    if entry is None:
+        return _result(UNKNOWN, "No approved price-book price for this SKU",
+                       order_price=money(price) if price is not None else None)
+    book = dec(entry.get("list_price_per_case"))
+    if price is None:
+        return _result(UNKNOWN, "The order has no price to compare", book_price=money(book))
+    if book is None:
+        return _result(UNKNOWN, "Price-book entry has no readable price")
+    if price.quantize(Decimal("0.01")) != book.quantize(Decimal("0.01")):
+        return _result(PROBLEM, f"Order price {money(price)} differs from price book {money(book)}",
+                       order_price=money(price), book_price=money(book), difference=money(price - book))
+    return _result(OK, "Matches price book", order_price=money(price), book_price=money(book))
+
+
+def check_customer_license(licenses: list[Mapping[str, Any]], ship_state: str, on: date) -> dict:
+    if not ship_state:
+        return _result(UNKNOWN, "No ship-to state on the order")
+    rows = [r for r in licenses if clean(r.get("state_code"), 2).upper() == ship_state]
+    if not rows:
+        return _result(UNKNOWN, f"No customer licence on file for {ship_state}")
+    for r in rows:
+        expiry = as_date(r.get("expiration_date"))
+        if r.get("status") == "active" and (expiry is None or expiry >= on):
+            return _result(OK, f"Licence {clean(r.get('license_number'), 60)} active",
+                           expires=expiry.isoformat() if expiry else None,
+                           verified=bool(r.get("verified_by")))
+    return _result(PROBLEM, f"Customer licence for {ship_state} is expired or not active")
+
+
+def check_brand_state(registry: Any, sku: str, ship_state: str, cases: int) -> dict:
+    """Run compliance RulesEngine.can_sell_product_in_state over stored records."""
+    if registry is None:
+        return _result(UNKNOWN, "Compliance records could not be read")
+    if not ship_state:
+        return _result(UNKNOWN, "No ship-to state on the order")
+    product = registry.get_product_by_sku(sku)
+    if product is None:
+        return _result(UNKNOWN, "Product is not in the compliance registry")
+    from app.intelligence.compliance.rules_engine import RulesEngine
+    result = RulesEngine(registry).can_sell_product_in_state(product.id, ship_state, max(cases, 1))
+    issues = [{"severity": i.severity.value, "issue": i.issue, "action": i.action, "category": i.category}
+              for i in result.issues]
+    if result.blockers:
+        return _result(PROBLEM, "; ".join(i.issue for i in result.blockers), issues=issues)
+    return _result(OK, "Registry records allow this product in " + ship_state, issues=issues,
+                   basis="registry_records_not_regulator_certification")
+
+
+def check_order(
+    order: Mapping[str, Any], *, available: Mapping[str, Optional[Decimal]],
+    price_entries: list[Mapping[str, Any]], customer_licenses: list[Mapping[str, Any]],
+    registry: Any, today: date,
+) -> dict:
+    lines = list(order.get("lines") or [])
+    ship_state = clean(order.get("ship_state"), 2).upper()
+    account_ref = clean(order.get("account_ref"), 150)
+    on = as_date(order.get("requested_date")) or today
+    stock = check_stock(lines, available)
+    license_ = check_customer_license(customer_licenses, ship_state, on)
+    line_results = []
+    statuses = [license_["status"]]
+    for line in lines:
+        sku = line["sku"].upper()
+        qty = dec(line.get("qty")) or Decimal("0")
+        cases = int(qty.to_integral_value()) if qty > 0 else 1
+        price = check_price(line, price_entries, account_ref, on)
+        brand = check_brand_state(registry, line["sku"], ship_state, cases)
+        unverified = bool(line.get("parsed_unverified"))
+        parse = _result(UNKNOWN, "Line was read from an email and is not confirmed") if unverified else None
+        checks = {"stock": stock[sku], "price": price, "brand_registration": brand}
+        if parse:
+            checks["line_confirmed"] = parse
+        statuses += [c["status"] for c in checks.values()]
+        line_results.append({"sku": line["sku"], "qty": line.get("qty"), "checks": checks})
+    if not lines:
+        statuses.append(UNKNOWN)
+    if PROBLEM in statuses:
+        verdict = PROBLEM
+    elif UNKNOWN in statuses:
+        verdict = UNKNOWN
+    else:
+        verdict = OK
+    return {
+        "verdict": verdict,
+        "verdict_label": {OK: "OK to ship", PROBLEM: "Problem — do not ship",
+                          UNKNOWN: UNKNOWN_LABEL}[verdict],
+        "customer_license": license_,
+        "lines": line_results,
+        "checked_for_date": on.isoformat(),
+        "ship_state": ship_state or None,
+    }

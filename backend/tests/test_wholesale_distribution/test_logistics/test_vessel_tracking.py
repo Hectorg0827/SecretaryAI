@@ -313,3 +313,47 @@ def test_provider_adapter_unknown_or_failing_is_unavailable():
     a = ProviderVesselAdapter(Failing(), {"BK-1": "ref-1"})
     assert a.get_eta("BK-1") is None and a.get_eta("OTHER") is None
     assert a.get_position("BK-1")["source"] == "unavailable"
+
+
+def test_unchanged_last_free_day_duplicate_does_not_block_eta_change_alert():
+    """Review 5010028904: a re-sent port_terms event is a duplicate, not a failed write."""
+    db, led = _DB(), _ledger()
+
+    class LfdProvider(_FakeProvider):
+        def fetch(self, ref):
+            eta = self.etas.pop(0)
+            return TrackingSnapshot("terminal49", "shp:1", eta_destination_port=eta,
+                                    last_free_day=date(2027, 1, 25))
+
+    poller = VesselTrackingPoller(db, LfdProvider([date(2027, 1, 10), date(2027, 1, 15)]),
+                                  lambda _db, cid, evs: [led.ingest(e).to_dict() for e in evs])
+    poller.sync_subscriptions(CID, led.shipments())
+    first = poller.poll_company(CID)
+    assert first.errors == 0 and first.events_applied == 2
+    second = poller.poll_company(CID)
+    assert second.errors == 0
+    assert second.events_applied == 1  # only the new ETA; port_terms was a duplicate
+    assert [a.delay_days for a in second.alerts] == [5]
+    assert db.rows[0]["last_eta"] == "2027-01-15" and db.rows[0]["last_error"] == ""
+
+
+def test_arrival_with_repeated_events_stops_subscription():
+    db, led = _DB(), _ledger()
+
+    class Arrived(_FakeProvider):
+        def fetch(self, ref):
+            return TrackingSnapshot("terminal49", "shp:1", eta_destination_port=date(2027, 1, 10),
+                                    actual_arrival=date(2027, 1, 10), last_free_day=date(2027, 1, 15))
+
+    ingest = lambda _db, cid, evs: [led.ingest(e).to_dict() for e in evs]  # noqa: E731
+    poller = VesselTrackingPoller(db, Arrived([]), ingest)
+    poller.sync_subscriptions(CID, led.shipments())
+    db.rows[0]["status"] = "active"
+    # Same events already in the ledger from an earlier, interrupted poll.
+    for e in __import__("app.intelligence.wholesale_distribution.logistics.vessel_tracking",
+                        fromlist=["snapshot_to_events"]).snapshot_to_events(
+            CID, "SHP-1", Arrived([]).fetch("x"), None):
+        led.ingest(e)
+    r = poller.poll_company(CID)
+    assert r.errors == 0 and r.events_applied == 0
+    assert db.rows[0]["status"] == "stopped" and db.rows[0]["last_eta"] == "2027-01-10"

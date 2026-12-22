@@ -461,7 +461,10 @@ class VesselTrackingPoller:
                 outcomes = self._ingest(self._db, company_id, events) if events else []
                 applied = [o for o in outcomes if o.get("applied")]
                 result.events_applied += len(applied)
-                if len(applied) != len(events):
+                # An event the ledger already holds (e.g. an unchanged last free
+                # day, re-sent every poll) is persisted, not a failed write.
+                persisted = [o for o in outcomes if o.get("applied") or o.get("duplicate")]
+                if len(outcomes) != len(events) or len(persisted) != len(events):
                     # Leave last_eta unchanged so the next poll retries the write.
                     result.errors += 1
                     self._update(company_id, row, {"provider_ref": snap.provider_ref,

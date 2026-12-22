@@ -452,3 +452,46 @@ def test_other_tenants_users_do_not_count(monkeypatch):
         "users": _team(active=1, inactive=0) + _team(active=20, inactive=0, company="tenant-b"),
     })
     assert ent.require_user_seat_available()(user=USER, db=db) is None
+
+
+def test_plan_check_never_opens_the_database_while_billing_is_off(monkeypatch):
+    """Billing off: the gate is a no-op and must not need a database at all."""
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.deps import get_db
+    from app.auth.rbac import get_current_user
+
+    _billing(monkeypatch, enabled=False)
+    app = FastAPI()
+
+    @app.get("/gated", dependencies=[Depends(ent.require_entitlement("computer_use"))])
+    def gated():
+        return {"ok": True}
+
+    def broken_db():
+        raise AssertionError("database opened while billing is off")
+
+    app.dependency_overrides[get_current_user] = lambda: USER
+    app.dependency_overrides[get_db] = broken_db
+    response = TestClient(app).get("/gated")
+    assert response.status_code == 200 and response.json() == {"ok": True}
+
+
+def test_plan_check_still_uses_the_database_when_billing_is_on(monkeypatch):
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.deps import get_db
+    from app.auth.rbac import get_current_user
+
+    _billing(monkeypatch)
+    app = FastAPI()
+
+    @app.get("/gated", dependencies=[Depends(ent.require_entitlement("logistics_pipeline"))])
+    def gated():
+        return {"ok": True}
+
+    app.dependency_overrides[get_current_user] = lambda: USER
+    app.dependency_overrides[get_db] = lambda: _sub("starter")
+    response = TestClient(app).get("/gated")
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "plan_upgrade_required"

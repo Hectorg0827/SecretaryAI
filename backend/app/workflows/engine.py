@@ -30,8 +30,13 @@ class WorkflowEngine:
         self._db = db
         self._company_id = company_id
 
+    def _ensure_running(self, operation: str) -> None:
+        from app.safety.kill_switch import KillSwitch
+        KillSwitch(self._db).ensure_allowed(self._company_id, operation)
+
     def start(self, workflow_name: str, trigger_data: dict, correlation_id: Optional[str] = None) -> str:
         """Create a new workflow run. Returns the run ID."""
+        self._ensure_running("workflow_start")
         wf = WORKFLOWS.get(workflow_name)
         if not wf:
             raise ValueError(f"Unknown workflow: {workflow_name}")
@@ -141,6 +146,7 @@ class WorkflowEngine:
 
     def advance(self, run_id: str, step_result: dict, awaiting_entity_id: Optional[str] = None) -> None:
         """Record a step result and advance to the next step."""
+        self._ensure_running("workflow_advance")
         run = self._get_run(run_id)
         if not run:
             return

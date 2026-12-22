@@ -18,7 +18,7 @@ import asyncio
 import logging
 
 from celery_app import app
-from tasks.base import get_supabase, get_active_companies, task_lock, locked_task
+from tasks.base import get_supabase, get_active_companies, task_lock, locked_task, automation_paused_for
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,8 @@ def process_pending_jobs(self):
 
     results = []
     for company in companies:
+        if automation_paused_for(db, company["id"], "cu_worker"):
+            continue
         company_id = company["id"]
         # Only process companies with computer_use_enabled
         features = company.get("features") or {}

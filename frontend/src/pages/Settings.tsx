@@ -2,8 +2,9 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
-  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, Bell,
+  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, OctagonPause, Bell,
 } from 'lucide-react';
+import { AutomationKillSwitch } from '../components/safety/AutomationKillSwitch';
 import { api, IntegrationsResponse } from '../lib/api';
 import { safeExternalHref } from '../lib/safeUrl';
 import { DEFAULT_DESKTOP_DOWNLOADS, detectUserOS } from '../components/onboarding/OnboardingChecklist';
@@ -21,6 +22,7 @@ const SECTIONS: Section[] = [
   { id: 'integrations', label: 'Integrations',    icon: Database     },
   { id: 'desktop',      label: 'Desktop App',     icon: Laptop       },
   { id: 'briefing',     label: 'Briefing',        icon: Mail         },
+  { id: 'automation',   label: 'Stop automation',  icon: OctagonPause },
   { id: 'security',     label: 'Security',         icon: ShieldCheck  },
   { id: 'alerts',       label: 'Alerts',           icon: Bell         },
   { id: 'team',         label: 'Team',             icon: Users        },
@@ -778,8 +780,8 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
 function readInitialTab(role: string, billingReturn: BillingReturn | null): string {
   if (billingReturn && role === 'owner') return 'billing';
   const requested = new URLSearchParams(window.location.search).get('tab');
-  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'security', 'alerts', 'team', 'billing']);
-  const validForManager = new Set(['integrations', 'desktop', 'security', 'alerts']);
+  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'automation', 'security', 'alerts', 'team', 'billing']);
+  const validForManager = new Set(['integrations', 'desktop', 'automation', 'security', 'alerts']);
   const allowed = role === 'owner' ? validForOwner : validForManager;
   return requested && allowed.has(requested) ? requested : 'integrations';
 }
@@ -1118,6 +1120,11 @@ export function Settings() {
           )}
           {active === 'briefing' && role === 'owner' && (
             <BriefingSection />
+          )}
+          {active === 'automation' && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <AutomationKillSwitch />
+            </div>
           )}
           {active === 'security' && (
             <>

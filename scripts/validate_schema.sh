@@ -227,3 +227,18 @@ echo '✓ Email communication tables are server-only, tenant-scoped and non-trun
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql
 echo '✓ V1–V5 baseline verified.'
+
+echo '── validating automation kill switch and tamper-evident action_log (safety workstream)'
+# Emulate Supabase's default broad table grants so the REVOKEs are really tested.
+psql -v ON_ERROR_STOP=1 -c "GRANT ALL ON TABLE public.action_log TO anon, authenticated, service_role"
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120000_automation_kill_switch.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120100_tamper_evident_action_log.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_tamper_evident_action_log.sql
+echo '✓ Kill-switch state is server-written; action_log is hash-chained, append-only and verifiable.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120200_outbound_recipient_allowlist.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120300_feature_builder_recipes.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_safety_trust_tables.sql
+echo '✓ Outbound allowlist and feature-builder recipes are tenant-scoped, server-written and trust-gated.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120400_atomic_kill_switch_change.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_atomic_kill_switch_change.sql
+echo '✓ Kill-switch state changes and their audit rows commit atomically.'

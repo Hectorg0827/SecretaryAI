@@ -3,7 +3,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from celery_app import app
-from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task
+from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for
 from app.scheduler.morning_briefing import generate_morning_briefing
 from app.scheduler.dashboard_snapshot import compute_dashboard_payload, store_snapshot
 from app.ai.data_summarizer import build_query_context
@@ -34,6 +34,8 @@ def send_morning_briefing_all(self, company_id: str | None = None):
         companies = [c for c in companies if c["id"] == company_id]
 
     for company in companies:
+        if automation_paused_for(db, company["id"], "morning_briefing"):
+            continue
         try:
             adapter = build_adapter(company)
             # Needed to read inventory sell rates for the snapshot below.

@@ -5,7 +5,7 @@ Runs every hour.
 import asyncio
 import logging
 from celery_app import app
-from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task
+from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for
 
 log = logging.getLogger(__name__)
 
@@ -18,6 +18,8 @@ def run_all(self):
     companies = get_active_companies(db)
 
     for company in companies:
+        if automation_paused_for(db, company["id"], "workflow_runner"):
+            continue
         try:
             _process_company(db, company)
         except Exception as e:

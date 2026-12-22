@@ -25,7 +25,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 
 from app.api.deps import get_db
 from app.auth.rbac import get_current_user
@@ -250,6 +250,19 @@ def upgrade_detail(feature: str, current_plan_id: Optional[str]) -> dict:
     }
 
 
+def _db_when_billing_enabled(request: Request):
+    """The database client, opened only when billing is on.
+
+    With billing off the plan checks are no-ops, so they must not need (or
+    fail on) a database connection. Honours ``app.dependency_overrides`` for
+    ``get_db`` so tests that switch billing on still use their fake database.
+    """
+    if not get_settings().billing_enabled:
+        return None
+    provider = request.app.dependency_overrides.get(get_db, get_db)
+    return provider()
+
+
 def require_entitlement(feature: str):
     """FastAPI dependency factory: 403 unless the tenant's plan includes ``feature``."""
     if feature not in FEATURE_LABELS:
@@ -257,7 +270,7 @@ def require_entitlement(feature: str):
 
     def require_entitlement_check(
         user: dict = Depends(get_current_user),
-        db=Depends(get_db),
+        db=Depends(_db_when_billing_enabled),
     ) -> dict:
         if not get_settings().billing_enabled:
             return {"feature": feature, "plan": None, "billing": "disabled"}
@@ -317,7 +330,7 @@ def require_user_seat_available():
 
     def require_entitlement_seat_check(
         user: dict = Depends(get_current_user),
-        db=Depends(get_db),
+        db=Depends(_db_when_billing_enabled),
     ) -> None:
         if not get_settings().billing_enabled:
             return None

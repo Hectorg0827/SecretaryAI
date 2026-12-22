@@ -392,6 +392,12 @@ from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])
 from app.api import team as team_router
 app.include_router(team_router.router,          prefix="/api/team",           tags=["team"])
+# Safety controls are deliberately NOT paywalled: an owner must always be able
+# to stop automation, even with a lapsed subscription.
+from app.api import safety as safety_router
+app.include_router(safety_router.router,        prefix="/api/safety",         tags=["safety"])
+from app.api import feature_builder as feature_builder_router
+app.include_router(feature_builder_router.router, prefix="/api/feature-builder", tags=["feature-builder"], dependencies=_PAID)
 from app.api import workspace as workspace_router
 app.include_router(workspace_router.router,     prefix="/api/workspace",      tags=["workspace"], dependencies=_PAID)
 from app.api import leadership as leadership_router

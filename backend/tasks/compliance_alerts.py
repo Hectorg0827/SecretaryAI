@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from celery_app import app
-from tasks.base import get_supabase, task_lock, locked_task
+from tasks.base import get_supabase, task_lock, locked_task, automation_paused_for
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +60,8 @@ def check_all(self):
     from app.scheduler.compliance_alert_check import check_compliance_alerts
 
     for company in companies:
+        if automation_paused_for(db, company["id"], "compliance_alerts"):
+            continue
         try:
             result = asyncio.run(
                 check_compliance_alerts(

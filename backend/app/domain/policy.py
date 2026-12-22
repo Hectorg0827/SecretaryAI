@@ -89,6 +89,21 @@ class PolicyEngine:
         Evaluate an ActionProposal and return an ActionDecision.
         Loads rules from DB (with in-request caching).
         """
+        # Kill switch first: while automation is paused only reads may pass.
+        if proposal.action_class != ActionClass.READ:
+            from app.safety.kill_switch import KillSwitch
+            state = KillSwitch(self._db).state(self.company_id)
+            if state.paused:
+                return ActionDecision(
+                    proposal=proposal,
+                    effect="deny",
+                    rule_id=None,
+                    rule_name="automation_paused",
+                    reason="Automation is paused for this company",
+                    approval_roles=["owner", "manager"],
+                    approval_count=1,
+                )
+
         rules = await self._load_rules()
         features = await self._load_features()
 

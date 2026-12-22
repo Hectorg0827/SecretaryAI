@@ -163,6 +163,10 @@ async def start_session(
     if user.get("role") not in ("owner", "manager"):
         raise HTTPException(status_code=403, detail="Not authorized to start a Computer Use session")
 
+    from app.safety.kill_switch import KillSwitch
+    if KillSwitch(db).is_paused(user["company_id"]):
+        raise HTTPException(status_code=423, detail="Automation is paused for your company")
+
     company = db.table("companies").select("*").eq("id", user["company_id"]).execute()
     if not company.data:
         raise HTTPException(status_code=404, detail="Company not found")

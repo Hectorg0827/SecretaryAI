@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from celery_app import app
-from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task
+from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for
 from app.scheduler.inventory_alert_check import check_and_alert_inventory
 
 log = logging.getLogger(__name__)
@@ -17,6 +17,8 @@ def check_all(self):
     from app.scheduler.dashboard_snapshot import store_snapshot
 
     for company in companies:
+        if automation_paused_for(db, company["id"], "inventory_alerts"):
+            continue
         try:
             adapter = build_adapter(company)
             # action_engine requires async context; pass None — alerts are

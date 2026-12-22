@@ -12,7 +12,7 @@ import logging
 from datetime import date, datetime, timezone
 
 from celery_app import app
-from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task  # noqa: F401
+from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for  # noqa: F401
 from app.scheduler.weekly_report import (
     WeeklyReportGenerationFailed,
     collect_weekly_figures,
@@ -38,6 +38,8 @@ def send_weekly_report_all(self):
 
     summary = {"stored": 0, "failed": 0, "notified": 0}
     for company in companies:
+        if automation_paused_for(db, company["id"], "weekly_report"):
+            continue
         outcome = run_company_weekly_report(
             company, db=db, adapter_factory=build_adapter, today=today,
         )

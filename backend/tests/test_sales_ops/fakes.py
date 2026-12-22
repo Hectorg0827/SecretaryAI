@@ -11,6 +11,7 @@ class _Query:
         self.db, self.table, self.filters, self.op, self.payload = db, table, [], "select", None
         self.kw = {}
         self._limit = None
+        self._range = None
 
     def select(self, *_a, **_k):
         self.op = "select"; return self
@@ -24,8 +25,14 @@ class _Query:
     def gte(self, col, val):
         self.filters.append(lambda r, c=col, v=val: str(r.get(c) or "") >= str(v)); return self
 
+    def lt(self, col, val):
+        self.filters.append(lambda r, c=col, v=val: str(r.get(c) or "") < str(v)); return self
+
     def order(self, *_a, **_k):
         return self
+
+    def range(self, start, end):
+        self._range = (start, end); return self
 
     def limit(self, n):
         self._limit = n; return self
@@ -45,6 +52,8 @@ class _Query:
         rows = self.db.tables.setdefault(self.table, [])
         if self.op == "select":
             out = [copy.deepcopy(r) for r in rows if all(f(r) for f in self.filters)]
+            if self._range:
+                out = out[self._range[0]: self._range[1] + 1]
             return SimpleNamespace(data=out[: self._limit] if self._limit else out)
         if self.op == "update":
             hit = [r for r in rows if all(f(r) for f in self.filters)]

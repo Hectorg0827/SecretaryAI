@@ -8,9 +8,9 @@ always routed to ``needs_review``.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Literal, Optional, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +24,12 @@ from ._shared import db_rows, first_row, is_rep_scoped, perms, rep_owns_account,
 log = logging.getLogger(__name__)
 router = APIRouter()
 ORDER_FIELDS = "*"
+# Market / channel values; must match oq.CHANNELS and the database CHECK.
+Channel = Literal["on_premise", "off_premise", "retail_chain", "ecommerce", "export", "other"]
+if set(get_args(Channel)) != set(oq.CHANNELS):  # import-time drift guard
+    raise RuntimeError("order channel values are out of step with order_queue.CHANNELS")
+SUMMARY_PAGE = 1000
+SUMMARY_MAX_PAGES = 50
 
 
 def _desk(user: dict) -> bool:
@@ -82,6 +88,7 @@ class OrderIn(BaseModel):
     requested_date: Optional[date] = None
     lines: list[LineIn] = Field(min_length=1, max_length=200)
     notes: str = Field(default="", max_length=1000)
+    channel: Optional[Channel] = None
 
 
 @router.post("")
@@ -168,6 +175,47 @@ async def list_orders(status: Optional[str] = Query(None), limit: int = Query(10
     return {"orders": found, "counts": counts}
 
 
+@router.get("/by-channel")
+async def sales_by_channel(
+    start: Optional[date] = Query(None), end: Optional[date] = Query(None),
+    user: dict = Depends(get_current_user), db=Depends(get_db),
+):
+    """Order value per market/channel for the caller's company only.
+
+    The order desk sees every order; a sales rep sees only orders assigned to
+    them. Dates filter on when the order entered the queue (UTC days).
+    """
+    _require_desk_or_rep(user)
+    if start and end and end < start:
+        raise HTTPException(422, "Period end is before its start")
+
+    def page(offset: int):
+        q = (db.table("order_queue").select("id,channel,status,lines,created_at")
+             .eq("company_id", user["company_id"]))
+        if not _desk(user):
+            q = q.eq("assigned_rep_id", user.get("sub"))
+        if start:
+            q = q.gte("created_at", start.isoformat())
+        if end:
+            q = q.lt("created_at", (end + timedelta(days=1)).isoformat())
+        return q.order("created_at", desc=True).order("id").range(offset, offset + SUMMARY_PAGE - 1).execute()
+
+    found: list[dict] = []
+    complete = False
+    for n in range(SUMMARY_MAX_PAGES):
+        batch = db_rows(lambda o=n * SUMMARY_PAGE: page(o), "Order queue")
+        found.extend(batch)
+        if len(batch) < SUMMARY_PAGE:
+            complete = True
+            break
+    if not complete:
+        raise HTTPException(422, "Too many orders for one summary; choose a shorter period")
+    result = oq.channel_summary(found)
+    return {**result, "scope": "all_orders" if _desk(user) else "own_orders",
+            "period": {"start": start.isoformat() if start else None, "end": end.isoformat() if end else None},
+            "source_system": "order_queue", "as_of": datetime.now(timezone.utc).isoformat()}
+
+
 @router.get("/{order_id}")
 async def get_order(order_id: str, user: dict = Depends(get_current_user), db=Depends(get_db)):
     _require_desk_or_rep(user)
@@ -181,6 +229,7 @@ class ConfirmIn(BaseModel):
     ship_state: str = Field(min_length=2, max_length=2)
     requested_date: Optional[date] = None
     lines: list[LineIn] = Field(min_length=1, max_length=200)
+    channel: Optional[Channel] = None
 
 
 @router.post("/{order_id}/confirm")
@@ -195,11 +244,28 @@ async def confirm_order(order_id: str, body: ConfirmIn, user: dict = Depends(get
         confirmed = oq.structured_order("manual", row["source_ref"], body.model_dump(mode="json"))
     except oq.OrderQueueError as exc:
         raise HTTPException(422, str(exc)) from None
-    return _update(db, user, order_id, "needs_review", {
+    changes = {
         "account_ref": confirmed.account_ref, "account_name": confirmed.account_name,
         "ship_state": confirmed.ship_state, "requested_date": confirmed.requested_date,
         "lines": [line.as_dict() for line in confirmed.lines], "status": "new", "check_result": None,
-    })
+    }
+    if confirmed.channel is not None:
+        changes["channel"] = confirmed.channel
+    return _update(db, user, order_id, "needs_review", changes)
+
+
+class ChannelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    channel: Optional[Channel]
+
+
+@router.post("/{order_id}/channel")
+async def set_channel(order_id: str, body: ChannelIn, user: dict = Depends(get_current_user),
+                      db=Depends(get_db)):
+    """Set or clear (null = unassigned) an order's market/channel. Status is unchanged."""
+    _require_desk_or_rep(user)
+    row = load_order(db, user, order_id)
+    return _update(db, user, order_id, row.get("status", ""), {"channel": body.channel})
 
 
 def _update(db, user: dict, order_id: str, expected_status: str, changes: dict) -> dict:

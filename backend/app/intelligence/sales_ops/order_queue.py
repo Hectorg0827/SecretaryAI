@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Mapping, Optional
 
-from .common import as_date, clean, dec, qty_str, money
+from .common import as_date, clean, dec, money, pct, qty_str
 
 SOURCES = ("email", "phone", "rep", "shopify", "manual")
 STATUSES = (
@@ -34,6 +34,13 @@ TRANSITIONS: dict[str, frozenset[str]] = {
 }
 MAX_LINES = 200
 MAX_EXCERPT = 2000
+# Market / channel an order was sold into. NULL in the database = "unassigned".
+# Must match ck_order_queue_channel in 20261222170000_sales_order_channel.sql.
+CHANNELS = ("on_premise", "off_premise", "retail_chain", "ecommerce", "export", "other")
+UNASSIGNED = "unassigned"
+# Orders left out of the by-channel sales summary: not yet confirmed by a
+# person, or cancelled.
+SUMMARY_EXCLUDED_STATUSES = frozenset({"needs_review", "cancelled"})
 
 
 class OrderQueueError(ValueError):
@@ -69,9 +76,10 @@ class QueueOrder:
     raw_excerpt: str = ""          # untrusted, display-only
     status: str = "new"
     warnings: list[str] = field(default_factory=list)
+    channel: Optional[str] = None
 
     def as_row(self) -> dict:
-        return {
+        row = {
             "source": self.source, "source_ref": self.source_ref,
             "account_ref": self.account_ref, "account_name": self.account_name,
             "ship_state": self.ship_state, "requested_date": self.requested_date,
@@ -79,6 +87,11 @@ class QueueOrder:
             "raw_excerpt": self.raw_excerpt, "status": self.status,
             "intake_warnings": self.warnings,
         }
+        # Only written when set, so intake keeps working on a database that has
+        # not yet applied the channel migration.
+        if self.channel is not None:
+            row["channel"] = self.channel
+        return row
 
 
 def can_transition(current: str, target: str) -> bool:
@@ -90,6 +103,15 @@ def _qty(value: Any) -> Decimal:
     if q is None or q <= 0 or q > Decimal("1000000"):
         raise OrderQueueError("Each line needs a positive quantity")
     return q
+
+
+def channel_value(value: Any) -> Optional[str]:
+    """A known channel, or None for "unassigned". Unknown values are refused."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or value not in CHANNELS:
+        raise OrderQueueError("channel must be one of: " + ", ".join(CHANNELS))
+    return value
 
 
 def _state(value: Any) -> str:
@@ -126,7 +148,70 @@ def structured_order(source: str, source_ref: str, payload: Mapping[str, Any]) -
         ship_state=_state(payload.get("ship_state")),
         requested_date=requested.isoformat() if requested else None,
         lines=lines, notes=clean(payload.get("notes"), 1000), status="new",
+        channel=channel_value(payload.get("channel")),
     )
+
+
+def channel_summary(orders: list[Mapping[str, Any]]) -> dict:
+    """Order value by channel, in exact Decimal arithmetic.
+
+    Value = sum of qty x unit_price over each order's lines, rounded half-up to
+    cents only once, per bucket. The total is the exact sum of those rounded
+    bucket values, so the rows always reconcile to the total. Lines without a price are counted, never
+    guessed: a bucket with any unpriced line is marked ``value_complete: False``.
+    Orders with no channel fall in the ``unassigned`` bucket. Cancelled and
+    still-unconfirmed (needs_review) orders are left out.
+    """
+    buckets: dict[str, dict] = {}
+    excluded = 0
+    for order in orders:
+        if str(order.get("status") or "") in SUMMARY_EXCLUDED_STATUSES:
+            excluded += 1
+            continue
+        raw_channel = order.get("channel")
+        key = raw_channel if raw_channel in CHANNELS else UNASSIGNED
+        b = buckets.setdefault(key, {"orders": 0, "value": Decimal("0"), "cases": Decimal("0"),
+                                     "lines": 0, "unpriced_lines": 0})
+        b["orders"] += 1
+        for line in order.get("lines") or []:
+            if not isinstance(line, Mapping):
+                continue
+            qty = dec(line.get("qty"))
+            if qty is None:
+                b["unpriced_lines"] += 1
+                continue
+            b["lines"] += 1
+            b["cases"] += qty
+            price = dec(line.get("unit_price")) if line.get("unit_price") not in (None, "") else None
+            if price is None:
+                b["unpriced_lines"] += 1
+                continue
+            b["value"] += qty * price
+    order_keys = [c for c in CHANNELS if c in buckets] + ([UNASSIGNED] if UNASSIGNED in buckets else [])
+    # Round each channel once, then total the ROUNDED values so the displayed
+    # rows always add up exactly to the displayed total; shares use the same.
+    rounded = {key: Decimal(money(buckets[key]["value"])) for key in order_keys}
+    total = sum(rounded.values(), Decimal("0"))
+    rows_out = []
+    for key in order_keys:
+        b = buckets[key]
+        share = pct(rounded[key], total)
+        rows_out.append({
+            "channel": key, "orders": b["orders"], "value": money(rounded[key]), "cases": qty_str(b["cases"]),
+            "lines": b["lines"], "unpriced_lines": b["unpriced_lines"],
+            "value_complete": b["unpriced_lines"] == 0, "share_pct": share,
+        })
+    return {
+        "channels": rows_out,
+        "total_value": money(total),
+        "total_orders": sum(b["orders"] for b in buckets.values()),
+        "value_complete": all(r["value_complete"] for r in rows_out),
+        "excluded_orders": excluded,
+        "basis": ("Order value = quantity x price per case on each order line, exact to the cent. "
+                  "Lines without a price are counted but not valued. Cancelled orders and orders "
+                  "still waiting for review are left out. Orders with no channel are 'unassigned'. "
+                  "This is order-desk value, not invoiced or accounting-reconciled revenue."),
+    }
 
 
 # Fixed patterns. Order matters; the first match on a line wins.

@@ -36,8 +36,20 @@ export interface OrderCheck {
   verdict: CheckStatus; verdict_label: string; customer_license: CheckResult;
   lines: { sku: string; qty: string; checks: Record<string, CheckResult> }[];
 }
+/** Market / channel an order was sold into. Must match the backend CHANNELS. */
+export const ORDER_CHANNELS = ['on_premise', 'off_premise', 'retail_chain', 'ecommerce', 'export', 'other'] as const;
+export type OrderChannel = typeof ORDER_CHANNELS[number];
+export interface ChannelRow {
+  channel: OrderChannel | 'unassigned'; orders: number; value: string; cases: string; lines: number;
+  unpriced_lines: number; value_complete: boolean; share_pct: string | null;
+}
+export interface ChannelSummary {
+  channels: ChannelRow[]; total_value: string; total_orders: number; value_complete: boolean;
+  excluded_orders: number; basis: string; scope: string; as_of: string;
+}
 export interface QueueOrder {
   id: string; source: string; source_ref: string; account_ref: string; account_name: string;
+  channel?: OrderChannel | null;
   ship_state: string; requested_date: string | null; delivery_date: string | null; status: string;
   hold_reason: string; lines: QueueLine[]; raw_excerpt: string; intake_warnings: string[];
   check_result: OrderCheck | null;
@@ -80,6 +92,8 @@ export const salesOps = {
   importShopify: () => api.post<{ imported: QueueOrder[]; duplicates: number }>(`${base}/orders/import/shopify`, {}),
   confirmOrder: (id: string, body: unknown) => api.post<QueueOrder>(`${base}/orders/${id}/confirm`, body),
   checkOrder: (id: string) => api.post<QueueOrder>(`${base}/orders/${id}/check`, {}),
+  setChannel: (id: string, channel: OrderChannel | null) => api.post<QueueOrder>(`${base}/orders/${id}/channel`, { channel }),
+  byChannel: () => api.get<ChannelSummary>(`${base}/orders/by-channel`),
   setStatus: (id: string, body: Record<string, unknown>) => api.post<QueueOrder>(`${base}/orders/${id}/status`, body),
   plan: (date: string) => api.get<{ plans: DeliveryPlan[]; geocoder_enabled: boolean }>(`${base}/delivery/plan?${q({ date })}`),
   savePlan: (date: string, zone: string) => api.post<{ orders_scheduled: number }>(`${base}/delivery/plan/${date}/save`, { zone }),

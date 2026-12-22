@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../hooks/useAuth';
+import { useT } from '../lib/i18n';
 import {
-  salesOps, checkBadge,
-  type AccountExplain, type Contest, type DeliveryPlan, type DormantAccount, type LeaderRow,
+  salesOps, checkBadge, ORDER_CHANNELS,
+  type AccountExplain, type ChannelRow, type ChannelSummary, type Contest, type OrderChannel, type DeliveryPlan, type DormantAccount, type LeaderRow,
   type Payout, type QueueOrder, type ReturnsAnalytics, type SalesResponse, type ScorecardResponse,
 } from '../lib/salesOps';
 
@@ -295,14 +296,76 @@ export function ApproveOrderForm({ onSubmit }: { onSubmit: (body: Record<string,
   );
 }
 
+const isChannel = (value: string): value is OrderChannel => (ORDER_CHANNELS as readonly string[]).includes(value);
+
+/** Channel picker; the empty option means "unassigned". */
+export function ChannelSelect({ value, onChange, label }: {
+  value: OrderChannel | '' | null | undefined; onChange: (channel: OrderChannel | null) => void; label: string;
+}) {
+  const { t } = useT();
+  return (
+    <select aria-label={label} className={input} value={value ?? ''}
+      onChange={(e) => onChange(isChannel(e.target.value) ? e.target.value : null)}>
+      <option value="">{t('salesChannel.unassigned')}</option>
+      {ORDER_CHANNELS.map((c) => <option key={c} value={c}>{t(`salesChannel.${c}`)}</option>)}
+    </select>
+  );
+}
+
+/** Order value per channel. Amounts are exact decimal strings from the server, shown as-is. */
+export function ChannelBreakdown({ summary, failed }: { summary: ChannelSummary | null; failed?: boolean }) {
+  const { t } = useT();
+  if (failed) return <p className="text-sm text-amber-800">{t('salesChannel.unavailable')}</p>;
+  if (!summary) return null;
+  if (summary.channels.length === 0) return <p className="text-sm text-slate-500">{t('salesChannel.empty')}</p>;
+  const name = (row: ChannelRow) => t(`salesChannel.${row.channel}`);
+  return (
+    <div>
+      <table className="w-full text-left text-sm" aria-label={t('salesChannel.title')}>
+        <thead><tr className="text-xs text-slate-500">
+          <th>{t('salesChannel.label')}</th><th>{t('salesChannel.orders')}</th>
+          <th>{t('salesChannel.value')}</th><th>{t('salesChannel.share')}</th>
+        </tr></thead>
+        <tbody>
+          {summary.channels.map((row) => (
+            <tr key={row.channel} className="border-t border-slate-100">
+              <td>{name(row)}</td><td>{row.orders}</td>
+              <td>${row.value}{!row.value_complete && <span className="text-amber-700"> *</span>}</td>
+              <td>{row.share_pct === null ? '—' : `${row.share_pct}%`}</td>
+            </tr>
+          ))}
+          <tr className="border-t font-semibold">
+            <td>{t('salesChannel.total')}</td><td>{summary.total_orders}</td><td>${summary.total_value}</td><td />
+          </tr>
+        </tbody>
+      </table>
+      {!summary.value_complete && (
+        <p className="mt-1 text-xs text-amber-700">* {t('salesChannel.unpriced', {
+          count: summary.channels.reduce((n, r) => n + r.unpriced_lines, 0) })}</p>
+      )}
+      <p className="mt-1 text-xs text-slate-500">{t('salesChannel.basis')}</p>
+    </div>
+  );
+}
+
 function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean }) {
+  const { t } = useT();
   const [orders, setOrders] = useState<QueueOrder[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({ account_ref: '', ship_state: '', sku: '', qty: '', unit_price: '' });
+  const [form, setForm] = useState<{ account_ref: string; ship_state: string; sku: string; qty: string;
+    unit_price: string; channel: OrderChannel | '' }>({ account_ref: '', ship_state: '', sku: '', qty: '', unit_price: '', channel: '' });
   const [approving, setApproving] = useState<string | null>(null);
+  const [summary, setSummary] = useState<ChannelSummary | null>(null);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const load = useCallback(() => {
     salesOps.orders().then((r) => { setOrders(r.orders); setCounts(r.counts); }).catch((e) => setError(errText(e)));
+    salesOps.byChannel()
+      .then((r) => {
+        const ok = Array.isArray(r?.channels);
+        setSummary(ok ? r : null); setSummaryFailed(!ok);
+      })
+      .catch(() => { setSummary(null); setSummaryFailed(true); });
   }, []);
   useEffect(() => { load(); }, [load]);
   const run = (p: Promise<unknown>) => { setError(null); p.then(load).catch((e) => setError(errText(e))); };
@@ -312,6 +375,7 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
       source: desk ? 'phone' : 'rep', source_ref: `ui-${Date.now()}`, account_ref: form.account_ref,
       ship_state: form.ship_state.toUpperCase(),
       lines: [{ sku: form.sku, qty: form.qty, unit_price: form.unit_price || null }],
+      ...(form.channel ? { channel: form.channel } : {}),
     }));
   };
   return (
@@ -330,8 +394,12 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
           <input aria-label="SKU" placeholder="SKU" className={input} value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
           <input aria-label="Cases" placeholder="Cases" className={`${input} w-20`} value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} />
           <input aria-label="Price per case" placeholder="Price/case" className={`${input} w-24`} value={form.unit_price} onChange={(e) => setForm({ ...form, unit_price: e.target.value })} />
+          <ChannelSelect label={t('salesChannel.choose')} value={form.channel} onChange={(c) => setForm({ ...form, channel: c ?? '' })} />
           <button className={btn} type="submit">Add</button>
         </form>
+      </Panel>
+      <Panel title={t('salesChannel.title')}>
+        <ChannelBreakdown summary={summary} failed={summaryFailed} />
       </Panel>
       <Panel title="Queue">
         {orders.length === 0 && <p className="text-sm text-slate-500">No orders in the queue.</p>}
@@ -342,6 +410,10 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
                 <span className="font-medium">{o.account_name || o.account_ref || 'Unknown account'}</span>
                 <span className="rounded bg-slate-100 px-1.5 text-xs">{o.source}</span>
                 <span className="rounded bg-blue-50 px-1.5 text-xs text-blue-700">{o.status}</span>
+                {o.status !== 'cancelled' && (
+                  <ChannelSelect label={`${t('salesChannel.label')}: ${o.account_name || o.account_ref || o.id}`}
+                    value={o.channel} onChange={(c) => run(salesOps.setChannel(o.id, c))} />
+                )}
                 {o.hold_reason && <span className="text-xs text-amber-700">{o.hold_reason}</span>}
                 <span className="text-xs text-slate-500">{o.lines.map((l) => `${l.qty}× ${l.sku}`).join(', ')}</span>
                 {desk && (

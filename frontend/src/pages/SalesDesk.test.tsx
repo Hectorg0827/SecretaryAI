@@ -2,8 +2,9 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../lib/api';
-import { checkBadge } from '../lib/salesOps';
-import { CheckSummary, SalesDesk } from './SalesDesk';
+import { useLanguageStore } from '../lib/i18n';
+import { checkBadge, type ChannelSummary } from '../lib/salesOps';
+import { ChannelBreakdown, CheckSummary, SalesDesk } from './SalesDesk';
 import { Simulate } from 'react-dom/test-utils';
 
 let root: Root | undefined;
@@ -168,5 +169,74 @@ describe('order queue review flows', () => {
   it('a sales rep gets no confirm or approve controls', async () => {
     const { el } = await openOrders('sales_rep', { ...ORDER, status: 'needs_review' });
     expect(el.querySelector('form[aria-label="Confirm order"]')).toBeNull();
+  });
+});
+
+const SUMMARY: ChannelSummary = {
+  channels: [
+    { channel: 'on_premise', orders: 2, value: '10.29', cases: '6', lines: 4, unpriced_lines: 0, value_complete: true, share_pct: '29.2' },
+    { channel: 'unassigned', orders: 1, value: '25.00', cases: '3', lines: 2, unpriced_lines: 1, value_complete: false, share_pct: '70.8' },
+  ],
+  total_value: '35.29', total_orders: 3, value_complete: false, excluded_orders: 1,
+  basis: '', scope: 'all_orders', as_of: '2026-12-22T00:00:00Z',
+};
+
+describe('orders by channel', () => {
+  afterEach(() => { useLanguageStore.setState({ lang: 'en' }); });
+
+  it('shows exact per-channel values, the unassigned bucket and the unpriced note', async () => {
+    const el = await mount(<ChannelBreakdown summary={SUMMARY} />);
+    const text = el.textContent ?? '';
+    expect(text).toContain('On-premise');
+    expect(text).toContain('$10.29');
+    expect(text).toContain('Unassigned');
+    expect(text).toContain('$25.00 *');
+    expect(text).toContain('$35.29');
+    expect(text).toContain('1 line(s) without a price');
+  });
+
+  it('renders in Spanish and says when nothing could be calculated', async () => {
+    useLanguageStore.setState({ lang: 'es' });
+    const el = await mount(<ChannelBreakdown summary={SUMMARY} />);
+    expect(el.textContent).toContain('Sin asignar');
+    expect(el.textContent).toContain('Pedidos');
+    await act(async () => root?.render(<ChannelBreakdown summary={null} failed />));
+    expect(el.textContent).toContain('no se calculó nada');
+  });
+
+  it('sends the chosen channel on a new order and when re-tagging an order', async () => {
+    signIn('back_office');
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path.includes('/orders/by-channel')) return SUMMARY;
+      if (path.includes('/orders')) return { orders: [{ ...ORDER, source: 'phone', status: 'new', account_name: 'Bar Uno', channel: null }], counts: {} };
+      return {};
+    });
+    const post = vi.spyOn(api, 'post').mockResolvedValue({});
+    const el = await mount(<SalesDesk />);
+    expect(el.textContent).toContain('Sales by channel');
+    expect(el.textContent).toContain('$35.29');
+
+    const choose = (label: string, value: string) => {
+      const node = el.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+      if (!node) throw new Error(`missing select ${label}`);
+      node.value = value;
+      Simulate.change(node);
+    };
+    await act(async () => { choose('Channel: Bar Uno', 'retail_chain'); });
+    await flush();
+    expect(post).toHaveBeenCalledWith('/api/sales-ops/orders/o1/channel', { channel: 'retail_chain' });
+
+    await act(async () => {
+      setInput(el, 'Account', 'c1');
+      setInput(el, 'SKU', 'W1');
+      setInput(el, 'Cases', '2');
+      choose('Channel (optional)', 'export');
+    });
+    const form = el.querySelector<HTMLInputElement>('[aria-label="Account"]')!.closest('form')!;
+    await act(async () => { Simulate.submit(form); });
+    await flush();
+    expect(post).toHaveBeenCalledWith('/api/sales-ops/orders', expect.objectContaining({
+      account_ref: 'c1', channel: 'export', lines: [{ sku: 'W1', qty: '2', unit_price: null }],
+    }));
   });
 });

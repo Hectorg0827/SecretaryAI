@@ -281,8 +281,9 @@ jobs:
   connector:
     name: QB Desktop connector (package + selfcheck)
     runs-on: ubuntu-latest
-    # The connector is NOT bundled into installers. Keep its packaging and
-    # regression tests maintained in case the product strategy changes.
+    # The connector is bundled into the Windows installer only
+    # (desktop/src-tauri/tauri.windows.conf.json; staged by
+    # scripts/build_qb_connector.py in release-desktop.yml).
     #
     # It matters more than it looks: the Conductor adapter lives in the backend
     # and is loaded by a dynamic import, so PyInstaller cannot see it without
@@ -307,6 +308,10 @@ jobs:
         run: pyinstaller --clean --noconfirm connector/connector.spec
       - name: Selfcheck the packaged executable
         run: ./dist/SecretaryAIConnector --selfcheck
+      - name: Installer staging script builds, selfchecks and stages
+        run: |
+          python scripts/build_qb_connector.py --work-dir "$RUNNER_TEMP/connector-build"
+          test -f desktop/src-tauri/resources/SecretaryAIConnector
 
   versions:
     name: Version consistency

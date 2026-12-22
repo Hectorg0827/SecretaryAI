@@ -99,6 +99,8 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             # Only after the briefing was produced: remember what it reported.
             if alert_result is not None:
                 save_alert_history(db, company["id"], alert_result)
+            # Short summary by SMS / WhatsApp to leaders who chose those channels.
+            _send_briefing_text(db, company["id"], alert_result)
             if briefed_findings:
                 try:
                     from app.leadership.research import mark_briefed
@@ -111,6 +113,23 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             )
         except Exception as e:
             log.error("Morning briefing failed for %s: %s", company["id"], type(e).__name__)
+
+
+def _send_briefing_text(db, company_id: str, alert_result) -> None:
+    """Best effort: a failed text never affects the briefing itself."""
+    from app.alert_delivery.company_alerts import (
+        briefing_key, briefing_text_builder, send_company_text_alert,
+    )
+
+    try:
+        now = datetime.now(timezone.utc)
+        asyncio.run(send_company_text_alert(
+            db, company_id=company_id, alert_type="morning_briefing", severity="routine",
+            idempotency_key=briefing_key(now), build_text=briefing_text_builder(alert_result),
+            now=now,
+        ))
+    except Exception as exc:
+        log.warning("Briefing text not sent for %s: %s", company_id, type(exc).__name__)
 
 
 def _payload_to_text(payload: dict, company_name: str) -> str:

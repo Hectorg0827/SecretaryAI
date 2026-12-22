@@ -301,9 +301,12 @@ def held_alerts_for_briefing(db, company_id: str, *, now: datetime, limit: int =
             .limit(limit)
             .execute()
         )
-        return list(getattr(result, "data", None) or [])
+        rows = list(getattr(result, "data", None) or [])
     except Exception:
         return []
+    # Held SMS / WhatsApp copies of the briefing or a stock alert are sent by
+    # release_due_alerts; they are not listed in the briefing as well.
+    return [r for r in rows if not str((r or {}).get("alert_type") or "").startswith("text.")]
 
 
 def held_alerts_to_text(rows: list[dict]) -> str:
@@ -327,21 +330,20 @@ async def release_due_alerts(db, *, now: datetime | None = None, limit: int = 50
     two workers can never send the same held alert twice. A claim is final only
     when the push service accepts the message: if the push fails or raises, the
     claim is undone so the alert is retried on the next run and still appears
-    in the morning briefing. While push delivery is switched off nothing is
-    claimed at all."""
+    in the morning briefing. While push delivery is switched off no push is
+    claimed at all. Held SMS / WhatsApp texts (alert_type ``text.*``) are sent
+    through the alert delivery dispatcher instead, whatever the push switch."""
     from app.api.notifications import send_push_notifications
     from app.config import get_settings
 
     now = now or datetime.now(timezone.utc)
     claim_mark = now.isoformat()
     summary = {"due": 0, "released": 0, "users_notified": 0, "returned_for_retry": 0}
-    if not get_settings().secretaryai_push_delivery_enabled:
-        summary["push_disabled"] = True
-        return summary
+    push_on = bool(get_settings().secretaryai_push_delivery_enabled)
     try:
         due = (
             db.table("lola_deferred_alerts")
-            .select("id,company_id,user_id,title")
+            .select("id,company_id,user_id,alert_type,title,body,data")
             .is_("released_at", "null")
             .lte("release_at", claim_mark)
             .order("release_at")
@@ -350,6 +352,15 @@ async def release_due_alerts(db, *, now: datetime | None = None, limit: int = 50
         ).data or []
     except Exception:
         log.warning("Alert release: held alerts unavailable")
+        return summary
+    from app.alert_delivery.company_alerts import is_held_text
+
+    texts = [r for r in due if is_held_text(r)]
+    due = [r for r in due if not is_held_text(r)]
+    if texts:
+        summary["texts"] = await _release_held_texts(db, texts, claim_mark)
+    if not push_on:
+        summary["push_disabled"] = True
         return summary
     summary["due"] = len(due)
     per_user: dict[tuple[str, str], list[tuple[str, str]]] = {}
@@ -391,3 +402,42 @@ async def release_due_alerts(db, *, now: datetime | None = None, limit: int = 50
             except Exception:
                 log.warning("Alert release: could not return a held alert for retry")
     return summary
+
+
+async def _release_held_texts(db, rows: list[dict], claim_mark: str) -> dict:
+    """Send held SMS / WhatsApp texts (see alert_delivery.company_alerts).
+
+    Same claim rule as pushes: a row is claimed with a conditional update so
+    two workers never send it twice. Once the delivery ran, its result is in
+    alert_deliveries and the claim stays (the original delivery key also
+    stops a second send). Only an unexpected error returns the row for retry.
+    """
+    from app.alert_delivery.company_alerts import release_held_text
+
+    out = {"due": len(rows), "released": 0, "sent": 0, "returned_for_retry": 0}
+    for row in rows:
+        try:
+            claimed = (
+                db.table("lola_deferred_alerts").update({"released_at": claim_mark})
+                .eq("id", row["id"]).eq("company_id", row["company_id"])
+                .is_("released_at", "null").execute()
+            )
+        except Exception:
+            continue
+        if not getattr(claimed, "data", None):
+            continue
+        try:
+            result = await release_held_text(db, row)
+        except Exception:
+            log.warning("Alert release: held text failed; returned for retry")
+            try:
+                db.table("lola_deferred_alerts").update({"released_at": None}) \
+                    .eq("id", row["id"]).eq("company_id", row["company_id"]) \
+                    .eq("released_at", claim_mark).execute()
+                out["returned_for_retry"] += 1
+            except Exception:
+                log.warning("Alert release: could not return a held text for retry")
+            continue
+        out["released"] += 1
+        out["sent"] += int(result.get("sent") or 0)
+    return out

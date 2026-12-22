@@ -4,6 +4,8 @@ Connector API — cloud side of the cloud ↔ local connector protocol.
 Endpoints
 ---------
 POST /api/connectors/register       — Connector registers itself on startup
+POST /api/connectors/registration-code — Desktop app (Rust side) gets a one-time code for the helper
+POST /api/connectors/register-with-code — Helper registers itself with that one-time code
 POST /api/connectors/heartbeat      — Connector sends periodic heartbeat
 POST /api/connectors/task-result    — Connector submits completed task result
 POST /api/connectors/sync-status    — Connector reports sync progress
@@ -16,6 +18,10 @@ Authentication
 --------------
 - /register: requires a valid user JWT + install_secret (pre-shared per company,
   single use: the registration that uses it clears it)
+- /registration-code: requires an owner or manager user JWT
+- /register-with-code: no user JWT; the one-time registration code is the
+  credential (short-lived, single use, company-bound, hashed at rest; see
+  app/services/connector_registration_codes.py)
 - All other endpoints: require a connector_token (JWT issued at registration)
   with scope="connector"
 """
@@ -27,8 +33,8 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import get_db, get_current_user
 from app.auth.rbac import require_permission
@@ -224,6 +230,22 @@ async def register_connector(
     if not getattr(claimed, "data", None):
         raise HTTPException(status_code=403, detail="Invalid install secret")
 
+    return _complete_registration(
+        db,
+        company_id=req.company_id,
+        connector_type=req.connector_type.value,
+        connector_id=req.connector_id,
+        version=req.version,
+        capabilities=req.capabilities,
+        metadata=req.metadata,
+    )
+
+
+def _complete_registration(
+    db, *, company_id: str, connector_type: str, connector_id: str, version: str,
+    capabilities: list, metadata: dict,
+) -> RegisterResponse:
+    """Upsert the registration row and issue the connector token."""
     now = datetime.now(timezone.utc).isoformat()
     # Upsert registration row
     try:
@@ -231,13 +253,13 @@ async def register_connector(
             db.table("connector_registrations")
             .upsert(
                 {
-                    "company_id": req.company_id,
-                    "connector_type": req.connector_type.value,
-                    "connector_id": req.connector_id,
-                    "version": req.version,
+                    "company_id": company_id,
+                    "connector_type": connector_type,
+                    "connector_id": connector_id,
+                    "version": version,
                     "status": "connected",
-                    "capabilities": req.capabilities,
-                    "metadata": req.metadata,
+                    "capabilities": capabilities,
+                    "metadata": metadata,
                     "last_heartbeat": now,
                     "registered_at": now,
                     "updated_at": now,
@@ -257,17 +279,17 @@ async def register_connector(
         {
             "scope": "connector",
             "registration_id": registration_id,
-            "company_id": req.company_id,
-            "connector_type": req.connector_type.value,
+            "company_id": company_id,
+            "connector_type": connector_type,
         },
         expires_delta=timedelta(days=100),
     )
 
     log.info(
         "Connector registered: type=%s id=%s company=%s",
-        req.connector_type.value,
-        req.connector_id,
-        req.company_id,
+        connector_type,
+        connector_id,
+        company_id,
     )
     return RegisterResponse(
         registration_id=registration_id,
@@ -277,6 +299,106 @@ async def register_connector(
         cloud_api_base=settings.frontend_url or "http://localhost:8000",
         message="registered",
     )
+
+
+# ─── One-time registration codes (QuickBooks Desktop helper) ─────────────────
+
+class RegistrationCodeResponse(BaseModel):
+    registration_code: str
+    expires_at: datetime
+
+
+class RegisterWithCodeRequest(BaseModel):
+    """First registration of the QuickBooks Desktop helper, with a one-time code."""
+    model_config = ConfigDict(extra="forbid")
+
+    company_id: str = Field(min_length=36, max_length=36)
+    connector_type: ConnectorType
+    connector_id: str = Field(min_length=1, max_length=200)
+    version: str = Field(min_length=1, max_length=40)
+    registration_code: str = Field(min_length=1, max_length=100)
+    capabilities: list[str] = Field(default_factory=list, max_length=20)
+    metadata: dict = Field(default_factory=dict)
+
+
+def _code_http_error(exc) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@router.post(
+    "/registration-code", response_model=RegistrationCodeResponse,
+    dependencies=[Depends(_local_connector_enabled)],
+)
+async def issue_registration_code(
+    response: Response,
+    user: dict = Depends(require_permission("view_all")),
+    _sub=Depends(require_active_subscription()),
+    db=Depends(get_db),
+):
+    """
+    One-time code the desktop app hands to the QuickBooks Desktop helper so it
+    can register itself. Called by the desktop app's Rust side, not by web
+    pages. Owners and managers only; 10 minutes; single use; rate-limited.
+    """
+    from app.services import connector_registration_codes as codes
+
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        issued = codes.issue_code(
+            db, company_id=user["company_id"], user_id=str(user.get("sub") or user.get("id") or ""),
+            role=str(user.get("role") or ""),
+        )
+    except codes.CodeError as exc:
+        raise _code_http_error(exc)
+    return RegistrationCodeResponse(registration_code=issued.code, expires_at=issued.expires_at)
+
+
+@router.post(
+    "/register-with-code", response_model=RegisterResponse,
+    dependencies=[Depends(_local_connector_enabled)],
+)
+async def register_with_code(
+    req: RegisterWithCodeRequest,
+    response: Response,
+    db=Depends(get_db),
+):
+    """
+    Called once by the QuickBooks Desktop helper. The one-time code is the
+    credential: it must be unexpired, unused, issued for this company, and its
+    issuer must still be an active owner or manager. Any failure gives the same
+    403 so a caller learns nothing about which check failed.
+    """
+    from app.services import connector_registration_codes as codes
+
+    response.headers["Cache-Control"] = "no-store"
+    if req.connector_type != ConnectorType.QB_DESKTOP:
+        raise HTTPException(status_code=403, detail=codes.INVALID_CODE)
+    try:
+        redeemed = codes.redeem_code(db, code=req.registration_code, company_id=req.company_id)
+        if not codes.issuer_still_allowed(db, company_id=redeemed.company_id, user_id=redeemed.issued_by):
+            codes._audit(db, redeemed.company_id, "connector_registration_code_refused", None,
+                         {"code_id": redeemed.code_id, "reason": "issuer_no_longer_allowed"})
+            raise codes.CodeError(403, codes.INVALID_CODE, "issuer")
+    except codes.CodeError as exc:
+        raise _code_http_error(exc)
+
+    # Same paywall as /register, checked for the code's company.
+    require_active_subscription()(user={"company_id": redeemed.company_id}, db=db)
+
+    result = _complete_registration(
+        db,
+        company_id=redeemed.company_id,
+        connector_type=req.connector_type.value,
+        connector_id=req.connector_id,
+        version=req.version,
+        capabilities=req.capabilities,
+        metadata=req.metadata,
+    )
+    codes.link_registration(db, code_id=redeemed.code_id, registration_id=result.registration_id)
+    codes._audit(db, redeemed.company_id, "connector_registered", redeemed.issued_by,
+                 {"code_id": redeemed.code_id, "registration_id": result.registration_id,
+                  "method": "registration_code", "connector_type": req.connector_type.value})
+    return result
 
 
 # ─── Heartbeat ────────────────────────────────────────────────────────────────

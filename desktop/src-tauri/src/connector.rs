@@ -131,21 +131,24 @@ pub fn connector_status(app: AppHandle) -> ConnectorStatus {
     }
 }
 
-/// Start the connector.
+/// Start the connector (manual setup with an install secret).
 ///
-/// `install_secret` is only needed for the very first registration; afterwards
-/// the connector authenticates with the token it persisted, so the caller may
-/// pass an empty string.
+/// The server address is NOT taken from the caller: it comes from this build,
+/// exactly as for `launch_qb_helper`, so web content cannot point the helper
+/// (and the company's QuickBooks data) at another server. `install_secret` is
+/// only needed for the very first registration; afterwards the connector
+/// authenticates with the token it persisted, so the caller may pass "".
 #[tauri::command]
 pub fn start_connector(
     app: AppHandle,
-    cloud_url: String,
     company_id: String,
     install_secret: String,
 ) -> Result<(), String> {
-    if cloud_url.is_empty() || company_id.is_empty() {
-        return Err("cloud_url and company_id are both required".to_string());
+    validate_company_id(&company_id)?;
+    if install_secret.len() > 200 || install_secret.chars().any(|c| c.is_control()) {
+        return Err("The install secret is not valid.".to_string());
     }
+    let cloud_url = helper_cloud_url()?;
 
     let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
 
@@ -166,25 +169,14 @@ pub fn start_connector(
         }
     })?;
 
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.env("SECRETARY_CLOUD_URL", &cloud_url)
-        .env("SECRETARY_COMPANY_ID", &company_id);
+    let mut envs: Vec<(&str, &str)> = vec![
+        ("SECRETARY_CLOUD_URL", &cloud_url),
+        ("SECRETARY_COMPANY_ID", &company_id),
+    ];
     if !install_secret.is_empty() {
-        cmd.env("SECRETARY_INSTALL_SECRET", &install_secret);
+        envs.push(("SECRETARY_INSTALL_SECRET", &install_secret));
     }
-
-    // Don't flash a console window on Windows — the connector logs to a file in
-    // per-user appdata, which is what support actually reads.
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Could not start the connector ({}): {e}", exe.display()))?;
+    let child = spawn_helper(&exe, &envs)?;
 
     log::info!("connector started: {}", exe.display());
     *slot = Some(child);
@@ -295,8 +287,116 @@ fn helper_cloud_url() -> Result<String, String> {
     validate_cloud_url(&raw, cfg!(debug_assertions))
 }
 
+/// A registration code from the server: `lbrc_` + 43 URL-safe characters.
+/// Checked before it is put in the helper's environment.
+pub(crate) fn validate_registration_code(value: &str) -> Result<(), String> {
+    let ok = value.len() == 48
+        && value.starts_with("lbrc_")
+        && value[5..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err("The server sent an unexpected QuickBooks registration code.".to_string())
+    }
+}
+
+/// Plain-words message for a refused registration-code request.
+pub(crate) fn registration_code_error(status: u16) -> String {
+    match status {
+        401 => "Your Lion BI session has expired. Sign out, sign in again, and try again.",
+        402 => "Your Lion BI subscription is not active, so QuickBooks cannot be connected.",
+        403 => "Only an owner or manager can connect QuickBooks Desktop, and the QuickBooks Desktop helper must be switched on for your company.",
+        429 => "Too many QuickBooks setup attempts. Wait 15 minutes and try again.",
+        _ => "Could not prepare the QuickBooks helper. Please try again.",
+    }
+    .to_string()
+}
+
+/// Whether the helper on this computer already holds a connector token.
+fn helper_is_registered() -> bool {
+    connector_data_dir()
+        .map(|d| d.join("connector_state.json").is_file())
+        .unwrap_or(false)
+}
+
+/// Ask the server for a one-time registration code with the signed-in
+/// person's session from the OS credential vault. The code goes only to the
+/// helper's environment: it is never returned to the webview or logged.
+async fn fetch_registration_code(cloud_url: &str) -> Result<String, String> {
+    let token = crate::credentials::get_credential("secretary-auth".into(), "token".into())?
+        .ok_or_else(|| "You are not signed in to Lion BI.".to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|_| registration_code_error(0))?;
+    let response = client
+        .post(format!("{cloud_url}/api/connectors/registration-code"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .map_err(|_| {
+            "Could not reach the Lion BI server. Check the internet connection.".to_string()
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        log::warn!(
+            "registration code request refused: HTTP {}",
+            status.as_u16()
+        );
+        return Err(registration_code_error(status.as_u16()));
+    }
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|_| registration_code_error(0))?;
+    let code = body
+        .get("registration_code")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    validate_registration_code(&code)?;
+    Ok(code)
+}
+
+/// Start the bundled helper with exactly these environment variables.
+fn spawn_helper(exe: &std::path::Path, envs: &[(&str, &str)]) -> Result<Child, String> {
+    let mut cmd = std::process::Command::new(exe);
+    // Never pass a stale code or secret inherited from this app's environment.
+    cmd.env_remove("SECRETARY_REGISTRATION_CODE")
+        .env_remove("SECRETARY_INSTALL_SECRET")
+        .env_remove("SECRETARY_USER_TOKEN");
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    // Don't flash a console window on Windows — the connector logs to a file in
+    // per-user appdata, which is what support actually reads.
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Could not start the QuickBooks helper: {e}"))
+}
+
+/// Whether this app already has a live helper process.
+fn helper_running() -> Result<bool, String> {
+    let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
+    if let Some(child) = slot.as_mut() {
+        if let Ok(None) = child.try_wait() {
+            return Ok(true);
+        }
+        *slot = None;
+    }
+    Ok(false)
+}
+
 #[tauri::command]
-pub fn launch_qb_helper(
+pub async fn launch_qb_helper(
     app: AppHandle,
     company_id: String,
     end_user_id: String,
@@ -310,32 +410,41 @@ pub fn launch_qb_helper(
     }
     let cloud_url = helper_cloud_url()?;
 
-    let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
-    if let Some(child) = slot.as_mut() {
-        match child.try_wait() {
-            Ok(None) => return Ok(HelperLaunch::AlreadyRunning),
-            _ => *slot = None,
-        }
+    if helper_running()? {
+        return Ok(HelperLaunch::AlreadyRunning);
     }
-
     let Some(exe) = connector_path(&app) else {
         return Ok(HelperLaunch::NotInstalled);
     };
 
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.env("SECRETARY_CLOUD_URL", &cloud_url)
-        .env("SECRETARY_COMPANY_ID", &company_id)
-        .env("CONDUCTOR_END_USER_ID", &end_user_id);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+    // First run on this computer: get a one-time registration code (no mutex
+    // is held across this network call).
+    let code = if helper_is_registered() {
+        None
+    } else {
+        Some(fetch_registration_code(&cloud_url).await?)
+    };
+
+    let mut slot = child_slot().lock().map_err(|e| e.to_string())?;
+    if let Some(child) = slot.as_mut() {
+        if let Ok(None) = child.try_wait() {
+            return Ok(HelperLaunch::AlreadyRunning);
+        }
     }
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Could not start the QuickBooks helper: {e}"))?;
-    log::info!("QuickBooks helper started: {}", exe.display());
+    let mut envs: Vec<(&str, &str)> = vec![
+        ("SECRETARY_CLOUD_URL", &cloud_url),
+        ("SECRETARY_COMPANY_ID", &company_id),
+        ("CONDUCTOR_END_USER_ID", &end_user_id),
+    ];
+    if let Some(code) = code.as_deref() {
+        envs.push(("SECRETARY_REGISTRATION_CODE", code));
+    }
+    let child = spawn_helper(&exe, &envs)?;
+    log::info!(
+        "QuickBooks helper started: {} (first registration: {})",
+        exe.display(),
+        code.is_some()
+    );
     *slot = Some(child);
     Ok(HelperLaunch::Started)
 }
@@ -475,6 +584,38 @@ mod tests {
             serde_json::to_string(&HelperLaunch::UnsupportedOs).unwrap(),
             "\"unsupported_os\""
         );
+    }
+
+    #[test]
+    fn registration_code_must_have_the_server_shape() {
+        let good = format!("lbrc_{}", "aZ09_-".repeat(7) + "x");
+        assert_eq!(good.len(), 48);
+        assert!(validate_registration_code(&good).is_ok());
+        for bad in [
+            String::new(),
+            "lbrc_".to_string(),
+            format!("lbrc_{}", "a".repeat(42)),
+            format!("lbrc_{}", "a".repeat(44)),
+            format!("xbrc_{}", "a".repeat(43)),
+            format!("lbrc_{}=", "a".repeat(42)),
+            format!("lbrc_{} ", "a".repeat(42)),
+            format!("lbrc_{}\n", "a".repeat(42)),
+            format!("lbrc_{}ñ", "a".repeat(41)),
+        ] {
+            assert!(
+                validate_registration_code(&bad).is_err(),
+                "accepted {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn refused_code_requests_get_plain_messages() {
+        assert!(registration_code_error(401).contains("sign in again"));
+        assert!(registration_code_error(402).contains("subscription"));
+        assert!(registration_code_error(403).contains("owner or manager"));
+        assert!(registration_code_error(429).contains("15 minutes"));
+        assert!(registration_code_error(500).contains("try again"));
     }
 
     #[test]

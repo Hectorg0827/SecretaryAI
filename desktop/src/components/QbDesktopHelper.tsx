@@ -6,8 +6,11 @@
  *    allow access in QuickBooks Web Connector) in the system browser, after
  *    checking it is a plain https:// link.
  * 3. Starts the bundled QuickBooks helper through the narrow Rust command
- *    `launch_qb_helper` (it takes only the company id and the setup id, both
- *    checked again in Rust; the server address comes from the build).
+ *    `launch_qb_helper`. On a computer where the helper has never registered,
+ *    Rust first gets a one-time registration code from the server with the
+ *    signed-in session and gives it only to the helper; the webview never
+ *    sees it. The command takes only the company id and the setup id, both
+ *    checked again in Rust; the server address comes from the build.
  * 4. Checks the setup status every few seconds and says, in plain words,
  *    whether QuickBooks is connected.
  *
@@ -185,8 +188,13 @@ export default function QbDesktopHelper({ onConnected }: { onConnected?: () => v
       else if (outcome === 'started' || outcome === 'already_running') setState('waiting');
       else throw new Error('unknown outcome');
       poll(0);
-    } catch {
-      if (alive.current) setState('error');
+    } catch (e) {
+      if (!alive.current) return;
+      // The native side rejects with a plain-words sentence (for example "Only
+      // an owner or manager can connect QuickBooks Desktop"). It never
+      // contains the registration code, which stays in Rust.
+      if (typeof e === 'string' && e.length <= 300) setDetail(e);
+      setState('error');
     }
   }
 

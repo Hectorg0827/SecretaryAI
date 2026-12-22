@@ -729,6 +729,12 @@ export const api = {
     updateCompany: (patch: CompanySettingsData) =>
       api.patch<{ status: string; settings: CompanySettingsData }>('/api/settings/', patch),
     integrations: () => api.get<IntegrationsResponse>('/api/settings/integrations'),
+    getMyLanguage: () =>
+      api.get<{ preferred_language: string }>('/api/settings/me/language'),
+    updateMyLanguage: (preferred_language: 'English' | 'Spanish') =>
+      api.patch<{ status: string; preferred_language: string }>(
+        '/api/settings/me/language', { preferred_language },
+      ),
     onboarding: () => api.get<OnboardingStatusResponse>('/api/settings/onboarding'),
     qboConnectUrl: () => api.get<{ url: string }>('/auth/qbo/connect-url'),
     qboDisconnect: () => api.delete<{ status: string }>('/auth/qbo/disconnect'),

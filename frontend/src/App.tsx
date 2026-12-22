@@ -24,6 +24,8 @@ import { AdminDiag } from './pages/AdminDiag';
 import { Insights } from './pages/Insights';
 import { FinanceWorkspace } from './pages/FinanceWorkspace';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
+import { useT } from './lib/i18n';
+import { syncLanguageWithServer } from './lib/i18n/sync';
 
 function RoleHome() {
   // The new Lion BI entry point is Lola. Sensitive data remains guarded by
@@ -34,6 +36,10 @@ function RoleHome() {
 /** Shell with sidebar + main area — only shown for authenticated routes. */
 function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { t } = useT();
+
+  // Signed in: align this device with the language saved on the profile.
+  useEffect(() => { void syncLanguageWithServer(); }, []);
 
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const openedRef = useRef(false);
@@ -93,7 +99,7 @@ function AppShell() {
       <header className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-[#343a54] bg-[#0b1122] px-4 md:hidden">
         <button
           type="button"
-          aria-label="Open navigation"
+          aria-label={t('shell.openNavigation')}
           aria-expanded={mobileMenuOpen}
           aria-controls="secretaryai-sidebar"
           ref={menuButtonRef}

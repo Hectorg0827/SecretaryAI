@@ -3,9 +3,13 @@ import { useNavigate, Link } from 'react-router-dom';
 import { Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { LionBrand } from '../components/lola/LionBrand';
 import { api } from '../lib/api';
+import { useT } from '../lib/i18n';
+import { syncLanguageWithServer } from '../lib/i18n/sync';
+import { LanguageSwitcher } from '../components/i18n/LanguageSwitcher';
 
 export function Register() {
   const navigate = useNavigate();
+  const { t } = useT();
 
   const [companyName, setCompanyName] = useState('');
   const [fullName,    setFullName]    = useState('');
@@ -39,14 +43,15 @@ export function Register() {
         { email: email.trim().toLowerCase(), password, company_name: companyName.trim(), full_name: fullName.trim() },
       );
       if (!data.access_token || !data.company_id || data.role !== 'owner') {
-        throw new Error('Account creation response was incomplete. Please contact support before retrying.');
+        throw new Error(t('register.errIncomplete'));
       }
       localStorage.setItem('secretary_token',     data.access_token);
       localStorage.setItem('secretary_company_id', data.company_id);
       localStorage.setItem('secretary_role',       data.role);
+      void syncLanguageWithServer();
       navigate('/', { replace: true });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Registration failed. Please try again.');
+      setError(err instanceof Error ? err.message : t('register.errGeneric'));
     } finally {
       setLoading(false);
     }
@@ -56,12 +61,12 @@ export function Register() {
     <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
       <div className="w-full max-w-sm">
         {/* Lion BI is the platform; Lola is introduced inside the signed-in experience. */}
-        <div className="mb-8 flex justify-center"><LionBrand /></div>
+        <div className="mb-8 flex flex-col items-center gap-4"><LionBrand /><LanguageSwitcher signedIn={false} /></div>
 
         {/* Card */}
         <div className="bg-white rounded-2xl shadow-2xl p-8">
-          <h1 className="text-xl font-bold text-slate-900 mb-1">Create your account</h1>
-          <p className="text-sm text-slate-600 mb-6">Set up your company workspace in seconds.</p>
+          <h1 className="text-xl font-bold text-slate-900 mb-1">{t('register.title')}</h1>
+          <p className="text-sm text-slate-600 mb-6">{t('register.subtitle')}</p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
@@ -73,7 +78,7 @@ export function Register() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1.5" htmlFor="company">
-                Company name
+                {t('register.company')}
               </label>
               <input
                 id="company"
@@ -81,14 +86,14 @@ export function Register() {
                 required
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
-                placeholder="Acme Distributors"
+                placeholder={t('register.companyPlaceholder')}
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent placeholder-slate-500 bg-white"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1.5" htmlFor="fullname">
-                Your full name
+                {t('register.fullName')}
               </label>
               <input
                 id="fullname"
@@ -96,14 +101,14 @@ export function Register() {
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="Jane Smith"
+                placeholder={t('register.fullNamePlaceholder')}
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent placeholder-slate-500 bg-white"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1.5" htmlFor="email">
-                Work email
+                {t('register.email')}
               </label>
               <input
                 id="email"
@@ -112,14 +117,14 @@ export function Register() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="jane@acme.com"
+                placeholder={t('register.emailPlaceholder')}
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent placeholder-slate-500 bg-white"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1.5" htmlFor="password">
-                Password <span className="text-slate-600 font-normal">(8+ characters, a letter and a number)</span>
+                {t('register.password')} <span className="text-slate-600 font-normal">{t('register.passwordRule')}</span>
               </label>
               <input
                 id="password"
@@ -134,14 +139,14 @@ export function Register() {
               />
               {password && !passwordValid && (
                 <p role="status" className="text-xs text-amber-800 mt-1">
-                  Use 8+ characters with a letter and a number, no more than 72 UTF-8 bytes.
+                  {t('register.passwordInvalid')}
                 </p>
               )}
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1.5" htmlFor="confirm">
-                Confirm password
+                {t('register.confirm')}
               </label>
               <div className="relative">
                 <input
@@ -159,7 +164,7 @@ export function Register() {
                 )}
               </div>
               {confirm && password !== confirm && (
-                <p role="status" className="text-xs text-amber-800 mt-1">Passwords do not match.</p>
+                <p role="status" className="text-xs text-amber-800 mt-1">{t('register.mismatch')}</p>
               )}
             </div>
 
@@ -169,20 +174,20 @@ export function Register() {
               className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm mt-2"
             >
               {loading && <Loader2 size={15} className="animate-spin" />}
-              {loading ? 'Creating account…' : 'Create account'}
+              {loading ? t('register.creating') : t('register.create')}
             </button>
           </form>
 
           <p className="text-xs text-slate-600 text-center mt-6">
-            Already have an account?{' '}
+            {t('register.haveAccount')}{' '}
             <Link to="/login" className="text-blue-600 hover:underline font-medium">
-              Sign in
+              {t('register.signIn')}
             </Link>
           </p>
         </div>
 
         <p className="text-xs text-slate-300 text-center mt-6">
-          Lion BI · Business intelligence with oversight
+          {t('register.footer')}
         </p>
       </div>
     </div>

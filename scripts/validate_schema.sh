@@ -207,3 +207,7 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120000_automation
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120100_tamper_evident_action_log.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_tamper_evident_action_log.sql
 echo '✓ Kill-switch state is server-written; action_log is hash-chained, append-only and verifiable.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120200_outbound_recipient_allowlist.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120300_feature_builder_recipes.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_safety_trust_tables.sql
+echo '✓ Outbound allowlist and feature-builder recipes are tenant-scoped, server-written and trust-gated.'

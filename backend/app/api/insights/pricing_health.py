@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.deps import get_adapter, get_db
 from app.api.insights._common import advisory_response
 from app.api.insights._pricing_access import get_pricing_user
-from app.api.insights._pricing_sources import PricingSourceUnavailable, utc_today
+from app.intelligence.pricing.sources import PricingSourceUnavailable, utc_today
 from app.scheduler.pricing_health import (
     compute_pricing_health, default_report_month, latest_pricing_health_report,
 )

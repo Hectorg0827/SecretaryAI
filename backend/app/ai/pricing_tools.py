@@ -72,7 +72,7 @@ async def run_pricing_tool(name: str, params: Mapping[str, Any], *, user: dict, 
     if not company_id:
         return "[ACCESS DENIED] No company context."
     if name == "inspect_pricing_integrity":
-        from app.api.insights._pricing_sources import run_integrity
+        from app.intelligence.pricing.sources import run_integrity
         from app.intelligence.pricing.integrity import summarize
 
         try:
@@ -125,7 +125,7 @@ async def run_pricing_tool(name: str, params: Mapping[str, Any], *, user: dict, 
         lines += [f"  - [{a['severity']}] {a['message']}" for a in result["alerts"][:8]] or ["  No component is creeping up."]
         return "\n".join(lines)
     if name == "build_state_price_ladder":
-        from app.api.insights._pricing_sources import read_cost_records, read_sku_profiles, read_state_inputs
+        from app.intelligence.pricing.sources import read_cost_records, read_sku_profiles, read_state_inputs
         from app.intelligence.pricing.price_builder import build_price_ladder, landed_costs
 
         sku = str(params.get("sku") or "").strip()

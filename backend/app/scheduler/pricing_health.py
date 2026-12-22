@@ -10,7 +10,7 @@ import logging
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from app.api.insights._pricing_sources import (
+from app.intelligence.pricing.sources import (
     PricingSourceUnavailable, read_cost_records, read_logistics_cost_events, read_sku_profiles,
     run_integrity,
 )

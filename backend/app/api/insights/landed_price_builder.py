@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.api.deps import get_db
 from app.api.insights._common import advisory_response
 from app.api.insights._pricing_access import get_pricing_user
-from app.api.insights._pricing_sources import (
+from app.intelligence.pricing.sources import (
     PricingSourceUnavailable, read_cost_records, read_sku_profiles, read_state_inputs,
 )
 from app.api.insights.pricing_integrity import require_editor

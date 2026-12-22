@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.deps import get_db
 from app.api.insights._common import advisory_response
 from app.api.insights._pricing_access import get_pricing_user
-from app.api.insights._pricing_sources import utc_today
+from app.intelligence.pricing.sources import utc_today
 from app.scheduler.pricing_health import compute_cost_creep
 
 log = logging.getLogger(__name__)

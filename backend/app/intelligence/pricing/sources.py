@@ -1,5 +1,8 @@
 """Tenant-scoped reads for pricing integrity, cost creep and the price builder.
 
+Lives outside app.api so Celery workers (tasks.pricing_health) can import it
+without initializing the eagerly-mounted insight routes (circular import).
+
 Every query filters by the authenticated company id (the service-role client
 bypasses RLS) and reads ALL pages or fails: a partial price book or cost
 history must never look complete. Callers turn ``PricingSourceUnavailable``

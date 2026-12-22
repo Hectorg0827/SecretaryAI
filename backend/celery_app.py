@@ -34,6 +34,7 @@ app = Celery(
         "tasks.connector_health",
         "tasks.ingestion_scheduler",
         "tasks.cu_worker",
+        "tasks.leadership",
         "tasks.team_link_sweep",
         "tasks.vessel_tracking",
         "tasks.pricing_health",
@@ -137,6 +138,17 @@ app.conf.beat_schedule = {
     "cu-worker": {
         "task": "tasks.cu_worker.process_pending_jobs",
         "schedule": crontab(minute="*/2"),
+    },
+    # Watch-item research — 5:20 AM UTC daily; the task itself does nothing
+    # unless RESEARCH_WATCH_ENABLED is true. Items are checked per their frequency.
+    "leadership-research-watch": {
+        "task": "tasks.leadership.run_research_watch_all",
+        "schedule": crontab(hour=5, minute=20),
+    },
+    # Monthly portfolio health report — 1st of the month, 6:40 AM UTC (stored in-app only)
+    "leadership-portfolio-report": {
+        "task": "tasks.leadership.monthly_portfolio_report_all",
+        "schedule": crontab(hour=6, minute=40, day_of_month=1),
     },
     # Ocean container ETA poll — every 6 hours; no-op unless explicitly enabled
     "vessel-tracking": {

@@ -61,6 +61,10 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             except Exception:
                 log.warning("Briefing alert section skipped for %s", company["id"])
 
+            from app.leadership.briefing import leadership_briefing_additions
+            data_summary, briefed_findings = leadership_briefing_additions(
+                db, company["id"], data_summary,
+            )
             # Pricing health + cost creep from stored results (no QB calls).
             try:
                 from app.scheduler.pricing_health import pricing_briefing_section
@@ -82,6 +86,12 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             # Only after the briefing was produced: remember what it reported.
             if alert_result is not None:
                 save_alert_history(db, company["id"], alert_result)
+            if briefed_findings:
+                try:
+                    from app.leadership.research import mark_briefed
+                    mark_briefed(db, company["id"], briefed_findings)
+                except Exception:
+                    log.warning("Briefing research findings not marked as shown")
             log.info(
                 "Morning briefing + dashboard snapshot stored for company %s",
                 company["id"],

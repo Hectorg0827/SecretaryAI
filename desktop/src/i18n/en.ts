@@ -22,6 +22,7 @@ export const en = {
   'dash.noMetrics': 'This summary returned no usable metrics; source completeness is not verified. Open the full app to inspect individual data sources.',
   'dash.serverError': 'Server returned {status}',
   'dash.unreachable': 'Could not reach the backend',
+  'dash.langSaveFailed': 'Language changed on this computer, but it could not be saved to your profile. It will be retried next time you open the app.',
   'dash.signOutFailed': 'Could not securely remove this session.',
   'capture.viewing': 'SecretaryAI is viewing your screen',
   'capture.stop': 'Stop',

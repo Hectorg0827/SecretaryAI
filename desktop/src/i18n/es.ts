@@ -24,6 +24,7 @@ export const es: Record<TranslationKey, string> = {
   'dash.noMetrics': 'Este resumen no devolvió métricas útiles; no se verificó que la fuente esté completa. Abra la aplicación completa para revisar cada fuente de datos.',
   'dash.serverError': 'El servidor respondió {status}',
   'dash.unreachable': 'No se pudo conectar con el servidor',
+  'dash.langSaveFailed': 'El idioma cambió en esta computadora, pero no se pudo guardar en su perfil. Se volverá a intentar la próxima vez que abra la aplicación.',
   'dash.signOutFailed': 'No se pudo eliminar esta sesión de forma segura.',
   'capture.viewing': 'SecretaryAI está viendo su pantalla',
   'capture.stop': 'Detener',

@@ -22,10 +22,6 @@ function stored(): Lang {
   try { return toLang(localStorage.getItem(STORAGE_KEY) ?? 'en'); } catch { return 'en'; }
 }
 
-export function hasStoredLanguage(): boolean {
-  try { return localStorage.getItem(STORAGE_KEY) !== null; } catch { return false; }
-}
-
 export function translate(lang: Lang, key: TranslationKey, params?: Record<string, string | number>): string {
   const template = DICTIONARIES[lang][key] ?? en[key] ?? key;
   return params ? template.replace(/\{(\w+)\}/g, (m, n: string) => (n in params ? String(params[n]) : m)) : template;
@@ -39,6 +35,9 @@ export const useLanguageStore = create<{ lang: Lang; setLang: (lang: Lang) => vo
     set({ lang });
   },
 }));
+
+// Tag the page with the stored language from the start (index.html says "en").
+if (typeof document !== 'undefined') document.documentElement.lang = useLanguageStore.getState().lang;
 
 export function tr(key: TranslationKey, params?: Record<string, string | number>): string {
   return translate(useLanguageStore.getState().lang, key, params);

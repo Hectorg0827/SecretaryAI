@@ -62,7 +62,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
     <div style={s.container}>
       <form onSubmit={handleSubmit} style={s.card}>
         <div style={s.logo}>SecretaryAI</div>
-        <div style={{ alignSelf: 'flex-end' }}><LanguageToggle /></div>
+        <div style={{ alignSelf: 'flex-end' }}><LanguageToggle signedIn={false} /></div>
         <div style={s.subtitle}>{t('login.subtitle')}</div>
 
         {error && <div style={s.error} role="alert">{error}</div>}

@@ -1,17 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-shell';
 import { authFetch, clearToken } from '../auth';
-import { hasStoredLanguage, toLang, tr, useLanguageStore, useT, type Lang } from '../i18n';
+import { tr, useT } from '../i18n';
 import { LanguageToggle } from '../i18n/LanguageToggle';
-
-/** Save the person's language to their profile so Lola and briefings follow it. */
-function saveLanguage(lang: Lang) {
-  void authFetch('/api/settings/me/language', {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ preferred_language: lang === 'es' ? 'Spanish' : 'English' }),
-  }).catch(() => { /* keep the local choice */ });
-}
+import { clearPendingLanguage, syncLanguageWithServer } from '../i18n/sync';
 
 const APP_URL =
   (typeof window !== 'undefined' && (window as any).__SECRETARY_APP_URL__) ||
@@ -32,6 +24,7 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const [summary, setSummary] = useState<Record<string, any> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [langSaveFailed, setLangSaveFailed] = useState(false);
 
   async function load() {
     setState('loading');
@@ -49,19 +42,15 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
 
   useEffect(() => {
     load();
-    // No choice on this computer yet: adopt the language saved on the profile.
-    if (!hasStoredLanguage()) {
-      authFetch('/api/settings/me/language')
-        .then((res) => (res.ok ? res.json() : null))
-        .then((body) => { if (body?.preferred_language) useLanguageStore.getState().setLang(toLang(body.preferred_language)); })
-        .catch(() => { /* offline: keep English */ });
-    }
+    // Save a choice made on the login screen, or show the profile's language.
+    void syncLanguageWithServer().then((saved) => { if (!saved) setLangSaveFailed(true); });
   }, []);
 
   async function signOut() {
     setSignOutError(null);
     try {
       await clearToken();
+      clearPendingLanguage();
       onSignOut();
     } catch (e) {
       setSignOutError(e instanceof Error ? e.message : tr('dash.signOutFailed'));
@@ -80,7 +69,7 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
       <header style={s.header}>
         <span style={s.logo}>SecretaryAI</span>
         <div style={{ display: 'flex', gap: 10 }}>
-          <LanguageToggle onChange={saveLanguage} />
+          <LanguageToggle signedIn onSaveResult={(saved) => setLangSaveFailed(!saved)} />
           <button style={s.ghost} onClick={() => open(APP_URL)}>{t('dash.openApp')}</button>
           <button style={s.ghost} onClick={load}>{t('dash.refresh')}</button>
           <button style={s.ghost} onClick={signOut}>{t('dash.signOut')}</button>
@@ -89,6 +78,7 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
 
       <main style={s.main}>
         {signOutError && <div style={s.errorBox} role="alert">{signOutError}</div>}
+        {langSaveFailed && <div style={s.errorBox} role="alert">{t('dash.langSaveFailed')}</div>}
         {state === 'loading' && <div style={s.muted}>{t('dash.loading')}</div>}
 
         {state === 'error' && (

@@ -407,6 +407,20 @@ class UnifiedDataAdapter:
             "rep_field": rep_field,
         }
 
+    async def get_item_brand_hints(self) -> dict[str, dict]:
+        """Read-only item id -> {name, sku, brand} (QBO parent/category brand).
+
+        QuickBooks Desktop has no brand hint here, so brand is None for it.
+        """
+        if not self._qb:
+            raise RuntimeError("No QB connector configured")
+        if isinstance(self._qb, QBOnlineAdapter):
+            return await self._qb.get_item_brand_hints()
+        return {
+            str(i.qb_id): {"name": i.name, "sku": i.sku or "", "brand": None}
+            for i in await self._qb.get_inventory()
+        }
+
     async def get_qbo_profit_loss_read_only(self, date_from: date, date_to: date) -> dict:
         """A sandbox-only, GET-only ledger report for the staging finance gate."""
         from app.config import get_settings

@@ -25,6 +25,7 @@ const ROLE_LABELS: Record<Role, string> = {
 const ALL_NAV_ITEMS = [
   { to: '/',          label: BRAND_LABELS.home, icon: 'home', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'viewer', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks'], badge: null },
   { to: '/inbox',     label: 'Inbox',     icon: 'inbox',          exact: true,  roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: 'inbox'     },
+  { to: '/email',     label: 'Email',     icon: 'inbox',          exact: true,  roles: ['owner', 'manager'], badge: null        },
   { to: '/work',      label: 'Work',      icon: 'work',      exact: true,  roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: null        },
   { to: '/dashboard', label: 'Detailed Dashboard', icon: 'dashboard', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'viewer'], badge: null },
   { to: '/finance',   label: 'Finance Workspace', icon: 'finance', exact: true, roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks'], badge: null },

@@ -1,0 +1,115 @@
+import { api } from './api';
+
+export type EmailCategory =
+  | 'supplier_update' | 'order' | 'shipping_broker' | 'compliance' | 'customer_problem' | 'other';
+
+export const CATEGORY_LABELS: Record<EmailCategory, string> = {
+  order: 'Orders',
+  customer_problem: 'Customer problems',
+  shipping_broker: 'Shipping & broker',
+  compliance: 'Compliance',
+  supplier_update: 'Supplier updates',
+  other: 'Other',
+};
+
+export interface SuggestedAction {
+  kind: string;
+  module: string | null;
+  label: string;
+  label_es?: string;
+}
+
+export interface TriagedEmail {
+  id: string;
+  provider: 'gmail' | 'outlook' | 'manual';
+  from_name: string;
+  from_email: string;
+  subject: string;
+  snippet: string;
+  received_at: string | null;
+  language: 'en' | 'es' | 'unknown';
+  category: EmailCategory;
+  confidence: string | number;
+  method: string;
+  signals: string[];
+  priority: 'high' | 'medium' | 'low';
+  matters: boolean;
+  suggested_action: SuggestedAction;
+  status: 'open' | 'done' | 'dismissed';
+  attachment_names: string[];
+  created_at: string;
+}
+
+export interface FieldSource { file?: string; location?: string; excerpt?: string; value?: string }
+
+export interface AttachmentExtraction {
+  id: string;
+  triage_id: string | null;
+  filename: string;
+  doc_kind: string;
+  classification_confidence: string | number;
+  route_module: 'cost_check' | 'order_queue' | 'receiving' | 'none';
+  fields: Record<string, unknown>;
+  provenance: Record<string, FieldSource | FieldSource[]>;
+  items: Array<Record<string, unknown> & { source?: FieldSource }>;
+  warnings: string[];
+  status: 'pending_review' | 'accepted' | 'rejected';
+}
+
+export interface EmailDraftContent {
+  to: string;
+  subject: string;
+  body: string;
+  language: 'en' | 'es';
+  generated_by: 'ai' | 'template' | 'user';
+}
+
+export interface EmailDraftResult {
+  draft_id: string;
+  status: string;
+  content: EmailDraftContent;
+}
+
+export interface Followup {
+  id: string;
+  title: string;
+  owner_name: string | null;
+  due_date: string | null;
+  status: 'open' | 'done' | 'dismissed';
+  extraction_method: string;
+  source_title: string;
+  provenance: { line?: number; text?: string };
+}
+
+const BASE = '/api/communications';
+
+export const communications = {
+  triage: (category?: EmailCategory | 'all') =>
+    api.get<{ items: TriagedEmail[]; counts: Record<string, number>; total: number }>(
+      `${BASE}/triage${category && category !== 'all' ? `?category=${category}` : ''}`,
+    ),
+  sync: () => api.post<{ created: number; skipped_existing: number; provider: string; more_may_remain?: boolean }>(
+    `${BASE}/triage/sync`, { max_results: 25 },
+  ),
+  updateTriage: (id: string, update: { status?: 'done' | 'dismissed' | 'open'; category?: EmailCategory; remember_sender?: boolean }) =>
+    api.patch<TriagedEmail>(`${BASE}/triage/${id}`, update),
+  extract: (file: File, triageId?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (triageId) form.append('triage_id', triageId);
+    return api.upload<AttachmentExtraction>(`${BASE}/attachments/extract`, form);
+  },
+  extractions: (triageId?: string) =>
+    api.get<{ items: AttachmentExtraction[] }>(
+      `${BASE}/attachments${triageId ? `?triage_id=${encodeURIComponent(triageId)}` : ''}`,
+    ),
+  reviewExtraction: (id: string, decision: 'accepted' | 'rejected') =>
+    api.post<{ id: string; status: string }>(`${BASE}/attachments/${id}/review`, { decision }),
+  draftReply: (triageId: string, language?: 'en' | 'es', instructions?: string) =>
+    api.post<EmailDraftResult>(`${BASE}/drafts`, { triage_id: triageId, language, instructions: instructions ?? '' }),
+  meetingNotes: (notes: string, title: string) =>
+    api.post<{ created: number; items: Followup[] }>(`${BASE}/meeting-notes`, { notes, title }),
+  followups: () => api.get<{ items: Followup[] }>(`${BASE}/followups`),
+  updateFollowup: (id: string, status: 'done' | 'dismissed' | 'open') =>
+    api.patch<Followup>(`${BASE}/followups/${id}`, { status }),
+};

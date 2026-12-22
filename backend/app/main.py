@@ -370,6 +370,8 @@ from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])
 from app.api import team as team_router
 app.include_router(team_router.router,          prefix="/api/team",           tags=["team"])
+from app.api import team_link as team_link_router
+app.include_router(team_link_router.router,     prefix="/api/team-link",      tags=["team-link"],  dependencies=_PAID)
 
 register_error_handlers(app)
 

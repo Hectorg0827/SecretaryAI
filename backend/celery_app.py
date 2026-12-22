@@ -34,6 +34,7 @@ app = Celery(
         "tasks.connector_health",
         "tasks.ingestion_scheduler",
         "tasks.cu_worker",
+        "tasks.team_link_sweep",
     ],
 )
 
@@ -114,6 +115,11 @@ app.conf.beat_schedule = {
     "workflow-reaper": {
         "task": "tasks.workflow_reaper.reap_stuck_runs",
         "schedule": crontab(minute="*/30"),
+    },
+    # Team Link — every 15 minutes: expiry, one reminder, opt-in escalation
+    "team-link-sweep": {
+        "task": "tasks.team_link_sweep.run",
+        "schedule": crontab(minute="*/15"),
     },
     # Connector health — every 5 minutes, marks stale connectors
     "connector-health": {

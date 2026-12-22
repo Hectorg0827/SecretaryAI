@@ -663,6 +663,14 @@ class UnifiedDataAdapter:
             raise RuntimeError("Shopify is not connected")
         return await self._shopify.get_recent_orders_with_lines(days=days)
 
+    def email_provider(self) -> Optional[str]:
+        """Which mailbox get_emails() reads: 'gmail', 'outlook' or None."""
+        if self._gmail:
+            return "gmail"
+        if self._outlook:
+            return "outlook"
+        return None
+
     async def get_emails(self, query: str = "", max_results: int = 20) -> list[dict]:
         """Get emails — routes to Gmail or Outlook depending on what's configured."""
         if self._gmail:

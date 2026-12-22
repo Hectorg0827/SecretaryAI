@@ -324,6 +324,8 @@ app.include_router(actions.router,          prefix="/api/actions",       tags=["
 app.include_router(agent.router,            prefix="/api/agent",         tags=["agent"],         dependencies=_PAID)
 app.include_router(notifications.router,    prefix="/api/notifications", tags=["notifications"], dependencies=_PAID)
 app.include_router(inbox.router,            prefix="/api/inbox",         tags=["inbox"],         dependencies=_PAID)
+from app.api import communications as communications_router  # noqa: E402
+app.include_router(communications_router.router, prefix="/api/communications", tags=["communications"], dependencies=_PAID)
 app.include_router(workflows.router,        prefix="/api/workflows",     tags=["workflows"],     dependencies=_PAID)
 app.include_router(feed.router,             prefix="/api/feed",          tags=["feed"],          dependencies=_PAID)
 app.include_router(

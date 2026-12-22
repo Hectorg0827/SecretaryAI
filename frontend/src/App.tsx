@@ -15,6 +15,7 @@ import { Register } from './pages/Register';
 import { AcceptInvite } from './pages/AcceptInvite';
 import { ChangePassword, ForgotPassword, ResetPassword } from './pages/PasswordSecurity';
 import Inbox from './pages/Inbox';
+import EmailInbox from './pages/EmailInbox';
 import Work from './pages/Work';
 import { Logistics } from './pages/Logistics';
 import { Compliance } from './pages/Compliance';
@@ -116,6 +117,14 @@ function AppShell() {
               <FinanceWorkspace />
             </RoleGuard>
           } />
+          <Route
+            path="/email"
+            element={
+              <RoleGuard roles={['owner', 'manager']}>
+                <EmailInbox />
+              </RoleGuard>
+            }
+          />
           <Route
             path="/inbox"
             element={

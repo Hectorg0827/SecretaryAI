@@ -51,6 +51,8 @@ def test_finance_roles_unchanged():
     ("warehouse", "GET", "/api/finance/workspace", False),
     ("warehouse", "POST", "/api/inventory", False),
     ("compliance", "GET", "/api/workspace/home", True),
+    ("compliance", "GET", "/api/settings/modules", True),
+    ("compliance", "GET", "/api/settings/company", False),
     ("compliance", "GET", "/api/compliance/licenses", False),
     ("compliance", "POST", "/api/chat/message", False),
     ("accounting", "GET", "/api/finance/workspace", True),

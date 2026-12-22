@@ -25,6 +25,7 @@ _COMMON: tuple[tuple[str, str], ...] = (
     ("GET", r"/auth/me"),
     ("POST", r"/auth/logout"),
     ("POST", r"/auth/change-password"),
+    ("GET", r"/api/settings/modules"),  # which menus are switched on; no data
     ("GET", r"/api/workspace/.*"),
     ("POST", r"/api/workspace/.*"),
     ("PATCH", r"/api/workspace/.*"),

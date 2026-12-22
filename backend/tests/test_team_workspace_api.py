@@ -302,3 +302,12 @@ def test_department_roles_blocked_from_legacy_routes(env):
     assert client.get("/api/accounts", headers=h(WH)).status_code == 403
     assert client.get("/api/dashboard/summary", headers=h(ACCT)).status_code == 403
     assert client.post("/api/chat/message", headers=h(COMP), json={"message": "hi"}).status_code == 403
+
+
+def test_people_list_is_manager_only_and_tenant_scoped(env):
+    client, _ = env
+    people = client.get("/api/workspace/people", headers=h(MANAGER)).json()["people"]
+    ids = {p["id"] for p in people}
+    assert WH in ids and OTHER_OWNER not in ids
+    assert all(set(p) == {"id", "full_name", "role"} for p in people)  # no emails
+    assert client.get("/api/workspace/people", headers=h(WH)).status_code == 403

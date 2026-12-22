@@ -326,6 +326,20 @@ async def task_events(
     return {"events": rows}
 
 
+@router.get("/people")
+async def assignable_people(
+    user: dict = Depends(require_permission("manage_team_tasks")),
+    db=Depends(get_db),
+):
+    """Active members of the caller's company, for assigning tasks."""
+    actor = _actor(db, user)
+    _require_manager(actor)
+    rows = _rows(db.table("users").select("id,full_name,role,is_active")
+                 .eq("company_id", actor["company_id"]).eq("is_active", True).limit(200), "People")
+    return {"people": [{"id": r["id"], "full_name": r.get("full_name") or "", "role": r["role"]}
+                       for r in rows]}
+
+
 @router.get("/schedule")
 async def schedule_suggestions(
     days: int = Query(default=5, ge=1, le=10),

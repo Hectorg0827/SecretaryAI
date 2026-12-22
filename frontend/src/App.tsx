@@ -24,6 +24,7 @@ import { AdminDiag } from './pages/AdminDiag';
 import { Insights } from './pages/Insights';
 import { FinanceWorkspace } from './pages/FinanceWorkspace';
 import { TeamLink } from './pages/TeamLink';
+import { SalesDesk } from './pages/SalesDesk';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 
 function RoleHome() {
@@ -138,6 +139,14 @@ function AppShell() {
             element={
               <RoleGuard roles={['owner', 'manager', 'back_office']}>
                 <Accounts />
+              </RoleGuard>
+            }
+          />
+          <Route
+            path="/sales-desk"
+            element={
+              <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office']}>
+                <SalesDesk />
               </RoleGuard>
             }
           />

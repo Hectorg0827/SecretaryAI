@@ -123,6 +123,12 @@ echo '::warning::Logistics release NO-GO: service-role parent company deletion c
 echo '── testing REVIEW-ONLY parent DELETE revocation mitigation in disposable PostgreSQL'
 psql -v ON_ERROR_STOP=1 -f scripts/test_company_delete_revoke_proposal.sql
 echo '::warning::Parent grant-only mitigation is NOT deployable until service-role registration cleanup and lawful-erasure workflow are refactored.'
+echo '── issue #206: company FK RESTRICT keeps logistics history (rolled back in disposable PostgreSQL)'
+psql -v ON_ERROR_STOP=1 -f scripts/test_logistics_company_delete_restrict.sql
+echo '✓ A company with logistics history cannot be hard-deleted by service_role or owner; no-history deletion and explicit erasure still work.'
+echo '── lot ledger, SKU supply profiles and vessel tracking tables (rolled back in disposable PostgreSQL)'
+psql -v ON_ERROR_STOP=1 -f scripts/test_import_inventory_traceability.sql
+echo '✓ Server-only, tenant-policied, append-only lot ledger with RESTRICT company FK.'
 
 
 
@@ -195,6 +201,12 @@ echo '── validating product brand overrides (sales report)'
 psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129130000_product_brand_overrides.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_product_brand_overrides.sql
 echo '✓ Product brand overrides are server-only, tenant-keyed and non-deletable.'
+
+echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090100_compliance_rulebook_seed.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_compliance_department.sql
+echo '✓ Unverified seeds, verified-evidence rules, tenant isolation and append-only history passed.'
 
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql

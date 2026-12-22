@@ -21,6 +21,7 @@ The dedupe marker stores status and dates only, never balances.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -151,15 +152,20 @@ def alert_text(result: dict, *, language: str, as_of: date) -> tuple[str, str]:
 
 
 async def send_cash_alert(db, company_id: str, user_ids: list[str], *, title: str, body: str,
-                          data: dict, now: datetime) -> dict:
-    """Push only to ``user_ids``, honouring each one's quiet hours."""
+                          data: dict, held_body: str, now: datetime) -> dict:
+    """Push only to ``user_ids``, honouring each one's quiet hours.
+
+    Held (quiet-hours) alerts are stored in ``lola_deferred_alerts``, which every
+    user of the company can read and which feeds the company briefing. So the
+    held copy gets ``held_body`` and ``data`` without any balance or amount;
+    only the live push to an eligible recipient carries the numbers."""
     from app.api.notifications import send_push_notifications
     from app.scheduler.alert_routing import route_recipients
 
     if not user_ids:  # Never widen to a company-wide push.
         return {"sent": False, "immediate": [], "deferred": []}
-    routed = route_recipients(db, company_id, user_ids, title=title, body=body,
-                              data=data, alert_type=ALERT_TYPE, now=now)
+    routed = route_recipients(db, company_id, user_ids, title=title, body=held_body,
+                              data={"type": ALERT_TYPE}, alert_type=ALERT_TYPE, now=now)
     sent = False
     if routed["immediate"]:
         sent = await send_push_notifications(db=db, company_id=company_id, title=title,
@@ -195,7 +201,9 @@ async def check_company_cash(db, company: dict, adapter_factory, *, billing_enab
         return {"status": "already_alerted"}
 
     try:
-        adapter = adapter_factory(company)
+        # The factory is synchronous and may refresh a QuickBooks token with
+        # asyncio.run(), which fails inside this running loop: run it in a thread.
+        adapter = await asyncio.to_thread(adapter_factory, company)
         source_system = adapter.finance_source_system()
         banks = await adapter.get_bank_balances_read_only()
     except Exception as exc:
@@ -220,7 +228,8 @@ async def check_company_cash(db, company: dict, adapter_factory, *, billing_enab
     data = {"type": ALERT_TYPE, "currency": currency, "cash": money(result["cash"]),
             "threshold": money(result["threshold"]), "as_of": today.isoformat(),
             "source_system": clean_text(source_system, 40)}
-    sent = await send_cash_alert(db, company_id, recipients, title=title, body=body,
-                                 data=data, now=now)
+    from app.i18n import t
+    sent = await send_cash_alert(db, company_id, recipients, title=title, body=body, data=data,
+                                 held_body=t("cash.low.held", language), now=now)
     return {"status": "low", "notified": True, "sent": sent.get("sent"),
             "recipients": len(recipients), "deferred": len(sent.get("deferred") or [])}

@@ -303,3 +303,47 @@ def test_task_skips_paused_company(monkeypatch):
     monkeypatch.setattr(cash_alerts, "task_lock", NoLock, raising=False)
     summary = cash_alerts.check_all.run()
     assert calls == ["B"] and summary["checked"] == 1
+
+
+def test_held_cash_alert_never_stores_balance_or_amount(pushes):
+    """lola_deferred_alerts is readable by every user of the company and feeds
+    the company briefing, so a held copy must carry no money at all."""
+    db = DB()
+    db.tables["lola_alert_preferences"] = [{
+        "user_id": uid, "company_id": "A", "timezone": "UTC",
+        "quiet_hours_enabled": True, "quiet_start": "13:00", "quiet_end": "15:00",
+        "quiet_weekends": False,
+    } for uid in ("a-owner", "a-cfo")]
+    for language in ("English", "Spanish"):
+        db.tables.pop("report_snapshots", None)
+        db.tables["lola_deferred_alerts"] = []
+        result, _ = run(db, {"id": "A", "preferred_language": language})
+        assert result["deferred"] == 2 and pushes == []
+        held = db.tables["lola_deferred_alerts"]
+        assert len(held) == 2
+        for row in held:
+            text = f'{row["title"]} {row["body"]} {row["data"]}'
+            for amount in ("8,000.30", "8000.30", "8000.3", "10,000.00", "10000.00", "10000",
+                           "6000.10", "2000.20", "USD"):
+                assert amount not in text
+            assert row["data"] == {"type": "cash_low_alert"}
+    assert "Lion BI" in held[0]["body"]
+
+
+def test_adapter_factory_that_uses_asyncio_run_still_works(pushes):
+    """build_adapter may refresh a QBO token via asyncio.run(); that must not
+    fail because the check itself runs inside an event loop."""
+    db = DB()
+    adapter = Adapter(BANKS["A"])
+
+    async def token_refresh():
+        return "fresh-token"
+
+    def factory(_company):
+        assert asyncio.run(token_refresh()) == "fresh-token"
+        return adapter
+
+    result = asyncio.run(job.check_company_cash(db, {"id": "A"}, factory,
+                                                billing_enabled=False, now=NOW))
+    assert result["status"] == "low" and result["notified"] is True
+    assert adapter.calls == 1 and len(pushes) == 1

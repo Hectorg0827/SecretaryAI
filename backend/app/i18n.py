@@ -160,6 +160,10 @@ _TEMPLATES: dict[str, dict[str, str]] = {
         SPANISH: "El efectivo en bancos es {currency} {cash}, por debajo de su mínimo de "
                  "{currency} {threshold} (saldos bancarios de QuickBooks, {as_of}).",
     },
+    "cash.low.held": {
+        ENGLISH: "Cash is below your minimum. Open Lion BI to see the details.",
+        SPANISH: "El efectivo está por debajo de su mínimo. Abra Lion BI para ver los detalles.",
+    },
     "alerts.none": {
         ENGLISH: "Proactive alerts: none active.",
         SPANISH: "Alertas proactivas: ninguna activa.",

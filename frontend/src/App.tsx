@@ -23,6 +23,7 @@ import { AuditLog } from './pages/AuditLog';
 import { AdminDiag } from './pages/AdminDiag';
 import { Insights } from './pages/Insights';
 import { FinanceWorkspace } from './pages/FinanceWorkspace';
+import { TeamLink } from './pages/TeamLink';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 
 function RoleHome() {
@@ -156,6 +157,8 @@ function AppShell() {
               </RoleGuard>
             }
           />
+          {/* Every active team member can ask and answer; the server re-checks each request. */}
+          <Route path="/team-link" element={<TeamLink />} />
           <Route path="/account-security" element={<ChangePassword />} />
           <Route
             path="/logistics"

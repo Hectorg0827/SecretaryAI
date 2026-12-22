@@ -24,6 +24,7 @@ import { Badge } from '../ui/Badge';
 import { Card, CardHeader } from '../ui/Card';
 import { SkeletonCard } from '../ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
+import { tr, useT } from '../../lib/i18n';
 
 // ─── Priority config ──────────────────────────────────────────────────────────
 
@@ -42,6 +43,7 @@ interface EmailRowProps {
 }
 
 function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
+  const { t } = useT();
   const [open,        setOpen]        = useState(false);
   const [draft,       setDraft]       = useState<string | null>(null);
   const [loadingDraft, setLoadingDraft] = useState(false);
@@ -51,10 +53,10 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
   const relativeTime = (iso: string) => {
     const diff = Date.now() - new Date(iso).getTime();
     const m = Math.floor(diff / 60_000);
-    if (m < 60)  return `${m}m ago`;
+    if (m < 60)  return t('email.minutesAgo', { count: m });
     const h = Math.floor(m / 60);
-    if (h < 24)  return `${h}h ago`;
-    return `${Math.floor(h / 24)}d ago`;
+    if (h < 24)  return t('email.hoursAgo', { count: h });
+    return t('email.daysAgo', { count: Math.floor(h / 24) });
   };
 
   const loadDraft = async () => {
@@ -66,7 +68,7 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
       setDraft(res.draft);
       setShowDraft(true);
     } catch {
-      toast.error('Could not generate draft reply');
+      toast.error(tr('email.draftFailed'));
     } finally {
       setLoadingDraft(false);
     }
@@ -77,9 +79,9 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
     setCopying(true);
     try {
       await navigator.clipboard.writeText(draft);
-      toast.success('Draft copied. Nothing was sent.');
+      toast.success(tr('email.copied'));
     } catch {
-      toast.error('Copy failed; select the draft manually.');
+      toast.error(tr('email.copyFailed'));
     } finally {
       setCopying(false);
     }
@@ -90,7 +92,7 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
       await api.emails.markRead(email.id);
       onMarkRead(email.id);
     } catch {
-      toast.error('Mark read failed; status was not changed.');
+      toast.error(tr('email.markReadFailed'));
     }
   };
 
@@ -136,7 +138,7 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
             className="flex-shrink-0 flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 border border-blue-200 hover:border-blue-300 rounded-lg px-2.5 py-1 bg-blue-50 hover:bg-blue-100 transition-colors whitespace-nowrap"
           >
             <Sparkles size={11} />
-            Draft reply
+            {t('email.draftReply')}
           </button>
         )}
       </div>
@@ -148,12 +150,12 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 mb-3">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 mb-1.5">
               <Sparkles size={11} className="text-blue-500" />
-              AI Summary
+              {t('email.aiSummary')}
             </div>
             <p className="text-sm text-slate-700 leading-relaxed">{email.ai_summary}</p>
             {email.ai_action_needed && (
               <div className="mt-2 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
-                Action needed: {email.ai_action_needed}
+                {t('email.actionNeeded', { action: email.ai_action_needed })}
               </div>
             )}
           </div>
@@ -164,9 +166,9 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-semibold text-blue-700 flex items-center gap-1">
                   <Sparkles size={11} />
-                  Smart Reply Draft
+                  {t('email.smartDraft')}
                 </span>
-                <button onClick={() => setShowDraft(false)} className="text-slate-400 hover:text-slate-600">
+                <button onClick={() => setShowDraft(false)} aria-label={t('email.closeDraft')} className="text-slate-400 hover:text-slate-600">
                   <X size={13} />
                 </button>
               </div>
@@ -177,7 +179,7 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
                 rows={6}
               />
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 p-2 rounded" role="status">
-                Direct sending is disabled until the approved outbound-policy and audit contract is verified. Copying does not send.
+                {t('email.sendDisabled')}
               </p>
               <div className="flex items-center gap-2 mt-2">
                 <button
@@ -186,13 +188,13 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
                   className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50"
                 >
                   {copying ? <Loader2 size={13} className="animate-spin" /> : <Copy size={13} />}
-                  {copying ? 'Copying…' : 'Copy draft (do not send)'}
+                  {copying ? t('email.copying') : t('email.copyDraft')}
                 </button>
                 <button
                   onClick={() => setShowDraft(false)}
                   className="px-3 py-1.5 text-sm text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
                 >
-                  Discard
+                  {t('email.discard')}
                 </button>
               </div>
             </div>
@@ -210,7 +212,7 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
                   ? <Loader2 size={12} className="animate-spin" />
                   : <Sparkles size={12} />
                 }
-                {showDraft ? 'Regenerate' : 'Draft Smart Reply'}
+                {showDraft ? t('email.regenerate') : t('email.draftSmartReply')}
               </button>
             )}
 
@@ -220,7 +222,7 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
               >
                 <MailOpen size={12} />
-                Mark read
+                {t('email.markRead')}
               </button>
             )}
           </div>
@@ -233,6 +235,7 @@ function EmailRow({ email, onMarkRead, canReply }: EmailRowProps) {
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function EmailInbox() {
+  const { t } = useT();
   const [emails,  setEmails]  = useState<PriorityEmail[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -272,15 +275,15 @@ export function EmailInbox() {
   return (
     <Card>
       <CardHeader
-        title="Priority Inbox"
-        count={error ? 'Unavailable' : unreadCount > 0 ? `${unreadCount} unread` : 'All read'}
+        title={t('email.title')}
+        count={error ? t('dash.unavailable') : unreadCount > 0 ? t('email.unreadCount', { count: unreadCount }) : t('email.allRead')}
         action={
           <div className="flex items-center gap-1">
             <button
               onClick={fetchEmails}
               className="inline-flex h-8 w-8 items-center justify-center rounded hover:bg-slate-100 transition-colors"
-              title="Refresh"
-              aria-label="Refresh"
+              title={t('common.refresh')}
+              aria-label={t('common.refresh')}
             >
               <RefreshCw size={13} />
             </button>
@@ -294,7 +297,7 @@ export function EmailInbox() {
                     filter === f ? 'bg-slate-800 text-white' : 'text-slate-500 hover:bg-slate-50',
                   )}
                 >
-                  {f}
+                  {t(f === 'unread' ? 'email.filter.unread' : 'email.filter.all')}
                 </button>
               ))}
             </div>
@@ -304,13 +307,13 @@ export function EmailInbox() {
 
       {error ? (
         <div className="px-5 py-6 text-sm text-amber-800 bg-amber-50" role="alert">
-          Email source unavailable. Inbox status is unknown; retry when the connection is restored.
+          {t('email.unavailable')}
         </div>
       ) : visible.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-10 text-slate-400">
           <Mail size={28} className="mb-2 opacity-40" />
           <p className="text-sm">
-            {filter === 'unread' ? 'No unread emails — inbox is clear.' : 'No emails found.'}
+            {filter === 'unread' ? t('email.noneUnread') : t('email.none')}
           </p>
         </div>
       ) : (

@@ -8,15 +8,13 @@ import { api, SalesSummary } from '../../lib/api';
 import { verifiedSalesChart } from '../../lib/sourceEvidence';
 import { Card, CardHeader } from '../ui/Card';
 import { SkeletonCard } from '../ui/Skeleton';
+import { formatCurrency, formatDate, formatNumber, useT, type Lang } from '../../lib/i18n';
 
-function fmt(n: number): string {
-  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000)     return `$${(n / 1_000).toFixed(0)}k`;
-  return `$${n.toFixed(0)}`;
-}
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+/** Short money label for chart axes and tiles, in the person's language. Display only. */
+export function compactMoney(lang: Lang, n: number): string {
+  return formatCurrency(lang, n, 'USD', {
+    notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 1,
+  });
 }
 
 interface StatProps { label: string; value: string; trend?: number; }
@@ -36,17 +34,19 @@ function MiniStat({ label, value, trend }: StatProps) {
 }
 
 const CustomTooltip = ({ active, payload, label }: any) => {
+  const { t, lang } = useT();
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-slate-900 text-white text-xs rounded-lg px-3 py-2 shadow-lg">
       <div className="font-medium mb-1">{label}</div>
-      <div className="text-blue-300">{fmt(payload[0]?.value ?? 0)} revenue</div>
-      <div className="text-slate-400">{payload[1]?.value ?? 0} orders</div>
+      <div className="text-blue-300">{t('sales.tooltipRevenue', { amount: compactMoney(lang, payload[0]?.value ?? 0) })}</div>
+      <div className="text-slate-400">{t('sales.tooltipOrders', { count: payload[1]?.value ?? 0 })}</div>
     </div>
   );
 };
 
 export function SalesChart() {
+  const { t, lang } = useT();
   const [data,    setData]    = useState<SalesSummary | null>(null);
   const [days,    setDays]    = useState(30);
   const [loading, setLoading] = useState(true);
@@ -67,18 +67,18 @@ export function SalesChart() {
 
   if (loading) return <SkeletonCard lines={5} />;
   if (error || !data) return <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
-    Sales analytics source unavailable. Revenue and order totals are unknown.
+    {t('sales.unavailable')}
   </div>;
 
   const chartData = (data.chart_data ?? []).map((d) => ({
     ...d,
-    dateLabel: formatDate(d.date),
+    dateLabel: formatDate(lang, d.date, { month: 'short', day: 'numeric' }),
   }));
 
   return (
     <Card>
       <CardHeader
-        title="Sales Analytics"
+        title={t('sales.title')}
         action={
           <div className="flex rounded-lg border border-slate-200 overflow-hidden text-xs">
             {([7, 30, 90] as const).map((d) => (
@@ -87,7 +87,7 @@ export function SalesChart() {
                 onClick={() => setDays(d)}
                 className={`px-2.5 py-1 font-medium transition-colors ${days === d ? 'bg-slate-800 text-white' : 'text-slate-500 hover:bg-slate-50'}`}
               >
-                {d}d
+                {t('sales.daysShort', { days: d })}
               </button>
             ))}
           </div>
@@ -97,17 +97,17 @@ export function SalesChart() {
       {/* Mini stats row */}
       <div className="grid grid-cols-4 divide-x divide-slate-100 border-b border-slate-100">
         <div className="px-5 py-3">
-          <MiniStat label="Revenue" value={fmt(data.total_revenue)} trend={data.vs_prior_period_pct} />
+          <MiniStat label={t('sales.revenue')} value={compactMoney(lang, data.total_revenue)} trend={data.vs_prior_period_pct} />
         </div>
         <div className="px-5 py-3">
-          <MiniStat label="Orders" value={String(data.order_count)} />
+          <MiniStat label={t('sales.orders')} value={formatNumber(lang, data.order_count)} />
         </div>
         <div className="px-5 py-3">
-          <MiniStat label="Avg Order" value={fmt(data.avg_order_value)} />
+          <MiniStat label={t('sales.avgOrder')} value={compactMoney(lang, data.avg_order_value)} />
         </div>
         <div className="px-5 py-3 text-center">
           <div className="text-sm font-semibold text-slate-900 truncate">{data.top_account || '—'}</div>
-          <div className="text-xs text-slate-400 mt-0.5">Top account</div>
+          <div className="text-xs text-slate-400 mt-0.5">{t('sales.topAccount')}</div>
         </div>
       </div>
 
@@ -115,7 +115,7 @@ export function SalesChart() {
       <div className="px-4 pt-4 pb-2" style={{ height: 180 }}>
         {chartData.length === 0 ? (
           <div className="flex items-center justify-center h-full text-slate-400 text-sm">
-            No sales data for this period
+            {t('sales.noData')}
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
@@ -136,7 +136,7 @@ export function SalesChart() {
               />
               <YAxis
                 tick={{ fontSize: 10, fill: '#94a3b8' }}
-                tickFormatter={(v) => fmt(v)}
+                tickFormatter={(v) => compactMoney(lang, v)}
                 tickLine={false}
                 axisLine={false}
                 width={48}

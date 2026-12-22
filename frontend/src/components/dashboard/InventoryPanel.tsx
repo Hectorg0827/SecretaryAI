@@ -5,14 +5,16 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { api, InventoryAlert } from '../../lib/api';
 import { Card, CardHeader } from '../ui/Card';
+import { formatNumber, tr, useT } from '../../lib/i18n';
 
 const STATUS_CFG = {
-  out_of_stock: { label: 'Out of Stock', icon: XCircle,       border: 'border-l-red-500',    bg: 'bg-red-50',     text: 'text-red-700' },
-  critical:     { label: 'Critical',     icon: AlertTriangle, border: 'border-l-orange-400', bg: 'bg-orange-50',  text: 'text-orange-700' },
-  low:          { label: 'Low',          icon: Package,       border: 'border-l-amber-400',  bg: 'bg-amber-50',   text: 'text-amber-700' },
+  out_of_stock: { label: 'stock.out_of_stock' as const, icon: XCircle,       border: 'border-l-red-500',    bg: 'bg-red-50',     text: 'text-red-700' },
+  critical:     { label: 'stock.critical' as const, icon: AlertTriangle, border: 'border-l-orange-400', bg: 'bg-orange-50',  text: 'text-orange-700' },
+  low:          { label: 'stock.low' as const, icon: Package,       border: 'border-l-amber-400',  bg: 'bg-amber-50',   text: 'text-amber-700' },
 } as const;
 
 function AlertRow({ alert, onDraftPO }: { alert: InventoryAlert; onDraftPO: (id: string, name: string) => void }) {
+  const { t, lang } = useT();
   const cfg = STATUS_CFG[alert.stock_status];
   const Icon = cfg.icon;
   return (
@@ -21,13 +23,15 @@ function AlertRow({ alert, onDraftPO }: { alert: InventoryAlert; onDraftPO: (id:
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-slate-800 truncate">{alert.product_name}</div>
         <div className="text-xs text-slate-400">
-          {alert.total_qty} units
-          {alert.weeks_remaining != null && ` · ~${alert.weeks_remaining.toFixed(1)} wks`}
-          {alert.needs_po && <span className="ml-1 text-orange-600 font-medium">· No PO</span>}
+          {t('inv.units', { count: formatNumber(lang, alert.total_qty) })}
+          {alert.weeks_remaining != null && ` · ${t('inv.weeksLeft', {
+            weeks: formatNumber(lang, alert.weeks_remaining, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+          })}`}
+          {alert.needs_po && <span className="ml-1 text-orange-600 font-medium">· {t('inv.noPo')}</span>}
         </div>
       </div>
       <span className={clsx('text-xs font-semibold px-2 py-0.5 rounded', cfg.bg, cfg.text)}>
-        {cfg.label}
+        {t(cfg.label)}
       </span>
       {alert.needs_po && (
         <button
@@ -35,7 +39,7 @@ function AlertRow({ alert, onDraftPO }: { alert: InventoryAlert; onDraftPO: (id:
           className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 border border-blue-200 hover:border-blue-300 rounded-lg px-2 py-1 bg-blue-50 hover:bg-blue-100 transition-colors whitespace-nowrap"
         >
           <ShoppingCart size={11} />
-          Draft PO
+          {t('inv.draftPo')}
         </button>
       )}
     </div>
@@ -43,6 +47,7 @@ function AlertRow({ alert, onDraftPO }: { alert: InventoryAlert; onDraftPO: (id:
 }
 
 export function InventoryPanel({ alerts, unassessedCount }: { alerts: InventoryAlert[]; unassessedCount: number | null }) {
+  const { t } = useT();
   const navigate = useNavigate();
   const [drafting, setDrafting] = useState<string | null>(null);
 
@@ -50,9 +55,9 @@ export function InventoryPanel({ alerts, unassessedCount }: { alerts: InventoryA
     setDrafting(id);
     try {
       await api.post('/api/actions/draft-po', { item_id: id, product_name: name });
-      toast.success(`PO draft created for ${name} — check approvals`);
+      toast.success(tr('inv.poDrafted', { name }));
     } catch {
-      toast.error('Could not create PO draft');
+      toast.error(tr('inv.poDraftFailed'));
     } finally {
       setDrafting(null);
     }
@@ -63,14 +68,14 @@ export function InventoryPanel({ alerts, unassessedCount }: { alerts: InventoryA
   return (
     <Card>
       <CardHeader
-        title="Inventory Alerts"
-        count={alerts.length > 0 ? (critical > 0 ? `${critical} critical` : `${alerts.length} alerts`) : undefined}
+        title={t('dash.inventoryAlerts')}
+        count={alerts.length > 0 ? (critical > 0 ? t('inv.criticalCount', { count: critical }) : t('inv.alertCount', { count: alerts.length })) : undefined}
         action={
           <button
             onClick={() => navigate('/inventory')}
             className="flex items-center gap-0.5 text-xs text-blue-600 hover:text-blue-700 font-medium"
           >
-            View all <ChevronRight size={12} />
+            {t('common.viewAll')} <ChevronRight size={12} />
           </button>
         }
       />
@@ -78,7 +83,7 @@ export function InventoryPanel({ alerts, unassessedCount }: { alerts: InventoryA
       {alerts.length === 0 ? (
         <div className="flex items-center gap-2 px-5 py-4 text-sm text-slate-600 font-medium">
           <Package size={16} className="text-slate-500" />
-          No low-stock alerts reported
+          {t('inv.noAlerts')}
         </div>
       ) : (
         <div className="divide-y divide-slate-50">
@@ -94,18 +99,18 @@ export function InventoryPanel({ alerts, unassessedCount }: { alerts: InventoryA
               onClick={() => navigate('/inventory')}
               className="w-full text-xs text-slate-400 hover:text-blue-600 text-center py-2.5 transition-colors"
             >
-              +{alerts.length - 6} more alerts →
+              {t('inv.moreAlerts', { count: alerts.length - 6 })}
             </button>
           )}
         </div>
       )}
       {unassessedCount === null ? (
         <p role="status" className="px-5 pb-4 text-xs text-amber-700">
-          Inventory assessment coverage unavailable. No alerts does not mean all stock is healthy.
+          {t('inv.coverageUnavailable')}
         </p>
       ) : unassessedCount > 0 ? (
         <p role="status" className="px-5 pb-4 text-xs text-amber-700">
-          {unassessedCount} product{unassessedCount === 1 ? '' : 's'} not assessed — sales rates are unavailable.
+          {t(unassessedCount === 1 ? 'inv.unassessedOne' : 'inv.unassessedMany', { count: unassessedCount })}
         </p>
       ) : null}
     </Card>

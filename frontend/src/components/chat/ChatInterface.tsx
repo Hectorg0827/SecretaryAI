@@ -6,14 +6,10 @@ import { MessageBubble } from './MessageBubble';
 import { LolaOrb } from '../lola/LolaOrb';
 import { LolaGlyph } from '../lola/LolaGlyph';
 import { useLolaVoiceStore } from '../../stores/lolaVoiceStore';
+import { localeFor, useT, type TranslationKey } from '../../lib/i18n';
 import './lola-chat.css';
 
-const QUICK_PROMPTS = [
-  'What needs my attention?',
-  'Review my business priorities',
-  'Which accounts need attention?',
-  'Show inventory risks',
-];
+const QUICK_PROMPTS: TranslationKey[] = ['chat.prompt1', 'chat.prompt2', 'chat.prompt3', 'chat.prompt4'];
 
 export function ChatInterface({
   onBack, onClose, compact = false, context, initialHistoryOpen = false,
@@ -27,6 +23,7 @@ export function ChatInterface({
   const { messages, isStreaming, conversationId, context: activeContext, sendMessage, clearConversation,
     beginContext, conversations, historyLoading, loadingMore, hasMore, historyError, deletingId, deleteConversation,
     loadConversations, loadMoreConversations, openConversation } = useChatStore();
+  const { t, lang } = useT();
   const [historyOpen, setHistoryOpen] = useState(initialHistoryOpen);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [input, setInput] = useState('');
@@ -82,52 +79,52 @@ export function ChatInterface({
     <section className={compact ? "lola-chat lola-chat--compact" : "lola-chat"} aria-label="Lola conversation">
       <div className="lola-chat__topline">
         <div className="lola-chat__heading">
-          {onBack && <button type="button" className="lola-chat__back" onClick={onBack} aria-label="Overview"><LionUIIcon kind="back" size={16} /><span>Overview</span></button>}
-          <div className="lola-chat__identity"><LolaOrb state={isStreaming ? "thinking" : undefined} className="lola-orb--mini" /><div><strong>Lola</strong><small>Your business intelligence assistant</small></div></div>
+          {onBack && <button type="button" className="lola-chat__back" onClick={onBack} aria-label={t('chat.overview')}><LionUIIcon kind="back" size={16} /><span>{t('chat.overview')}</span></button>}
+          <div className="lola-chat__identity"><LolaOrb state={isStreaming ? "thinking" : undefined} className="lola-orb--mini" /><div><strong>Lola</strong><small>{t('chat.assistantTagline')}</small></div></div>
         </div>
         <div className="lola-chat__controls">
-          <button type="button" className="lola-chat__history-toggle" aria-label="Conversation history" aria-controls="lola-chat-history"
+          <button type="button" className="lola-chat__history-toggle" aria-label={t('chat.historyLabel')} aria-controls="lola-chat-history"
             aria-expanded={historyOpen} onClick={() => { setHistoryOpen(!historyOpen); if (!historyOpen) void loadConversations(); }}>
-            <LionUIIcon kind="history" size={16} /> <span>History</span>
+            <LionUIIcon kind="history" size={16} /> <span>{t('chat.history')}</span>
           </button>
-          {onClose && <button type="button" className="lola-chat__clear" aria-label="Close Lola assistant"
+          {onClose && <button type="button" className="lola-chat__clear" aria-label={t('chat.closeAssistant')}
             onClick={onClose}><LionUIIcon kind="close" size={17} /></button>}
           <button type="button" className="lola-chat__clear" onClick={() => { clearConversation(); setHistoryOpen(false); }}
-            disabled={isStreaming} aria-label="Start a new conversation" title="New conversation"><LionUIIcon kind="refresh" size={17} /></button>
+            disabled={isStreaming} aria-label={t('chat.newConversationLabel')} title={t('chat.newConversation')}><LionUIIcon kind="refresh" size={17} /></button>
         </div>
       </div>
       {historyOpen && (
-        <div id="lola-chat-history" className="lola-chat__history" aria-label="Your saved conversations">
+        <div id="lola-chat-history" className="lola-chat__history" aria-label={t('chat.savedRegion')}>
           <div className="lola-chat__history-heading">
-            <strong>Conversation history</strong>
-            <button type="button" onClick={() => void loadConversations()} disabled={historyLoading}>Refresh</button>
+            <strong>{t('chat.historyLabel')}</strong>
+            <button type="button" onClick={() => void loadConversations()} disabled={historyLoading}>{t('chat.refresh')}</button>
           </div>
           {historyError && <p className="lola-chat__history-state" role="alert">{historyError}</p>}
-          {historyLoading ? <p className="lola-chat__history-state" role="status">Loading conversations…</p>
-            : conversations.length === 0 ? <p className="lola-chat__history-state">No saved conversations yet.</p>
+          {historyLoading ? <p className="lola-chat__history-state" role="status">{t('chat.loadingConversations')}</p>
+            : conversations.length === 0 ? <p className="lola-chat__history-state">{t('chat.noConversations')}</p>
             : <div className="lola-chat__history-list">
                 {conversations.map((conversation) => (
                   <div className={`lola-chat__history-item ${conversation.conversation_id === conversationId ? 'is-active' : ''}`}
                     key={conversation.conversation_id}>
                     <button type="button" className="lola-chat__history-open"
-                      aria-label={`Open conversation: ${conversation.preview || 'Untitled'}`}
+                      aria-label={t('chat.openConversation', { title: conversation.preview || t('chat.untitled') })}
                       onClick={async () => { if (await openConversation(conversation.conversation_id)) { setHistoryOpen(false); setConfirmDelete(null); } }}
                       disabled={isStreaming || !!deletingId || historyLoading}>
-                      <span>{conversation.preview || 'Untitled conversation'}</span>
-                      <small>{conversation.created_at ? new Date(conversation.created_at).toLocaleDateString() : 'Saved conversation'}</small>
+                      <span>{conversation.preview || t('chat.untitledConversation')}</span>
+                      <small>{conversation.created_at ? new Date(conversation.created_at).toLocaleDateString(localeFor(lang)) : t('chat.savedConversation')}</small>
                     </button>
                     <button type="button" className="lola-chat__history-delete"
-                      title="Delete conversation"
-                      aria-label={`Delete conversation: ${conversation.preview || 'Untitled'}`}
+                      title={t('chat.deleteConversation')}
+                      aria-label={t('chat.deleteConversationNamed', { title: conversation.preview || t('chat.untitled') })}
                       disabled={isStreaming || !!deletingId}
                       onClick={() => setConfirmDelete(conversation.conversation_id)}><LionUIIcon kind="delete" size={15} /></button>
                     {confirmDelete === conversation.conversation_id && (
-                      <div className="lola-chat__confirm" role="group" aria-label="Confirm conversation deletion">
-                        <span>Delete permanently?</span>
-                        <button type="button" onClick={() => setConfirmDelete(null)}>Cancel</button>
+                      <div className="lola-chat__confirm" role="group" aria-label={t('chat.confirmDeleteRegion')}>
+                        <span>{t('chat.deletePermanently')}</span>
+                        <button type="button" onClick={() => setConfirmDelete(null)}>{t('common.cancel')}</button>
                         <button type="button" className="is-danger" disabled={!!deletingId}
                           onClick={async () => { if (await deleteConversation(conversation.conversation_id)) setConfirmDelete(null); }}>
-                          {deletingId === conversation.conversation_id ? 'Deleting…' : 'Delete'}
+                          {deletingId === conversation.conversation_id ? t('chat.deleting') : t('chat.delete')}
                         </button>
                       </div>
                     )}
@@ -137,27 +134,27 @@ export function ChatInterface({
           {hasMore && !historyLoading && (
             <button type="button" className="lola-chat__more" disabled={loadingMore}
               onClick={() => void loadMoreConversations()}>
-              {loadingMore ? 'Loading older conversations…' : 'Load older conversations'}
+              {loadingMore ? t('chat.loadingOlder') : t('chat.loadOlder')}
             </button>
           )}
         </div>
       )}
       {activeContext && activeContext.workspace !== 'home' && (
         <div className="lola-chat__context" role="status">
-          <span>Lola is viewing <strong>{activeContext.workspace}</strong>
+          <span>{t('chat.viewing')} <strong>{activeContext.workspace}</strong>
             {activeContext.entity_label ? ` · ${activeContext.entity_label}` : ''}</span>
-          <small>Page context is a navigation hint. Business details still require authorized sources.</small>
+          <small>{t('chat.contextHint')}</small>
         </div>
       )}
-      <div ref={messagesRef} onScroll={trackScroll} className="lola-chat__messages" role="log" aria-label="Conversation messages" aria-live="polite">
+      <div ref={messagesRef} onScroll={trackScroll} className="lola-chat__messages" role="log" aria-label={t('chat.messagesRegion')} aria-live="polite">
         {messages.length === 0 && (
           <div className="lola-chat__welcome">
             <LolaGlyph size={42} className="lola-chat__welcome-mark" />
-            <div className="lola-chat__eyebrow">LOLA · YOUR BUSINESS ASSISTANT</div>
-            <h2>How can I help you move forward?</h2>
-            <p>Ask a question, explore your business, or prepare your next decision.</p>
+            <div className="lola-chat__eyebrow">{t('chat.eyebrow')}</div>
+            <h2>{t('chat.welcomeTitle')}</h2>
+            <p>{t('chat.welcomeBody')}</p>
             <div className="lola-chat__prompts">
-              {QUICK_PROMPTS.map((question) => (
+              {QUICK_PROMPTS.map((key) => t(key)).map((question) => (
                 <button type="button" key={question} onClick={() => handleSend(question)} disabled={isStreaming}>{question}<LionUIIcon kind="up" size={14} /></button>
               ))}
             </div>
@@ -165,15 +162,15 @@ export function ChatInterface({
         )}
         {messages.map((msg) => <MessageBubble key={msg.id} message={msg} />)}
         {isStreaming && messages[messages.length - 1]?.role === 'user' && (
-          <div className="lola-chat__thinking" role="status"><LionUIIcon kind="loading" size={15} className="animate-spin" /> Lola is thinking…</div>
+          <div className="lola-chat__thinking" role="status"><LionUIIcon kind="loading" size={15} className="animate-spin" /> {t('chat.thinking')}</div>
         )}
       </div>
       <div className="lola-chat__bottom">
         <div className="lola-chat__composer">
-          <label className="sr-only" htmlFor="lola-chat-input">Message Lola</label>
+          <label className="sr-only" htmlFor="lola-chat-input">{t('chat.messageLabel')}</label>
           <textarea id="lola-chat-input" value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKey}
-            placeholder="Ask Lola about your business…" rows={2} maxLength={4000} disabled={isStreaming} />
-          <button type="button" onClick={() => handleSend()} disabled={!input.trim() || isStreaming} aria-label="Send message to Lola">
+            placeholder={t('chat.placeholder')} rows={2} maxLength={4000} disabled={isStreaming} />
+          <button type="button" onClick={() => handleSend()} disabled={!input.trim() || isStreaming} aria-label={t('chat.send')}>
             {isStreaming ? <LionUIIcon kind="loading" size={18} className="animate-spin" /> : <LionUIIcon kind="up" size={19} />}
           </button>
         </div>
@@ -181,12 +178,12 @@ export function ChatInterface({
           <button type="button" className="lola-chat__read" onClick={() => {
             if (voiceStatus === 'speaking') stopSpeaking();
             else speak(lastAnswer.content);
-          }} aria-label={voiceStatus === 'speaking' ? 'Stop Lola voice' : 'Read Lola response aloud'}>
+          }} aria-label={voiceStatus === 'speaking' ? t('chat.stopVoiceLabel') : t('chat.readAloudLabel')}>
             {voiceStatus === 'speaking' ? <LionUIIcon kind="voice-off" size={15} /> : <LionUIIcon kind="voice" size={15} />}
-            {voiceStatus === 'speaking' ? 'Stop voice' : 'Read response aloud'}
+            {voiceStatus === 'speaking' ? t('chat.stopVoice') : t('chat.readAloud')}
           </button>
         )}
-        <p className="lola-chat__privacy"><LionUIIcon kind="compliance" size={12} /> Responses depend on your permissions and connected business data.</p>
+        <p className="lola-chat__privacy"><LionUIIcon kind="compliance" size={12} /> {t('chat.privacy')}</p>
       </div>
     </section>
   );

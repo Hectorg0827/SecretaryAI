@@ -16,8 +16,10 @@ import { SkeletonCard } from '../components/ui/Skeleton';
 import { api, DashboardSummary } from '../lib/api';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useAuth } from '../hooks/useAuth';
+import { localeFor, tr, useT } from '../lib/i18n';
 
 export function Dashboard() {
+  const { t, lang } = useT();
   const [summary, setSummary]       = useState<DashboardSummary | null>(null);
   const [loading, setLoading]       = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -32,7 +34,7 @@ export function Dashboard() {
     try {
       const s = verifiedDashboardSummary(await api.dashboard.summary());
       if (requestId !== summaryRequest.current) return;
-      if (!s) throw new Error('Dashboard summary response is incomplete');
+      if (!s) throw new Error(tr('dash.summaryIncomplete'));
       setSummary(s);
     } catch {
       if (requestId === summaryRequest.current) {
@@ -72,10 +74,10 @@ export function Dashboard() {
 
   // Build stat tiles based on what this role can see
   const statItems = summary ? [
-    ...(showEmailInbox    ? [{ label: 'Unread Emails',    value: summary.unread_emails ?? 'Unavailable',     accent: 'blue'    as const }] : []),
-    ...(showApprovals     ? [{ label: 'Pending Approvals',value: summary.pending_actions ?? 'Unavailable',   accent: 'amber'   as const }] : []),
-    ...(showAccountHealth && accounts ? [{ label: 'Accounts At Risk', value: accounts.at_risk + accounts.dormant, accent: 'red' as const }] : []),
-    ...(showInventory     ? [{ label: 'Inventory Alerts', value: alerts.length,                            accent: 'amber'   as const }] : []),
+    ...(showEmailInbox    ? [{ label: t('dash.unreadEmails'),    value: summary.unread_emails ?? t('dash.unavailable'),     accent: 'blue'    as const }] : []),
+    ...(showApprovals     ? [{ label: t('dash.pendingApprovals'),value: summary.pending_actions ?? t('dash.unavailable'),   accent: 'amber'   as const }] : []),
+    ...(showAccountHealth && accounts ? [{ label: t('dash.accountsAtRisk'), value: accounts.at_risk + accounts.dormant, accent: 'red' as const }] : []),
+    ...(showInventory     ? [{ label: t('dash.inventoryAlerts'), value: alerts.length,                            accent: 'amber'   as const }] : []),
   ] : [];
 
   // Determine layout: use two-column layout only if there's left-column content
@@ -91,21 +93,20 @@ export function Dashboard() {
         <div className="px-6 pt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           {summary.generated_at ? (
             <span>
-              Data as of{' '}
-              {new Date(summary.generated_at).toLocaleString()}
+              {t('dash.dataAsOf', { time: new Date(summary.generated_at).toLocaleString(localeFor(lang)) })}
             </span>
           ) : (
-            <span>Snapshot timestamp unavailable — freshness unverified</span>
+            <span>{t('dash.noTimestamp')}</span>
           )}
           {summary.snapshot_stale !== false && <span className="font-semibold text-amber-800" role="alert">
-            {summary.snapshot_stale ? 'Stale accounting snapshot' : 'Snapshot freshness unverified'} — figures are historical, not verified current. Reloading this page does not refresh the source.
+            {summary.snapshot_stale ? t('dash.stale') : t('dash.unverified')} — {t('dash.historical')}
           </span>}
           <button
             onClick={handleRefresh}
             disabled={refreshing}
             className="ml-1 underline hover:text-slate-600 disabled:opacity-50"
           >
-            {refreshing ? 'Reloading…' : 'Reload summary'}
+            {refreshing ? t('dash.reloading') : t('dash.reload')}
           </button>
         </div>
       )}
@@ -124,14 +125,14 @@ export function Dashboard() {
       {/* Main grid */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 pt-4">
         {loadError && <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-          Dashboard summary unavailable. The absence of figures is not evidence of zero activity.
-          <button onClick={handleRefresh} className="ml-2 underline font-semibold" disabled={refreshing}>Try again</button>
+          {t('dash.loadError')}
+          <button onClick={handleRefresh} className="ml-2 underline font-semibold" disabled={refreshing}>{t('common.retry')}</button>
         </div>}
         {role === 'sales_rep' && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
-          Your assigned customer portfolio is awaiting server-side assignment verification. Account details and private follow-ups remain unavailable until access can be scoped safely.
+          {t('dash.salesRepNote')}
         </div>}
         {!loading && summary && showAccountHealth && !accounts && <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          Account totals unavailable for this session. Missing totals are not zero.
+          {t('dash.noAccountTotals')}
         </div>}
         {(role === 'owner' || role === 'manager') && (
           <div className="mb-5 space-y-5">

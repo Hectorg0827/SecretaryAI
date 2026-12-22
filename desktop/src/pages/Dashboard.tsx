@@ -3,6 +3,7 @@ import { open } from '@tauri-apps/plugin-shell';
 import { clearToken } from '../auth';
 import { tr, useT } from '../i18n';
 import { LanguageToggle } from '../i18n/LanguageToggle';
+import QbDesktopHelper from '../components/QbDesktopHelper';
 import { clearPendingLanguage, syncLanguageWithServer } from '../i18n/sync';
 import {
   clearOfflineCopies, loadWithOffline, offlineBannerText, onReconnect,
@@ -136,6 +137,7 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
         {signOutError && <div style={s.errorBox} role="alert">{signOutError}</div>}
         {langSaveFailed && <div style={s.errorBox} role="alert">{t('dash.langSaveFailed')}</div>}
         {state === 'loading' && <div style={s.muted}>{t('dash.loading')}</div>}
+        <QbDesktopHelper />
 
         {state === 'error' && (
           <div style={s.errorBox}>

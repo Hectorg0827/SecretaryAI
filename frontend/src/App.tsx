@@ -4,6 +4,7 @@ import './lion-workspace.css';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { Sidebar } from './components/layout/Sidebar';
+import { AutomationPausedIndicator } from './components/safety/AutomationPausedIndicator';
 import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
 import { Dashboard } from './pages/Dashboard';
 import { LolaHome } from './pages/LolaHome';
@@ -15,6 +16,7 @@ import { Register } from './pages/Register';
 import { AcceptInvite } from './pages/AcceptInvite';
 import { ChangePassword, ForgotPassword, ResetPassword } from './pages/PasswordSecurity';
 import Inbox from './pages/Inbox';
+import EmailInbox from './pages/EmailInbox';
 import Work from './pages/Work';
 import { Logistics } from './pages/Logistics';
 import { Compliance } from './pages/Compliance';
@@ -23,6 +25,12 @@ import { AuditLog } from './pages/AuditLog';
 import { AdminDiag } from './pages/AdminDiag';
 import { Insights } from './pages/Insights';
 import { FinanceWorkspace } from './pages/FinanceWorkspace';
+import { Tasks } from './pages/Tasks';
+import { Knowledge } from './pages/Knowledge';
+import { OnboardingPage } from './pages/OnboardingPage';
+import { FinancePlanning } from './pages/FinancePlanning';
+import { TeamLink } from './pages/TeamLink';
+import { SalesDesk } from './pages/SalesDesk';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 import { useT } from './lib/i18n';
 import { syncLanguageWithServer } from './lib/i18n/sync';
@@ -112,14 +120,32 @@ function AppShell() {
       </header>
       <Sidebar mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} />
       <main className="lion-workspace min-h-0 min-w-0 flex-1 overflow-hidden">
+        <AutomationPausedIndicator />
         <Routes>
           <Route path="/" element={<RoleHome />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          {/* Team workspace: every staff role; the API re-checks role and company. */}
+          <Route path="/tasks" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><Tasks /></RoleGuard>} />
+          <Route path="/knowledge" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><Knowledge /></RoleGuard>} />
+          <Route path="/onboarding" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><OnboardingPage /></RoleGuard>} />
           <Route path="/finance" element={
-            <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}>
+            <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting']}>
               <FinanceWorkspace />
             </RoleGuard>
           } />
+          <Route path="/finance/planning" element={
+            <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}>
+              <FinancePlanning />
+            </RoleGuard>
+          } />
+          <Route
+            path="/email"
+            element={
+              <RoleGuard roles={['owner', 'manager']}>
+                <EmailInbox />
+              </RoleGuard>
+            }
+          />
           <Route
             path="/inbox"
             element={
@@ -147,9 +173,17 @@ function AppShell() {
             }
           />
           <Route
-            path="/inventory"
+            path="/sales-desk"
             element={
               <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office']}>
+                <SalesDesk />
+              </RoleGuard>
+            }
+          />
+          <Route
+            path="/inventory"
+            element={
+              <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse']}>
                 <Inventory />
               </RoleGuard>
             }
@@ -162,6 +196,8 @@ function AppShell() {
               </RoleGuard>
             }
           />
+          {/* Every active team member can ask and answer; the server re-checks each request. */}
+          <Route path="/team-link" element={<TeamLink />} />
           <Route path="/account-security" element={<ChangePassword />} />
           <Route
             path="/logistics"

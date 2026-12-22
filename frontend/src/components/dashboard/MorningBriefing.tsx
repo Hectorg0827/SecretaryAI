@@ -4,6 +4,7 @@ import { api, type BriefingEntryV1, type BriefingSectionV1, type BriefingTodayRe
 import { BRIEFING_SECTIONS, verifiedBriefingToday } from '../../lib/sourceEvidence';
 import { useAuth } from '../../hooks/useAuth';
 import { localeFor, useT, type TranslationKey } from '../../lib/i18n';
+import { AlertActionBar } from '../lola/AlertActionBar';
 
 type BriefingState = { status: 'loading' | 'ready' | 'unavailable'; data: BriefingTodayResponseV1 | null };
 
@@ -30,6 +31,7 @@ function Entries({ section, data }: { section: BriefingSectionV1; data: Briefing
         className="text-[11px] text-slate-600">
         {t('mb.evidence', { source: evidence.source_system, quality: evidence.quality, time: new Date(evidence.fetched_at).toLocaleString(localeFor(lang)), confidence: evidence.confidence })}
       </p>)}
+      <AlertActionBar source="briefing" itemId={entry.entry_id} canAct={false} />
     </li>)}
   </ul>;
 }
@@ -52,7 +54,7 @@ function BriefingCard({ title, tone, children, source, link }: {
       <h3 className="text-sm font-bold text-slate-900">{title}</h3>
     </div>
     <div className="flex-1 text-sm text-slate-700">{children}</div>
-    {link && <Link className="text-xs font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-600" to={link.to}>{link.label}</Link>}
+    {link && <Link className="inline-flex min-h-6 items-center self-start text-xs font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-600" to={link.to}>{link.label}</Link>}
     <SourceLine>{source}</SourceLine>
   </section>;
 }

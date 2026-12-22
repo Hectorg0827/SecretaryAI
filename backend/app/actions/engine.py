@@ -48,6 +48,7 @@ class ActionEngine:
         "draft_customer_email": "draft_and_wait",
         "draft_purchase_order": "draft_and_wait",
         "draft_rep_assignment": "draft_and_wait",
+        "draft_collection_reminder": "draft_and_wait",
         "generate_external_report": "draft_and_wait",
         # Computer Use — any action that changes data or submits a form
         "cu_submit_form": "draft_and_wait",
@@ -82,6 +83,22 @@ class ActionEngine:
         user_id: str,
     ) -> dict[str, Any]:
         level = self.AUTONOMY_RULES.get(action_type, "prohibited")
+
+        # Kill switch: when the owner has paused automation, nothing Lola
+        # proposes is executed, notified or drafted. Fails closed.
+        from app.safety.kill_switch import AutomationPausedError, KillSwitch
+        state = KillSwitch(self._db).state(company_id)
+        if state.paused:
+            try:
+                await log_action(
+                    self._db, company_id=company_id, actor="system",
+                    action_type=action_type, autonomy_level=level,
+                    payload={"blocked_by": "kill_switch", "source": state.source},
+                    status="blocked", reason="Automation is paused",
+                )
+            except Exception:
+                log.warning("Could not audit kill-switch block for %s", action_type)
+            raise AutomationPausedError(company_id, action_type, state.source)
 
         await log_action(
             self._db,

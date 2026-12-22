@@ -122,7 +122,7 @@ export function FollowUpNotes() {
           <button
             disabled={error}
             onClick={() => setShowForm(!showForm)}
-            className="flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 disabled:opacity-40"
+            className="flex min-h-6 items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 disabled:opacity-40"
           >
             {showForm ? <X size={13} /> : <Plus size={13} />}
             {showForm ? 'Cancel' : 'Add note'}

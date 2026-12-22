@@ -692,6 +692,10 @@ class VeteranToolRuntime:
                 allowed.append("inspect_logistics_shipments")
             if cfg.compliance_enabled and self.db is not None:
                 allowed.append("inspect_compliance_readiness")
+            # Owner leadership tools (goals, watch items, what-if, bottlenecks, health).
+            from app.leadership.chat_tools import tool_names_for
+
+            allowed.extend(tool_names_for(role, has_db=self.db is not None))
         elif role == "sales_rep":
             # Strict RBAC isolation: sales reps may ONLY inspect inventory availability.
             if self.adapter is not None:
@@ -703,10 +707,33 @@ class VeteranToolRuntime:
             if self.adapter is not None:
                 allowed.append("inspect_pricing_and_margin_benchmarks")
 
+        # Read-only finance planning tools, gated by exact finance scopes.
+        from app.ai.finance_tools import authorized_finance_tools
+        allowed.extend(authorized_finance_tools(role, has_adapter=self.adapter is not None))
+
+        # Pricing & cost tools (app.ai.pricing_tools): owner, manager, pricing_billbacks.
+        from app.ai.pricing_tools import authorized_pricing_tools
+
+        allowed.extend(authorized_pricing_tools(
+            role, has_adapter=self.adapter is not None, has_db=self.db is not None,
+        ))
+
+        from app.ai import brand_portfolio_tools
+
+        allowed.extend(brand_portfolio_tools.authorized(role, self.adapter, self.db))
         return allowed
 
     def tool_schemas(self) -> list[dict[str, Any]]:
-        return [_ALL_TOOL_SCHEMAS[name] for name in self.authorized_tool_names()]
+        from app.ai.brand_portfolio_tools import TOOL_SCHEMAS as brand_schemas
+        from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS
+        from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS
+        from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
+
+        schemas = {
+            **_ALL_TOOL_SCHEMAS, **FINANCE_TOOL_SCHEMAS, **PRICING_TOOL_SCHEMAS, **brand_schemas,
+            **_LEADERSHIP_SCHEMAS,
+        }
+        return [schemas[name] for name in self.authorized_tool_names()]
 
     async def _get_customers_and_invoices_365(self) -> tuple[list, list]:
         from app.connectors.unified_adapter import read_invoice_summaries
@@ -730,6 +757,12 @@ class VeteranToolRuntime:
                 f"[ACCESS DENIED] Tool '{tool_name}' is not authorized for role '{self.role}' "
                 "or is disabled on this server. Do not infer or guess restricted records."
             )
+        from app.ai import brand_portfolio_tools
+
+        if tool_name in brand_portfolio_tools.TOOL_SCHEMAS:
+            return await brand_portfolio_tools.execute(
+                tool_name, params, user=self.user, adapter=self.adapter, db=self.db,
+            )
         try:
             if tool_name == "inspect_account_deep_dive":
                 return await self._tool_account_deep_dive(str(params.get("account_query") or "overview"))
@@ -747,6 +780,25 @@ class VeteranToolRuntime:
                 return self._tool_logistics(str(params.get("question") or "shipment overview"))
             if tool_name == "inspect_compliance_readiness":
                 return await self._tool_compliance()
+            from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
+
+            if tool_name in _LEADERSHIP_SCHEMAS:
+                from app.leadership.chat_tools import execute as _leadership_execute
+
+                return await _leadership_execute(
+                    tool_name, params, user=self.user, db=self.db, adapter=self.adapter,
+                )
+            from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS, execute_finance_tool
+            if tool_name in FINANCE_TOOL_SCHEMAS:
+                return await execute_finance_tool(
+                    tool_name, params, user=self.user, adapter=self.adapter, db=self.db,
+                )
+            from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS, run_pricing_tool
+
+            if tool_name in PRICING_TOOL_SCHEMAS:
+                return await run_pricing_tool(
+                    tool_name, params, user=self.user, adapter=self.adapter, db=self.db, today=date.today(),
+                )
         except Exception as exc:
             log.warning("Veteran tool '%s' unavailable: %s", tool_name, type(exc).__name__)
             return (

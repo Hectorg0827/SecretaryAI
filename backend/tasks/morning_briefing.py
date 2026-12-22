@@ -3,7 +3,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from celery_app import app
-from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task
+from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for
 from app.scheduler.morning_briefing import generate_morning_briefing
 from app.scheduler.dashboard_snapshot import compute_dashboard_payload, store_snapshot
 from app.ai.data_summarizer import build_query_context
@@ -13,6 +13,8 @@ from app.scheduler.briefing_alerts import (
     load_alert_history,
     save_alert_history,
 )
+from app.intelligence.alert_relevance import load_company_weights
+from app.scheduler.alert_routing import held_alerts_for_briefing, held_alerts_to_text
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +34,8 @@ def send_morning_briefing_all(self, company_id: str | None = None):
         companies = [c for c in companies if c["id"] == company_id]
 
     for company in companies:
+        if automation_paused_for(db, company["id"], "morning_briefing"):
+            continue
         try:
             adapter = build_adapter(company)
             # Needed to read inventory sell rates for the snapshot below.
@@ -56,6 +60,7 @@ def send_morning_briefing_all(self, company_id: str | None = None):
                     company_id=company["id"],
                     now=now,
                     history=load_alert_history(db, company["id"], now=now),
+                    relevance_weights=load_company_weights(db, company["id"], now=now),
                 )
                 data_summary = (
                     f"{data_summary}\n\n"
@@ -63,6 +68,24 @@ def send_morning_briefing_all(self, company_id: str | None = None):
                 )
             except Exception:
                 log.warning("Briefing alert section skipped for %s", company["id"])
+            # Routine alerts held during quiet hours wait for this briefing.
+            held_text = held_alerts_to_text(
+                held_alerts_for_briefing(db, company["id"], now=datetime.now(timezone.utc)))
+            if held_text:
+                data_summary = f"{data_summary}\n\n{held_text}"
+
+            from app.leadership.briefing import leadership_briefing_additions
+            data_summary, briefed_findings = leadership_briefing_additions(
+                db, company["id"], data_summary,
+            )
+            # Pricing health + cost creep from stored results (no QB calls).
+            try:
+                from app.scheduler.pricing_health import pricing_briefing_section
+                pricing_text = pricing_briefing_section(db, company["id"])
+                if pricing_text:
+                    data_summary = f"{data_summary}\n\n{pricing_text}"
+            except Exception:
+                log.warning("Briefing pricing section skipped")
 
             asyncio.run(
                 generate_morning_briefing(
@@ -76,6 +99,12 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             # Only after the briefing was produced: remember what it reported.
             if alert_result is not None:
                 save_alert_history(db, company["id"], alert_result)
+            if briefed_findings:
+                try:
+                    from app.leadership.research import mark_briefed
+                    mark_briefed(db, company["id"], briefed_findings)
+                except Exception:
+                    log.warning("Briefing research findings not marked as shown")
             log.info(
                 "Morning briefing + dashboard snapshot stored for company %s",
                 company["id"],

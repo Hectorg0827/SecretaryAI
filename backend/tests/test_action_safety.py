@@ -234,13 +234,19 @@ class TestAlertEmailResend:
             sendgrid_api_key="",
             from_email="lola@lionbi.app",
         )
-        with patch.object(email_actions, "settings", mock_settings):
+        # The outbound watchdog's own rules are covered in
+        # tests/test_outbound_watchdog.py; here it allows the send.
+        passing = MagicMock()
+        passing.check.return_value = MagicMock(allowed=True)
+        with patch.object(email_actions, "settings", mock_settings), \
+             patch.object(email_actions, "_outbound_watchdog", return_value=passing):
             with patch("app.actions.email_actions.httpx.AsyncClient", return_value=mock_cm):
                 out = await email_actions.send_alert_email(
                     {"to_email": "owner@acme.com", "subject": "Hi", "body": "Body"},
                     "co-1",
                 )
         assert out == {"status": "sent", "status_code": 200}
+        passing.check.assert_called_once()
         mock_client.post.assert_awaited_once()
 
     async def test_send_alert_email_fails_closed_when_unconfigured_or_mocked(self):

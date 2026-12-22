@@ -29,6 +29,8 @@ async def work(g, send):
     return await simulate_approved_email(
         gateway=g, company_id="tenant-a", execution_id="exec-a",
         worker_id="worker-a", synthetic_delivery=send,
+        # Watchdog rules are covered in tests/test_outbound_watchdog.py.
+        watchdog=MagicMock(),
     )
 
 

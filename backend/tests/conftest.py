@@ -77,9 +77,10 @@ def _subscription_dependencies():
     found = {}
 
     def collect(call):
-        if callable(call) and "require_active_subscription" in getattr(
-            call, "__qualname__", ""
-        ):
+        qualname = getattr(call, "__qualname__", "") if callable(call) else ""
+        # Plan entitlements are covered explicitly (without this override) in
+        # tests/test_pricing_entitlements.py, like the paywall in test_paywall.py.
+        if "require_active_subscription" in qualname or qualname.startswith("require_entitlement"):
             found[call] = True
 
     def walk(dependant):
@@ -119,6 +120,34 @@ def active_subscription():
     finally:
         for dep in added:
             app.dependency_overrides.pop(dep, None)
+
+
+# ─── Automation kill switch ───────────────────────────────────────────────────
+#
+# The kill switch (app/safety/kill_switch.py) fails CLOSED when it cannot read
+# the company's state — and a MagicMock Supabase client is unreadable. Like the
+# paywall above, every test therefore sees "automation running" unless it opts
+# into the real reader with @pytest.mark.real_kill_switch. The real behaviour
+# (pause, resume, fail-closed, platform emergency stop, every enforcement
+# point) is covered explicitly in tests/test_kill_switch.py.
+
+
+@pytest.fixture(autouse=True)
+def automation_running(request):
+    if request.node.get_closest_marker("real_kill_switch"):
+        yield
+        return
+    from app.safety.kill_switch import AutomationState, KillSwitch, platform_emergency_stop
+
+    real_state = KillSwitch.state
+
+    def _running(self, company_id):
+        if platform_emergency_stop():
+            return real_state(self, company_id)
+        return AutomationState(False, "default")
+
+    with patch.object(KillSwitch, "state", _running):
+        yield
 
 
 # ─── Data fixtures ────────────────────────────────────────────────────────────

@@ -2,17 +2,20 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
-  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, Languages,
+  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, Languages, OctagonPause, Bell,
 } from 'lucide-react';
 import { tr, useT, type TranslationKey } from '../lib/i18n';
 import { LanguageSwitcher } from '../components/i18n/LanguageSwitcher';
+import { AutomationKillSwitch } from '../components/safety/AutomationKillSwitch';
 import { api, IntegrationsResponse } from '../lib/api';
 import { safeExternalHref } from '../lib/safeUrl';
 import { DEFAULT_DESKTOP_DOWNLOADS, detectUserOS } from '../components/onboarding/OnboardingChecklist';
 import { BillingStatus, type BillingReturn } from '../components/BillingStatus';
 import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
+import { AlertChannelsSection } from './AlertChannelsSection';
 import { ARPreviewCheck } from '../components/ARPreviewCheck';
+import { QuietHoursSettings } from '../components/lola/QuietHoursSettings';
 import toast from 'react-hot-toast';
 
 interface Section { id: string; label: string; labelKey: TranslationKey; icon: React.ElementType; }
@@ -21,8 +24,10 @@ const SECTIONS: Section[] = [
   { id: 'integrations', label: 'Integrations', labelKey: 'settings.tab.integrations', icon: Database    },
   { id: 'desktop',      label: 'Desktop App',  labelKey: 'settings.tab.desktop',      icon: Laptop      },
   { id: 'briefing',     label: 'Briefing',     labelKey: 'settings.tab.briefing',     icon: Mail        },
+  { id: 'automation',   label: 'Stop automation', labelKey: 'settings.tab.automation', icon: OctagonPause },
   { id: 'language',     label: 'Language',     labelKey: 'settings.tab.language',     icon: Languages   },
   { id: 'security',     label: 'Security',     labelKey: 'settings.tab.security',     icon: ShieldCheck },
+  { id: 'alerts',       label: 'Alerts',       labelKey: 'settings.tab.alerts',       icon: Bell        },
   { id: 'team',         label: 'Team',         labelKey: 'settings.tab.team',         icon: Users       },
   { id: 'billing',      label: 'Billing',      labelKey: 'settings.tab.billing',      icon: CreditCard  },
 ];
@@ -791,8 +796,8 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
 function readInitialTab(role: string, billingReturn: BillingReturn | null): string {
   if (billingReturn && role === 'owner') return 'billing';
   const requested = new URLSearchParams(window.location.search).get('tab');
-  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'language', 'security', 'team', 'billing']);
-  const validForManager = new Set(['integrations', 'desktop', 'language', 'security']);
+  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'automation', 'language', 'security', 'alerts', 'team', 'billing']);
+  const validForManager = new Set(['integrations', 'desktop', 'automation', 'language', 'security', 'alerts']);
   const allowed = role === 'owner' ? validForOwner : validForManager;
   return requested && allowed.has(requested) ? requested : 'integrations';
 }
@@ -1136,8 +1141,19 @@ export function Settings() {
           {active === 'language' && (
             <LanguageSection />
           )}
+          {active === 'automation' && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <AutomationKillSwitch />
+            </div>
+          )}
           {active === 'security' && (
-            <TwoFASection />
+            <>
+              <TwoFASection />
+              <div className="mt-4 rounded-xl border border-slate-200 bg-white p-5"><QuietHoursSettings /></div>
+            </>
+          )}
+          {active === 'alerts' && (
+            <AlertChannelsSection />
           )}
           {active === 'team' && role === 'owner' && (
             <TeamSection />

@@ -1,0 +1,140 @@
+"""Shared access control and source loading for the sales-ops API."""
+from __future__ import annotations
+
+import logging
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any, Optional
+
+from fastapi import HTTPException
+
+from app.auth.rbac import ROLE_PERMISSIONS
+from app.intelligence.sales_ops.common import dec
+from app.intelligence.sales_ops.facts import (
+    SalesLine, account_index, build_sales_lines, scope_to_rep,
+)
+
+log = logging.getLogger(__name__)
+MAX_PERIOD_DAYS = 366
+LOOKBACK_DAYS = 365
+
+
+def perms(user: dict) -> set[str]:
+    return ROLE_PERMISSIONS.get(str(user.get("role") or "viewer"), set())
+
+
+def full_view(user: dict) -> bool:
+    """owner/manager see every account; everyone else is scoped or refused."""
+    return "view_all" in perms(user)
+
+
+def require_any(user: dict, *needed: str) -> None:
+    if not any(p in perms(user) for p in needed):
+        raise HTTPException(status_code=403, detail="Your role cannot use this feature")
+
+
+def is_rep_scoped(user: dict) -> bool:
+    """A user who may see only their own accounts (e.g. sales_rep)."""
+    p = perms(user)
+    return "view_own_accounts" in p and "view_all" not in p
+
+
+def check_period(start: date, end: date, today: date | None = None) -> None:
+    today = today or date.today()
+    if end < start:
+        raise HTTPException(422, "Period end is before its start")
+    if end > today:
+        raise HTTPException(422, "Period cannot end in the future")
+    if (end - start).days + 1 > MAX_PERIOD_DAYS:
+        raise HTTPException(422, "Period is longer than one year")
+
+
+def rows(result: Any) -> list[dict]:
+    data = getattr(result, "data", None)
+    if not isinstance(data, list):
+        raise ValueError("Source returned no row list")
+    return [r for r in data if isinstance(r, dict)]
+
+
+def db_rows(call, what: str) -> list[dict]:
+    try:
+        return rows(call())
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.warning("Sales-ops source read failed")
+        raise HTTPException(503, f"{what} could not be read; nothing was calculated") from exc
+
+
+async def load_sales_lines(adapter, db, user: dict, start: date, end: date) -> tuple[list[SalesLine], dict]:
+    """Invoice lines from (start - lookback) to end, scoped for sales reps."""
+    company_id = user["company_id"]
+    lookback = start - timedelta(days=LOOKBACK_DAYS)
+    try:
+        inputs = await adapter.get_sales_report_inputs(current=(lookback, end), prior=(lookback, lookback))
+    except Exception as exc:
+        log.warning("Sales-ops invoice read failed")
+        raise HTTPException(503, "QuickBooks sales history is unavailable; nothing was calculated") from exc
+    accounts = account_index(db_rows(
+        lambda: db.table("accounts").select("qb_customer_id,assigned_rep_id,territory,state,name")
+        .eq("company_id", company_id).execute(), "Account assignments"))
+    users = db_rows(lambda: db.table("users").select("id,full_name,name,email")
+                    .eq("company_id", company_id).execute(), "Team members")
+    rep_names = {str(u["id"]): str(u.get("full_name") or u.get("name") or u.get("email") or "Rep") for u in users}
+    unit_costs: dict[str, Decimal] = {}
+    cost_source = "quickbooks_purchase_cost"
+    try:
+        for item in await adapter.get_inventory_merged():
+            cost = dec(item.get("purchase_cost"))
+            if item.get("qb_id") and cost is not None and cost > 0:
+                unit_costs[str(item["qb_id"])] = cost
+    except Exception:
+        log.warning("Sales-ops cost read failed")
+        cost_source = "unavailable"
+    overrides = {}
+    try:
+        overrides = {str(r["item_id"]): r.get("brand") for r in rows(
+            db.table("product_brand_overrides").select("item_id,brand").eq("company_id", company_id).execute())
+            if r.get("item_id")}
+    except Exception:
+        log.warning("Sales-ops brand overrides unavailable")
+    lines, quality = build_sales_lines(
+        invoices=inputs.get("current_invoices") or [], accounts=accounts,
+        items=inputs.get("items") or {}, unit_costs=unit_costs,
+        brand_overrides=overrides, rep_names=rep_names,
+    )
+    if is_rep_scoped(user):
+        lines = scope_to_rep(lines, str(user.get("sub") or ""))
+    elif not full_view(user):
+        raise HTTPException(403, "Your role cannot see sales by account")
+    quality["cost_source"] = cost_source
+    quality["lookback_start"] = lookback.isoformat()
+    quality["scope"] = "own_accounts" if is_rep_scoped(user) else "all_accounts"
+    return lines, quality
+
+
+def rep_owns_account(db, user: dict, account_ref: str) -> bool:
+    if not account_ref:
+        return False
+    found = db_rows(lambda: db.table("accounts").select("qb_customer_id,assigned_rep_id")
+                    .eq("company_id", user["company_id"]).eq("qb_customer_id", account_ref).execute(),
+                    "Account assignments")
+    return any(r.get("assigned_rep_id") and str(r["assigned_rep_id"]) == str(user.get("sub")) for r in found)
+
+
+async def enqueue_customer_draft(db, user: dict, *, to: str, subject: str, body: str, context: dict) -> dict:
+    """Create a customer email as a pending draft (draft_and_wait). Never sends."""
+    from app.actions.engine import ActionEngine
+    payload = {"to": to, "subject": subject, "body": body, "context": context,
+               "requested_by": user.get("sub")}
+    try:
+        return await ActionEngine(db).process("draft_customer_email", payload,
+                                              user["company_id"], str(user.get("sub") or ""))
+    except Exception as exc:
+        log.warning("Sales-ops draft enqueue failed")
+        raise HTTPException(503, "The draft could not be saved for approval; nothing was sent") from exc
+
+
+def first_row(result: Any) -> Optional[dict]:
+    data = rows(result)
+    return data[0] if data else None

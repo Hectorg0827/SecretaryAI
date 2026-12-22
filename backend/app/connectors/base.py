@@ -35,6 +35,10 @@ class Invoice:
     line_items_observed: bool = True
     # QuickBooks 'Sales Rep' invoice custom field, when the company uses one.
     sales_rep: Optional[str] = None
+    # ISO currency from the source (QBO CurrencyRef / Conductor currency) when
+    # the source reports one. None means "not reported" (home currency
+    # assumed); it never means the amount was converted.
+    currency: Optional[str] = None
 
 
 @dataclass

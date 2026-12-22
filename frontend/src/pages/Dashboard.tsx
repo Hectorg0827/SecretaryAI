@@ -126,7 +126,7 @@ export function Dashboard() {
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 pt-4">
         {loadError && <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           {t('dash.loadError')}
-          <button onClick={handleRefresh} className="ml-2 underline font-semibold" disabled={refreshing}>{t('common.retry')}</button>
+          <button onClick={handleRefresh} className="ml-2 inline-flex min-h-6 items-center underline font-semibold" disabled={refreshing}>{t('common.retry')}</button>
         </div>}
         {role === 'sales_rep' && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
           {t('dash.salesRepNote')}

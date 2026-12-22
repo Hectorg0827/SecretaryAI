@@ -35,8 +35,16 @@ async def list_feed(
         q = q.eq("is_read", False)
     result = q.execute()
     events = result.data or []
+    # Lola learning: hide this user's snoozed alerts, rank by learned relevance
+    # (held-back routine items are counted, never silently dropped) and add the
+    # 3-line finding with source links. Existing event fields are unchanged.
+    from app.api.alert_actions import decorate_feed_events
+    decorated = decorate_feed_events(db, user, [dict(e) for e in events])
+    events = decorated["events"]
     unread_count = sum(1 for e in events if not e.get("is_read"))
-    return {"events": events, "unread_count": unread_count}
+    return {"events": events, "unread_count": unread_count,
+            "held_back_count": decorated["held_back_count"],
+            "snoozed_count": decorated["snoozed_count"]}
 
 
 @router.post("/{event_id}/read")

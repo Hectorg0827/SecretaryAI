@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { AlertTriangle, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth, type Role } from '../hooks/useAuth';
+import { formatCents, monthlyPriceText, useEntitlements, type PlanSummary } from './PlanUpgrade';
 
 type SubscriptionRead = {
   status?: string;
@@ -18,14 +19,22 @@ type BillingRead = {
   plan: PlanRead | null;
 };
 
-type PlanOption = {
-  id: string;
-  name?: string;
+type PlanOption = PlanSummary & {
   price_monthly_usd?: number | string | null;
   price_yearly_usd?: number | string | null;
-  max_users?: number | null;
   features?: unknown;
 };
+
+/** Integer-cent prices from the catalog win; legacy dollar fields are a fallback. */
+function planPrice(plan: PlanOption, period: BillingPeriod): string | null {
+  if (period === 'yearly') return formatCents(plan.price_yearly_cents) ?? displayPrice(plan.price_yearly_usd);
+  return monthlyPriceText(plan) ?? displayPrice(plan.price_monthly_usd);
+}
+
+function planFeatures(plan: PlanOption): string[] {
+  const labels = featureList(plan.entitlement_labels);
+  return labels.length > 0 ? labels : featureList(plan.features);
+}
 
 type BillingPeriod = 'monthly' | 'yearly';
 
@@ -136,8 +145,6 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
     }
   }
 
-  const priceKey = period === 'yearly' ? 'price_yearly_usd' : 'price_monthly_usd';
-
   return (
     <section aria-label="Choose a plan" className="space-y-3 border-t border-slate-200 pt-4">
       <h2 className="text-sm font-semibold text-slate-800">Choose a plan</h2>
@@ -164,8 +171,8 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
           <fieldset className="space-y-2" disabled={busy}>
             <legend className="sr-only">Plan</legend>
             {plans.map((plan) => {
-              const price = displayPrice(plan[priceKey]);
-              const features = featureList(plan.features);
+              const price = planPrice(plan, period);
+              const features = planFeatures(plan);
               return (
                 <label key={plan.id}
                   className={`flex gap-3 rounded-lg border p-3 text-sm cursor-pointer ${planId === plan.id ? 'border-slate-800 bg-slate-50' : 'border-slate-200'}`}>
@@ -177,6 +184,7 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
                       {' · '}
                       {price ? `${price} per ${period === 'yearly' ? 'year' : 'month'}` : 'Price shown at checkout'}
                     </span>
+                    {plan.audience && <span className="block text-slate-600">{plan.audience}</span>}
                     {typeof plan.max_users === 'number' && (
                       <span className="block text-slate-600">Up to {plan.max_users} users</span>
                     )}
@@ -195,6 +203,45 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
           </button>
           {error && <ErrorText>{error}</ErrorText>}
         </>
+      )}
+    </section>
+  );
+}
+
+/** What the current plan includes and what each higher plan adds. */
+function PlanEntitlements({ stillBilled, canManageBilling }: { stillBilled: boolean; canManageBilling: boolean }) {
+  const { data } = useEntitlements();
+  if (!data || !data.plan) return null;
+  const included = featureList(data.plan.entitlement_labels);
+  const have = new Set(data.entitlements);
+  return (
+    <section aria-label="Plan features" className="space-y-3 border-t border-slate-200 pt-4 text-sm">
+      <h2 className="font-semibold text-slate-800">Included in your {data.plan.name ?? data.plan.id} plan</h2>
+      {included.length > 0 && <p className="text-slate-700">{included.join(' · ')}</p>}
+      {data.upgrades.map((plan) => {
+        const extra = (plan.entitlements ?? [])
+          .map((key, index) => (have.has(key) ? null : plan.entitlement_labels?.[index]))
+          .filter((label): label is string => typeof label === 'string');
+        const price = monthlyPriceText(plan);
+        return (
+          <div key={plan.id} role="note" aria-label={`Upgrade to ${plan.name ?? plan.id}`}
+            className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-indigo-950">
+            <p className="font-medium">
+              Upgrade to {plan.name ?? plan.id}{price ? ` · ${price} per month` : ''}
+            </p>
+            {plan.audience && <p className="text-xs text-indigo-900">{plan.audience}</p>}
+            {extra.length > 0 && <p className="mt-1">Adds: {extra.join(' · ')}</p>}
+          </div>
+        );
+      })}
+      {data.upgrades.length > 0 && (
+        <p className="text-xs text-slate-600">
+          {!canManageBilling
+            ? 'Only the account owner can change the plan.'
+            : stillBilled
+              ? 'To upgrade, use Manage subscription below. Stripe shows the new price before anything changes.'
+              : 'Choose a plan below to subscribe.'}
+        </p>
       )}
     </section>
   );
@@ -315,6 +362,7 @@ export function BillingStatus({ returnStatus = null, redirect = navigateTo }: {
       <p className="text-xs text-slate-500">
         Status above is SecretaryAI’s record. It changes only after Stripe confirms a payment or change.
       </p>
+      {!loading && !error && <PlanEntitlements stillBilled={stillBilled} canManageBilling={canManageBilling} />}
       {showPortal && <ManageSubscription redirect={redirect} />}
       {showPlans && <PlanPicker redirect={redirect} />}
       {!canManageBilling && (

@@ -245,6 +245,7 @@ The app refuses to start in production with the sign-up login switched on unless
 | `LOGISTICS_ENABLED` | `false` | Switched off in v1 (`docs/ACTION_PLAN_TO_LAUNCH.md` Step 0A.1 / 1.6) |
 | `COMPLIANCE_ENABLED` | `false` | Switched off in v1 pending legal sign-off |
 | `COMPUTER_USE_ENABLED` | `false` | Switched off in v1 (Issue #53) |
+| `SECRETARYAI_EMERGENCY_STOP` | `false` | Platform-wide kill switch: set to `true` and restart the API and worker to stop ALL automation for EVERY company at once (reads keep working). Each company also has its own Stop button in Settings → Stop automation. |
 | `SECRETARYAI_AR_PAYMENT_PREVIEW_ENABLED` | `false` | Staging-only preview stays off in production |
 
 #### Briefing emails (SendGrid — Launch Check 7)

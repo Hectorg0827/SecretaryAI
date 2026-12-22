@@ -485,3 +485,55 @@ async def get_onboarding_status(
         "steps": steps,
         "desktop_downloads": DESKTOP_RELEASE_DOWNLOADS,
     }
+
+
+# ── Industry package (per company) ───────────────────────────────────────────
+
+class IndustryModuleChoice(BaseModel):
+    industry_module: str
+
+
+@router.get("/industry-module")
+async def get_industry_module(
+    user: dict = Depends(require_permission("manage_users")),
+    db=Depends(get_db),
+):
+    """Which industry package Lola uses for this company, and the choices."""
+    from app.industry_modules.loader import DEFAULT_MODULE, is_registered, list_available_modules
+    company_id = user.get("company_id")
+    if not company_id:
+        raise HTTPException(status_code=400, detail="User has no associated company")
+    rows = db.table("companies").select("industry_module").eq("id", company_id).limit(1).execute().data
+    stored = rows[0].get("industry_module") if rows else None
+    active = stored if is_registered(stored) else DEFAULT_MODULE
+    return {
+        "industry_module": active,
+        "stored_value_valid": stored is None or is_registered(stored),
+        # Copy only the public fields; a module that failed to load is left out
+        # entirely so no exception text can reach the client.
+        "available": [
+            {k: str(m[k]) for k in ("slug", "name", "description", "business_model")}
+            for m in list_available_modules()
+            if "error" not in m and all(k in m for k in ("slug", "name", "description", "business_model"))
+        ],
+    }
+
+
+@router.put("/industry-module")
+async def set_industry_module(
+    body: IndustryModuleChoice,
+    user: dict = Depends(require_permission("manage_users")),
+    db=Depends(get_db),
+):
+    """Owner-only: switch the company's industry package. Only registered slugs."""
+    from app.industry_modules.loader import is_registered
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Only the account owner can change the industry package")
+    company_id = user.get("company_id")
+    if not company_id:
+        raise HTTPException(status_code=400, detail="User has no associated company")
+    if not is_registered(body.industry_module):
+        raise HTTPException(status_code=422, detail="That industry package is not available")
+    db.table("companies").update({"industry_module": body.industry_module}).eq("id", company_id).execute()
+    log.info("Industry module changed by an account owner")
+    return {"industry_module": body.industry_module}

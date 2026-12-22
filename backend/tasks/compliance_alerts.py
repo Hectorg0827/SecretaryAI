@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from celery_app import app
-from tasks.base import get_supabase, task_lock, locked_task
+from tasks.base import get_supabase, task_lock, locked_task, automation_paused_for
 
 log = logging.getLogger(__name__)
 
@@ -15,8 +15,13 @@ async def _notify_compliance(
     critical or warning compliance alerts. Text follows the company's
     preferred language (English or Spanish).
     """
-    from app.api.notifications import send_push_notifications
     from app.i18n import t
+    from app.scheduler.alert_routing import dispatch_company_alert
+
+    async def _routed_push(*, db, company_id, title, body, data):
+        # Honours each user's quiet hours; critical alerts are urgent and go now.
+        await dispatch_company_alert(db, company_id, title=title, body=body,
+                                     data=data, alert_type="compliance_alert")
 
     if critical > 0:
         parts = [t("compliance.critical.part", language, count=critical)]
@@ -24,7 +29,7 @@ async def _notify_compliance(
             parts.append(t("compliance.warning.part", language, count=warning))
         plural = "many" if (critical + warning) > 1 else "one"
         body = t(f"compliance.critical.body.{plural}", language, parts=", ".join(parts))
-        await send_push_notifications(
+        await _routed_push(
             db=db,
             company_id=company_id,
             title=t("compliance.critical.title", language),
@@ -33,7 +38,7 @@ async def _notify_compliance(
         )
     elif warning > 0:
         plural = "many" if warning > 1 else "one"
-        await send_push_notifications(
+        await _routed_push(
             db=db,
             company_id=company_id,
             title=t("compliance.warning.title", language),
@@ -61,6 +66,8 @@ def check_all(self):
     from app.scheduler.compliance_alert_check import check_compliance_alerts
 
     for company in companies:
+        if automation_paused_for(db, company["id"], "compliance_alerts"):
+            continue
         try:
             result = asyncio.run(
                 check_compliance_alerts(

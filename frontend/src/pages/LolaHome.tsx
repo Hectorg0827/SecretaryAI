@@ -3,9 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChatInterface } from '../components/chat/ChatInterface';
 import { OnboardingChecklist } from '../components/onboarding/OnboardingChecklist';
+import { RoleHomePanel } from '../components/workspace/RoleHomePanel';
 import { LolaOrb } from '../components/lola/LolaOrb';
 import { LolaGlyph } from '../components/lola/LolaGlyph';
 import { LionUIIcon } from '../components/lola/LionUIIcon';
+import { LolaFindings } from '../components/lola/LolaFindings';
+import { WhatLolaChecked } from '../components/lola/WhatLolaChecked';
 import { BRAND_LABELS } from '../lib/brand';
 import { useAuth } from '../hooks/useAuth';
 import { useLolaVoiceStore } from '../stores/lolaVoiceStore';
@@ -47,9 +50,9 @@ function welcomeText(quality: 'ready' | 'missing' | 'unknown', lang: Lang = curr
 }
 
 const workspaces = [
-  { label: 'home.ws.finance', to: '/finance', roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks'] },
+  { label: 'home.ws.finance', to: '/finance', roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting'] },
   { label: 'home.ws.accounts', to: '/accounts', roles: ['owner', 'manager', 'back_office'] },
-  { label: 'home.ws.inventory', to: '/inventory', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
+  { label: 'home.ws.inventory', to: '/inventory', roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse'] },
   { label: 'home.ws.logistics', to: '/logistics', roles: ['owner', 'manager', 'back_office'], module: 'logistics' },
   { label: 'home.ws.compliance', to: '/compliance', roles: ['owner', 'manager'], module: 'compliance' },
   { label: 'home.ws.insights', to: '/insights', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
@@ -293,6 +296,14 @@ export function LolaHome() {
           </section>
 
           {role === 'owner' && <OnboardingChecklist userId={userId} />}
+
+          {(role === 'owner' || role === 'manager') && (
+            <section className="grid gap-3 md:grid-cols-2" aria-label="Lola findings and checks">
+              <LolaFindings />
+              <WhatLolaChecked />
+            </section>
+          )}
+          {hasPermission('use_team_workspace') && <RoleHomePanel />}
 
           <section className="lola-home__overview" aria-labelledby="lola-overview-title">
             <div className="lola-home__section-heading">

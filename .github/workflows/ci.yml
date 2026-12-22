@@ -55,6 +55,8 @@ jobs:
         run: .venv/bin/python -m pytest -q
       - name: Mutation-test Phase 4 security guards
         run: backend/.venv/bin/python scripts/mutation_phase4.py
+      - name: Mutation-test safety guards (kill switch, watchdog, submit guard, recipe trust)
+        run: backend/.venv/bin/python scripts/mutation_safety.py
 
   backend-browser-container:
     name: Backend Chromium container (non-root smoke)
@@ -171,6 +173,10 @@ jobs:
           npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/secretaryai-preview.log 2>&1 &
           cd ..
           python backend/scripts/verify_frontend_browser.py --screenshots frontend/browser-artifacts
+      - name: Phone-width layout of Lola home, Dashboard and Inbox
+        # Serves frontend/dist on loopback with synthetic API answers; checks
+        # no sideways scroll, working nav drawer and >=24px tap targets.
+        run: python e2e/verify_web_phone_viewports.py frontend/dist
       - name: Block WCAG 2.2 A/AA violations in core screens
         shell: bash
         run: |
@@ -277,8 +283,9 @@ jobs:
   connector:
     name: QB Desktop connector (package + selfcheck)
     runs-on: ubuntu-latest
-    # The connector is NOT bundled into installers. Keep its packaging and
-    # regression tests maintained in case the product strategy changes.
+    # The connector is bundled into the Windows installer only
+    # (desktop/src-tauri/tauri.windows.conf.json; staged by
+    # scripts/build_qb_connector.py in release-desktop.yml).
     #
     # It matters more than it looks: the Conductor adapter lives in the backend
     # and is loaded by a dynamic import, so PyInstaller cannot see it without
@@ -303,6 +310,10 @@ jobs:
         run: pyinstaller --clean --noconfirm connector/connector.spec
       - name: Selfcheck the packaged executable
         run: ./dist/SecretaryAIConnector --selfcheck
+      - name: Installer staging script builds, selfchecks and stages
+        run: |
+          python scripts/build_qb_connector.py --work-dir "$RUNNER_TEMP/connector-build"
+          test -f desktop/src-tauri/resources/SecretaryAIConnector
 
   versions:
     name: Version consistency
@@ -350,6 +361,11 @@ jobs:
           echo "::warning::Staging Compliance release remains NO-GO. Historical evidence is a point-in-time read-only snapshot, not a live clearance."
       - name: Validate schema applies cleanly
         run: bash scripts/validate_schema.sh
+      - name: Team Link schema, RLS and append-only checks (fresh disposable database)
+        run: |
+          createdb team_link_test
+          psql -d team_link_test -v ON_ERROR_STOP=1 -f scripts/test_team_link.sql
+          dropdb team_link_test
       - name: Export disposable schema for read-only staging comparison
         run: |
           psql -X -A -t -v ON_ERROR_STOP=1 -f scripts/staging_schema_manifest.sql > schema-manifest.json
@@ -397,6 +413,10 @@ jobs:
           SECRETARYAI_TEST_DATABASE_ONLY: "1"
           PYTHONPATH: backend
         run: python scripts/test_runtime_db_role_audit_integration.py
+      - name: Prove concurrent lot sales cannot oversell (disposable PostgreSQL)
+        env:
+          SECRETARYAI_TEST_DATABASE_ONLY: "1"
+        run: python scripts/test_lot_balance_concurrency_integration.py
       - name: Run V13 disposable PostgreSQL execution integration
         env:
           SECRETARYAI_TEST_DATABASE_ONLY: "1"

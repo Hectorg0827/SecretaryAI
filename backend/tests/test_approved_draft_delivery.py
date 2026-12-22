@@ -127,11 +127,15 @@ class FakeLedger:
         return {"queued": True, "already_processed": False, "execution_id": ex_id,
                 "status": draft["status"]}
 
+    paused_companies: set = set()  # automation_controls.paused, as the SQL sees it
+
     async def list_due_emails(self, limit=25):
         now = datetime.now(timezone.utc)
-        return [{"company_id": e["company_id"], "execution_id": e["id"]}
-                for e in self.executions.values()
-                if e["state"] == "queued" and e["next_attempt_at"] <= now][:limit]
+        due = sorted((e for e in self.executions.values()
+                      if e["state"] == "queued" and e["next_attempt_at"] <= now
+                      and e["company_id"] not in self.paused_companies),
+                     key=lambda e: e["next_attempt_at"])
+        return [{"company_id": e["company_id"], "execution_id": e["id"]} for e in due][:limit]
 
     async def claim_outbound_email(self, company_id, execution_id, worker_id, staging_recipient=None):
         async with self.lock:  # the SQL UPDATE ... WHERE state='queued' is atomic
@@ -175,11 +179,11 @@ class FakeLedger:
 
 
 class Switch:
-    def __init__(self, paused=False):
-        self.paused = paused
+    def __init__(self, paused=False, companies=()):
+        self.paused, self.companies = paused, set(companies)
 
     def is_paused(self, company_id):
-        return self.paused
+        return self.paused or company_id in self.companies
 
 
 class Counter:
@@ -343,17 +347,55 @@ async def test_recipient_not_on_allowlist_is_blocked_recorded_and_approver_told(
 
 
 @pytest.mark.asyncio
-async def test_money_in_a_reply_needs_explicit_sharing_approval():
+@pytest.mark.parametrize("body", [
+    "You owe $1,250.00.",
+    "Please find your invoice attached.",       # keyword only, no amount
+    "Your account is past due.",
+])
+async def test_financial_details_need_consent_at_approval_then_send_once(body):
     db, mailbox = FakeDB(), Mailbox()
     ledger = FakeLedger(db)
-    content = {"to": "buyer@customer.test", "subject": "Balance", "body": "You owe $1,250.00."}
-    plain = await approve(db, ledger, add_draft(db, "email_reply", content=dict(content)))
-    shared = await approve(db, ledger, add_draft(db, "email_reply", content=dict(content)),
+    content = {"to": "buyer@customer.test", "subject": "Your account", "body": body}
+    draft_id = add_draft(db, "email_reply", content=dict(content))
+    with pytest.raises(HTTPException) as err:
+        await approve(db, ledger, draft_id)
+    assert err.value.status_code == 422
+    assert err.value.detail["code"] == "financial_consent_required"
+    assert err.value.detail["recipient"] == "buyer@customer.test"
+    assert ledger.executions == {}
+    assert next(d for d in db.tables["drafts"] if d["id"] == draft_id)["status"] == "pending"
+
+    queued = await approve(db, ledger, draft_id,
                            body=actions.ApprovalRequest(financial_disclosure_approved=True))
+    assert queued["execution_status"] == "queued"
     await run_worker(db, ledger, mailbox, domains=("customer.test",))
-    assert ledger.executions[plain["execution_id"]]["last_error_code"] == "financial_not_approved"
-    assert ledger.executions[shared["execution_id"]]["state"] == "completed"
-    assert len(mailbox.sent) == 1
+    await run_worker(db, ledger, mailbox, domains=("customer.test",))
+    assert ledger.executions[queued["execution_id"]]["state"] == "completed"
+    assert mailbox.sent == [(CO_A, "buyer@customer.test", "Your account", body)]
+
+
+@pytest.mark.asyncio
+async def test_financial_details_to_a_team_member_need_no_consent():
+    db = FakeDB()
+    ledger = FakeLedger(db)
+    content = {"to": "owner@company-a.test", "subject": "AR", "body": "Invoice 12 is past due."}
+    result = await approve(db, ledger, add_draft(db, "email_reply", content=content))
+    assert result["execution_status"] == "queued"
+
+
+@pytest.mark.asyncio
+async def test_worker_still_blocks_financial_details_frozen_without_consent():
+    # Defence in depth: an email frozen without consent (for example one
+    # approved before this check existed) is still held back by the watchdog.
+    db, mailbox = FakeDB(), Mailbox()
+    ledger = FakeLedger(db)
+    content = {"to": "buyer@customer.test", "subject": "Balance", "body": "Your invoice is attached."}
+    draft_id = add_draft(db, "email_reply", content=dict(content))
+    queued = await ledger.approve_and_enqueue(CO_A, draft_id, OWNER_A, content, f"approved-draft:{draft_id}",
+                                              action_type="email_reply")
+    await run_worker(db, ledger, mailbox, domains=("customer.test",))
+    assert ledger.executions[queued["execution_id"]]["last_error_code"] == "financial_not_approved"
+    assert mailbox.sent == []
 
 
 @pytest.mark.asyncio
@@ -400,6 +442,36 @@ def test_worker_approver_roles_match_rbac_and_sql():
     sql = (Path(__file__).resolve().parents[1] / "supabase" / "migrations"
            / "20261222200000_approved_draft_email_delivery.sql").read_text()
     assert "role IN ('owner','manager')" in sql
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("database_knows_pause", [True, False])
+async def test_paused_company_cannot_starve_other_companies(database_knows_pause):
+    """30 waiting emails of a paused company are due first; another company's still goes out."""
+    db, mailbox = FakeDB(), Mailbox()
+    ledger = FakeLedger(db)
+    ledger.paused_companies = {CO_B} if database_knows_pause else set()
+    paused_ids = []
+    for _ in range(30):
+        content = {"to": "buyer@other.test", "subject": "Hi", "body": "Thanks for the order."}
+        draft_id = add_draft(db, "email_reply", company_id=CO_B, content=content)
+        paused_ids.append((await approve(db, ledger, draft_id, company_id=CO_B, sub=OWNER_B))["execution_id"])
+    ledger.make_due()  # all 30 are older than the active company's email
+    active = await approve(db, ledger, add_draft(db, "email_reply"))
+
+    switch = Switch(companies={CO_B})
+    summary = await run_worker(db, ledger, mailbox, switch=switch, domains=("customer.test", "other.test"))
+    assert ledger.executions[active["execution_id"]]["state"] == "completed"
+    assert summary["sent"] == 1 and mailbox.sent[0][1] == "buyer@customer.test"
+    assert all(ledger.executions[i]["state"] == "queued" and ledger.executions[i]["attempt"] == 0
+               for i in paused_ids)
+
+    # The owner resumes automation: the waiting emails now go out, once each.
+    ledger.paused_companies = set()
+    for _ in range(2):
+        await run_worker(db, ledger, mailbox, domains=("customer.test", "other.test"))
+    assert all(ledger.executions[i]["state"] == "completed" for i in paused_ids)
+    assert len(mailbox.sent) == 31
 
 
 def test_retry_backoff_grows_and_is_capped():

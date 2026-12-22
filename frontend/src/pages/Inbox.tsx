@@ -136,8 +136,10 @@ function DetailPanel({ item }: { item: InboxItem }) {
       setCompletionNote(notice.message);
       markRead(item.id);
       setDone(true);
-    } catch {
-      toast.error('Approval failed');
+    } catch (err) {
+      // Show the server's plain reason (e.g. financial details need consent).
+      const reason = err instanceof Error && err.message ? `: ${err.message}` : '';
+      toast.error(`Approval failed${reason}`);
     } finally {
       setApproving(false);
     }

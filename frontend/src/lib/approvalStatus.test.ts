@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalNotice, deliveryNotice, mentionsMoney } from './approvalStatus';
+import { approvalNotice, deliveryNotice } from './approvalStatus';
 
 describe('approval result wording', () => {
   it('does not equate queued authorization with completed delivery', () => {
@@ -46,11 +46,5 @@ describe('approved email delivery status', () => {
 
   it('uses a generic reason for an unknown code', () => {
     expect(deliveryNotice({ delivery_status: 'failed', reason_code: 'W9_new_rule' }).reason).toBe('The safety check stopped it.');
-  });
-
-  it('spots money amounts in a draft', () => {
-    expect(mentionsMoney('Total due', 'You owe $1,250.00')).toBe(true);
-    expect(mentionsMoney('Saldo', 'Debe 1,250.00 pesos')).toBe(true);
-    expect(mentionsMoney('Order', 'Ships Tuesday, 24 cases')).toBe(false);
   });
 });

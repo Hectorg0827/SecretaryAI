@@ -195,12 +195,6 @@ echo '── testing V17 staging email recipient allowlist'
 psql -v ON_ERROR_STOP=1 -f scripts/test_staging_email_allowlist.sql
 echo '✓ Staging email allowlist checks passed.'
 
-echo '── applying approved-draft email delivery (20261222200000) and re-checking ledger guards'
-psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222200000_approved_draft_email_delivery.sql
-psql -v ON_ERROR_STOP=1 -f scripts/test_agent_execution_ledger.sql
-psql -v ON_ERROR_STOP=1 -f scripts/test_execution_role.sql
-echo '✓ Delivery migration applied; uncertain sends still cannot be requeued.'
-
 echo '── asserting trigger search paths are pinned'
 psql -v ON_ERROR_STOP=1 -Atc "SELECT CASE WHEN count(*) = 3 AND bool_and('search_path=pg_catalog, public, pg_temp' = ANY(coalesce(p.proconfig, ARRAY[]::text[]))) THEN 'ok' ELSE 'bad' END FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('update_updated_at','reject_stock_movement_rewrite','reject_purchase_evidence_rewrite')" | grep -qx ok
 echo '✓ Trigger search paths are pinned.'
@@ -255,3 +249,10 @@ echo '✓ Outbound allowlist and feature-builder recipes are tenant-scoped, serv
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120400_atomic_kill_switch_change.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_atomic_kill_switch_change.sql
 echo '✓ Kill-switch state changes and their audit rows commit atomically.'
+
+# Applied last: it reads automation_controls (20261221120000) at run time.
+echo '── applying approved-draft email delivery (20261222200000) and re-checking ledger guards'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222200000_approved_draft_email_delivery.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_agent_execution_ledger.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_execution_role.sql
+echo '✓ Delivery migration applied; uncertain sends still cannot be requeued.'

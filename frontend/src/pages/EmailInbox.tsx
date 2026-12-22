@@ -127,10 +127,17 @@ function DraftEditor({ draft, onDone }: { draft: EmailDraftResult; onDone: () =>
   async function approve() {
     setBusy(true);
     try {
-      const result = await api.actions.approve(
-        draft.draft_id,
-        edited ? { edited_content: { ...draft.content, to, subject, body, generated_by: 'user' } } : {},
-      );
+      const request = edited ? { edited_content: { ...draft.content, to, subject, body, generated_by: 'user' } } : {};
+      let result;
+      try {
+        result = await api.actions.approve(draft.draft_id, request);
+      } catch (err) {
+        if ((err as { code?: string }).code !== 'financial_consent_required') throw err;
+        // The server found financial details (amounts, an invoice, a balance)
+        // going to an outside address: share them only with explicit consent.
+        if (!window.confirm(`${errorText(err)}\n\nOK shares them with ${to}. Cancel keeps the draft waiting.`)) return;
+        result = await api.actions.approve(draft.draft_id, { ...request, financial_disclosure_approved: true });
+      }
       const notice = approvalNotice(result);
       if (notice.severity === 'success') toast.success(notice.message); else toast(notice.message);
       onDone();

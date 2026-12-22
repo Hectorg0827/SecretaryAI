@@ -213,6 +213,24 @@ async def main() -> None:
             [executions["email_reply"], executions["purchase_order"]])
         assert all(r["state"] == "completed" and r["provider"] == "gmail" and r["sent_at"] for r in rows)
 
+        # A paused company's waiting emails are not listed (so they cannot
+        # starve other companies) and are listed again once it resumes.
+        paused_draft = await admin.fetchval(
+            "INSERT INTO drafts(company_id,created_by,action_type,content,status) "
+            "VALUES($1,'ai','email_reply',$2::jsonb,'pending') RETURNING id",
+            company_b, json.dumps(contents["email_reply"]))
+        paused = await gateway.approve_and_enqueue(
+            str(company_b), str(paused_draft), str(owner_b), contents["email_reply"],
+            f"approved-draft:{paused_draft}", action_type="email_reply")
+        await admin.execute(
+            "INSERT INTO automation_controls(company_id,paused) VALUES($1,TRUE) "
+            "ON CONFLICT (company_id) DO UPDATE SET paused=TRUE", company_b)
+        listed = {d["execution_id"] for d in await gateway.list_due_emails(200)}
+        assert str(paused["execution_id"]) not in listed
+        await admin.execute("UPDATE automation_controls SET paused=FALSE WHERE company_id=$1", company_b)
+        listed = {d["execution_id"] for d in await gateway.list_due_emails(200)}
+        assert str(paused["execution_id"]) in listed
+
         # An explicit provider refusal through the real worker is requeued.
         draft = await admin.fetchval(
             "INSERT INTO drafts(company_id,created_by,action_type,content,status) "
@@ -228,7 +246,7 @@ async def main() -> None:
         summary = await deliver_due_approved_emails(
             gateway=gateway, db=db, worker_id="integration", send_email=refusing,
             watchdog=_Allow(), kill_switch=_Running())
-        assert summary["retrying"] == 1, summary
+        assert summary["retrying"] == 2, summary  # this one and the resumed company's
         state = await admin.fetchval("SELECT state FROM agent_executions WHERE id=$1", queued["execution_id"])
         assert state == "queued"
         print("Approved-draft email delivery disposable PostgreSQL acceptance passed")

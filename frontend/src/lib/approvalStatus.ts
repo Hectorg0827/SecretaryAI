@@ -67,10 +67,3 @@ export function deliveryNotice(item: Pick<RecentDelivery, 'delivery_status' | 'r
     ? tr(reasonKey) : undefined;
   return { tone, label: tr(DELIVERY_LABEL[status]), reason };
 }
-
-const MONEY = /(?:[$€£]\s?\d)|(?:\b\d[\d,]*(?:\.\d{2})?\s?(?:usd|eur|gbp|mxn|dollars|d[oó]lares|pesos)\b)/i;
-
-/** True when a draft's text shows a money amount (the server's watchdog makes the final call). */
-export function mentionsMoney(...parts: unknown[]): boolean {
-  return parts.some((part) => typeof part === 'string' && MONEY.test(part));
-}

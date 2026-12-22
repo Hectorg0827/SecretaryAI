@@ -113,6 +113,10 @@ async def simulate_approved_email(
 
 # ── Scheduled delivery of approved drafts ────────────────────────────────────
 
+# Bounds on one run's look-ahead past emails that must keep waiting.
+MAX_LISTING_ROUNDS = 4
+MAX_LISTING_WINDOW = 200  # the SQL function's own cap
+
 RETRY_BASE_SECONDS = 300          # 5 min, then 15 min, 45 min, 2 h 15 min ...
 RETRY_MAX_SECONDS = 6 * 3600
 
@@ -359,20 +363,38 @@ async def deliver_due_approved_emails(
         kill_switch = KillSwitch(db)
     summary = {"due": 0, "sent": 0, "retrying": 0, "failed": 0, "needs_check": 0,
                "paused": 0, "not_claimed": 0, "skipped": 0, "errors": 0}
-    due = await gateway.list_due_emails(limit)
-    summary["due"] = len(due)
-    for item in due:
-        try:
-            outcome = await _deliver_one(
-                gateway=gateway, db=db, item=item, worker_id=worker_id,
-                send_email=send_email, watchdog=watchdog, kill_switch=kill_switch,
-                staging_recipient=staging_recipient)
-        except Exception:
-            # A ledger write failed mid-way. The claim stays 'running' so no
-            # other worker can send it again; it needs a person to check.
-            log.error("Approved email %s could not be processed", item.get("execution_id"))
-            outcome = "errors"
-        summary[outcome] = summary.get(outcome, 0) + 1
+    # The database already leaves out paused companies. If the kill switch
+    # here still says "paused" (platform stop, or a just-paused company), those
+    # emails stay queued and unclaimed; fetch a larger window (bounded) so they
+    # cannot hide other companies' due emails in the same run.
+    seen: set[str] = set()
+    window = max(int(limit or 25), 1)
+    for _ in range(MAX_LISTING_ROUNDS):
+        due = await gateway.list_due_emails(window)
+        fresh = [item for item in due if item["execution_id"] not in seen]
+        if not fresh:
+            break
+        summary["due"] += len(fresh)
+        left_waiting = 0
+        for item in fresh:
+            seen.add(item["execution_id"])
+            try:
+                outcome = await _deliver_one(
+                    gateway=gateway, db=db, item=item, worker_id=worker_id,
+                    send_email=send_email, watchdog=watchdog, kill_switch=kill_switch,
+                    staging_recipient=staging_recipient)
+            except Exception:
+                # A ledger write failed mid-way. The claim stays 'running' so no
+                # other worker can send it again; it needs a person to check.
+                log.error("Approved email %s could not be processed", item.get("execution_id"))
+                outcome = "errors"
+            summary[outcome] = summary.get(outcome, 0) + 1
+            if outcome in ("paused", "skipped"):
+                left_waiting += 1
+        # Only look further when the window was full of emails left waiting.
+        if len(due) < window or left_waiting == 0 or window >= MAX_LISTING_WINDOW:
+            break
+        window = min(window * 2 + left_waiting, MAX_LISTING_WINDOW)
     return summary
 
 

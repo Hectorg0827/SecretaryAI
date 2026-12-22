@@ -114,22 +114,57 @@ describe('approved email status where drafts are approved', () => {
     expect(mocks.toast).toHaveBeenCalled();
   });
 
-  it('asks before sharing money amounts and sends that consent', async () => {
+  it('asks for consent when the server finds financial details, then retries with it', async () => {
     mocks.pending.mockResolvedValue({ drafts: [{
       id: 'r-1', action_type: 'email_reply', status: 'pending', created_at: '2026-12-22T09:00:00Z',
-      content: { to: 'buyer@customer.test', subject: 'Balance', body: 'You owe $1,250.00.' },
+      content: { to: 'buyer@customer.test', subject: 'Your account', body: 'Please find your invoice attached.' },
     }] });
-    mocks.approve.mockResolvedValue({ draft_id: 'r-1', status: 'approved', execution_status: 'queued' });
+    const needsConsent = () => Object.assign(new Error('Confirm sharing'), {
+      code: 'financial_consent_required', status: 422,
+      detail: { code: 'financial_consent_required', recipient: 'buyer@customer.test' } });
+    mocks.approve.mockRejectedValueOnce(needsConsent())
+      .mockRejectedValueOnce(needsConsent())
+      .mockResolvedValueOnce({ draft_id: 'r-1', status: 'approved', execution_status: 'queued' });
+    // 1st click: approve OK, consent Cancel -> nothing approved, card stays.
     const confirm = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
     window.confirm = confirm;
     const node = await render(<PendingApprovals />);
+    const approveButton = () => [...node.querySelectorAll('button')].find((b) => b.textContent?.includes('Approve'));
+    await act(async () => { approveButton()?.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(String(confirm.mock.calls[1][0])).toContain('buyer@customer.test');
+    expect(mocks.approve).toHaveBeenCalledTimes(1);
+    expect(mocks.approve.mock.calls[0]).toEqual(['r-1']);
+    expect(node.textContent).toContain('Please find your invoice attached.');
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+
+    // 2nd click: both OK -> the retry carries the consent and is queued.
+    confirm.mockReturnValue(true);
+    await act(async () => { approveButton()?.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(mocks.approve).toHaveBeenCalledTimes(3);
+    expect(mocks.approve.mock.calls[2]).toEqual(['r-1', { financial_disclosure_approved: true }]);
+    expect(mocks.toast).toHaveBeenCalled(); // "queued" notice; the card is removed
+  });
+
+  it('chains a missing recipient and the financial consent in one approval', async () => {
+    mocks.pending.mockResolvedValue({ drafts: [{
+      id: 'r-2', action_type: 'email_reply', status: 'pending', created_at: '2026-12-22T09:00:00Z',
+      content: { to: '', subject: 'Balance', body: 'Your balance due is attached.' },
+    }] });
+    mocks.approve
+      .mockRejectedValueOnce(Object.assign(new Error('Add the recipient'), { code: 'recipient_missing' }))
+      .mockRejectedValueOnce(Object.assign(new Error('Confirm sharing'), { code: 'financial_consent_required' }))
+      .mockResolvedValueOnce({ draft_id: 'r-2', status: 'edited_and_approved', execution_status: 'queued' });
+    window.confirm = vi.fn().mockReturnValue(true);
+    window.prompt = vi.fn().mockReturnValue('ap@customer.test');
+    const node = await render(<PendingApprovals />);
     const approveButton = [...node.querySelectorAll('button')].find((b) => b.textContent?.includes('Approve'));
     await act(async () => { approveButton?.click(); });
-    expect(confirm).toHaveBeenCalledTimes(2);
-    expect(mocks.approve).not.toHaveBeenCalled(); // Cancel keeps the draft waiting
-    confirm.mockReturnValue(true);
-    await act(async () => { approveButton?.click(); });
-    await act(async () => { await Promise.resolve(); });
-    expect(mocks.approve).toHaveBeenCalledWith('r-1', { financial_disclosure_approved: true });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(mocks.approve).toHaveBeenCalledTimes(3);
+    expect(mocks.approve.mock.calls[2][1]).toMatchObject({
+      financial_disclosure_approved: true, edited_content: { to: 'ap@customer.test' } });
   });
 });

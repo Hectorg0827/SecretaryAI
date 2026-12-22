@@ -420,7 +420,7 @@ export const en = {
   'approvals.type.reminder': 'Payment Reminder',
   'approvals.askRecipient': 'Who should receive this email? Enter one email address:',
   'approvals.badRecipient': 'That is not a single valid email address. Nothing was sent.',
-  'approvals.confirmMoney': 'This message includes money amounts. OK shares them with {recipient}. Cancel keeps the draft waiting.',
+  'approvals.confirmMoney': 'This message includes financial details (such as amounts, an invoice or a past-due balance). OK shares them with {recipient}. Cancel keeps the draft waiting.',
   'delivery.title': 'Recently approved',
   'delivery.unavailable': 'Sending status is unavailable right now.',
   'delivery.paused': 'Automation is paused, so approved emails are waiting.',

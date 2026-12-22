@@ -208,6 +208,9 @@ $approve$;
 
 -- ── 4. Worker: list queued sends that are due (all companies) ──────────────
 -- Returns identities only; the email itself is read by the atomic claim.
+-- Companies whose automation is paused (automation_controls, migration
+-- 20261221120000) are left out, so their waiting emails can never fill the
+-- batch and starve other companies; they are listed again once resumed.
 CREATE OR REPLACE FUNCTION secretary_internal.list_due_outbound_emails(
   p_limit INTEGER
 ) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
@@ -226,6 +229,10 @@ BEGIN
           ON dl.company_id=e.company_id AND dl.execution_id=e.id
        WHERE e.state='queued'
          AND coalesce(dl.next_attempt_at,e.created_at)<=now()
+         AND NOT EXISTS (
+           SELECT 1 FROM automation_controls ac
+            WHERE ac.company_id=e.company_id AND ac.paused
+         )
        ORDER BY coalesce(dl.next_attempt_at,e.created_at), e.id
        LIMIT least(greatest(coalesce(p_limit,25),1),200)
     ) q;

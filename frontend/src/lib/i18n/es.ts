@@ -415,7 +415,7 @@ export const es: Record<TranslationKey, string> = {
   'approvals.type.reminder': 'Recordatorio de pago',
   'approvals.askRecipient': '¿Quién debe recibir este correo? Escriba una dirección de correo:',
   'approvals.badRecipient': 'Esa no es una sola dirección de correo válida. No se envió nada.',
-  'approvals.confirmMoney': 'Este mensaje incluye montos de dinero. Aceptar los comparte con {recipient}. Cancelar deja el borrador en espera.',
+  'approvals.confirmMoney': 'Este mensaje incluye datos financieros (como montos, una factura o un saldo vencido). Aceptar los comparte con {recipient}. Cancelar deja el borrador en espera.',
   'delivery.title': 'Aprobados recientemente',
   'delivery.unavailable': 'El estado de envío no está disponible en este momento.',
   'delivery.paused': 'La automatización está en pausa, así que los correos aprobados están en espera.',

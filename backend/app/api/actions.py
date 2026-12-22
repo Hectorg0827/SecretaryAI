@@ -214,6 +214,27 @@ def _final_send_content(action_type: str, original: dict, edited: Optional[dict]
     return edited
 
 
+def _needs_financial_consent(db, company_id: str, content: dict) -> bool:
+    """True when the outbound watchdog would hold this email back without consent.
+
+    Uses the watchdog's own ``contains_financial_data`` on the exact subject and
+    body that will be frozen. Team members' own addresses are internal and
+    need no consent; if the team list cannot be read, consent is required.
+    """
+    from app.safety.outbound_watchdog import contains_financial_data
+
+    text = f"{content.get('subject') or ''}\n{content.get('body') or ''}"
+    if not contains_financial_data(text):
+        return False
+    recipient = recipient_of(content).lower()
+    try:
+        rows = db.table("users").select("email").eq("company_id", company_id).execute().data
+        internal = {str(r.get("email") or "").strip().lower() for r in rows or [] if isinstance(r, dict)}
+    except Exception:
+        internal = set()
+    return recipient not in internal
+
+
 @router.post("/approve/{draft_id}")
 async def approve_draft(
     draft_id: str,
@@ -286,6 +307,19 @@ async def approve_draft(
     # A payment reminder exists to state the overdue amount, and the approver
     # sees that amount in the draft; approving it is the explicit consent.
     disclosure = bool(body.financial_disclosure_approved) or action_type == "draft_collection_reminder"
+
+    # Same rule the outbound watchdog applies before sending (W5): financial
+    # details to an outside recipient need explicit consent. Ask now, while
+    # the draft is still pending, instead of failing the send later.
+    final = edited if edited is not None else original
+    if not disclosure and _needs_financial_consent(db, user["company_id"], final):
+        raise HTTPException(status_code=422, detail={
+            "code": "financial_consent_required",
+            "recipient": recipient_of(final),
+            "message": ("This message includes financial details (such as amounts, an invoice or a "
+                        "past-due balance). Confirm you want to share them with this recipient, then "
+                        "approve again; nothing was sent."),
+        })
 
     # One PostgreSQL transaction approves, freezes the exact email and queues
     # it; never approve via PostgREST and enqueue afterward.

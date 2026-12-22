@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle, XCircle, Mail, ShoppingCart, FileText, Loader2, ClipboardList, BellRing } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api, Draft, type ActionApprovalRequest, type RecentDelivery } from '../../lib/api';
-import { approvalNotice, deliveryNotice, mentionsMoney } from '../../lib/approvalStatus';
+import { approvalNotice, deliveryNotice } from '../../lib/approvalStatus';
 import { verifiedPendingDrafts } from '../../lib/sourceEvidence';
 import { Card, CardHeader } from '../ui/Card';
 import { useAuth } from '../../hooks/useAuth';
@@ -71,31 +71,40 @@ function DraftCard({ draft, onRemove, canApprove, onApproved }: {
 
   const approve = async () => {
     if (!window.confirm(tr('approvals.confirm'))) return;
-    const request: ActionApprovalRequest = {};
     const content = draft.content;
-    if (EMAILED_TYPES.has(draft.action_type) && draft.action_type !== 'draft_collection_reminder'
-        && mentionsMoney(content.subject, content.body)) {
-      // The server's outbound check holds back money amounts to outsiders
-      // unless the approver explicitly agrees to share them.
-      if (!window.confirm(tr('approvals.confirmMoney', { recipient: recipientOf(content) || '—' }))) return;
-      request.financial_disclosure_approved = true;
-    }
     setBusy('approve');
     try {
+      // The server is the judge of what an approval needs. It answers 422 with
+      // a code when the recipient is missing or when the message holds
+      // financial details that need explicit consent; ask, then try again.
+      let request: ActionApprovalRequest = {};
       let result;
-      try {
-        result = Object.keys(request).length > 0
-          ? await api.actions.approve(draft.id, request)
-          : await api.actions.approve(draft.id);
-      } catch (err) {
-        if ((err as { code?: string }).code !== 'recipient_missing') throw err;
-        // No recipient on file (e.g. a supplier or customer without an email):
-        // ask for one, then approve the draft with it filled in.
-        const answer = window.prompt(tr('approvals.askRecipient'))?.trim();
-        if (!answer) return;
-        if (!ONE_ADDRESS.test(answer)) { toast.error(tr('approvals.badRecipient')); return; }
-        result = await api.actions.approve(draft.id, { ...request, edited_content: { ...content, to: answer } });
+      for (let step = 0; step < 3 && !result; step += 1) {
+        try {
+          result = Object.keys(request).length > 0
+            ? await api.actions.approve(draft.id, request)
+            : await api.actions.approve(draft.id);
+        } catch (err) {
+          const code = (err as { code?: string }).code;
+          if (code === 'recipient_missing' && !request.edited_content) {
+            // No recipient on file (e.g. a supplier or customer without an email).
+            const answer = window.prompt(tr('approvals.askRecipient'))?.trim();
+            if (!answer) return;
+            if (!ONE_ADDRESS.test(answer)) { toast.error(tr('approvals.badRecipient')); return; }
+            request = { ...request, edited_content: { ...content, to: answer } };
+          } else if (code === 'financial_consent_required' && !request.financial_disclosure_approved) {
+            const detail = (err as { detail?: { recipient?: unknown } }).detail;
+            const recipient = typeof detail?.recipient === 'string' && detail.recipient
+              ? detail.recipient : recipientOf(content) || '—';
+            // Cancel keeps the draft waiting; nothing is approved or sent.
+            if (!window.confirm(tr('approvals.confirmMoney', { recipient }))) return;
+            request = { ...request, financial_disclosure_approved: true };
+          } else {
+            throw err;
+          }
+        }
       }
+      if (!result) return;
       const notice = approvalNotice(result);
       if (notice.severity === 'success') toast.success(notice.message);
       else toast(notice.message);

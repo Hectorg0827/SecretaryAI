@@ -13,6 +13,8 @@ from app.scheduler.briefing_alerts import (
     load_alert_history,
     save_alert_history,
 )
+from app.intelligence.alert_relevance import load_company_weights
+from app.scheduler.alert_routing import held_alerts_for_briefing, held_alerts_to_text
 
 log = logging.getLogger(__name__)
 
@@ -56,10 +58,16 @@ def send_morning_briefing_all(self, company_id: str | None = None):
                     company_id=company["id"],
                     now=now,
                     history=load_alert_history(db, company["id"], now=now),
+                    relevance_weights=load_company_weights(db, company["id"], now=now),
                 )
                 data_summary = f"{data_summary}\n\n{alerts_to_text(alert_result)}"
             except Exception:
                 log.warning("Briefing alert section skipped for %s", company["id"])
+            # Routine alerts held during quiet hours wait for this briefing.
+            held_text = held_alerts_to_text(
+                held_alerts_for_briefing(db, company["id"], now=datetime.now(timezone.utc)))
+            if held_text:
+                data_summary = f"{data_summary}\n\n{held_text}"
 
             from app.leadership.briefing import leadership_briefing_additions
             data_summary, briefed_findings = leadership_briefing_additions(

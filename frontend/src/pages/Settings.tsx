@@ -12,6 +12,7 @@ import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
 import { AlertChannelsSection } from './AlertChannelsSection';
 import { ARPreviewCheck } from '../components/ARPreviewCheck';
+import { QuietHoursSettings } from '../components/lola/QuietHoursSettings';
 import toast from 'react-hot-toast';
 
 interface Section { id: string; label: string; icon: React.ElementType; }
@@ -1119,7 +1120,10 @@ export function Settings() {
             <BriefingSection />
           )}
           {active === 'security' && (
-            <TwoFASection />
+            <>
+              <TwoFASection />
+              <div className="mt-4 rounded-xl border border-slate-200 bg-white p-5"><QuietHoursSettings /></div>
+            </>
           )}
           {active === 'alerts' && (
             <AlertChannelsSection />

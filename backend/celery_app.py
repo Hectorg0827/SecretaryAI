@@ -34,6 +34,7 @@ app = Celery(
         "tasks.connector_health",
         "tasks.ingestion_scheduler",
         "tasks.cu_worker",
+        "tasks.alert_release",
         "tasks.team_task_reminders",
         "tasks.leadership",
         "tasks.team_link_sweep",
@@ -144,6 +145,11 @@ app.conf.beat_schedule = {
     "cu-worker": {
         "task": "tasks.cu_worker.process_pending_jobs",
         "schedule": crontab(minute="*/2"),
+    },
+    # Held alerts — every 15 minutes, releases routine alerts after quiet hours
+    "alert-release": {
+        "task": "tasks.alert_release.release_due",
+        "schedule": crontab(minute="*/15"),
     },
     # Watch-item research — 5:20 AM UTC daily; the task itself does nothing
     # unless RESEARCH_WATCH_ENABLED is true. Items are checked per their frequency.

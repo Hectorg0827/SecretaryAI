@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useInboxStore, InboxItem, ItemType } from '../stores/inboxStore';
+import { AlertActionBar } from '../components/lola/AlertActionBar';
 import { InlineAssistant } from '../components/layout/InlineAssistant';
 import { api } from '../lib/api';
 import { approvalNotice } from '../lib/approvalStatus';
@@ -316,6 +317,12 @@ function DetailPanel({ item }: { item: InboxItem }) {
           </div>
         )}
       </div>
+
+      {item.type !== 'email' && (
+        <div className="px-6 pb-3 flex-shrink-0">
+          <AlertActionBar source="inbox" itemId={item.id} />
+        </div>
+      )}
 
       {/* Inline AI */}
       <div className="border-t border-slate-100 flex-shrink-0">

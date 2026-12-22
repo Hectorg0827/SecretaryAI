@@ -122,3 +122,35 @@ async def test_monthly_portfolio_report_built_and_stored():
     assert "Cash: not connected" in report["report_text"]
     h.store_portfolio_report(db, CO, report)
     assert h.read_portfolio_report(db, CO)["month"] == "December 2026"
+
+
+def test_weekly_report_includes_goal_progress_and_survives_outage():
+    from tasks.weekly_report import _with_goal_progress
+
+    db = FakeDB(owner_goals=[{"id": "g1", "company_id": CO, "title": "Sell 1k", "status": "active",
+                              "metric": "net_sales", "target_value": "1000", "brands": [], "states": [],
+                              "deadline": "2026-12-31", "blockers": [], "created_at": ago(3)}])
+
+    class A2:
+        async def get_sales_report_inputs(self, *, current, prior):
+            return {"current_invoices": [{"id": "i1", "customer_id": "c", "date": "2026-03-01",
+                                          "status": "paid", "line_items": [{"item_id": "x", "amount": "250"}]}],
+                    "items": {}}
+
+        async def get_all_customers(self):
+            return []
+
+    text = _with_goal_progress("Sales...", db=db, company_id=CO, adapter=A2(), today=NOW.date())
+    assert "Sell 1k" in text and "25.0% of 1000" in text
+    db.fail_tables.add("owner_goals")
+    assert "not available" in _with_goal_progress("S", db=db, company_id=CO, adapter=A2(), today=NOW.date())
+
+
+def test_portfolio_task_stores_report_per_company():
+    from tasks.leadership import run_company_portfolio_report
+
+    db = seeded()
+    out = run_company_portfolio_report({"id": CO, "name": "Lion"}, db=db,
+                                       adapter_factory=lambda c: (_ for _ in ()).throw(RuntimeError()), now=NOW)
+    assert out == {"status": "stored"}
+    assert h.read_portfolio_report(db, CO)["health"]["margin"]["status"] == "unavailable"

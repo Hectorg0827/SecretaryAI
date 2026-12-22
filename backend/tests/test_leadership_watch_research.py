@@ -127,3 +127,32 @@ def test_https_fetch_refuses_private_hosts(monkeypatch):
     monkeypatch.setattr(r, "_public_host", lambda host: False)
     with pytest.raises(r.FeedUnsafe):
         r.https_fetch("https://feeds.example.com/rss")
+
+
+def test_briefing_additions_tag_goals_and_include_only_confirmed():
+    from app.leadership.briefing import leadership_briefing_additions
+
+    db = FakeDB(owner_goals=[{"id": "g1", "company_id": CO, "title": "Cañita NJ", "status": "active",
+                              "brands": ["Cañita"], "states": ["NJ"], "created_at": "2026-01-01"}])
+    item = _active(db)
+    db.tables["research_findings"] = [
+        {"id": "f1", "company_id": CO, "watch_item_id": item["id"], "title": "Confirmed rule",
+         "source_url": "https://x.example.gov/a", "verification_status": "confirmed",
+         "reviewed_at": "2026-12-01", "briefed_at": None},
+        {"id": "f2", "company_id": CO, "watch_item_id": item["id"], "title": "Rumour",
+         "source_url": "https://x.example.gov/b", "verification_status": "unverified", "briefed_at": None},
+    ]
+    text, ids = leadership_briefing_additions(db, CO, "Cañita 750 low stock\nOther line")
+    assert "[Related goal: Cañita NJ]" in text and "Confirmed rule" in text and "Rumour" not in text
+    assert ids == ["f1"]
+    db.fail_tables.update({"owner_goals", "research_findings"})
+    assert leadership_briefing_additions(db, CO, "unchanged") == ("unchanged", [])
+
+
+def test_research_task_is_off_by_default(monkeypatch):
+    from tasks import leadership as task
+
+    called = []
+    monkeypatch.setattr(task, "get_supabase", lambda: called.append(1))
+    assert task.run_research_watch_all.run() == {"status": "disabled"}
+    assert called == []

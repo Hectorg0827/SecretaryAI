@@ -61,6 +61,11 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             except Exception:
                 log.warning("Briefing alert section skipped for %s", company["id"])
 
+            from app.leadership.briefing import leadership_briefing_additions
+            data_summary, briefed_findings = leadership_briefing_additions(
+                db, company["id"], data_summary,
+            )
+
             asyncio.run(
                 generate_morning_briefing(
                     company_id=company["id"],
@@ -73,6 +78,12 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             # Only after the briefing was produced: remember what it reported.
             if alert_result is not None:
                 save_alert_history(db, company["id"], alert_result)
+            if briefed_findings:
+                try:
+                    from app.leadership.research import mark_briefed
+                    mark_briefed(db, company["id"], briefed_findings)
+                except Exception:
+                    log.warning("Briefing research findings not marked as shown")
             log.info(
                 "Morning briefing + dashboard snapshot stored for company %s",
                 company["id"],

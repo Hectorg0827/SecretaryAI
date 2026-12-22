@@ -208,18 +208,25 @@ class RssAtomAdapter:
     def find(self, watch_item: dict) -> list[CandidateFinding]:
         terms = [t.casefold() for t in (watch_item.get("keywords") or []) if t]
         results: list[CandidateFinding] = []
-        for url in watch_item.get("feed_urls") or []:
+        feeds = list(watch_item.get("feed_urls") or [])
+        failed = 0
+        for url in feeds:
             try:
                 document = self._fetch(url)
                 entries = parse_feed(document, feed_url=url)
             except Exception:
                 log.warning("Research feed unavailable or refused")
+                failed += 1
                 continue
             for entry in entries:
                 text = f"{entry.title} {entry.excerpt}".casefold()
                 if terms and not any(t in text for t in terms):
                     continue
                 results.append(entry)
+        if feeds and failed == len(feeds):
+            # Every feed failed: this is an outage, not "no news". Raising keeps
+            # last_checked_at unchanged so the item is retried on the next run.
+            raise FeedUnsafe("No feed for this watch item could be read")
         return results
 
 

@@ -156,3 +156,19 @@ def test_research_task_is_off_by_default(monkeypatch):
     monkeypatch.setattr(task, "get_supabase", lambda: called.append(1))
     assert task.run_research_watch_all.run() == {"status": "disabled"}
     assert called == []
+
+
+def test_all_feeds_failing_is_a_failed_check_and_is_retried():
+    db = FakeDB()
+    item = _active(db)
+
+    def down(url):
+        raise OSError("down")
+
+    out = r.run_research_for_company(db, CO, adapters=[r.RssAtomAdapter(fetch=down)], now=NOW)
+    assert out == {"items_checked": 1, "findings_stored": 0, "duplicates": 0, "failed_items": 1}
+    assert w.get_watch_item(db, CO, item["id"]).get("last_checked_at") is None
+    # Next run (a day later, well inside the weekly frequency) retries and succeeds.
+    again = r.run_research_for_company(db, CO, adapters=[r.RssAtomAdapter(fetch=fixture_fetch)],
+                                       now=NOW + timedelta(days=1))
+    assert again["items_checked"] == 1 and again["findings_stored"] == 2

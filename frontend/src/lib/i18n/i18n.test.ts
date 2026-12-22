@@ -37,6 +37,7 @@ describe('language selection', () => {
   beforeEach(() => {
     localStorage.clear();
     useLanguageStore.setState({ lang: 'en' });
+    vi.restoreAllMocks();
   });
 
   it('maps server names and codes', () => {
@@ -64,6 +65,66 @@ describe('language selection', () => {
     expect(useLanguageStore.getState().lang).toBe('en');
   });
 
+  it('never pushes a cached language back to the profile; adopts the profile instead', async () => {
+    const { api } = await import('../api');
+    const { syncLanguageWithServer } = await import('./sync');
+    localStorage.setItem('lionbi_language', 'en'); // cached from an earlier visit
+    const update = vi.spyOn(api.settings, 'updateMyLanguage');
+    vi.spyOn(api.settings, 'getMyLanguage').mockResolvedValueOnce({ preferred_language: 'Spanish' });
+    await syncLanguageWithServer();
+    expect(update).not.toHaveBeenCalled();
+    expect(useLanguageStore.getState().lang).toBe('es');
+    expect(localStorage.getItem('lionbi_language_pending')).toBeNull();
+  });
+
+  it('pushes a choice made before sign-in, then forgets it once saved', async () => {
+    const { api } = await import('../api');
+    const { chooseLanguage, syncLanguageWithServer } = await import('./sync');
+    const update = vi.spyOn(api.settings, 'updateMyLanguage')
+      .mockResolvedValueOnce({ status: 'updated', preferred_language: 'Spanish' });
+    const read = vi.spyOn(api.settings, 'getMyLanguage');
+    await chooseLanguage('es', { signedIn: false });
+    expect(update).not.toHaveBeenCalled();
+    await syncLanguageWithServer();
+    expect(update).toHaveBeenCalledWith('Spanish');
+    expect(read).not.toHaveBeenCalled();
+    expect(localStorage.getItem('lionbi_language_pending')).toBeNull();
+  });
+
+  it('a profile read that finishes after a newer choice does not revert it', async () => {
+    const { api } = await import('../api');
+    const { chooseLanguage, syncLanguageWithServer } = await import('./sync');
+    let answer!: (v: { preferred_language: string }) => void;
+    vi.spyOn(api.settings, 'getMyLanguage').mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    vi.spyOn(api.settings, 'updateMyLanguage').mockResolvedValue({ status: 'updated', preferred_language: 'Spanish' });
+    const sync = syncLanguageWithServer();
+    await chooseLanguage('es');
+    answer({ preferred_language: 'English' });
+    await sync;
+    expect(useLanguageStore.getState().lang).toBe('es');
+  });
+
+  it('profile saves run in the order chosen, so the newest choice lands last', async () => {
+    const { api } = await import('../api');
+    const { chooseLanguage } = await import('./sync');
+    const order: string[] = [];
+    let releaseFirst!: () => void;
+    vi.spyOn(api.settings, 'updateMyLanguage')
+      .mockImplementationOnce((lang) => { order.push(`start:${lang}`); return new Promise((r) => {
+        releaseFirst = () => { order.push(`end:${lang}`); r({ status: 'updated', preferred_language: lang }); };
+      }); })
+      .mockImplementationOnce(async (lang) => { order.push(`start:${lang}`); order.push(`end:${lang}`);
+        return { status: 'updated', preferred_language: lang }; });
+    const first = chooseLanguage('es');
+    const second = chooseLanguage('en');
+    await Promise.resolve();
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(order).toEqual(['start:Spanish', 'end:Spanish', 'start:English', 'end:English']);
+    expect(useLanguageStore.getState().lang).toBe('en');
+    expect(localStorage.getItem('lionbi_language_pending')).toBeNull();
+  });
+
   it('adopts the server language when this device has no choice', async () => {
     const { api } = await import('../api');
     const { syncLanguageWithServer } = await import('./sync');
@@ -78,7 +139,9 @@ describe('locale formatting', () => {
     expect(formatNumber('en', 1234.5)).toBe('1,234.5');
     expect(formatNumber('es', 1234.5)).toMatch(/1[,.\s\u00a0]?234[.,]5/);
     expect(formatCurrency('en', 12.5)).toBe('$12.50');
-    expect(formatCurrency('es', 12.5)).toContain('12.50');
+    // Spanish (es-419) must not fall back to the US "$" style.
+    expect(formatCurrency('es', 1234.5)).not.toBe(formatCurrency('en', 1234.5));
+    expect(formatCurrency('es', 1234.5)).toMatch(/^USD\s?1,234\.50$|^US\$\s?1,234\.50$/);
     const d = new Date(Date.UTC(2026, 11, 22, 12));
     expect(formatDate('es', d, { month: 'long', timeZone: 'UTC' })).toBe('diciembre');
     expect(formatDate('en', d, { month: 'long', timeZone: 'UTC' })).toBe('December');

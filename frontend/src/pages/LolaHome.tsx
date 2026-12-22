@@ -122,7 +122,7 @@ export function LolaHome() {
   useEffect(() => {
     if (!preferenceKey || snapshotLoading || !voiceGreeting || greetingAttempted.current) return;
     greetingAttempted.current = true;
-    speak(welcomeText(summary ? 'ready' : canReadSnapshot ? 'missing' : 'unknown', lang));
+    speak(welcomeText(summary ? 'ready' : canReadSnapshot ? 'missing' : 'unknown', lang), { lang });
   }, [lang, preferenceKey, snapshotLoading, voiceGreeting, summary, canReadSnapshot, speak]);
 
   useEffect(() => () => {

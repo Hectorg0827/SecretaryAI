@@ -11,6 +11,7 @@ import { BRAND_LABELS } from '../../lib/brand';
 import { useServerModules } from '../../lib/modules';
 import { useT, type TranslationKey } from '../../lib/i18n';
 import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
+import { clearPendingLanguage } from '../../lib/i18n/sync';
 
 const ROLE_LABELS: Record<Role, TranslationKey> = {
   owner:       'role.owner',
@@ -81,6 +82,7 @@ export function Sidebar({
     localStorage.removeItem('secretary_token');
     localStorage.removeItem('secretary_company_id');
     localStorage.removeItem('secretary_role');
+    clearPendingLanguage();
     window.location.href = '/login';
   };
 

@@ -19,10 +19,11 @@ import { LicenseRegistry }         from '../components/compliance/LicenseRegistr
 import { ComplianceStatusBadge }   from '../components/compliance/ComplianceStatusBadge';
 import { ComplianceSetupWizard }   from '../components/compliance/ComplianceSetupWizard';
 import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
+import { ComplianceDepartmentPanel } from '../components/compliance/ComplianceDepartmentPanel';
 
 // ─── Tab definitions ──────────────────────────────────────────────────────────
 
-type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting';
+type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting' | 'department';
 
 const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
   { id: 'status',    label: 'Status',          icon: 'compliance' },
@@ -31,6 +32,7 @@ const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
   { id: 'licenses',  label: 'Licenses',        icon: 'document' },
   { id: 'check',     label: 'Check Shipment',  icon: 'search' },
   { id: 'price-posting', label: 'Price Posting', icon: 'document' },
+  { id: 'department', label: 'Rulebook & Filings', icon: 'calendar' },
 ];
 
 // ─── State status grid ────────────────────────────────────────────────────────
@@ -381,6 +383,9 @@ export function Compliance() {
 
           {/* Versioned regulatory-source review; no agency filing or price writes */}
           {activeTab === 'price-posting' && <PricePostingReviewPanel />}
+
+          {/* Verified rulebook, calendar, product journey and excise drafts; never files */}
+          {activeTab === 'department' && <ComplianceDepartmentPanel />}
         </div>
       </div>
     </div>

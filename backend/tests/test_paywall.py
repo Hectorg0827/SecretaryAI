@@ -178,6 +178,7 @@ FREE = {
     "/api/billing": "gating checkout locks out the customer trying to subscribe",
     "/api/setup": "onboarding happens before a subscription exists",
     "/api/settings": "a lapsed account must still be able to cancel",
+    "/api/alert-channels": "a lapsed account must still be able to turn text alerts off (consent)",
     "/webhooks": "Stripe and Intuit call these and hold no user JWT",
     "/api/admin": "internal; protected by RBAC, not by subscription",
     "/api/docs": "X-Docs-Key-gated API reference, not a customer feature",

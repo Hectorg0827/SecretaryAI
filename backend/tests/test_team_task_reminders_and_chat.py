@@ -17,7 +17,9 @@ class Q:
     def in_(self, k, vs): self.filters.append(lambda r: r.get(k) in vs); return self
     def is_(self, k, _v): self.filters.append(lambda r: r.get(k) is None); return self
     def lte(self, k, v): self.filters.append(lambda r: r.get(k) is not None and r[k] <= v); return self
-    def limit(self, *_): return self
+    def lt(self, k, v): self.filters.append(lambda r: r.get(k) is not None and r[k] < v); return self
+    def order(self, k): self.order_by = k; return self
+    def limit(self, n): self.max_rows = n; return self
     def update(self, p): self.op, self.payload = "update", p; return self
     def insert(self, p): self.op, self.payload = "insert", p; return self
 
@@ -32,7 +34,10 @@ class Q:
         if self.op == "update":
             for r in hit:
                 r.update(self.payload)
-        return SimpleNamespace(data=hit)
+            return SimpleNamespace(data=hit)
+        if getattr(self, "order_by", None):
+            hit.sort(key=lambda r: r.get(self.order_by) or "")
+        return SimpleNamespace(data=hit[: getattr(self, "max_rows", None)])
 
 
 class DB:
@@ -60,6 +65,24 @@ def test_reminders_write_events_once_per_window_per_tenant():
     assert all(e["event_type"] == "reminder" and e["actor_id"] is None for e in events)
     # Second run within 24 hours sends nothing new.
     assert send_due_reminders(db, now=NOW + timedelta(hours=1))["reminded"] == 0
+
+
+def test_recently_reminded_tasks_do_not_starve_new_reminders(monkeypatch):
+    """With a full batch of already-reminded tasks first in line, every
+    eligible task beyond them must still be reminded in the same run."""
+    from app.scheduler import team_task_reminders as job
+    monkeypatch.setattr(job, "BATCH", 2)
+    early = (NOW - timedelta(days=3)).isoformat()
+    recent = (NOW - timedelta(hours=1)).isoformat()
+    stale = (NOW - timedelta(hours=30)).isoformat()
+    tasks = [_task(f"r{i}", "A", remind_at=early, last_reminded_at=recent) for i in range(3)]
+    tasks += [_task(f"n{i}", "A") for i in range(3)]          # never reminded
+    tasks += [_task(f"s{i}", "B", last_reminded_at=stale) for i in range(3)]  # due again
+    db = DB({"team_tasks": tasks})
+    result = job.send_due_reminders(db, now=NOW)
+    reminded = {e["task_id"] for e in db.tables["team_task_events"]}
+    assert reminded == {"n0", "n1", "n2", "s0", "s1", "s2"}
+    assert result["reminded"] == 6 and result["errors"] == 0
 
 
 def test_reminder_scan_outage_is_reported_not_raised():

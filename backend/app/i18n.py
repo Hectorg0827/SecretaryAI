@@ -150,6 +150,20 @@ _TEMPLATES: dict[str, dict[str, str]] = {
         ENGLISH: "{count} compliance items need attention soon.",
         SPANISH: "{count} asuntos de cumplimiento requieren atención pronto.",
     },
+    "cash.low.title": {
+        ENGLISH: "Cash is running low",
+        SPANISH: "El efectivo está bajo",
+    },
+    "cash.low.body": {
+        ENGLISH: "Cash in the bank is {currency} {cash}, below your {currency} {threshold} "
+                 "minimum (QuickBooks bank balances, {as_of}).",
+        SPANISH: "El efectivo en bancos es {currency} {cash}, por debajo de su mínimo de "
+                 "{currency} {threshold} (saldos bancarios de QuickBooks, {as_of}).",
+    },
+    "cash.low.held": {
+        ENGLISH: "Cash is below your minimum. Open Lion BI to see the details.",
+        SPANISH: "El efectivo está por debajo de su mínimo. Abra Lion BI para ver los detalles.",
+    },
     "alerts.none": {
         ENGLISH: "Proactive alerts: none active.",
         SPANISH: "Alertas proactivas: ninguna activa.",

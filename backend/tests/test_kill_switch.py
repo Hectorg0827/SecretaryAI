@@ -384,7 +384,7 @@ def test_workflow_engine_refuses_start_and_advance_when_paused(monkeypatch):
 
 @pytest.mark.parametrize("module", [
     "morning_briefing", "weekly_report", "inventory_alerts",
-    "compliance_alerts", "workflow_runner", "cu_worker",
+    "compliance_alerts", "workflow_runner", "cu_worker", "cash_alerts",
 ])
 def test_acting_celery_tasks_check_kill_switch_per_company(module):
     import importlib

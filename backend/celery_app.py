@@ -40,6 +40,7 @@ app = Celery(
         "tasks.team_link_sweep",
         "tasks.vessel_tracking",
         "tasks.pricing_health",
+        "tasks.cash_alerts",
     ],
 )
 
@@ -171,6 +172,12 @@ app.conf.beat_schedule = {
     "pricing-health-monthly": {
         "task": "tasks.pricing_health.monthly_report_all",
         "schedule": crontab(day_of_month=1, hour=5, minute=10),
+    },
+    # Low-cash warning from QuickBooks bank balances — daily 8:25 AM UTC.
+    # Only companies that set a minimum cash amount; at most once a day each.
+    "cash-alerts": {
+        "task": "tasks.cash_alerts.check_all",
+        "schedule": crontab(hour=8, minute=25),
     },
     # Cost creep check from stored shipment costs — daily 5:40 AM UTC (DB only)
     "pricing-cost-creep": {

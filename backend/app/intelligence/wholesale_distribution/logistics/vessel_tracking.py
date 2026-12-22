@@ -481,3 +481,43 @@ class VesselTrackingPoller:
                 log.warning("vessel tracking poll failed (%s)", type(exc).__name__)
                 self._update(company_id, row, {"last_error": _clean(str(exc), 200)})
         return result
+
+
+class ProviderVesselAdapter:
+    """Bridges a container-tracking provider into the Stage 5 ``TransitTracker``.
+
+    ``refs`` maps a booking reference or container number to the provider
+    reference id. Unknown references or provider errors return "unavailable",
+    never placeholder data.
+    """
+
+    def __init__(self, provider: VesselTrackingProvider, refs: dict[str, str]):
+        self._provider = provider
+        self._refs = {k.strip().upper(): v for k, v in refs.items()}
+        self._cache: dict[str, Optional[TrackingSnapshot]] = {}
+
+    def _snapshot(self, key: str) -> Optional[TrackingSnapshot]:
+        ref = self._refs.get((key or "").strip().upper())
+        if not ref:
+            return None
+        if ref not in self._cache:
+            try:
+                self._cache[ref] = self._provider.fetch(ref)
+            except TrackingProviderError:
+                self._cache[ref] = None
+        return self._cache[ref]
+
+    def get_position(self, container_number: str) -> dict:
+        snap = self._snapshot(container_number)
+        if snap is None:
+            return {"status": "unknown", "current_port": None, "updated_eta": None,
+                    "vessel_name": None, "source": "unavailable"}
+        return {"lat": None, "lon": None,
+                "status": "arrived" if snap.actual_arrival else "in_transit",
+                "current_port": snap.destination_port if snap.actual_arrival else "",
+                "updated_eta": snap.eta_destination_port.isoformat() if snap.eta_destination_port else None,
+                "vessel_name": snap.vessel_name, "source": snap.provider}
+
+    def get_eta(self, booking_ref: str) -> Optional[str]:
+        snap = self._snapshot(booking_ref)
+        return snap.eta_destination_port.isoformat() if snap and snap.eta_destination_port else None

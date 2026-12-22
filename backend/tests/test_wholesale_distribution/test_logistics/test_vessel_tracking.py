@@ -299,3 +299,17 @@ def test_task_is_noop_when_disabled():
 def test_beat_schedule_registers_poll():
     from celery_app import app
     assert app.conf.beat_schedule["vessel-tracking"]["task"] == "tasks.vessel_tracking.poll_all"
+
+
+def test_provider_adapter_unknown_or_failing_is_unavailable():
+    from app.intelligence.wholesale_distribution.logistics.vessel_tracking import ProviderVesselAdapter
+
+    class Failing:
+        name = "vizion"
+
+        def fetch(self, ref):
+            raise TrackingProviderError("HTTP 500")
+
+    a = ProviderVesselAdapter(Failing(), {"BK-1": "ref-1"})
+    assert a.get_eta("BK-1") is None and a.get_eta("OTHER") is None
+    assert a.get_position("BK-1")["source"] == "unavailable"

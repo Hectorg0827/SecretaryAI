@@ -84,9 +84,11 @@ async def test_enabled_policy_deny_never_queues(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_enabled_rejects_non_email_before_execution(monkeypatch):
+    # Purchase orders and payment reminders are now sent by email after
+    # approval; any other action type must still never reach the gateway.
     monkeypatch.setenv("SECRETARYAI_DURABLE_APPROVAL_ENABLED", "1")
     db = database()
-    db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data[0]["action_type"] = "purchase_order"
+    db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data[0]["action_type"] = "cu_submit_form"
     with patch.object(actions, "_execution_policy_effect", new_callable=AsyncMock,
                       return_value="allow"), \
          patch.object(actions.PostgresDurableGateway, "from_environment") as gateway:

@@ -41,6 +41,7 @@ app = Celery(
         "tasks.vessel_tracking",
         "tasks.pricing_health",
         "tasks.cash_alerts",
+        "tasks.approved_email_delivery",
     ],
 )
 
@@ -178,6 +179,14 @@ app.conf.beat_schedule = {
     "cash-alerts": {
         "task": "tasks.cash_alerts.check_all",
         "schedule": crontab(hour=8, minute=25),
+    },
+    # Approved drafts (customer replies, purchase orders, payment reminders):
+    # every 2 minutes send the approved emails that are due, once each.
+    # Does nothing until the server's live-email switch and the execution
+    # database credential are set (see tasks/approved_email_delivery.py).
+    "approved-email-delivery": {
+        "task": "tasks.approved_email_delivery.deliver_due",
+        "schedule": crontab(minute="*/2"),
     },
     # Cost creep check from stored shipment costs — daily 5:40 AM UTC (DB only)
     "pricing-cost-creep": {

@@ -534,6 +534,21 @@ async def set_industry_module(
         raise HTTPException(status_code=400, detail="User has no associated company")
     if not is_registered(body.industry_module):
         raise HTTPException(status_code=422, detail="That industry package is not available")
-    db.table("companies").update({"industry_module": body.industry_module}).eq("id", company_id).execute()
+    try:
+        rows = db.table("companies").select("industry_module").eq("id", company_id).limit(1).execute().data
+        previous = rows[0].get("industry_module") if isinstance(rows, list) and rows else None
+        db.table("companies").update({"industry_module": body.industry_module}).eq("id", company_id).execute()
+    except Exception as exc:
+        # Exception class only: no caller-derived value is written to the log.
+        log.error("Industry package update failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Could not save the industry package right now")
     log.info("Industry module changed by an account owner")
+    # Durable record of who switched Lola's industry package (non-fatal).
+    from app.utils.audit import write_audit_event
+    write_audit_event(
+        db, company_id=company_id, event_type="industry_module_changed",
+        actor_id=user.get("sub"), action_class="commit", capability="settings", path_used="api",
+        before_snapshot={"industry_module": previous if is_registered(previous) else None},
+        after_snapshot={"industry_module": body.industry_module},
+    )
     return {"industry_module": body.industry_module}

@@ -110,7 +110,7 @@ function AppShell() {
           <Route path="/" element={<RoleHome />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/finance" element={
-            <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}>
+            <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting']}>
               <FinanceWorkspace />
             </RoleGuard>
           } />
@@ -143,7 +143,7 @@ function AppShell() {
           <Route
             path="/inventory"
             element={
-              <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office']}>
+              <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse']}>
                 <Inventory />
               </RoleGuard>
             }

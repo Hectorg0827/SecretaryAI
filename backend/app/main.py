@@ -23,6 +23,7 @@ from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.middleware.request_id import RequestIDMiddleware
 from app.middleware.tenant import TenantMiddleware
 from app.middleware.finance_role_boundary import FinanceRoleBoundaryMiddleware
+from app.middleware.department_role_boundary import DepartmentRoleBoundaryMiddleware
 from app.middleware.active_session_boundary import ActiveSessionBoundaryMiddleware
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.utils.log_safety import configure_safe_transport_logging
@@ -251,6 +252,8 @@ app.add_middleware(ActiveSessionBoundaryMiddleware)
 app.add_middleware(RateLimitMiddleware, redis_url=settings.redis_url)
 app.add_middleware(TenantMiddleware)
 app.add_middleware(FinanceRoleBoundaryMiddleware)
+# Warehouse / compliance / accounting staff: same deny-by-default idea.
+app.add_middleware(DepartmentRoleBoundaryMiddleware)
 # Hard wall-clock guard against hung upstreams (DB/LLM). Generous on purpose:
 # it is a hang guard, not a latency budget — long LLM turns must not be cut.
 app.add_middleware(TimeoutMiddleware, timeout_seconds=120)

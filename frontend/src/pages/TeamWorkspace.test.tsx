@@ -72,6 +72,21 @@ describe('My tasks', () => {
   });
 });
 
+describe('Task reminders', () => {
+  it('shows when Lola last reminded the assignee, only on live tasks', async () => {
+    mocks.get.mockResolvedValue({ tasks: [
+      { ...TASK, id: 'r1', title: 'Reminded task', due_at: '2020-01-02T17:00:00Z', last_reminded_at: '2020-01-03T09:20:00Z' },
+      { ...TASK, id: 'r2', title: 'Finished task', status: 'done', completed_at: '2020-01-04T00:00:00Z', last_reminded_at: '2020-01-03T09:20:00Z' },
+      { ...TASK, id: 'r3', title: 'Never reminded', last_reminded_at: null },
+    ], summary: { open: 2, overdue: 1, due_this_week: 0 } });
+    const view = await render(<Tasks />, 'warehouse');
+    const notes = [...view.querySelectorAll('li p[role="status"]')].map((p) => p.textContent);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('Lola reminded you on');
+    expect(notes[0]).toContain('overdue');
+  });
+});
+
 describe('Company knowledge', () => {
   it('shows Lola answers with sources and hides the editor from staff', async () => {
     mocks.get.mockImplementation(async (path: string) => path.endsWith('/knowledge')

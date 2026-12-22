@@ -6,6 +6,7 @@ export interface TeamTask {
   id: string; title: string; details: string; assigned_to: string; created_by: string | null;
   source: 'person' | 'lola_alert'; source_ref: string | null; status: TaskStatus;
   priority: 'low' | 'normal' | 'high'; due_at: string | null; remind_at: string | null;
+  last_reminded_at?: string | null;
   follow_up_of: string | null; completed_at: string | null;
 }
 export interface TaskSummary { open: number; overdue: number; due_this_week: number }

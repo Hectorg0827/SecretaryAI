@@ -8,6 +8,9 @@ const STATUS_LABEL: Record<TeamTask['status'], string> = {
   open: 'To do', in_progress: 'In progress', done: 'Done', cancelled: 'Cancelled',
 };
 
+const isLive = (task: TeamTask) => task.status === 'open' || task.status === 'in_progress';
+const isOverdue = (task: TeamTask) => !!task.due_at && new Date(task.due_at).getTime() < Date.now();
+
 /** "My tasks" for everyone; a team view and assignment for owners/managers. */
 export function Tasks() {
   const { hasPermission } = useAuth();
@@ -152,6 +155,12 @@ export function Tasks() {
                 {task.source === 'lola_alert' && ' · from a Lola alert'}
                 {scope === 'team' && ` · ${nameOf(task.assigned_to)}`}
               </p>
+              {isLive(task) && task.last_reminded_at && (
+                <p className="text-xs text-amber-200" role="status">
+                  Lola reminded {scope === 'team' ? 'them' : 'you'} on {formatDue(task.last_reminded_at)}
+                  {isOverdue(task) ? ' · overdue' : ''}
+                </p>
+              )}
             </div>
             <div className="flex gap-2 text-sm">
               {task.status === 'open' && <button type="button" onClick={() => move(task, 'in_progress')}>Start</button>}

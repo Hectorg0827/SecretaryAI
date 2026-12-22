@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
-  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop,
+  Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, Bell,
 } from 'lucide-react';
 import { api, IntegrationsResponse } from '../lib/api';
 import { safeExternalHref } from '../lib/safeUrl';
@@ -10,6 +10,7 @@ import { DEFAULT_DESKTOP_DOWNLOADS, detectUserOS } from '../components/onboardin
 import { BillingStatus, type BillingReturn } from '../components/BillingStatus';
 import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
+import { AlertChannelsSection } from './AlertChannelsSection';
 import { ARPreviewCheck } from '../components/ARPreviewCheck';
 import toast from 'react-hot-toast';
 
@@ -20,6 +21,7 @@ const SECTIONS: Section[] = [
   { id: 'desktop',      label: 'Desktop App',     icon: Laptop       },
   { id: 'briefing',     label: 'Briefing',        icon: Mail         },
   { id: 'security',     label: 'Security',         icon: ShieldCheck  },
+  { id: 'alerts',       label: 'Alerts',           icon: Bell         },
   { id: 'team',         label: 'Team',             icon: Users        },
   { id: 'billing',      label: 'Billing',          icon: CreditCard   },
 ];
@@ -775,8 +777,8 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
 function readInitialTab(role: string, billingReturn: BillingReturn | null): string {
   if (billingReturn && role === 'owner') return 'billing';
   const requested = new URLSearchParams(window.location.search).get('tab');
-  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'security', 'team', 'billing']);
-  const validForManager = new Set(['integrations', 'desktop', 'security']);
+  const validForOwner = new Set(['integrations', 'desktop', 'briefing', 'security', 'alerts', 'team', 'billing']);
+  const validForManager = new Set(['integrations', 'desktop', 'security', 'alerts']);
   const allowed = role === 'owner' ? validForOwner : validForManager;
   return requested && allowed.has(requested) ? requested : 'integrations';
 }
@@ -1118,6 +1120,9 @@ export function Settings() {
           )}
           {active === 'security' && (
             <TwoFASection />
+          )}
+          {active === 'alerts' && (
+            <AlertChannelsSection />
           )}
           {active === 'team' && role === 'owner' && (
             <TeamSection />

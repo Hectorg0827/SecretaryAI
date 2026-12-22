@@ -69,6 +69,35 @@ describe('AlertActionBar', () => {
   });
 });
 
+describe('AlertActionBar edits', () => {
+  it('asks for every missing email field and sends them together', async () => {
+    mocks.tap.mockResolvedValueOnce({ action: 'do_it', status: 'needs_edit', fields: ['to', 'subject', 'body'],
+      message: 'Add who it goes to, a subject and the message (Edit). Nothing is drafted or sent until then.' });
+    mocks.tap.mockResolvedValueOnce({ action: 'edit', status: 'queued_for_approval', draft_id: 'd1', message: 'Drafted.' });
+    act(() => root.render(<MemoryRouter><AlertActionBar source="feed" itemId="ev1" /></MemoryRouter>));
+    await click('Do it');
+    const set = (label: string, value: string) => {
+      const el = container.querySelector(`[aria-label="${label}"]`) as HTMLInputElement | HTMLTextAreaElement;
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      act(() => {
+        Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    set('Send to (email)', 'buyer@acme.example');
+    set('Subject', 'Checking in');
+    set('Message', 'Hello');
+    await click('Save draft for approval');
+    expect(mocks.tap).toHaveBeenLastCalledWith({ source: 'feed', item_id: 'ev1', action: 'edit',
+      edited_content: { to: 'buyer@acme.example', subject: 'Checking in', body: 'Hello' } });
+  });
+
+  it('does not offer Remind me later on fixed briefing lines', () => {
+    act(() => root.render(<MemoryRouter><AlertActionBar source="briefing" itemId="aggregate-risk" canAct={false} /></MemoryRouter>));
+    expect(container.textContent).not.toContain('Remind me later');
+  });
+});
+
 describe('FindingLines', () => {
   it('shows three lines, the needs-a-person flag and only safe links', () => {
     act(() => root.render(<FindingLines finding={{

@@ -215,14 +215,50 @@ def test_release_due_alerts_claims_once_and_summarizes():
          "release_at": "2026-12-21T07:00:00+00:00"},
         {"id": "h3", "company_id": CO, "user_id": "u1", "title": "Later", "released_at": None,
          "release_at": "2026-12-22T07:00:00+00:00"}])
-    with patch("app.api.notifications.send_push_notifications", new=AsyncMock(return_value=True)) as push:
+    with _push_enabled(), \
+            patch("app.api.notifications.send_push_notifications", new=AsyncMock(return_value=True)) as push:
         first = run(ar.release_due_alerts(db, now=NOW))
         second = run(ar.release_due_alerts(db, now=NOW))
-    assert first == {"due": 2, "released": 2, "users_notified": 1}
+    assert first == {"due": 2, "released": 2, "users_notified": 1, "returned_for_retry": 0}
     assert second["released"] == 0 and push.call_count == 1
     assert push.call_args.kwargs["user_ids"] == ["u1"]
     assert ar.held_alerts_to_text([{"title": "A"}]).endswith("- A")
     assert [r["id"] for r in ar.held_alerts_for_briefing(db, CO, now=NOW)] == []  # all released
+
+
+def _push_enabled(enabled=True):
+    from types import SimpleNamespace
+    return patch("app.config.get_settings",
+                 return_value=SimpleNamespace(secretaryai_push_delivery_enabled=enabled))
+
+
+def _held_db():
+    return FakeDB(lola_deferred_alerts=[
+        {"id": "h1", "company_id": CO, "user_id": "u1", "title": "A", "released_at": None,
+         "release_at": "2026-12-21T07:00:00+00:00"}])
+
+
+@pytest.mark.parametrize("push_mock", [AsyncMock(return_value=False), AsyncMock(side_effect=RuntimeError)])
+def test_failed_release_push_returns_alert_for_retry_and_briefing(push_mock):
+    db = _held_db()
+    with _push_enabled(), patch("app.api.notifications.send_push_notifications", new=push_mock):
+        out = run(ar.release_due_alerts(db, now=NOW))
+    assert out["released"] == 0 and out["returned_for_retry"] == 1
+    assert db.tables["lola_deferred_alerts"][0]["released_at"] is None
+    assert [r["id"] for r in ar.held_alerts_for_briefing(db, CO, now=NOW)] == ["h1"]
+    with _push_enabled(), patch("app.api.notifications.send_push_notifications",
+                                new=AsyncMock(return_value=True)):
+        retry = run(ar.release_due_alerts(db, now=NOW + timedelta(minutes=15)))
+    assert retry["released"] == 1 and db.tables["lola_deferred_alerts"][0]["released_at"]
+
+
+def test_release_claims_nothing_while_push_delivery_is_off():
+    db = _held_db()
+    with _push_enabled(False), patch("app.api.notifications.send_push_notifications",
+                                     new=AsyncMock(return_value=True)) as push:
+        out = run(ar.release_due_alerts(db, now=NOW))
+    assert out["push_disabled"] is True and push.await_count == 0
+    assert db.tables["lola_deferred_alerts"][0]["released_at"] is None
 
 
 # ── One-tap API ─────────────────────────────────────────────────────────────
@@ -239,18 +275,68 @@ def _tap(db, user=OWNER, **body):
     return run(aa.tap_alert(aa.TapRequest(**body), user=user, db=db))
 
 
+EMAIL = {"to": "buyer@acmebar.example", "subject": "Checking in", "body": "Hi, how are things?"}
+ALLOW = type("D", (), {"effect": "allow"})()
+
+
 def test_do_it_creates_pending_draft_after_policy_and_never_executes():
     db = _db()
-    with patch("app.domain.policy.PolicyEngine.evaluate",
-               new=AsyncMock(return_value=type("D", (), {"effect": "allow"})())) as policy:
-        out = _tap(db, source="feed", item_id="ev1", action="do_it")
-        again = _tap(db, source="feed", item_id="ev1", action="do_it")
+    with patch("app.domain.policy.PolicyEngine.evaluate", new=AsyncMock(return_value=ALLOW)) as policy:
+        out = _tap(db, source="feed", item_id="ev1", action="edit", edited_content=EMAIL)
+        again = _tap(db, source="feed", item_id="ev1", action="edit", edited_content=EMAIL)
     assert out["status"] == "queued_for_approval" and policy.await_count == 2
     draft = db.tables["drafts"][0]
     assert draft["status"] == "pending" and draft["company_id"] == CO
-    assert draft["action_type"] == "draft_customer_email"
+    # Same format the approval endpoint accepts for email: {to, subject, body}.
+    assert draft["action_type"] == "email_reply"
+    assert {k: draft["content"][k] for k in ("to", "subject", "body")} == EMAIL
     assert again["already_queued"] is True and len(db.tables["drafts"]) == 1
     assert db.tables["lola_alert_taps"][0]["alert_type"] == "dormant_account"
+
+
+@pytest.mark.parametrize("edits", [None, {"subject": "Hi"},
+                                   {**EMAIL, "to": "not-an-email"}, {**EMAIL, "body": "  "}])
+def test_email_alert_never_claims_a_draft_without_recipient_subject_and_body(edits):
+    db = _db()
+    action = "edit" if edits else "do_it"
+    with patch("app.domain.policy.PolicyEngine.evaluate", new=AsyncMock(return_value=ALLOW)):
+        out = _tap(db, source="feed", item_id="ev1", action=action, edited_content=edits)
+    assert out["status"] == "needs_edit" and out["fields"]
+    assert db.tables["drafts"] == []
+
+
+def test_feed_low_stock_do_it_uses_purchase_order_draft_format():
+    db = _db()
+    with patch("app.domain.policy.PolicyEngine.evaluate", new=AsyncMock(return_value=ALLOW)):
+        first = _tap(db, source="feed", item_id="ev-po", action="do_it")
+        out = _tap(db, source="feed", item_id="ev-po", action="edit", edited_content={"qty": "24"})
+    assert first["status"] == "needs_edit" and first["fields"] == ["qty"]
+    draft = db.tables["drafts"][0]
+    assert out["status"] == "queued_for_approval" and draft["action_type"] == "purchase_order"
+    assert draft["content"]["qty"] == 24 and draft["content"]["product_name"] == "Gin"
+
+
+def test_briefing_lines_cannot_be_snoozed():
+    with pytest.raises(HTTPException) as exc:
+        _tap(_db(), source="briefing", item_id="aggregate-risk", action="snooze", snooze_preset="1h")
+    assert exc.value.status_code == 422
+
+
+def test_inbox_hides_items_the_user_snoozed():
+    from app.api.inbox import get_inbox_feed
+    db = _db()
+    db.tables["inventory"] = [
+        {"id": "r1", "qb_item_id": "9", "company_id": CO, "product_name": "Gin",
+         "stock_status": "critical", "total_qty": 3, "weeks_remaining": 0.5},
+        {"id": "r2", "qb_item_id": "10", "company_id": CO, "product_name": "Rum",
+         "stock_status": "critical", "total_qty": 3, "weeks_remaining": 0.6}]
+    _tap(db, source="inbox", item_id="alert:inv:9", action="snooze", snooze_preset="1h")
+    with patch("supabase.create_client", return_value=db):
+        mine = run(get_inbox_feed(filter_type=None, limit=50, user=OWNER))
+        other = run(get_inbox_feed(filter_type=None, limit=50,
+                                   user={"sub": "u-2", "company_id": CO, "role": "owner"}))
+    assert [i.id for i in mine.items if i.type == "alert"] == ["alert:inv:10"]
+    assert {i.id for i in other.items if i.type == "alert"} == {"alert:inv:9", "alert:inv:10"}
 
 
 def test_do_it_denied_by_policy_or_policy_failure_queues_nothing():
@@ -258,11 +344,11 @@ def test_do_it_denied_by_policy_or_policy_failure_queues_nothing():
     with patch("app.domain.policy.PolicyEngine.evaluate",
                new=AsyncMock(return_value=type("D", (), {"effect": "deny"})())):
         with pytest.raises(HTTPException) as exc:
-            _tap(db, source="feed", item_id="ev1", action="do_it")
+            _tap(db, source="feed", item_id="ev1", action="edit", edited_content=EMAIL)
     assert exc.value.status_code == 403
     with patch("app.domain.policy.PolicyEngine.evaluate", new=AsyncMock(side_effect=RuntimeError)):
         with pytest.raises(HTTPException):
-            _tap(db, source="feed", item_id="ev1", action="do_it")
+            _tap(db, source="feed", item_id="ev1", action="edit", edited_content=EMAIL)
     assert db.tables["drafts"] == []
 
 

@@ -220,6 +220,12 @@ async def get_inbox_feed(
         except Exception as exc:
             log.warning("inbox: health events load failed (%s)", type(exc).__name__)
 
+    # ── Hide items this user snoozed ("Remind me later") until the time set ─
+    from app.api.alert_actions import active_snoozes
+    snoozed = active_snoozes(db, company_id, str(user.get("sub") or ""), datetime.now(timezone.utc))
+    if snoozed:
+        items = [i for i in items if ("inbox", i.id) not in snoozed]
+
     # ── Filter + sort + paginate ───────────────────────────────────────────
     if filter_type and filter_type != "all":
         items = [i for i in items if i.type == filter_type]

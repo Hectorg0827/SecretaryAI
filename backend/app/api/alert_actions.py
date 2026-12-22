@@ -289,28 +289,59 @@ def _plan_draft(item: dict, edits: dict) -> tuple[str, dict] | dict:
             return {"status": "open_record", "url": item["finding"]["sources"][0]["url"],
                     "message": "There is no one-tap step for this alert yet."}
         data = record.get("action_data") if isinstance(record.get("action_data"), dict) else {}
-        return action_type, {**data, **edits}
+        if action_type == "draft_purchase_order":
+            return _po_plan(data.get("item_id"), data.get("product_name"), edits)
+        context = {k: str(data[k])[:200] for k in ("account_name", "customer_id", "invoice_id")
+                   if data.get(k) not in (None, "")}
+        return _email_plan({**context, "alert_type": item["alert_type"]}, edits)
     if kind == "inventory":
-        qty = edits.get("qty")
-        try:
-            qty_dec = Decimal(str(qty)) if qty is not None else None
-        except (InvalidOperation, ValueError):
-            qty_dec = None
-        if qty_dec is None or qty_dec <= 0 or qty_dec != qty_dec.to_integral_value():
-            return {"status": "needs_edit", "fields": ["qty"],
-                    "message": "Tell Lola how many cases to order (Edit), then it goes for approval."}
-        return "purchase_order", {
-            "item_id": record.get("qb_item_id") or record.get("id"),
-            "product_name": record.get("product_name"),
-            "qty": int(qty_dec),
-            "notes": str(edits.get("notes") or "Drafted from a Lola low-stock alert")[:500],
-        }
+        return _po_plan(record.get("qb_item_id") or record.get("id"), record.get("product_name"), edits)
     if kind == "health":
-        return "draft_customer_email", {
-            "account_id": record.get("id"), "account_name": record.get("name"),
-            "purpose": "check_in", **edits,
-        }
+        return _email_plan({"account_id": str(record.get("id") or ""),
+                            "account_name": str(record.get("name") or ""),
+                            "purpose": "check_in"}, edits)
     return {"status": "open_record", "message": "No one-tap step for this item."}
+
+
+_EMAIL_FIELDS = ("to", "subject", "body")
+_EMAIL_ADDRESS = re.compile(r"^[^@\s<>,;]{1,64}@[A-Za-z0-9.\-]{1,190}\.[A-Za-z]{2,}$")
+
+
+def _email_plan(context: dict, edits: dict) -> tuple[str, dict] | dict:
+    """An approvable email draft needs a real recipient, subject and message.
+
+    Lola never invents them: until a person supplies all three (Edit), no
+    draft is created. The draft uses the approval queue's ``email_reply``
+    format ({to, subject, body}), the only email type approval accepts.
+    """
+    values = {f: str(edits.get(f) or "").strip() for f in _EMAIL_FIELDS}
+    missing = [f for f in _EMAIL_FIELDS if not values[f]]
+    if values["to"] and not _EMAIL_ADDRESS.fullmatch(values["to"]):
+        missing = ["to", *[f for f in missing if f != "to"]]
+    if missing:
+        return {"status": "needs_edit", "fields": missing,
+                "message": "Add who it goes to, a subject and the message (Edit). "
+                           "Nothing is drafted or sent until then."}
+    return "email_reply", {"to": values["to"], "subject": values["subject"][:300],
+                           "body": values["body"], "lola_context": context}
+
+
+def _po_plan(item_id, product_name, edits: dict) -> tuple[str, dict] | dict:
+    """Purchase-order draft in the same format as POST /api/actions/draft-po."""
+    qty = edits.get("qty")
+    try:
+        qty_dec = Decimal(str(qty)) if qty is not None else None
+    except (InvalidOperation, ValueError):
+        qty_dec = None
+    if qty_dec is None or qty_dec <= 0 or qty_dec != qty_dec.to_integral_value():
+        return {"status": "needs_edit", "fields": ["qty"],
+                "message": "Tell Lola how many cases to order (Edit), then it goes for approval."}
+    return "purchase_order", {
+        "item_id": item_id,
+        "product_name": product_name,
+        "qty": int(qty_dec),
+        "notes": str(edits.get("notes") or "Drafted from a Lola low-stock alert")[:500],
+    }
 
 
 async def _queue_draft(db, user: dict, item: dict, action_type: str, content: dict) -> dict:
@@ -465,6 +496,11 @@ async def tap_alert(body: TapRequest, user: dict = Depends(get_current_user), db
         return response
 
     if body.action == "snooze":
+        if item["source"] == "briefing":
+            # Briefing lines are fixed summaries of the canonical briefing; they
+            # cannot be hidden, so do not promise a reminder that never happens.
+            raise HTTPException(status_code=422,
+                                detail="Briefing summary lines cannot be snoozed; open the records instead")
         until = snooze_until(body.snooze_preset, body.snooze_minutes, _user_prefs(db, user), now)
         _record_tap(db, user, item, "snooze", until=until)
         response.update({"status": "snoozed", "snooze_until": until.isoformat()})

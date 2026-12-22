@@ -5,6 +5,10 @@ import {
 } from '../../lib/alertActions';
 import { FindingLines } from './FindingLines';
 
+const FIELD_LABELS: Record<string, string> = {
+  qty: 'Quantity (cases)', notes: 'Note', to: 'Send to (email)', subject: 'Subject', body: 'Message',
+};
+
 const SNOOZE_OPTIONS: { value: SnoozePreset; label: string }[] = [
   { value: '1h', label: 'In 1 hour' },
   { value: '4h', label: 'In 4 hours' },
@@ -26,8 +30,8 @@ export function AlertActionBar({ source, itemId, onDone, canAct = true }: {
   const [result, setResult] = useState<TapResult | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
-  const [editField, setEditField] = useState('qty');
-  const [editValue, setEditValue] = useState('');
+  const [editFields, setEditFields] = useState<string[]>(['qty']);
+  const [editValues, setEditValues] = useState<Record<string, string>>({});
   const [snoozing, setSnoozing] = useState(false);
 
   const tap = async (action: 'do_it' | 'edit' | 'snooze' | 'tell_me_more' | 'not_relevant',
@@ -39,7 +43,7 @@ export function AlertActionBar({ source, itemId, onDone, canAct = true }: {
       setResult(out);
       if (out.status === 'needs_edit') {
         setEditing(true);
-        if (out.fields?.[0]) setEditField(out.fields[0]);
+        if (out.fields?.length) setEditFields(out.fields);
       } else {
         setEditing(false);
       }
@@ -60,8 +64,8 @@ export function AlertActionBar({ source, itemId, onDone, canAct = true }: {
           className={`${button} border-blue-600 bg-blue-600 text-white`}>Do it</button>}
         {canAct && <button type="button" disabled={busy} onClick={() => setEditing((v) => !v)}
           className={`${button} border-slate-300 text-slate-700`}>Edit</button>}
-        <button type="button" disabled={busy} onClick={() => setSnoozing((v) => !v)}
-          className={`${button} border-slate-300 text-slate-700`}>Remind me later</button>
+        {source !== 'briefing' && <button type="button" disabled={busy} onClick={() => setSnoozing((v) => !v)}
+          className={`${button} border-slate-300 text-slate-700`}>Remind me later</button>}
         <button type="button" disabled={busy} onClick={() => void tap('tell_me_more')}
           className={`${button} border-slate-300 text-slate-700`}>Tell me more</button>
         <button type="button" disabled={busy} onClick={() => void tap('not_relevant')}
@@ -76,21 +80,20 @@ export function AlertActionBar({ source, itemId, onDone, canAct = true }: {
 
       {editing && <form className="flex flex-wrap items-center gap-1.5" onSubmit={(e) => {
         e.preventDefault();
-        void tap('edit', { edited_content: { [editField]: editValue } });
+        const filled = Object.fromEntries(Object.entries(editValues).filter(([, v]) => v.trim()));
+        void tap('edit', { edited_content: filled });
       }}>
-        <label className="text-[11px] text-slate-600">
-          <span className="sr-only">Field</span>
-          <select value={editField} onChange={(e) => setEditField(e.target.value)}
-            className="rounded border border-slate-300 px-1 py-0.5 text-[11px]">
-            <option value="qty">Quantity (cases)</option>
-            <option value="notes">Note</option>
-            <option value="subject">Subject</option>
-            <option value="body">Message</option>
-          </select>
-        </label>
-        <input aria-label="New value" value={editValue} onChange={(e) => setEditValue(e.target.value)}
-          className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-0.5 text-[11px]" />
-        <button type="submit" disabled={busy || !editValue.trim()}
+        {editFields.map((field) => <label key={field} className="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-slate-600">
+          {FIELD_LABELS[field] ?? field}
+          {field === 'body'
+            ? <textarea aria-label={FIELD_LABELS[field] ?? field} value={editValues[field] ?? ''}
+              onChange={(e) => setEditValues({ ...editValues, [field]: e.target.value })}
+              className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-0.5 text-[11px]" />
+            : <input aria-label={FIELD_LABELS[field] ?? field} value={editValues[field] ?? ''}
+              onChange={(e) => setEditValues({ ...editValues, [field]: e.target.value })}
+              className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-0.5 text-[11px]" />}
+        </label>)}
+        <button type="submit" disabled={busy || !editFields.some((f) => (editValues[f] ?? '').trim())}
           className={`${button} border-blue-600 text-blue-700`}>Save draft for approval</button>
       </form>}
 

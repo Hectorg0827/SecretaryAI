@@ -396,3 +396,59 @@ def test_seat_limit_allows_under_limit_and_when_billing_off(monkeypatch):
 def test_team_invitation_route_carries_seat_limit():
     routes = _route_entitlements()
     assert "limit:max_users" in routes.get("/api/team/invitations", set())
+
+
+class _FilteringQuery:
+    def __init__(self, rows):
+        self.rows, self.filters = rows, []
+
+    def select(self, *_a):
+        return self
+
+    def order(self, *_a, **_k):
+        return self
+
+    def limit(self, *_a):
+        return self
+
+    def eq(self, field, value):
+        self.filters.append((field, value))
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=[r for r in self.rows
+                                     if all(r.get(f) == v for f, v in self.filters)])
+
+
+class _FilteringDB:
+    def __init__(self, tables):
+        self.tables = tables
+
+    def table(self, name):
+        return _FilteringQuery(self.tables.get(name, []))
+
+
+def _team(active: int, inactive: int, company="tenant-a"):
+    return ([{"id": f"a{i}", "company_id": company, "is_active": True} for i in range(active)]
+            + [{"id": f"x{i}", "company_id": company, "is_active": False} for i in range(inactive)])
+
+
+def test_deactivated_members_do_not_hold_seats(monkeypatch):
+    """PR #277 review: removing a member (is_active=false) must free a seat."""
+    _billing(monkeypatch)
+    subs = [{"company_id": "tenant-a", "plan_id": "starter"}]
+    db = _FilteringDB({"company_subscriptions": subs, "users": _team(active=4, inactive=3)})
+    assert ent.require_user_seat_available()(user=USER, db=db) is None
+    full = _FilteringDB({"company_subscriptions": subs, "users": _team(active=5, inactive=3)})
+    with pytest.raises(HTTPException) as err:
+        ent.require_user_seat_available()(user=USER, db=full)
+    assert err.value.detail["code"] == "plan_limit_reached"
+
+
+def test_other_tenants_users_do_not_count(monkeypatch):
+    _billing(monkeypatch)
+    db = _FilteringDB({
+        "company_subscriptions": [{"company_id": "tenant-a", "plan_id": "starter"}],
+        "users": _team(active=1, inactive=0) + _team(active=20, inactive=0, company="tenant-b"),
+    })
+    assert ent.require_user_seat_available()(user=USER, db=db) is None

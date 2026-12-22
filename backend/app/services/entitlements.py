@@ -326,7 +326,10 @@ def require_user_seat_available():
             raise HTTPException(status_code=400, detail="User has no associated company")
         plan_id = company_plan_id(company_id, db)
         try:
-            rows = db.table("users").select("id").eq("company_id", company_id).execute().data
+            # Seats are occupied only by active members: deactivating someone
+            # (team.py sets is_active = false) frees their seat.
+            rows = (db.table("users").select("id").eq("company_id", company_id)
+                    .eq("is_active", True).execute().data)
         except Exception:
             raise HTTPException(status_code=503, detail="Account lookup unavailable") from None
         if not isinstance(rows, list):

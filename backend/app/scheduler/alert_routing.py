@@ -324,17 +324,26 @@ async def release_due_alerts(db, *, now: datetime | None = None, limit: int = 50
     """Push held routine alerts whose quiet time has ended, one summary per user.
 
     Each row is claimed with a conditional update (``released_at IS NULL``) so
-    two workers can never send the same held alert twice."""
+    two workers can never send the same held alert twice. A claim is final only
+    when the push service accepts the message: if the push fails or raises, the
+    claim is undone so the alert is retried on the next run and still appears
+    in the morning briefing. While push delivery is switched off nothing is
+    claimed at all."""
     from app.api.notifications import send_push_notifications
+    from app.config import get_settings
 
     now = now or datetime.now(timezone.utc)
-    summary = {"due": 0, "released": 0, "users_notified": 0}
+    claim_mark = now.isoformat()
+    summary = {"due": 0, "released": 0, "users_notified": 0, "returned_for_retry": 0}
+    if not get_settings().secretaryai_push_delivery_enabled:
+        summary["push_disabled"] = True
+        return summary
     try:
         due = (
             db.table("lola_deferred_alerts")
             .select("id,company_id,user_id,title")
             .is_("released_at", "null")
-            .lte("release_at", now.isoformat())
+            .lte("release_at", claim_mark)
             .order("release_at")
             .limit(limit)
             .execute()
@@ -343,11 +352,11 @@ async def release_due_alerts(db, *, now: datetime | None = None, limit: int = 50
         log.warning("Alert release: held alerts unavailable")
         return summary
     summary["due"] = len(due)
-    per_user: dict[tuple[str, str], list[str]] = {}
+    per_user: dict[tuple[str, str], list[tuple[str, str]]] = {}
     for row in due:
         try:
             claimed = (
-                db.table("lola_deferred_alerts").update({"released_at": now.isoformat()})
+                db.table("lola_deferred_alerts").update({"released_at": claim_mark})
                 .eq("id", row["id"]).eq("company_id", row["company_id"])
                 .is_("released_at", "null").execute()
             )
@@ -355,18 +364,30 @@ async def release_due_alerts(db, *, now: datetime | None = None, limit: int = 50
             continue
         if not getattr(claimed, "data", None):
             continue
-        summary["released"] += 1
         per_user.setdefault((str(row["company_id"]), str(row["user_id"])), []).append(
-            str(row.get("title") or ""))
-    for (company_id, user_id), titles in per_user.items():
+            (str(row["id"]), str(row.get("title") or "")))
+    for (company_id, user_id), claimed_rows in per_user.items():
+        titles = [title for _, title in claimed_rows]
         body = (titles[0] if len(titles) == 1 else
                 f"{len(titles)} updates while you were off. First: {titles[0]}")[:300]
         try:
-            if await send_push_notifications(db=db, company_id=company_id,
-                                             title="Lola: while you were off", body=body,
-                                             data={"type": "held_alerts", "count": len(titles)},
-                                             user_ids=[user_id]):
-                summary["users_notified"] += 1
+            accepted = await send_push_notifications(
+                db=db, company_id=company_id, title="Lola: while you were off", body=body,
+                data={"type": "held_alerts", "count": len(titles)}, user_ids=[user_id])
         except Exception:
             log.warning("Alert release: push failed")
+            accepted = False
+        if accepted:
+            summary["released"] += len(claimed_rows)
+            summary["users_notified"] += 1
+            continue
+        # Undo only our own claim so the alert is not lost.
+        for alert_id, _ in claimed_rows:
+            try:
+                db.table("lola_deferred_alerts").update({"released_at": None}) \
+                    .eq("id", alert_id).eq("company_id", company_id) \
+                    .eq("released_at", claim_mark).execute()
+                summary["returned_for_retry"] += 1
+            except Exception:
+                log.warning("Alert release: could not return a held alert for retry")
     return summary

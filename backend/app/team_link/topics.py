@@ -68,7 +68,9 @@ TOPICS: dict[str, Topic] = {
     "pricing": Topic(
         key="pricing", label="prices and billbacks",
         holder_roles=_LEADERSHIP | {"pricing_billbacks"},
-        tool="inspect_pricing_and_margin_benchmarks",
+        # No automatic source: the only pricing tool also returns margins and
+        # purchase costs, which must never ride along under a pricing answer.
+        # The responder writes pricing answers by hand (Edit).
         keywords=("price", "pricing", "price list", "billback", "discount", "frontline"),
     ),
     "margins": Topic(

@@ -402,3 +402,53 @@ def test_partners_not_supported():
         require_internal("partner")
     with pytest.raises(PartnerSharingNotSupported):
         resolve_partner_recipient()
+
+
+# ─── Review fixes (PR #270) ──────────────────────────────────────────────────
+
+def test_pricing_answers_never_carry_margin_tool_output(mock_adapter, db):
+    from app.team_link.topics import TOPICS
+    # Only the margins topic (never auto-shared by default) may use the margin tool.
+    users = {k for k, t in TOPICS.items() if t.tool == "inspect_pricing_and_margin_benchmarks"}
+    assert users == {"margins"}
+    out = run(prepare_answer(responder=actor(db, OWNER), topic="pricing", question="What's our frontline price?",
+                             adapter=mock_adapter, db=db))
+    assert out.draft is None
+
+
+def test_pricing_auto_rule_does_not_auto_deliver_margins(mock_adapter, db):
+    svc.add_rule(db, actor(db, OWNER), requester_id=REP, topic="pricing")
+    req = run(svc.create_request(db, actor(db, REP), responder_id=OWNER, question="What's the price list for Malbec?",
+                                 topic="pricing", adapter=mock_adapter, now=NOW))
+    assert req["status"] == "pending" and req.get("final_answer") is None
+    assert "margin" not in repr(db.tables["team_link_requests"]).lower()
+
+
+def test_person_off_overrides_topic_wide_rule(db, fake_prepare):
+    me = actor(db, LOGISTICS)
+    svc.add_rule(db, me, requester_id=None, topic="logistics")
+    svc.turn_off_auto(db, me, scope="person", value=REP)
+    req = run(svc.create_request(db, actor(db, REP), responder_id=LOGISTICS, question="ETA?", adapter=object(), now=NOW))
+    assert req["status"] == "pending"
+    # Other people still get the topic rule.
+    req2 = run(svc.create_request(db, actor(db, REP2), responder_id=LOGISTICS, question="ETA?", adapter=object(), now=NOW))
+    assert req2["status"] == "delivered"
+
+
+def test_topic_off_overrides_person_wide_rule(db, fake_prepare):
+    me = actor(db, LOGISTICS)
+    svc.add_rule(db, me, requester_id=REP, topic=None)
+    svc.turn_off_auto(db, me, scope="topic", value="logistics")
+    req = run(svc.create_request(db, actor(db, REP), responder_id=LOGISTICS, question="ETA?", adapter=object(), now=NOW))
+    assert req["status"] == "pending" and fake_prepare == []
+
+
+def test_older_pending_request_survives_long_handled_history(db):
+    req = run(svc.create_request(db, actor(db, REP), responder_id=LOGISTICS, question="Old open ETA?", now=NOW))
+    db.tables["team_link_requests"][0]["created_at"] = "2026-01-01T00:00:00+00:00"
+    for i in range(60):
+        r = run(svc.create_request(db, actor(db, REP2), responder_id=LOGISTICS, question=f"ETA {i}?", now=NOW))
+        svc.decide(db, actor(db, LOGISTICS), r["id"], action="decline", now=NOW)
+    inbox = svc.list_incoming(db, actor(db, LOGISTICS))
+    assert [p["id"] for p in inbox["pending"]] == [req["id"]]
+    assert len(inbox["handled"]) == 50

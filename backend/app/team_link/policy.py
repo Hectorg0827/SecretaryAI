@@ -7,8 +7,10 @@ below says yes, in this order of precedence:
   2. company owner limits (never_auto_topics)             -> never
   3. the responder's global auto-answer switch is off     -> never
   4. the responder's "always ask" topics                  -> never
-  5. an enabled rule: person+topic, person, or topic      -> auto
-  6. otherwise                                            -> ask
+  5. an enabled person+topic rule                         -> auto
+  6. a switched-off person scope or topic scope           -> never
+  7. an enabled person rule or topic rule                 -> auto
+  8. otherwise                                            -> ask
 """
 from __future__ import annotations
 
@@ -115,9 +117,22 @@ def decide_auto_answer(
         return AutoDecision(False, "auto_answer_off")
     if topic in prefs.always_ask_topics or topic in prefs.private_topics:
         return AutoDecision(False, "always_ask_topic")
+    rules = list(rules)
     enabled = [r for r in rules if r.enabled]
+    for rule in enabled:
+        if rule.requester_user_id == requester_user_id and rule.topic == topic:
+            return AutoDecision(True, "rule_person_topic", rule)
+    # A switched-off person-wide or topic-wide scope ("turn off for Carlos",
+    # "turn off for logistics") overrides every broader rule that would
+    # otherwise re-authorize it. Only an explicit person+topic rule wins.
+    for rule in rules:
+        if rule.enabled:
+            continue
+        if rule.requester_user_id == requester_user_id and rule.topic is None:
+            return AutoDecision(False, "person_off")
+        if rule.requester_user_id is None and rule.topic == topic:
+            return AutoDecision(False, "topic_off")
     for matcher, reason in (
-        (lambda r: r.requester_user_id == requester_user_id and r.topic == topic, "rule_person_topic"),
         (lambda r: r.requester_user_id == requester_user_id and r.topic is None, "rule_person"),
         (lambda r: r.requester_user_id is None and r.topic == topic, "rule_topic"),
     ):

@@ -503,11 +503,21 @@ def _responder_view(r: dict, names: dict) -> dict:
 
 def list_incoming(db, actor: dict, limit: int = 50) -> dict:
     company_id = actor["company_id"]
-    rows = _rows(
+    # Open work is fetched on its own, so a long handled history can never
+    # push an outstanding request out of the inbox.
+    open_rows = _rows(
         db.table("team_link_requests").select("*")
         .eq("company_id", company_id).eq("responder_user_id", actor["id"])
+        .in_("status", list(OPEN_STATUSES))
+        .order("created_at", desc=True).limit(500).execute()
+    )
+    history = _rows(
+        db.table("team_link_requests").select("*")
+        .eq("company_id", company_id).eq("responder_user_id", actor["id"])
+        .in_("status", ["delivered", "declined", "expired", "cancelled"])
         .order("created_at", desc=True).limit(limit).execute()
     )
+    rows = open_rows + history
     names = _names(db, company_id)
     escalations = _rows(
         db.table("team_link_requests").select("id,topic,requester_user_id,responder_user_id,created_at,status")
@@ -712,6 +722,26 @@ def add_rule(db, actor: dict, *, requester_id: Optional[str], topic: Optional[st
     return rows[0] if rows else {}
 
 
+def _ensure_off_scope(db, actor: dict, *, requester_id: Optional[str], topic: Optional[str]) -> None:
+    """Persist a disabled person-wide / topic-wide rule as an override.
+
+    decide_auto_answer treats it as "never for this person/topic", so a
+    broader enabled rule cannot immediately re-authorize what was turned off.
+    """
+    company_id = actor["company_id"]
+    if requester_id is not None:
+        person = _teammate(db, company_id, requester_id)
+        if person is None or person["id"] == actor["id"]:
+            raise TeamLinkError(404, "Teammate not found")
+    exists = [r for r in _load_rules(db, company_id, actor["id"])
+              if r.get("requester_user_id") == requester_id and r.get("topic") == topic]
+    if not exists:
+        db.table("team_link_auto_rules").insert({
+            "company_id": company_id, "owner_user_id": actor["id"],
+            "requester_user_id": requester_id, "topic": topic, "enabled": False,
+        }).execute()
+
+
 def turn_off_auto(db, actor: dict, *, scope: str, value: Optional[str] = None) -> dict:
     """One-tap off: all, one person, one topic, or one rule."""
     company_id = actor["company_id"]
@@ -722,8 +752,12 @@ def turn_off_auto(db, actor: dict, *, scope: str, value: Optional[str] = None) -
         q.execute()
     elif scope == "person" and value:
         q.eq("requester_user_id", value).execute()
+        _ensure_off_scope(db, actor, requester_id=value, topic=None)
     elif scope == "topic" and value:
+        if value not in TOPICS:
+            raise TeamLinkError(422, "Unknown topic")
         q.eq("topic", value).execute()
+        _ensure_off_scope(db, actor, requester_id=None, topic=value)
     elif scope == "rule" and value:
         q.eq("id", value).execute()
     else:

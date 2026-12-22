@@ -657,6 +657,12 @@ class UnifiedDataAdapter:
     # Email
     # ------------------------------------------------------------------
 
+    async def get_shopify_orders_for_queue(self, days: int = 7) -> list[dict]:
+        """Read-only Shopify orders with line items for the order queue."""
+        if not self._shopify:
+            raise RuntimeError("Shopify is not connected")
+        return await self._shopify.get_recent_orders_with_lines(days=days)
+
     def email_provider(self) -> Optional[str]:
         """Which mailbox get_emails() reads: 'gmail', 'outlook' or None."""
         if self._gmail:

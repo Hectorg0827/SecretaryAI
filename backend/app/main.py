@@ -358,6 +358,8 @@ app.include_router(
     tags=["compliance"],
     dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance"))],
 )
+from app.api import sales_ops as sales_ops_router
+app.include_router(sales_ops_router.router,    prefix="/api/sales-ops",      dependencies=_PAID)
 from app.api import compliance_department as compliance_department_router
 app.include_router(
     compliance_department_router.router,

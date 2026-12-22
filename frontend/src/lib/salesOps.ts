@@ -1,0 +1,99 @@
+/**
+ * Sales Desk API client (backend: /api/sales-ops). Money arrives as exact
+ * decimal strings and is displayed as-is; it is never converted to a float.
+ */
+import { api } from './api';
+
+export type CheckStatus = 'ok' | 'problem' | 'unknown';
+
+export interface Scorecard {
+  rep_key: string; rep_label: string; revenue: string; cases: string | null;
+  accounts_ordering: number; revenue_per_account: string | null; new_accounts: number;
+  reactivations: number; gross_margin: string | null; gross_margin_pct: string | null;
+  margin_cost_coverage_pct: string | null; margin_complete: boolean;
+  by_territory: { territory: string; revenue: string }[]; by_state: { state: string; revenue: string }[];
+}
+export interface ScorecardResponse { scorecards: Scorecard[]; basis: Record<string, string>; quality: Record<string, unknown> }
+export interface SalesRow {
+  key: string; label: string; revenue: string; qty: string | null; accounts: number; invoices: number;
+  share_pct: string | null; gross_margin: string | null; gross_margin_pct: string | null;
+}
+export interface SalesResponse { rows: SalesRow[]; total_revenue: string; group_by: string }
+
+export interface Contest {
+  id: string; name: string; metric: string; period_start: string; period_end: string;
+  brands: string[]; participants: string[]; payout_rule: Record<string, unknown>; status: string;
+}
+export interface LeaderRow { rep_key: string; rep_label: string; rank: number; value: string; value_complete: boolean }
+export interface Payout {
+  id: string; participant: string; amount: string; basis: string; status: string;
+  requested_by: string; approved_by: string | null;
+}
+
+export interface QueueLine { sku: string; description?: string; qty: string; unit_price: string | null; parsed_unverified?: boolean }
+export interface CheckResult { status: CheckStatus; label: string; message: string; [k: string]: unknown }
+export interface OrderCheck {
+  verdict: CheckStatus; verdict_label: string; customer_license: CheckResult;
+  lines: { sku: string; qty: string; checks: Record<string, CheckResult> }[];
+}
+export interface QueueOrder {
+  id: string; source: string; source_ref: string; account_ref: string; account_name: string;
+  ship_state: string; requested_date: string | null; delivery_date: string | null; status: string;
+  hold_reason: string; lines: QueueLine[]; raw_excerpt: string; intake_warnings: string[];
+  check_result: OrderCheck | null;
+}
+
+export interface RouteStop { order_id: string; account_name: string; sequence: number; leg_km: string }
+export interface DeliveryPlan { delivery_date: string; zone: string; stops: RouteStop[]; unrouted: { order_id: string; reason: string }[]; total_km: string; caveat: string }
+
+export interface ReturnsAnalytics {
+  by_sku: { sku: string; returns: number; cases: string; credit: string; return_rate_pct: string | null; top_lot: string | null }[];
+  by_account: { account_ref: string; account_name: string; returns: number; cases: string; return_rate_pct: string | null }[];
+  by_reason: { reason: string; returns: number; cases: string }[];
+  flags: { type: string; sku?: string; account_ref?: string; why: string }[];
+  basis: string;
+}
+export interface DormantAccount { account_id: string; account_name: string; last_order: string; days_since_order: number; usual_cycle_days: number | null }
+export interface AccountExplain {
+  explanation: { account_name: string; dropped: boolean; change_pct: string | null;
+    recent: { revenue: string; orders: number }; prior: { revenue: string; orders: number };
+    reasons: { code: string; text: string }[] };
+  suggestions: { win_back: { brand: string; text: string }[]; upsell: { brand: string; text: string }[] };
+}
+
+const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
+const base = '/api/sales-ops';
+
+export const salesOps = {
+  scorecards: (start: string, end: string) => api.get<ScorecardResponse>(`${base}/reports/scorecards?${q({ start, end })}`),
+  sales: (start: string, end: string, group_by: string) => api.get<SalesResponse>(`${base}/reports/sales?${q({ start, end, group_by })}`),
+  contests: () => api.get<{ contests: Contest[] }>(`${base}/contests`),
+  createContest: (body: unknown) => api.post<Contest>(`${base}/contests`, body),
+  leaderboard: (id: string) => api.get<{ rows: LeaderRow[]; complete: boolean; as_of?: string }>(`${base}/contests/${id}/leaderboard`),
+  proposePayouts: (id: string) => api.post<{ status: string; total: string }>(`${base}/contests/${id}/payouts/propose`, {}),
+  payouts: (id: string) => api.get<{ payouts: Payout[] }>(`${base}/contests/${id}/payouts`),
+  decidePayout: (id: string, pid: string, decision: 'approve' | 'reject') =>
+    api.post<Payout>(`${base}/contests/${id}/payouts/${pid}/decision`, { decision }),
+  orders: (status?: string) => api.get<{ orders: QueueOrder[]; counts: Record<string, number> }>(`${base}/orders${status ? `?${q({ status })}` : ''}`),
+  addOrder: (body: unknown) => api.post<QueueOrder>(`${base}/orders`, body),
+  importEmail: () => api.post<{ imported: QueueOrder[]; duplicates: number }>(`${base}/orders/import/email`, {}),
+  importShopify: () => api.post<{ imported: QueueOrder[]; duplicates: number }>(`${base}/orders/import/shopify`, {}),
+  confirmOrder: (id: string, body: unknown) => api.post<QueueOrder>(`${base}/orders/${id}/confirm`, body),
+  checkOrder: (id: string) => api.post<QueueOrder>(`${base}/orders/${id}/check`, {}),
+  setStatus: (id: string, body: Record<string, unknown>) => api.post<QueueOrder>(`${base}/orders/${id}/status`, body),
+  plan: (date: string) => api.get<{ plans: DeliveryPlan[]; geocoder_enabled: boolean }>(`${base}/delivery/plan?${q({ date })}`),
+  savePlan: (date: string, zone: string) => api.post<{ orders_scheduled: number }>(`${base}/delivery/plan/${date}/save`, { zone }),
+  returnsAnalytics: () => api.get<ReturnsAnalytics>(`${base}/service/returns/analytics`),
+  whereIsMyOrder: (text: string) => api.get<{ found: boolean; answer: string }>(`${base}/service/where-is-my-order?${q({ q: text })}`),
+  raiseIssue: (body: unknown) => api.post<{ status: string; draft: { subject: string; body: string } }>(`${base}/service/issues`, body),
+  dormant: () => api.get<{ dormant: DormantAccount[] }>(`${base}/accounts/dormant`),
+  explain: (id: string) => api.get<AccountExplain>(`${base}/accounts/${encodeURIComponent(id)}/explain`),
+  followUp: (id: string, to_email: string) => api.post<{ status: string }>(`${base}/accounts/${encodeURIComponent(id)}/follow-up-draft`, { to_email }),
+};
+
+export function checkBadge(status: CheckStatus): { text: string; className: string } {
+  if (status === 'ok') return { text: 'OK', className: 'bg-emerald-50 text-emerald-700' };
+  if (status === 'problem') return { text: 'Problem', className: 'bg-red-50 text-red-700' };
+  // Missing records are never shown as OK.
+  return { text: 'unknown — verify', className: 'bg-amber-50 text-amber-800' };
+}

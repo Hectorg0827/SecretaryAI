@@ -310,13 +310,17 @@ async def create_checkout_session(
 
     plans = _read_rows(
         db.table("subscription_plans")
-        .select("id,stripe_price_id_monthly,stripe_price_id_yearly")
+        .select("*")
         .eq("id", body.plan_id)
         .limit(1)
     )
     if not plans:
         raise HTTPException(status_code=404, detail="That plan is not available")
     plan = plans[0]
+    # Hidden (legacy) plans keep working for existing subscribers but are not
+    # for sale: refuse before any reservation, customer or Stripe call.
+    if plan.get("is_public") is False:
+        raise HTTPException(status_code=404, detail="That plan is not available")
 
     price_id = _resolve_price_id(plan, body.billing_period)
     if not price_id:

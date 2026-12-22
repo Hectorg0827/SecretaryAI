@@ -69,7 +69,7 @@ export const es: Record<TranslationKey, string> = {
   'qbHelper.retry': 'Intentar de nuevo',
   'qbHelper.idle': 'Todavía no está conectado.',
   'qbHelper.starting': 'Iniciando el asistente de QuickBooks…',
-  'qbHelper.waiting': 'Esperando a QuickBooks. Mantenga QuickBooks abierto y autorice a Lion BI si se lo pide.',
+  'qbHelper.waiting': 'Esperando a QuickBooks. En la página que se abrió en el navegador, descargue el archivo .QWC, ábralo y haga clic en "Yes, always allow access" en QuickBooks. Mantenga QuickBooks abierto.',
   'qbHelper.connected': 'Conectado. QuickBooks Desktop está vinculado a Lion BI.',
   'qbHelper.notInstalled': 'El asistente de QuickBooks no está instalado en esta computadora.',
   'qbHelper.howToGet': 'Para obtenerlo: 1. Haga clic en "Abrir la aplicación completa". 2. En la lista de primeros pasos, haga clic en "Download Desktop App (Windows / Mac)" y luego en "Download for Windows (.exe)". 3. Ejecute la descarga para reinstalar Lion BI. 4. Vuelva aquí y haga clic en "Intentar de nuevo". Si sigue sin aparecer, comuníquese con soporte.',

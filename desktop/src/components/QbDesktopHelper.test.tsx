@@ -6,13 +6,15 @@ import { createRoot, Root } from 'react-dom/client';
 const invokeMock = vi.fn();
 const authFetchMock = vi.fn();
 const loadTokenMock = vi.fn();
+const openMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invokeMock(...a) }));
+vi.mock('@tauri-apps/plugin-shell', () => ({ open: (...a: unknown[]) => openMock(...a) }));
 vi.mock('../auth', () => ({
   authFetch: (...a: unknown[]) => authFetchMock(...a),
   loadToken: (...a: unknown[]) => loadTokenMock(...a),
 }));
 
-import QbDesktopHelper, { companyIdFromToken, MAX_POLLS, POLL_MS } from './QbDesktopHelper';
+import QbDesktopHelper, { companyIdFromToken, MAX_POLLS, POLL_MS, safeAuthFlowUrl } from './QbDesktopHelper';
 import { useLanguageStore } from '../i18n';
 
 const COMPANY = '0b7c1f2e-3d4a-4b5c-8d9e-0f1a2b3c4d5e';
@@ -59,6 +61,8 @@ describe('Connect QuickBooks Desktop button', () => {
     invokeMock.mockReset();
     authFetchMock.mockReset();
     loadTokenMock.mockReset();
+    openMock.mockReset();
+    openMock.mockResolvedValue(undefined);
     loadTokenMock.mockResolvedValue(TOKEN);
     setUserAgent(WINDOWS_UA);
   });
@@ -104,6 +108,8 @@ describe('Connect QuickBooks Desktop button', () => {
     await click();
 
     expect(authFetchMock).toHaveBeenCalledWith('/api/setup/qb-desktop/start', { method: 'POST' });
+    expect(openMock).toHaveBeenCalledWith('https://connect.conductor.is/x');
+    expect(openMock.mock.invocationCallOrder[0]).toBeLessThan(invokeMock.mock.invocationCallOrder[0]);
     expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(invokeMock).toHaveBeenCalledWith('launch_qb_helper', { companyId: COMPANY, endUserId: 'end_usr_abc123' });
     expect(state()).toBe('waiting');
@@ -138,6 +144,53 @@ describe('Connect QuickBooks Desktop button', () => {
     expect(text()).toContain('not installed on this computer');
     expect(text()).toContain('Download for Windows (.exe)');
     expect(button()?.textContent).toBe('Try again');
+    await tick(); // the help stays while waiting
+    expect(state()).toBe('not_installed');
+  });
+
+  it('still reports Connected if Web Connector authorization finishes without the helper', async () => {
+    const onConnected = vi.fn();
+    routeFetch([PENDING, PENDING, CONNECTED]);
+    invokeMock.mockResolvedValue('not_installed');
+    await act(async () => root.render(<QbDesktopHelper onConnected={onConnected} />));
+    await flush();
+    await click();
+    await tick();
+    await tick();
+    expect(state()).toBe('connected');
+    expect(onConnected).toHaveBeenCalledTimes(1);
+  });
+
+  for (const [name, url] of [
+    ['missing', undefined],
+    ['http', 'http://connect.conductor.is/x'],
+    ['javascript', 'javascript:alert(1)'],
+    ['data', 'data:text/html,<script>alert(1)</script>'],
+    ['credentials', 'https://user:pw@connect.conductor.is/x'],
+    ['garbage', 'not a url'],
+  ] as const) {
+    it(`refuses a ${name} authorization link: clear error, nothing opened or launched, no waiting`, async () => {
+      routeFetch([PENDING], json({ end_user_id: 'end_usr_abc123', ...(url ? { auth_flow_url: url } : {}) }));
+      await render();
+      await click();
+      expect(state()).toBe('error');
+      expect(text()).toContain('unsafe setup link');
+      expect(openMock).not.toHaveBeenCalled();
+      expect(invokeMock).not.toHaveBeenCalled();
+      const calls = authFetchMock.mock.calls.length;
+      await tick(POLL_MS * 2);
+      expect(authFetchMock.mock.calls.length).toBe(calls);
+    });
+  }
+
+  it('shows Error and launches nothing when the browser cannot open the page', async () => {
+    routeFetch([PENDING]);
+    openMock.mockRejectedValue(new Error('no browser'));
+    await render();
+    await click();
+    expect(state()).toBe('error');
+    expect(text()).toContain('Unable to open the provider setup page');
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it('shows the Windows message when the native side reports another OS', async () => {
@@ -208,6 +261,15 @@ describe('Connect QuickBooks Desktop button', () => {
     routeFetch([PENDING]);
     await render();
     expect(button()?.textContent).toBe('Conectar QuickBooks Desktop');
+  });
+});
+
+describe('safeAuthFlowUrl', () => {
+  it('accepts plain https links only', () => {
+    expect(safeAuthFlowUrl('https://connect.conductor.is/x?y=1')).toBe('https://connect.conductor.is/x?y=1');
+    for (const bad of [undefined, null, 5, '', 'http://a.b', 'javascript:alert(1)', 'data:,x', 'file:///c:/x', 'https://u:p@a.b']) {
+      expect(safeAuthFlowUrl(bad)).toBeNull();
+    }
   });
 });
 

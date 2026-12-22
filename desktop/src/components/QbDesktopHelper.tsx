@@ -2,10 +2,13 @@
  * "Connect QuickBooks Desktop" button for the dashboard.
  *
  * 1. Asks the backend to start QuickBooks Desktop setup.
- * 2. Starts the bundled QuickBooks helper through the narrow Rust command
+ * 2. Opens the provider's authorization page (download the .QWC file and
+ *    allow access in QuickBooks Web Connector) in the system browser, after
+ *    checking it is a plain https:// link.
+ * 3. Starts the bundled QuickBooks helper through the narrow Rust command
  *    `launch_qb_helper` (it takes only the company id and the setup id, both
  *    checked again in Rust; the server address comes from the build).
- * 3. Checks the setup status every few seconds and says, in plain words,
+ * 4. Checks the setup status every few seconds and says, in plain words,
  *    whether QuickBooks is connected.
  *
  * QuickBooks Desktop runs only on Windows, so other computers get a short
@@ -13,8 +16,9 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-shell';
 import { authFetch, loadToken } from '../auth';
-import { useT, type TranslationKey } from '../i18n';
+import { tr, useT, type TranslationKey } from '../i18n';
 
 export type HelperState =
   | 'idle' | 'starting' | 'waiting' | 'connected' | 'not_installed' | 'unsupported' | 'error';
@@ -27,6 +31,22 @@ export const MAX_POLLS = 120;
 
 const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const END_USER_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The provider authorization link, if it is safe to open: https only, no user
+ * name or password in it. Anything else (http:, javascript:, data:, garbage)
+ * gives null. Shared with the step-by-step wizard in pages/Setup.tsx.
+ */
+export function safeAuthFlowUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password || !url.hostname) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
 
 export function isWindows(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -56,7 +76,7 @@ const LABEL: Record<HelperState, TranslationKey> = {
   error: 'qbHelper.error',
 };
 
-export default function QbDesktopHelper() {
+export default function QbDesktopHelper({ onConnected }: { onConnected?: () => void } = {}) {
   const { t } = useT();
   const windows = isWindows();
   const [state, setState] = useState<HelperState>(windows ? 'idle' : 'unsupported');
@@ -78,6 +98,7 @@ export default function QbDesktopHelper() {
     if (data?.connected === true) {
       setState('connected');
       setDetail(null);
+      onConnected?.();
       return false;
     }
     if (data?.status === 'error') {
@@ -85,9 +106,11 @@ export default function QbDesktopHelper() {
       setDetail(typeof data?.message === 'string' ? data.message : null);
       return false;
     }
-    setState('waiting');
+    // Keep the "how to get the helper" help on screen while we wait: the
+    // Web Connector authorization can still complete without it.
+    setState((cur) => (cur === 'not_installed' ? cur : 'waiting'));
     return true;
-  }, []);
+  }, [onConnected]);
 
   const poll = useCallback((attempt: number) => {
     stopPolling();
@@ -100,7 +123,7 @@ export default function QbDesktopHelper() {
         // A single failed check is not fatal; keep trying until the cap.
       }
       if (attempt + 1 >= MAX_POLLS) {
-        setState('error');
+        setState((cur) => (cur === 'not_installed' ? cur : 'error'));
         setDetail(null);
         return;
       }
@@ -117,6 +140,7 @@ export default function QbDesktopHelper() {
         .then((data) => {
           if (alive.current && data?.connected === true) {
             setState((cur) => (cur === 'idle' ? 'connected' : cur));
+            onConnected?.();
           }
         })
         .catch(() => undefined);
@@ -137,13 +161,29 @@ export default function QbDesktopHelper() {
       const data = await res.json();
       const endUserId = typeof data?.end_user_id === 'string' ? data.end_user_id : '';
       if (!END_USER_ID.test(endUserId)) throw new Error('bad setup id');
+      const authUrl = safeAuthFlowUrl(data?.auth_flow_url);
+      if (!authUrl) {
+        // Without the authorization page QuickBooks can never be linked, so
+        // say so now instead of waiting for a connection that cannot come.
+        setDetail(tr('setup.errUnsafe'));
+        setState('error');
+        return;
+      }
+      try {
+        // System browser, never inside the privileged Tauri webview.
+        await open(authUrl);
+      } catch {
+        setDetail(tr('setup.errOpen'));
+        setState('error');
+        return;
+      }
 
       const outcome = await invoke<LaunchOutcome>('launch_qb_helper', { companyId, endUserId });
       if (!alive.current) return;
-      if (outcome === 'not_installed') { setState('not_installed'); return; }
       if (outcome === 'unsupported_os') { setState('unsupported'); return; }
-      if (outcome !== 'started' && outcome !== 'already_running') throw new Error('unknown outcome');
-      setState('waiting');
+      if (outcome === 'not_installed') setState('not_installed');
+      else if (outcome === 'started' || outcome === 'already_running') setState('waiting');
+      else throw new Error('unknown outcome');
       poll(0);
     } catch {
       if (alive.current) setState('error');

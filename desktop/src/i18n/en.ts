@@ -67,7 +67,7 @@ export const en = {
   'qbHelper.retry': 'Try again',
   'qbHelper.idle': 'Not connected yet.',
   'qbHelper.starting': 'Starting the QuickBooks helper…',
-  'qbHelper.waiting': 'Waiting for QuickBooks. Keep QuickBooks open and approve Lion BI if it asks.',
+  'qbHelper.waiting': 'Waiting for QuickBooks. In the browser page that opened, download the .QWC file, open it, and click "Yes, always allow access" in QuickBooks. Keep QuickBooks open.',
   'qbHelper.connected': 'Connected. QuickBooks Desktop is linked to Lion BI.',
   'qbHelper.notInstalled': 'The QuickBooks helper is not installed on this computer.',
   'qbHelper.howToGet': 'To get it: 1. Click "Open full app". 2. In the getting-started list, click "Download Desktop App (Windows / Mac)", then "Download for Windows (.exe)". 3. Run the download to reinstall Lion BI. 4. Come back here and click "Try again". If it is still missing, contact support.',

@@ -350,6 +350,11 @@ jobs:
           echo "::warning::Staging Compliance release remains NO-GO. Historical evidence is a point-in-time read-only snapshot, not a live clearance."
       - name: Validate schema applies cleanly
         run: bash scripts/validate_schema.sh
+      - name: Team Link schema, RLS and append-only checks (fresh disposable database)
+        run: |
+          createdb team_link_test
+          psql -d team_link_test -v ON_ERROR_STOP=1 -f scripts/test_team_link.sql
+          dropdb team_link_test
       - name: Export disposable schema for read-only staging comparison
         run: |
           psql -X -A -t -v ON_ERROR_STOP=1 -f scripts/staging_schema_manifest.sql > schema-manifest.json

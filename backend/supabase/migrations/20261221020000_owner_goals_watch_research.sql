@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS public.owner_goals (
     UNIQUE (company_id, id),
     CHECK (period_start IS NULL OR deadline IS NULL OR deadline >= period_start),
     CHECK ((metric IS NULL) = (target_value IS NULL)),
-    CHECK (status = 'proposed' OR confirmed_at IS NOT NULL)
+    CHECK (status IN ('proposed','archived') OR confirmed_at IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS idx_owner_goals_company_status
     ON public.owner_goals (company_id, status, deadline);
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS public.watch_items (
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),
     UNIQUE (company_id, id),
-    CHECK (status = 'proposed' OR confirmed_at IS NOT NULL)
+    CHECK (status IN ('proposed','archived') OR confirmed_at IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS idx_watch_items_company_status
     ON public.watch_items (company_id, status);

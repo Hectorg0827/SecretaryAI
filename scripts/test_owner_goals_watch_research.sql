@@ -78,6 +78,21 @@ END $c$;
 INSERT INTO research_findings(company_id, watch_item_id, source_adapter, source_url, title, fingerprint)
   VALUES ('99999999-9999-4999-8999-999999999981', '99999999-9999-4999-8999-9999999999b1',
           'rss', 'https://example.gov/a', 'New RTD rule', repeat('d', 64));
+-- An unconfirmed proposal (goal or watch item) can be discarded by archiving it.
+INSERT INTO owner_goals(id, company_id, title)
+  VALUES ('99999999-9999-4999-8999-9999999999a2', '99999999-9999-4999-8999-999999999981', 'Proposed by chat');
+UPDATE owner_goals SET status = 'archived' WHERE id = '99999999-9999-4999-8999-9999999999a2';
+INSERT INTO watch_items(id, company_id, topic)
+  VALUES ('99999999-9999-4999-8999-9999999999b2', '99999999-9999-4999-8999-999999999981', 'Proposed watch');
+UPDATE watch_items SET status = 'archived' WHERE id = '99999999-9999-4999-8999-9999999999b2';
+DO $a$
+BEGIN
+  BEGIN  -- but a paused watch item still needs a confirmation
+    UPDATE watch_items SET status = 'paused' WHERE id = '99999999-9999-4999-8999-9999999999b2';
+    RAISE EXCEPTION 'unconfirmed paused watch item accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $a$;
 DO $s$
 BEGIN
   IF (SELECT verification_status FROM research_findings WHERE fingerprint = repeat('d', 64)) <> 'unverified' THEN

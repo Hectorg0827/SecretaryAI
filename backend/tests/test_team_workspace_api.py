@@ -14,6 +14,7 @@ from app.auth.jwt import create_access_token
 CO_A, CO_B = str(uuid.uuid4()), str(uuid.uuid4())
 OWNER, MANAGER, REP, WH, COMP, ACCT, VIEWER = (str(uuid.uuid4()) for _ in range(7))
 OTHER_OWNER = str(uuid.uuid4())
+AR_SPEC = str(uuid.uuid4())
 
 
 class FakeQuery:
@@ -79,6 +80,7 @@ class FakeDB:
             user(REP, CO_A, "sales_rep"), user(WH, CO_A, "warehouse"),
             user(COMP, CO_A, "compliance"), user(ACCT, CO_A, "accounting"),
             user(VIEWER, CO_A, "viewer"), user(OTHER_OWNER, CO_B, "owner"),
+            user(AR_SPEC, CO_A, "ar_specialist"),
         ]}
 
     def check_insert(self, table, row):
@@ -311,3 +313,26 @@ def test_people_list_is_manager_only_and_tenant_scoped(env):
     assert WH in ids and OTHER_OWNER not in ids
     assert all(set(p) == {"id", "full_name", "role"} for p in people)  # no emails
     assert client.get("/api/workspace/people", headers=h(WH)).status_code == 403
+
+
+def test_work_is_never_assigned_to_people_who_cannot_open_it(env):
+    """Viewers and finance-only staff cannot use /api/workspace, so they are
+    neither offered as assignees nor accepted by any assignment write."""
+    client, db = env
+    people = {p["id"] for p in client.get("/api/workspace/people", headers=h(MANAGER)).json()["people"]}
+    assert VIEWER not in people and AR_SPEC not in people and WH in people
+    for target in (VIEWER, AR_SPEC):
+        assert client.post("/api/workspace/tasks", headers=h(MANAGER),
+                           json={"title": "x", "assigned_to": target}).status_code == 422
+        assert client.post("/api/workspace/tasks/from-alert", headers=h(MANAGER), json={
+            "alert_ref": f"inv:{target[:8]}", "title": "x", "assigned_to": target}).status_code == 422
+    task = client.post("/api/workspace/tasks", headers=h(MANAGER),
+                       json={"title": "y", "assigned_to": WH}).json()
+    assert client.patch(f"/api/workspace/tasks/{task['id']}", headers=h(MANAGER),
+                        json={"assigned_to": VIEWER}).status_code == 422
+    db.tables.setdefault("onboarding_templates", []).append({
+        "id": "tpl-viewer", "company_id": CO_A, "role": "viewer", "is_active": True,
+        "items": [{"key": "a", "title": "A", "kind": "onboarding", "due_offset_days": 1}]})
+    assert client.post("/api/workspace/onboarding/assignments", headers=h(MANAGER),
+                       json={"user_id": VIEWER, "start_date": "2026-12-01"}).status_code == 422
+    assert all(t["assigned_to"] not in (VIEWER, AR_SPEC) for t in db.tables["team_tasks"])

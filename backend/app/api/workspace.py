@@ -85,11 +85,21 @@ def _write(query, what: str) -> list[dict]:
     return data
 
 
+def _can_use_workspace(role: str | None) -> bool:
+    """Viewers and finance-only staff cannot open tasks or checklists, so
+    work must never be assigned to them."""
+    return "use_team_workspace" in ROLE_PERMISSIONS.get(role or "", set())
+
+
 def _company_member(db, company_id: str, user_id: str) -> dict:
+    """An active member of this company who can use the team workspace."""
     rows = _rows(db.table("users").select("id,full_name,role,is_active")
                  .eq("id", user_id).eq("company_id", company_id).limit(2), "Team member lookup")
     if len(rows) != 1 or rows[0].get("is_active") is not True:
         raise HTTPException(status_code=404, detail="Team member not found")
+    if not _can_use_workspace(rows[0].get("role")):
+        raise HTTPException(status_code=422,
+                            detail="This person's role cannot use tasks or checklists")
     return rows[0]
 
 
@@ -331,13 +341,13 @@ async def assignable_people(
     user: dict = Depends(require_permission("manage_team_tasks")),
     db=Depends(get_db),
 ):
-    """Active members of the caller's company, for assigning tasks."""
+    """Active members of the caller's company who can use tasks."""
     actor = _actor(db, user)
     _require_manager(actor)
     rows = _rows(db.table("users").select("id,full_name,role,is_active")
                  .eq("company_id", actor["company_id"]).eq("is_active", True).limit(200), "People")
     return {"people": [{"id": r["id"], "full_name": r.get("full_name") or "", "role": r["role"]}
-                       for r in rows]}
+                       for r in rows if _can_use_workspace(r.get("role"))]}
 
 
 @router.get("/schedule")

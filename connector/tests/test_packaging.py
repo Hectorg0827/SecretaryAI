@@ -7,7 +7,6 @@ Tauri config (bundled resource) and connector.rs (the path it launches).
 import importlib.util
 import json
 import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]

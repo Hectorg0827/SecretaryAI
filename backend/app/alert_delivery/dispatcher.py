@@ -19,7 +19,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Collection, Optional, Sequence
 
 from app.alert_delivery import store
 from app.alert_delivery.channels import (
@@ -42,7 +42,8 @@ _TYPE = re.compile(r"^[a-z0-9_.\-]{1,80}$")
 class Outcome:
     user_id: str
     channel: str
-    status: str  # sent | failed | duplicate | rate_limited | channel_disabled | no_consent
+    # sent | failed | duplicate | rate_limited | channel_disabled | no_consent | plan_excluded
+    status: str
     attempts: int = 0
     error_code: Optional[str] = None
 
@@ -102,7 +103,19 @@ async def dispatch_alert(
     senders: Optional[dict[str, Callable[..., Awaitable[SendResult]]]] = None,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     now=None,
+    only_channels: Optional[Collection[str]] = None,
+    plan_excluded: Collection[str] = (),
+    fallback_channels: Sequence[str] = (),
 ) -> DispatchReport:
+    """Send one alert to each recipient's chosen channels.
+
+    ``only_channels`` keeps only these channels from each person's choice
+    (for example just SMS and WhatsApp). ``plan_excluded`` lists channels the
+    company's plan does not include: they are logged as ``plan_excluded`` and
+    never sent. When one of a person's choices was plan-excluded, the first
+    usable channel in ``fallback_channels`` (switched on, and for text
+    channels a verified, consented contact) is used instead.
+    """
     if severity not in SEVERITIES:
         raise ValueError("severity must be 'urgent' or 'routine'")
     if not _TYPE.fullmatch(alert_type or ""):
@@ -120,8 +133,23 @@ async def dispatch_alert(
     for user in _resolve_recipients(db, company_id, user_ids):
         user_id = str(user["id"])
         prefs = store.get_preferences(db, company_id, user_id)
-        channels = prefs["urgent_channels"] if severity == "urgent" else prefs["routine_channels"]
-        for channel in dict.fromkeys(channels):
+        chosen = prefs["urgent_channels"] if severity == "urgent" else prefs["routine_channels"]
+        channels = list(dict.fromkeys(chosen))
+        if only_channels is not None:
+            channels = [c for c in channels if c in only_channels]
+        excluded = [c for c in channels if c in plan_excluded]
+        channels = [c for c in channels if c not in plan_excluded]
+        for channel in excluded:
+            report.outcomes.append(Outcome(user_id, channel, "plan_excluded"))
+        if excluded:
+            fallback = _first_usable_fallback(
+                db, settings, senders, company_id, user_id,
+                [c for c in fallback_channels if c not in plan_excluded],
+            )
+            # Already one of the person's channels: nothing extra to add.
+            if fallback and fallback not in channels:
+                channels.append(fallback)
+        for channel in channels:
             outcome = await _deliver_one(
                 db, settings, senders, sleep, now, hour_ago,
                 company_id=company_id, user=user, channel=channel, language=prefs["language"],
@@ -217,6 +245,17 @@ async def _deliver_one(db, settings, senders, sleep, now, hour_ago, *, company_i
     if result.recipient_opted_out and channel in CONTACT_CHANNELS:
         store.revoke_contact(db, company_id, user_id, channel, "provider_opt_out")
     return Outcome(user_id, channel, update["status"], attempts, result.error_code)
+
+
+def _first_usable_fallback(db, settings, senders, company_id: str, user_id: str,
+                           candidates: Sequence[str]) -> Optional[str]:
+    for channel in candidates:
+        if not channel_enabled(settings, channel) or channel not in senders:
+            continue
+        if channel in CONTACT_CHANNELS and not store.active_contact(db, company_id, user_id, channel):
+            continue
+        return channel
+    return None
 
 
 def _feed_undelivered(db, company_id: str, alert_type: str, title: str) -> None:

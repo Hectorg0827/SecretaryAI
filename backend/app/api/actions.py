@@ -439,6 +439,13 @@ async def reject_draft(
             log.info("Cancelled workflow run %s after draft %s rejected", workflow_run_id, draft_id)
         except Exception as exc:
             log.warning("Failed to cancel workflow %s after rejection: %s", workflow_run_id, exc)
+    else:
+        # Automatic workflows point at their draft, not the other way round.
+        try:
+            from app.workflows.auto_drafts import cancel_run_for_draft
+            cancel_run_for_draft(db, user["company_id"], draft_id)
+        except Exception as exc:
+            log.warning("Could not close the workflow of a rejected draft: %s", type(exc).__name__)
 
     return result
 

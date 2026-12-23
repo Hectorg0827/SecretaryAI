@@ -114,3 +114,49 @@ describe('hosted API errors and session boundaries', () => {
     await expect(api.delete('/auth/qbo/disconnect')).resolves.toBeUndefined();
   });
 });
+
+describe('sign out', () => {
+  beforeEach(() => { localStorage.setItem('secretary_token', 'live-token'); });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); localStorage.clear(); });
+
+  it('revokes the current token on the server', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { status: 'logged_out' }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await api.auth.logout()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toContain('/auth/logout');
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer live-token');
+  });
+
+  it('renews an expired token once and revokes the new one without storing it', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(401, {}))
+      .mockResolvedValueOnce(jsonResponse(200, { access_token: 'fresh-token' }))
+      .mockResolvedValueOnce(jsonResponse(200, {}));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await api.auth.logout()).toBe(true);
+    expect(fetchMock.mock.calls[1][0]).toContain('/auth/refresh');
+    expect(fetchMock.mock.calls[2][0]).toContain('/auth/logout');
+    expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe('Bearer fresh-token');
+    expect(localStorage.getItem('secretary_token')).toBe('live-token');
+  });
+
+  it('reports an unconfirmed sign out instead of claiming success', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(503, {})));
+    expect(await api.auth.logout()).toBe(false);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+    expect(await api.auth.logout()).toBe(false);
+  });
+
+  it('gives up waiting for a server that never answers', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    })));
+    const result = api.auth.logout();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await result).toBe(false);
+  });
+});

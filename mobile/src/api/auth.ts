@@ -1,4 +1,4 @@
-import { API_BASE, setToken, clearToken, apiFetch } from './client';
+import { API_BASE, setToken, clearToken, apiFetch, endServerSession } from './client';
 
 export interface LoginResponse {
   access_token: string;
@@ -81,6 +81,7 @@ export async function loginWithTotp(
 }
 
 export async function logout(): Promise<void> {
+  await endServerSession();
   await clearToken();
 }
 

@@ -35,6 +35,42 @@ async function _tryRefresh(): Promise<string | null> {
   return null;
 }
 
+const LOGOUT_TIMEOUT_MS = 5000;
+
+/**
+ * End the current session on the server, so a copy of its token stops working.
+ *
+ * An expired token can still be renewed for a while, and the server only
+ * revokes a live one, so on a 401 it is renewed once and the new token revoked.
+ * Nothing is written to storage here. Resolves false when the server did not
+ * confirm; the caller still clears this device either way.
+ */
+async function endServerSession(): Promise<boolean> {
+  const token = getToken();
+  if (!token) return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOGOUT_TIMEOUT_MS);
+  const revoke = (bearer: string) => fetch(`${API_BASE}/auth/logout`, {
+    ...requestInit('POST', bearer), keepalive: true, signal: controller.signal,
+  });
+  try {
+    const first = await revoke(token);
+    if (first.status !== 401) return first.ok;
+    const renewed = await fetch(`${API_BASE}/auth/refresh`, {
+      ...requestInit('POST', null, { access_token: token }), keepalive: true, signal: controller.signal,
+    });
+    // The server refuses to renew it: the session is already over.
+    if (renewed.status === 401) return true;
+    if (!renewed.ok) return false;
+    const { access_token: fresh } = await renewed.json();
+    return Boolean(fresh) && (await revoke(fresh)).ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function responseError(response: Response): Promise<Error> {
   const payload = await response.json().catch(() => null);
   const detail = payload?.detail;
@@ -818,6 +854,7 @@ export const api = {
       api.post<{ access_token: string; token_type: string; company_id: string; role: string }>(
         '/auth/login', { pre_auth_token, totp_code },
       ),
+    logout: endServerSession,
   },
 
   // ── Compliance types ──────────────────────────────────────────────────────────

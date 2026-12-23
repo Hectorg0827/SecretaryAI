@@ -215,7 +215,7 @@ export function RecallsPanel() {
   useEffect(() => { void load(); }, [load]);
 
   return (
-    <section className="space-y-4" aria-label="Product recalls">
+    <section className="space-y-4 p-4 sm:p-6" aria-label="Product recalls">
       <p className="text-sm text-slate-600">
         Record a recall, see which customers received the lot, and track the work. Nothing is sent to customers or regulators from here.
       </p>

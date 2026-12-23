@@ -22,6 +22,9 @@ const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean }[] 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const today = () => iso(new Date());
 const daysAgo = (n: number) => iso(new Date(Date.now() - n * 86400000));
+import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
+import { isQuickBooksNotConnected } from '../lib/quickbooks';
+
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong; nothing was changed.');
 
 function Panel({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) {
@@ -54,11 +57,12 @@ function ScorecardsTab() {
   const [cards, setCards] = useState<ScorecardResponse | null>(null);
   const [report, setReport] = useState<SalesResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const load = useCallback(() => {
-    setError(null);
+    setError(null); setNeedsQuickBooks(false);
     Promise.all([salesOps.scorecards(start, end), salesOps.sales(start, end, groupBy)])
       .then(([c, r]) => { setCards(c); setReport(r); })
-      .catch((e) => { setCards(null); setReport(null); setError(errText(e)); });
+      .catch((e) => { setCards(null); setReport(null); setNeedsQuickBooks(isQuickBooksNotConnected(e)); setError(errText(e)); });
   }, [start, end, groupBy]);
   useEffect(() => { load(); }, [load]);
   return (
@@ -67,7 +71,7 @@ function ScorecardsTab() {
         <label>From <input aria-label="From" type="date" className={input} value={start} onChange={(e) => setStart(e.target.value)} /></label>
         <label>To <input aria-label="To" type="date" className={input} value={end} onChange={(e) => setEnd(e.target.value)} /></label>
       </div>
-      <Notice error={error} />
+      {needsQuickBooks ? <ConnectQuickBooks /> : <Notice error={error} />}
       <Panel title="Rep scorecards">
         {cards && cards.scorecards.length === 0 && <p className="text-sm text-slate-500">No sales in this period.</p>}
         {cards && cards.scorecards.length > 0 && (

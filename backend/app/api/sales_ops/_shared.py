@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
+from app.connectors.errors import QuickBooksNotConnected
 from app.auth.rbac import ROLE_PERMISSIONS
 from app.intelligence.sales_ops.common import dec
 from app.intelligence.sales_ops.facts import (
@@ -72,6 +73,8 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date) -> t
     lookback = start - timedelta(days=LOOKBACK_DAYS)
     try:
         inputs = await adapter.get_sales_report_inputs(current=(lookback, end), prior=(lookback, lookback))
+    except QuickBooksNotConnected:
+        raise
     except Exception as exc:
         log.warning("Sales-ops invoice read failed")
         raise HTTPException(503, "QuickBooks sales history is unavailable; nothing was calculated") from exc

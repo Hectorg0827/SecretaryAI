@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
+from app.connectors.errors import QuickBooksNotConnected
 from app.utils.qbo_token_store import QBOReconnectRequired
 
 log = logging.getLogger(__name__)
@@ -170,6 +171,20 @@ def register_error_handlers(app: FastAPI) -> None:
             content={
                 "error": "qbo_reconnect_required",
                 "message": "QuickBooks needs to be reconnected",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(QuickBooksNotConnected)
+    async def quickbooks_not_connected_handler(request: Request, exc: QuickBooksNotConnected):
+        message = "Connect QuickBooks to see this"
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "error": "quickbooks_not_connected",
+                "message": message,
+                # The web app reads structured refusals from `detail`.
+                "detail": {"code": "quickbooks_not_connected", "message": message},
             },
             headers={"Cache-Control": "no-store"},
         )

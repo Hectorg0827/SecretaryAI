@@ -879,14 +879,23 @@ async def recall_step(recall_id: str, body: RecallStepBody, user: dict = Depends
                       db=Depends(get_db)):
     """Tick or untick one checklist step. It records work done by people; it does none itself."""
     company_id, actor = _identity(user)
-    row = _get_owned(db, T_RECALLS, recall_id, company_id)
-    if row["status"] == "closed":
-        raise HTTPException(status_code=409, detail="This recall is closed")
-    steps = [dict(s) for s in row.get("steps") or []]
-    if body.step >= len(steps):
-        raise HTTPException(status_code=422, detail="Unknown step")
-    steps[body.step]["done"] = body.done
-    saved = _update(db, T_RECALLS, recall_id, company_id, {"steps": steps})
+    # The database stamps updated_at on every change, so an update that names the
+    # version it read cannot undo a step another person ticked in between.
+    for _attempt in range(4):
+        row = _get_owned(db, T_RECALLS, recall_id, company_id)
+        if row["status"] == "closed":
+            raise HTTPException(status_code=409, detail="This recall is closed")
+        steps = [dict(s) for s in row.get("steps") or []]
+        if body.step >= len(steps):
+            raise HTTPException(status_code=422, detail="Unknown step")
+        steps[body.step]["done"] = body.done
+        rows = _rows(T_RECALLS, db.table(T_RECALLS).update({"steps": steps}).eq("id", recall_id)
+                     .eq("company_id", company_id).eq("updated_at", row["updated_at"]))
+        if rows:
+            saved = rows[0]
+            break
+    else:
+        raise HTTPException(status_code=409, detail="Someone else is changing this recall. Try again.")
     _event(db, company_id=company_id, actor=actor, subject_type="recall", subject_id=recall_id,
            event_type="step_done" if body.done else "step_reopened",
            note=str(steps[body.step].get("label") or ""))

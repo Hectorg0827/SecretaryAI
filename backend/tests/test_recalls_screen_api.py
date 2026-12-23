@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.api import compliance_department as dept
 from app.intelligence.wholesale_distribution.logistics.lot_traceability import (
     LotLedger, LotMovement, LotStoreUnavailable, SupabaseLotStore,
 )
@@ -56,9 +57,35 @@ def test_unknown_lot_or_unavailable_records_never_mean_nobody_is_affected(env, l
     assert saved.status_code == 201 and saved.json()["affected"]["traceability_connected"] is False
 
 
+def _open(client, db):
+    recall_id = client.post("/d/recalls", json=BODY).json()["id"]
+    row = next(r for r in db.tables["compliance_recalls"] if r["id"] == recall_id)
+    row["updated_at"] = "v1"  # the live table fills this in
+    return f"/d/recalls/{recall_id}", row
+
+
+def test_two_people_ticking_at_once_both_count(env, ledger, monkeypatch):  # noqa: F811
+    client, db, _ = env
+    url, row = _open(client, db)
+    real, raced = dept._get_owned, []
+
+    def read_then_someone_else_ticks(*args):
+        seen = {**real(*args), "steps": [dict(s) for s in row["steps"]]}
+        if not raced:
+            raced.append(1)
+            row["steps"] = [dict(s, done=(i == 1)) for i, s in enumerate(row["steps"])]
+            row["updated_at"] = "v2"
+        return seen
+
+    monkeypatch.setattr(dept, "_get_owned", read_then_someone_else_ticks)
+    saved = client.post(f"{url}/steps", json={"step": 0, "done": True})
+    assert saved.status_code == 200
+    assert [s["done"] for s in saved.json()["steps"]][:3] == [True, True, False]
+
+
 def test_steps_history_and_closing_summary(env, ledger):  # noqa: F811
-    client, _, state = env
-    url = f"/d/recalls/{client.post('/d/recalls', json=BODY).json()['id']}"
+    client, db, state = env
+    url, _ = _open(client, db)
     ticked = client.post(f"{url}/steps", json={"step": 0, "done": True}).json()
     assert [s["done"] for s in ticked["steps"]][:2] == [True, False]
     assert client.post(f"{url}/steps", json={"step": 40, "done": True}).status_code == 422

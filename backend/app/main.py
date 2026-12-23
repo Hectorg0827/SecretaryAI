@@ -387,6 +387,8 @@ app.include_router(insights_router.router,     prefix="/api/insights",       tag
 # endpoints carry the dependency individually — see app/api/connectors.py.
 from app.api import connectors as connectors_router
 app.include_router(connectors_router.router,   prefix="/api/connectors",     tags=["connectors"])
+from app.api import company_connections as company_connections_router
+app.include_router(company_connections_router.router, prefix="/api/company-connections", tags=["company-connections"], dependencies=_PAID)
 app.include_router(docs_router.router,         prefix="/api/docs",           tags=["docs"])
 from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])

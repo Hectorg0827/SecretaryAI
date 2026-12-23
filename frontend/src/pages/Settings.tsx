@@ -15,6 +15,7 @@ import { useAuth } from '../hooks/useAuth';
 import { TeamSection } from './TeamSection';
 import { AlertChannelsSection } from './AlertChannelsSection';
 import { IndustryPackageSection } from './IndustryPackageSection';
+import { BusinessConnections } from '../components/connections/BusinessConnections';
 import { ARPreviewCheck } from '../components/ARPreviewCheck';
 import { QuietHoursSettings } from '../components/lola/QuietHoursSettings';
 import toast from 'react-hot-toast';
@@ -1130,6 +1131,8 @@ export function Settings() {
                 </p>
             </div>
           )}
+
+          {active === 'integrations' && <BusinessConnections canManage={role === 'owner'} />}
 
           {active === 'desktop' && (
             <DesktopAppSection

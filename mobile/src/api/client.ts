@@ -55,6 +55,42 @@ async function tryRefresh(): Promise<string | null> {
   }
 }
 
+const LOGOUT_TIMEOUT_MS = 5000;
+
+/**
+ * End the current session on the server, so a copy of its token stops working.
+ *
+ * An expired token can still be renewed for a while, and the server only
+ * revokes a live one, so on a 401 it is renewed once and the new token revoked.
+ * Nothing is stored here. Best effort: being offline must not block sign-out.
+ */
+export async function endServerSession(): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOGOUT_TIMEOUT_MS);
+  const revoke = (bearer: string) => fetch(`${API_BASE}/auth/logout`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bearer}` },
+    signal: controller.signal,
+  });
+  try {
+    const token = await getToken();
+    if (!token || (await revoke(token)).status !== 401) return;
+    const renewed = await fetch(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access_token: token }),
+      signal: controller.signal,
+    });
+    if (!renewed.ok) return;
+    const { access_token: fresh } = await renewed.json();
+    if (fresh) await revoke(fresh);
+  } catch {
+    // Unreachable or timed out: the caller still clears this device.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},

@@ -4,10 +4,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  status: vi.fn(), get: vi.fn(),
+  status: vi.fn(), get: vi.fn(), logout: vi.fn(),
 }));
 vi.mock('../../lib/api', () => ({
-  api: { agent: { status: mocks.status }, get: mocks.get },
+  api: { agent: { status: mocks.status }, get: mocks.get, auth: { logout: mocks.logout } },
 }));
 vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ role: 'owner' }) }));
 
@@ -121,5 +121,37 @@ describe('switched-off modules are hidden from the menu (plan step 1.6)', () => 
     const labels = navLabels().join('|');
     expect(labels).not.toContain('Logistics');
     expect(labels).not.toContain('Compliance');
+  });
+});
+
+describe('sidebar sign out', () => {
+  const original = Object.getOwnPropertyDescriptor(window, 'location')!;
+  afterEach(() => { Object.defineProperty(window, 'location', original); localStorage.clear(); });
+
+  async function signOut() {
+    const location = { href: '/' };
+    Object.defineProperty(window, 'location', { configurable: true, value: location });
+    localStorage.setItem('secretary_token', 'live-token');
+    const node = await renderSidebar();
+    const button = [...node.querySelectorAll('button')].find((b) => b.textContent?.includes('Sign out'))!;
+    await act(async () => { button.click(); });
+    return location;
+  }
+
+  it('ends the session on the server while the token is still available', async () => {
+    let tokenWhenCalled: string | null = null;
+    mocks.logout.mockImplementation(async () => { tokenWhenCalled = localStorage.getItem('secretary_token'); return true; });
+    const location = await signOut();
+    expect(mocks.logout).toHaveBeenCalledTimes(1);
+    expect(tokenWhenCalled).toBe('live-token');
+    expect(localStorage.getItem('secretary_token')).toBeNull();
+    expect(location.href).toBe('/login');
+  });
+
+  it('still signs this device out when the server cannot be reached', async () => {
+    mocks.logout.mockRejectedValue(new Error('offline'));
+    const location = await signOut();
+    expect(localStorage.getItem('secretary_token')).toBeNull();
+    expect(location.href).toBe('/login');
   });
 });

@@ -64,6 +64,7 @@ export function Sidebar({
   const { role } = useAuth();
   const { t } = useT();
   const { modules } = useServerModules();
+  const [signingOut, setSigningOut] = useState(false);
   const [agent, setAgent] = useState<AgentStatus | null>(null);
   const [userName, setUserName] = useState<string | null>(null);
   const inboxUnread = useInboxStore((s) => s.unread_count);
@@ -86,7 +87,11 @@ export function Sidebar({
   }, [isMobile, mobileOpen]);
 
 
-  const logout = () => {
+  const logout = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    // Never leave someone signed in on this device because the server is slow.
+    await api.auth.logout().catch(() => false);
     onMobileClose();
     localStorage.removeItem('secretary_token');
     localStorage.removeItem('secretary_company_id');
@@ -216,7 +221,8 @@ export function Sidebar({
 
         <LanguageSwitcher className="mx-1" />
         <button
-          onClick={logout}
+          onClick={() => { void logout(); }}
+          disabled={signingOut}
           className="flex items-center gap-2 w-full px-3 py-2 rounded-lg text-xs text-slate-300 hover:text-red-400 hover:bg-slate-800/60 transition-colors"
         >
           <LionUIIcon kind="logout" size={12} />

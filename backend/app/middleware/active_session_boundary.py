@@ -56,7 +56,7 @@ def _session_check(payload: dict) -> tuple[int, str] | None:
             or role not in ROLE_PERMISSIONS):
         return 401, "Invalid session"
     try:
-        if is_token_revoked(jti):
+        if is_token_revoked(jti, payload.get("iat")):
             return 401, "Session revoked"
     except Exception as exc:
         log.warning("Session check unavailable at revocation_store (%s)", type(exc).__name__)

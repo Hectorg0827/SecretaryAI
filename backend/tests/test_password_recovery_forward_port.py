@@ -41,6 +41,9 @@ class MemoryRedis:
     def exists(self, key):
         return int(key in self.values)
 
+    def info(self, _section):
+        return {"uptime_in_seconds": 30 * 86400}
+
 
 class Query:
     def __init__(self, store, name):
@@ -135,7 +138,7 @@ async def test_forgot_password_is_non_enumerating_and_mailbox_gated(pilot):
 async def test_reset_is_single_use_and_invalidates_all_existing_sessions(pilot, monkeypatch):
     db, redis, _, sent = pilot
     monkeypatch.setattr(gate6c, "get_db", lambda: db)
-    monkeypatch.setattr(gate6c, "is_token_revoked", lambda _: False)
+    monkeypatch.setattr(gate6c, "is_token_revoked", lambda _, _iat=None: False)
     old_hash = db.users[0]["hashed_password"]
     payload = {"sub": OWNER, "company_id": COMPANY, "role": "owner", "jti": "old-jti",
                "pwd": password_session_version(OWNER, old_hash)}

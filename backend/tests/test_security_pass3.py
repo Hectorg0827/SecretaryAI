@@ -51,6 +51,7 @@ def _raw_token(**claims) -> str:
     """Sign an arbitrary payload with the app secret (bypasses create_access_token)."""
     payload = {"exp": datetime.now(timezone.utc) + timedelta(hours=1), "jti": str(uuid.uuid4())}
     payload.update(claims)
+    payload.setdefault("iat", int(datetime.now(timezone.utc).timestamp()))
     return jose_jwt.encode(payload, SECRET, algorithm="HS256")
 
 

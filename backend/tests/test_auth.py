@@ -151,7 +151,7 @@ class TestGetCurrentUser:
     def _available_revocation_store(self, monkeypatch):
         # Authentication tests do not need a live Redis server; exercise the
         # user token and permission paths with a non-revoked test JTI.
-        monkeypatch.setattr("app.auth.jwt.is_token_revoked", lambda _jti: False)
+        monkeypatch.setattr("app.auth.jwt.is_token_revoked", lambda _jti, _iat=None: False)
 
     def test_valid_token_returns_payload(self):
         from fastapi.testclient import TestClient
@@ -191,7 +191,7 @@ class TestGetCurrentUser:
 class TestRequirePermission:
     @pytest.fixture(autouse=True)
     def _available_revocation_store(self, monkeypatch):
-        monkeypatch.setattr("app.auth.jwt.is_token_revoked", lambda _jti: False)
+        monkeypatch.setattr("app.auth.jwt.is_token_revoked", lambda _jti, _iat=None: False)
 
     def _make_app(self, permission: str):
         from fastapi import FastAPI, Depends

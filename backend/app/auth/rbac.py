@@ -76,7 +76,7 @@ def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
         )
     jti = payload.get("jti")
     try:
-        revoked = bool(jti and is_token_revoked(jti))
+        revoked = bool(jti and is_token_revoked(jti, payload.get("iat")))
         # Legacy user JWTs without a JTI cannot be safely checked.
         if not jti:
             revoked = True

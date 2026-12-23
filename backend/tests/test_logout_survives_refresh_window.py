@@ -59,6 +59,9 @@ class ClockRedis:
     def exists(self, key):
         return int(self._live(key) is not None)
 
+    def info(self, _section):
+        return {"uptime_in_seconds": 30 * 86400}
+
     def get(self, key):
         return self._live(key)
 

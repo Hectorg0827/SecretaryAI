@@ -610,7 +610,7 @@ async def refresh_token(body: RefreshRequest):
 
     # Enforce revocation (logout / prior rotation): a blacklisted token is dead.
     try:
-        revoked = bool(jti and is_token_revoked(jti))
+        revoked = bool(jti and is_token_revoked(jti, payload.get("iat")))
     except Exception as exc:
         from app.auth.jwt import RevocationStoreUnavailable
         if not isinstance(exc, RevocationStoreUnavailable):

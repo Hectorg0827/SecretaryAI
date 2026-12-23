@@ -50,6 +50,14 @@ jobs:
       - name: Run QBO refresh regression tests first
         working-directory: backend
         run: .venv/bin/python -m pytest -q tests/test_connectors/test_qbo_refresh_coordination.py tests/test_connectors/test_qbo_refresh_persistence.py
+      - name: Install the redis-server binary for the restart and two-worker proofs
+        # Those tests start their own throwaway servers and skip without the
+        # binary. policy-rc.d stops apt from starting one on the service port.
+        run: |
+          printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d > /dev/null
+          sudo chmod +x /usr/sbin/policy-rc.d
+          sudo apt-get update -q
+          sudo apt-get install -y -q redis-server
       - name: Run full backend suite
         working-directory: backend
         run: .venv/bin/python -m pytest -q

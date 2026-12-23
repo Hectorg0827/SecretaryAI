@@ -142,7 +142,7 @@ export function Dashboard() {
         </div>}
         {(role === 'owner' || role === 'manager') && (
           <div className="mb-5 space-y-5">
-            <MorningBriefing />
+            <MorningBriefing needsQuickBooks={needsQuickBooks} />
             <WeeklyReport />
           </div>
         )}

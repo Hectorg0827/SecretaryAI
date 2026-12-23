@@ -1,14 +1,26 @@
+import hashlib
 import logging
 import os
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from app.playwright_runner.submit_guard import SubmitApprovalRequired, SubmitGuard
+from app.playwright_runner.public_only_proxy import start_public_only_proxy
 from app.playwright_runner.workflows import WORKFLOWS
 
 log = logging.getLogger(__name__)
 
 STATE_DIR = Path(".playwright_state")
+
+
+def _state_file(company_id: str) -> Path:
+    # A digest is always a plain file name, whatever the ID contains.
+    return STATE_DIR / f"{hashlib.sha256(company_id.encode()).hexdigest()}.json"
+
+
+def forget_sign_in(company_id: str) -> None:
+    """Drop the saved portal session on this server."""
+    _state_file(str(company_id)).unlink(missing_ok=True)
 
 
 class PlaywrightWorkflowError(Exception):
@@ -38,16 +50,31 @@ class PlaywrightRunner:
         self._guard = SubmitGuard()
         company_id = company_config.get("id", "default")
         STATE_DIR.mkdir(exist_ok=True)
-        self._state_path = str(STATE_DIR / f"{company_id}.json")
+        self._state_path = str(_state_file(str(company_id)))
         self._playwright = None
+        self._proxy = None
         self._browser = None
         self._context: Optional[BrowserContext] = None
 
     async def __aenter__(self) -> "PlaywrightRunner":
-        from playwright.async_api import async_playwright, PlaywrightTimeoutError  # noqa: F401
+        try:
+            await self._start()
+        except BaseException:
+            await self.__aexit__()
+            raise
+        return self
 
+    async def _start(self) -> None:
+        from playwright.async_api import async_playwright
+
+        self._proxy, proxy_url = await start_public_only_proxy()
         self._playwright = await async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(headless=True)
+        self._browser = await self._playwright.chromium.launch(
+            headless=True,
+            proxy={"server": proxy_url},
+            # Video-call traffic is the one kind that would go around the proxy.
+            args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+        )
 
         storage_state = self._state_path if os.path.exists(self._state_path) else None
         self._context = await self._browser.new_context(
@@ -56,15 +83,18 @@ class PlaywrightRunner:
         )
         # Network-level stop-before-submit, for every page in this context.
         await self._context.route("**/*", self._guard.on_route)
-        return self
 
     async def __aexit__(self, *_):
-        if self._context:
-            await self._context.close()
-        if self._browser:
-            await self._browser.close()
-        if self._playwright:
-            await self._playwright.stop()
+        try:
+            if self._context:
+                await self._context.close()
+            if self._browser:
+                await self._browser.close()
+            if self._playwright:
+                await self._playwright.stop()
+        finally:
+            if self._proxy:
+                self._proxy.close()
 
     async def run_workflow(self, workflow_name: str, params: dict) -> dict:
         workflow_cls = WORKFLOWS.get(workflow_name)
@@ -77,7 +107,6 @@ class PlaywrightRunner:
         page = await self._context.new_page()
         page.set_default_timeout(30_000)
         try:
-            from playwright.async_api import PlaywrightTimeoutError
             workflow = workflow_cls()
             workflow.submit_guard = self._guard
             blocked_before = len(self._guard.blocked)
@@ -94,8 +123,8 @@ class PlaywrightRunner:
                 )
             return result
         except Exception as exc:
-            # Catch PlaywrightTimeoutError by name to avoid import at module level
-            if "PlaywrightTimeoutError" in type(exc).__name__ or "TimeoutError" in type(exc).__name__:
+            # Matched by name to avoid importing playwright at module level.
+            if "TimeoutError" in type(exc).__name__:
                 raise PlaywrightWorkflowError(workflow_name, f"Timeout: {exc}") from exc
             raise PlaywrightWorkflowError(workflow_name, str(exc)) from exc
         finally:

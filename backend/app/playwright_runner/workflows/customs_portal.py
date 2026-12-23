@@ -1,8 +1,19 @@
 import logging
+from urllib.parse import urlsplit
 
 from app.playwright_runner.workflows.base import BaseWorkflow
 
 log = logging.getLogger(__name__)
+
+_MAX_ROWS = 200
+_MAX_CELL = 300
+
+# The table with the most rows, as plain text. Headings come from its first row.
+_READ_TABLE = """() => {
+  const tables = [...document.querySelectorAll('table')].filter((t) => !t.querySelector('table'));
+  const best = tables.sort((a, b) => b.rows.length - a.rows.length)[0];
+  return best ? [...best.rows].map((r) => [...r.cells].map((c) => c.innerText.trim())) : [];
+}"""
 
 
 class CustomsPortalWorkflow(BaseWorkflow):
@@ -10,27 +21,23 @@ class CustomsPortalWorkflow(BaseWorkflow):
     requires_auth = True
 
     async def run(self, page, params: dict) -> dict:
-        portal_url = params["portal_url"]
-        username = params.get("username", "")
-        password = params.get("password", "")
+        await page.goto(params["portal_url"], wait_until="domcontentloaded")
+        await self.settle(page)
+        self._require_secure_page(page)
+        await self.login(page, params.get("username", ""), params.get("password", ""))
+        self._require_secure_page(page)
+        # Still asking for a password means the sign-in was not accepted.
+        if await page.query_selector("input[type='password']:visible"):
+            return {"shipments": [], "signed_in": False, "source": "playwright"}
 
-        await page.goto(portal_url, wait_until="networkidle")
+        table = await page.evaluate(_READ_TABLE)
+        headers = [h or f"Column {i + 1}" for i, h in enumerate(table[0])] if table else []
+        shipments = [dict(zip(headers, [str(c)[:_MAX_CELL] for c in cells]))
+                     for cells in table[1:_MAX_ROWS + 1] if any(cells)]
+        log.info("CustomsPortalWorkflow: read %d rows", len(shipments))
+        return {"shipments": shipments, "signed_in": True, "source": "playwright"}
 
-        # Attempt login if credentials are provided and a login form is visible
-        if await self.login(page, username, password):
-            log.info("CustomsPortalWorkflow: logged in to %s", portal_url)
-
-        # Extract shipment rows from any visible table
-        shipments: list[dict] = []
-        rows = await page.query_selector_all("table tr")
-        headers: list[str] = []
-        for i, row in enumerate(rows):
-            cells = await row.query_selector_all("th, td")
-            cell_texts = [await c.inner_text() for c in cells]
-            if i == 0:
-                headers = [t.strip() for t in cell_texts]
-            elif cell_texts:
-                shipments.append(dict(zip(headers, [t.strip() for t in cell_texts])))
-
-        log.info("CustomsPortalWorkflow: extracted %d shipment rows", len(shipments))
-        return {"shipments": shipments, "source": "playwright"}
+    @staticmethod
+    def _require_secure_page(page) -> None:
+        if urlsplit(page.url).scheme != "https":
+            raise RuntimeError("The portal did not stay on a secure page")

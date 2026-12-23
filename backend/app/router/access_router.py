@@ -303,9 +303,9 @@ class AccessRouter:
 
         portal_params = dict(params)
         if capability == "customs_status" and not portal_params.get("portal_url"):
-            portal_params["portal_url"] = self._config.get("customs_portal_url", "")
-            portal_params.setdefault("username", self._config.get("customs_portal_username", ""))
-            portal_params.setdefault("password", self._config.get("customs_portal_password", ""))
+            from app.config import get_settings
+            from app.connectors.customs_portal_login import opened
+            portal_params.update(opened(self._config, get_settings().secret_key))
 
         job_id = self._start_browser_job(workflow_name, capability, portal_params, correlation_id)
         try:

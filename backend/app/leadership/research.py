@@ -12,10 +12,8 @@ The job runs only when ``RESEARCH_WATCH_ENABLED`` is true (default false).
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import logging
 import re
-import socket
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -25,6 +23,7 @@ from typing import Callable, Iterable, Optional, Protocol
 from urllib.parse import urlsplit
 
 from app.leadership import watch as watch_store
+from app.utils.public_host import is_public_host as _public_host
 
 log = logging.getLogger(__name__)
 
@@ -162,19 +161,6 @@ def parse_feed(document: bytes, *, feed_url: str = "") -> list[CandidateFinding]
             feed_url=feed_url,
         ))
     return found
-
-
-def _public_host(host: str) -> bool:
-    try:
-        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
-    except OSError:
-        return False
-    for info in infos:
-        addr = ipaddress.ip_address(info[4][0])
-        if (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
-                or addr.is_multicast or addr.is_unspecified):
-            return False
-    return bool(infos)
 
 
 def https_fetch(url: str) -> bytes:

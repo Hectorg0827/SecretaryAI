@@ -54,6 +54,10 @@ class SubmitGuard:
         finally:
             self._login_depth -= 1
 
+    def login_page_left(self) -> None:
+        """The sign-in form was answered: nothing more may be sent in this window."""
+        self._login_requests = _LOGIN_MAX_REQUESTS
+
     def allows(self, method: str) -> bool:
         if method.upper() in SAFE_METHODS:
             return True

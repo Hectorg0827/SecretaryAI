@@ -108,10 +108,41 @@ def test_dormant_customer_gets_a_check_in_addressed_from_the_customer_record():
 
 def test_dormant_customer_without_an_address_asks_the_approver_and_uses_spanish():
     db = _db(QUIET)
-    assert _run(db, {**COMPANY, "preferred_language": "es"}) == 1
+    assert _run(db, {**COMPANY, "preferred_language": "Spanish"}) == 1
     content = db.tables["drafts"][0]["content"]
     assert missing_send_fields("email_reply", content) == ["to"]
     assert content["body"].startswith("Hola Test Bar")
+
+
+def test_spanish_order_stays_spanish_when_the_approver_adds_the_quantity():
+    db = _db(LOW)
+    assert _run(db, {**COMPANY, "preferred_language": "Spanish"}) == 1
+    content = db.tables["drafts"][0]["content"]
+    assert content["language"] == "es"
+    assert "Hola" in content["body"] or "Estimad" in content["body"]
+
+
+def test_reminder_works_when_building_quickbooks_access_needs_its_own_event_loop():
+    async def invoices(_adapter, _days):
+        return [_invoice("inv-1", "100.10")]
+
+    async def refresh():
+        return Adapter()
+
+    db = _db(LATE, finance_planning_settings=[{"company_id": "co-1", "currency": "USD"}])
+    with patch("app.connectors.unified_adapter.read_invoice_summaries", invoices), \
+         patch("app.api.finance_planning.SETTINGS_TABLE", "finance_planning_settings"):
+        assert asyncio.run(AutoDrafter(db, COMPANY, lambda _c: asyncio.run(refresh())).run()) == 1
+
+
+@pytest.mark.parametrize("status", ["approved", "rejected", "edited_and_approved"])
+def test_a_reviewed_button_draft_is_not_made_again(status):
+    db = _db(LOW, drafts=[{"id": "d-1", "company_id": "co-1", "status": status,
+                           "action_type": "purchase_order",
+                           "created_at": datetime.now(timezone.utc).isoformat(),
+                           "content": {"lola_source": {"item_source": "feed", "item_id": "ev-low"}}}])
+    assert _run(db) == 0
+    assert len(db.tables["drafts"]) == 1
 
 
 def test_overdue_reminder_uses_current_quickbooks_balances_and_covers_every_invoice():

@@ -13,6 +13,7 @@ A run is linked to its draft by ``workflow_runs.awaiting_entity_id``; the
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -137,14 +138,20 @@ class AutoDrafter:
                 # A failed attempt is retried a few times; anything else is final.
                 attempts[str(alert_id)] = attempts.get(str(alert_id), 0) + (
                     1 if run.get("status") == "failed" else _MAX_ATTEMPTS)
+        # A person may already have made, and even reviewed, a draft from an alert.
+        for draft in _rows(
+            self._db.table("drafts").select("content").eq("company_id", self._company_id)
+            .order("created_at", desc=True).limit(1000).execute()
+        ):
+            source = _content(draft).get("lola_source")
+            if isinstance(source, dict) and source.get("item_id"):
+                attempts[str(source["item_id"])] = _MAX_ATTEMPTS
         return [a for a in alerts if attempts.get(str(a.get("id")), 0) < _MAX_ATTEMPTS]
 
     async def _handle(self, event: dict) -> int:
         from app.actions.approval_queue import ApprovalQueue
         from app.workflows.engine import WorkflowEngine
 
-        if pending_draft_for_alert(self._db, self._company_id, event["id"]):
-            return 0
         reason = None
         action_type, content = "", {}
         try:
@@ -206,7 +213,8 @@ class AutoDrafter:
 
     @property
     def _language(self) -> str:
-        return "es" if self._company.get("preferred_language") == "es" else "en"
+        from app.i18n import is_spanish
+        return "es" if is_spanish(self._company.get("preferred_language")) else "en"
 
     def _already_pending(self, action_type: str, key: str, value: str) -> bool:
         for draft in _rows(self._db.table("drafts").select("content")
@@ -229,7 +237,8 @@ class AutoDrafter:
         if self._already_pending("purchase_order", "item_id", item_id):
             raise NoDraftNeeded("order_already_waiting")
         # The alert does not say how much to order, so the approver decides.
-        content = {"item_id": item_id, "product_name": product, "qty": None, "notes": ""}
+        content = {"item_id": item_id, "product_name": product, "qty": None, "notes": "",
+                   "language": self._language}
         company_name = self._company.get("name")
         if company_name:
             content["company_name"] = company_name
@@ -303,8 +312,11 @@ class AutoDrafter:
         if not currency:
             raise NotYet("the company currency is not confirmed")
         try:
+            # Building the adapter may refresh the QuickBooks sign-in, which runs
+            # its own event loop and so must happen outside this one.
+            adapter = await asyncio.to_thread(self._adapter_factory, self._company)
             result = await compute_collections(
-                self._adapter_factory(self._company), tenant_id=self._company_id,
+                adapter, tenant_id=self._company_id,
                 currency=currency, today=date.today())
         except Exception as exc:
             self._collections_failed = True

@@ -414,6 +414,7 @@ export const en = {
   'approvals.subject': 'Subject:',
   'approvals.vendor': 'Vendor:',
   'approvals.total': 'Total:',
+  'approvals.notKnown': 'Not known yet',
   'approvals.confirm': 'Approve this draft? Approval may queue an external action. Delivery must be verified separately.',
   'approvals.approveFailed': 'Could not approve',
   'approvals.rejectFailed': 'Could not reject',

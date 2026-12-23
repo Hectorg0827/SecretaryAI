@@ -3,6 +3,7 @@ import { CheckCircle, XCircle, Mail, ShoppingCart, FileText, Loader2, ClipboardL
 import toast from 'react-hot-toast';
 import { api, Draft, type ActionApprovalRequest, type RecentDelivery } from '../../lib/api';
 import { approvalNotice, deliveryNotice } from '../../lib/approvalStatus';
+import { draftTotal } from '../../lib/draftTotal';
 import { verifiedPendingDrafts } from '../../lib/sourceEvidence';
 import { Card, CardHeader } from '../ui/Card';
 import { useAuth } from '../../hooks/useAuth';
@@ -48,10 +49,11 @@ function DraftPreview({ draft }: { draft: Draft }) {
     );
   }
   if (draft.action_type === 'draft_purchase_order') {
+    const total = draftTotal(c);
     return (
       <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 space-y-0.5 mt-2">
-        <div><span className="text-slate-400">{t('approvals.vendor')}</span> {String(c.vendor_name ?? '')}</div>
-        <div><span className="text-slate-400">{t('approvals.total')}</span> <span className="font-medium">{formatCurrency(lang, Number(c.subtotal ?? 0))}</span></div>
+        <div><span className="text-slate-400">{t('approvals.vendor')}</span> {String(c.vendor_name || t('approvals.notKnown'))}</div>
+        <div><span className="text-slate-400">{t('approvals.total')}</span> <span className="font-medium">{total === null ? t('approvals.notKnown') : formatCurrency(lang, total)}</span></div>
       </div>
     );
   }

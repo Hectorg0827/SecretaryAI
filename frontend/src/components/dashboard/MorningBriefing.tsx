@@ -67,7 +67,7 @@ function SourceUnavailable({ status }: { status: BriefingState['status'] }) {
 }
 
 /** Canonical executive read; browser aggregates are not allowed to synthesize this digest. */
-export function MorningBriefing() {
+export function MorningBriefing({ needsQuickBooks = false }: { needsQuickBooks?: boolean }) {
   const { role } = useAuth();
   const { t, lang } = useT();
   const [state, setState] = useState<BriefingState>({ status: 'loading', data: null });
@@ -97,6 +97,14 @@ export function MorningBriefing() {
     ? <Entries section={section} data={data} /> : <SourceUnavailable status={status} />;
   const evidenceSource = data ? t('mb.sourcePartial') : t('mb.sourceNone');
 
+  // A setup step, not an outage: skip six empty cards and the error wording.
+  if (needsQuickBooks && status === 'unavailable') {
+    return <section className="space-y-1" aria-labelledby="briefing-heading">
+      <h2 id="briefing-heading" className="text-lg font-bold text-slate-900">{t('mb.title')}</h2>
+      <p className="text-sm text-slate-600" role="status">{t('mb.needsQuickBooks')}</p>
+    </section>;
+  }
+
   return <section className="space-y-3" aria-labelledby="briefing-heading">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
@@ -112,13 +120,13 @@ export function MorningBriefing() {
       {t('mb.unavailable')}{' '}
       {t('mb.noInference')}
     </div>}
-    {data && <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+    {data && <div role="status" data-contract-version={data.contract_version}
+      data-source-coverage={data.source_coverage} data-source-quality={data.source_quality}
+      data-complete-digest={String(data.complete_digest)} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
       <strong>{t('mb.partialTitle')}</strong>{' '}
-      Contract {data.contract_version} · source_coverage: {data.source_coverage} ·
-      source_quality: {data.source_quality} · complete_digest: {String(data.complete_digest)}.
+      {t('mb.notVerified')}
       <span className="block mt-1">
-        {t('mb.snapshotAge', { time: new Date(data.snapshot_generated_at).toLocaleString(localeFor(lang)), minutes: Math.round(data.snapshot_age_seconds / 60) })}{' '}
-        {t('mb.notVerified')}
+        {t('mb.snapshotAge', { time: new Date(data.snapshot_generated_at).toLocaleString(localeFor(lang)), minutes: Math.round(data.snapshot_age_seconds / 60) })}
       </span>
     </div>}
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">

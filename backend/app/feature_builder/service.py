@@ -184,7 +184,7 @@ class FeatureBuilder:
         self._audit(actor, "feature_recipe_run",
                     {"recipe_id": recipe_id, "output": output["type"], "draft_id": draft_id},
                     output["summary"], level="notify")
-        return {"output": output, "draft_id": draft_id}
+        return {"output": output, "steps": result["steps"], "draft_id": draft_id}
 
     def _audit(self, actor: str, action_type: str, data: dict, reason: str | None,
                level: str = "control") -> None:

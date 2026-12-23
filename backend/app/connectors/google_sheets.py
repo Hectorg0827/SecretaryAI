@@ -96,3 +96,26 @@ class GoogleSheetsConnector:
             "updated_range": result.get("updates", {}).get("updatedRange"),
             "rows_appended": result.get("updates", {}).get("updatedRows", 0),
         }
+
+    async def create_with_rows(self, title: str, rows: list[list]) -> str:
+        """Create a new spreadsheet holding these rows and return its link.
+
+        One request, so there is never an empty half-made file. Text is stored as
+        text: a product name that starts with "=" cannot become a formula.
+        """
+        import asyncio
+        return await asyncio.to_thread(self._create_sync, title, rows)
+
+    def _create_sync(self, title: str, rows: list[list]) -> str:
+        def cell(value) -> dict:
+            if value is None or value == "":
+                return {}
+            kind = "numberValue" if isinstance(value, (int, float)) else "stringValue"
+            return {"userEnteredValue": {kind: value if kind == "numberValue" else str(value)}}
+
+        body = {"properties": {"title": title},
+                "sheets": [{"properties": {"title": "Lion BI", "gridProperties": {
+                                "rowCount": len(rows) + 20, "columnCount": 26, "frozenRowCount": 1}},
+                            "data": [{"rowData": [{"values": [cell(v) for v in row]} for row in rows]}]}]}
+        made = self._get_service().spreadsheets().create(body=body, fields="spreadsheetId").execute()
+        return f"https://docs.google.com/spreadsheets/d/{made['spreadsheetId']}/edit"

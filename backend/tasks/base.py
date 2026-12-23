@@ -173,6 +173,8 @@ def build_adapter(company: dict) -> UnifiedDataAdapter:
         cfg["ms_refresh_token"] = decrypt(cfg["ms_refresh_token"], settings.secret_key)
     if cfg.get("ms_client_secret"):
         cfg["ms_client_secret"] = decrypt(cfg["ms_client_secret"], settings.secret_key)
+    from app.connectors.saved_keys import open_saved_keys
+    open_saved_keys(cfg, settings.secret_key)
     cfg["ms_client_id"] = cfg.get("ms_client_id") or getattr(settings, "ms_client_id", "")
     cfg["ms_client_secret"] = cfg.get("ms_client_secret") or getattr(settings, "ms_client_secret", "")
 

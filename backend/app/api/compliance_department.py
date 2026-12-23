@@ -27,6 +27,9 @@ from app.api.deps import get_db
 from app.auth.rbac import require_permission
 from app.intelligence.compliance.department import excise, rulebook, workflows
 from app.intelligence.compliance.department.rulebook import Rule, RulebookError
+from app.intelligence.wholesale_distribution.logistics.lot_traceability import (
+    LotStoreUnavailable, SupabaseLotStore,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -790,13 +793,27 @@ async def trade_practice_check(body: TradeBody, user: dict = Depends(READ), db=D
 
 # ─── Recalls ─────────────────────────────────────────────────────────────────
 
-# Another workstream may add lot tracking. Keep this interface: sku + lot.
-_lot_source: workflows.LotTraceabilitySource = workflows.NoLotTraceability()
+class _RecordedLots:
+    """Who received a lot, from the company's own lot records in Logistics.
+
+    None means the records cannot answer (unavailable, or this lot was never
+    recorded), so nobody reads silence as "no customers are affected".
+    """
+
+    def __init__(self, db):
+        self._store = SupabaseLotStore(db)
+
+    def find_distribution(self, company_id: str, sku: str, lot_code: str) -> Optional[list[dict]]:
+        try:
+            report = self._store.load(company_id).recall(sku, lot_code).to_dict()
+        except LotStoreUnavailable:
+            return None
+        return report["shipments_to_customers"] if report["found"] else None
 
 
-def set_lot_traceability_source(source: workflows.LotTraceabilitySource) -> None:
-    global _lot_source
-    _lot_source = source
+class RecallStepBody(BaseModel):
+    step: int = Field(..., ge=0, le=49)
+    done: bool
 
 
 class RecallBody(BaseModel):
@@ -809,7 +826,7 @@ class RecallBody(BaseModel):
 @router.post("/recalls", status_code=201)
 async def open_recall(body: RecallBody, user: dict = Depends(APPROVE), db=Depends(get_db)):
     company_id, actor = _identity(user)
-    affected = workflows.recall_affected(_lot_source, company_id, body.sku, body.lot_code)
+    affected = workflows.recall_affected(_RecordedLots(db), company_id, body.sku, body.lot_code)
     saved = _insert(db, T_RECALLS, {
         "company_id": company_id, "sku": body.sku, "lot_code": body.lot_code, "reason": body.reason,
         "severity": body.severity, "status": "open", "affected": affected,
@@ -847,12 +864,49 @@ async def recall_status(recall_id: str, body: StatusBody, user: dict = Depends(A
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     changes: dict[str, Any] = {"status": body.status}
     if body.status == "closed":
+        if len(body.note.strip()) < 10:
+            raise HTTPException(status_code=422, detail="Write a short summary before closing the recall")
         changes["closed_at"] = _now().isoformat()
     saved = _update(db, T_RECALLS, recall_id, company_id, changes)
     _event(db, company_id=company_id, actor=actor, subject_type="recall", subject_id=recall_id,
            event_type="status_changed", from_status=row["status"], to_status=body.status,
            note=body.note)
     return {k: v for k, v in saved.items() if k != "company_id"}
+
+
+@router.post("/recalls/{recall_id}/steps")
+async def recall_step(recall_id: str, body: RecallStepBody, user: dict = Depends(APPROVE),
+                      db=Depends(get_db)):
+    """Tick or untick one checklist step. It records work done by people; it does none itself."""
+    company_id, actor = _identity(user)
+    # The database stamps updated_at on every change, so an update that names the
+    # version it read cannot undo a step another person ticked in between.
+    for _attempt in range(4):
+        row = _get_owned(db, T_RECALLS, recall_id, company_id)
+        if row["status"] == "closed":
+            raise HTTPException(status_code=409, detail="This recall is closed")
+        steps = [dict(s) for s in row.get("steps") or []]
+        if body.step >= len(steps):
+            raise HTTPException(status_code=422, detail="Unknown step")
+        steps[body.step]["done"] = body.done
+        rows = _rows(T_RECALLS, db.table(T_RECALLS).update({"steps": steps}).eq("id", recall_id)
+                     .eq("company_id", company_id).eq("updated_at", row["updated_at"]))
+        if rows:
+            saved = rows[0]
+            break
+    else:
+        raise HTTPException(status_code=409, detail="Someone else is changing this recall. Try again.")
+    _event(db, company_id=company_id, actor=actor, subject_type="recall", subject_id=recall_id,
+           event_type="step_done" if body.done else "step_reopened",
+           note=str(steps[body.step].get("label") or ""))
+    return {k: v for k, v in saved.items() if k != "company_id"}
+
+
+@router.get("/recalls/{recall_id}/history")
+async def recall_history(recall_id: str, user: dict = Depends(READ), db=Depends(get_db)):
+    company_id, _ = _identity(user)
+    _get_owned(db, T_RECALLS, recall_id, company_id)
+    return {"events": _history(db, company_id, "recall", recall_id)}
 
 
 # ─── Calendar ────────────────────────────────────────────────────────────────

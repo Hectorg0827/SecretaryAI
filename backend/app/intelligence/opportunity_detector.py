@@ -134,7 +134,9 @@ def _detect_overdue_invoices(invoices) -> list[dict]:
                 "priority": "high" if overdue_days > 30 else "medium",
                 "action_label": "Draft Reminder",
                 "action_type": "draft_customer_email",
-                "action_data": {"account_name": name, "invoice_id": inv_id, "balance": float(balance)},
+                "action_data": {"account_name": name, "invoice_id": inv_id, "balance": float(balance),
+                                **({"customer_id": _field(inv, "customer_id")}
+                                   if _field(inv, "customer_id") else {})},
                 "entity_id": inv_id,
                 "entity_name": name,
             })

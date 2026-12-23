@@ -329,6 +329,8 @@ app.include_router(finance_ar_preview_router.router, prefix="/api/finance", tags
 app.include_router(finance_planning_router.router, prefix="/api/finance/planning", tags=["finance-planning"], dependencies=[*_PAID, Depends(require_entitlement("finance_workspace"))])
 app.include_router(accounts.router,         prefix="/api/accounts",      tags=["accounts"],      dependencies=_PAID)
 app.include_router(inventory.router,        prefix="/api/inventory",     tags=["inventory"],     dependencies=_PAID)
+from app.api import google_sheets as google_sheets_router
+app.include_router(google_sheets_router.router, prefix="/api/google-sheets", tags=["google-sheets"], dependencies=_PAID)
 app.include_router(actions.router,          prefix="/api/actions",       tags=["actions"],       dependencies=_PAID)
 app.include_router(agent.router,            prefix="/api/agent",         tags=["agent"],         dependencies=_PAID)
 app.include_router(notifications.router,    prefix="/api/notifications", tags=["notifications"], dependencies=_PAID)
@@ -394,6 +396,8 @@ app.include_router(insights_router.router,     prefix="/api/insights",       tag
 # endpoints carry the dependency individually — see app/api/connectors.py.
 from app.api import connectors as connectors_router
 app.include_router(connectors_router.router,   prefix="/api/connectors",     tags=["connectors"])
+from app.api import company_connections as company_connections_router
+app.include_router(company_connections_router.router, prefix="/api/company-connections", tags=["company-connections"], dependencies=_PAID)
 app.include_router(docs_router.router,         prefix="/api/docs",           tags=["docs"])
 from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])

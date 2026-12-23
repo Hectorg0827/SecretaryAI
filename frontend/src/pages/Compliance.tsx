@@ -19,11 +19,12 @@ import { LicenseRegistry }         from '../components/compliance/LicenseRegistr
 import { ComplianceStatusBadge }   from '../components/compliance/ComplianceStatusBadge';
 import { ComplianceSetupWizard }   from '../components/compliance/ComplianceSetupWizard';
 import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
+import { RecallsPanel } from '../components/compliance/RecallsPanel';
 import { ComplianceDepartmentPanel } from '../components/compliance/ComplianceDepartmentPanel';
 
 // ─── Tab definitions ──────────────────────────────────────────────────────────
 
-type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting' | 'department';
+type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting' | 'department' | 'recalls';
 
 const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
   { id: 'status',    label: 'Status',          icon: 'compliance' },
@@ -33,6 +34,7 @@ const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
   { id: 'check',     label: 'Check Shipment',  icon: 'search' },
   { id: 'price-posting', label: 'Price Posting', icon: 'document' },
   { id: 'department', label: 'Rulebook & Filings', icon: 'calendar' },
+  { id: 'recalls',   label: 'Recalls',         icon: 'notification' },
 ];
 
 // ─── State status grid ────────────────────────────────────────────────────────
@@ -386,6 +388,8 @@ export function Compliance() {
 
           {/* Verified rulebook, calendar, product journey and excise drafts; never files */}
           {activeTab === 'department' && <ComplianceDepartmentPanel />}
+
+          {activeTab === 'recalls' && <RecallsPanel />}
         </div>
       </div>
     </div>

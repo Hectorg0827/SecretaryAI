@@ -183,7 +183,7 @@ export function CustomFeatures() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
+    <div className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
       <header>
         <h1 className="text-xl font-bold text-slate-900">{t('nav.customFeatures')}</h1>
         <p className="mt-1 text-sm text-slate-600">{t('feature.intro')}</p>
@@ -207,6 +207,6 @@ export function CustomFeatures() {
             <FeatureCard key={item.id} item={item} isOwner={role === 'owner'}
               onChange={(saved) => setItems((old) => (old ?? []).map((r) => (r.id === saved.id ? saved : r)))} />
           ))}
-    </div>
+    </div></div>
   );
 }

@@ -209,16 +209,20 @@ it, fewer than ~10 PRs are open, and the v1-off modules are switched off.
   - Claude runs the "is it empty" check.
   - Claude applies the schema, only with your explicit OK in that session.
   - Claude re-runs the safety checks afterwards.
-- [ ] **2.4 You — create a Railway production project** with the same services
+- [x] **2.4 You — create a Railway production project** *(done; all five
+  services were online on 2026-12-23)* with the same services
   staging already runs: website, server (API), background worker, scheduler and
   Redis. Staging's monthly bill is a good guide to the cost.
 - [ ] **2.5 You — paste in the settings and keys** using the refreshed checklist
   (Part C). Claude can tell you exactly which value goes where; never paste a
   key into a chat.
-- [ ] **2.6 You — point the web address:** `api.<your domain>` → the server,
+- [x] **2.6 You — point the web address** *(done: `api.lionbi.app` and
+  `app.lionbi.app`)*: `api.<your domain>` → the server,
   `app.<your domain>` → the website. Railway shows the exact records to add at
   your domain seller.
-- [ ] **2.7 Both — prove it's alive (check 1).**
+- [x] **2.7 Both — prove it's alive (check 1).** *(Done 2026-12-23: every
+  `scripts/smoke_test.sh` check passed on `https://api.lionbi.app`, except the
+  DNS step, which can't run in Claude's sandbox; Railway confirmed DNS.)*
   - **In a browser:** open `https://api.<your domain>/health` and look for
     `"status":"ok"`.
   - **Full test:** `scripts/smoke_test.sh` must print `RESULT: GREEN`.
@@ -282,7 +286,8 @@ for a public launch.
   (check 9). It can be your own card, refunded afterwards.
 - [x] **4.6 Claude — close the 4 known open bugs** (check 13; listed in
   `docs/PRODUCTION_READINESS.md`). Done 2026-12-23, proven with real Redis and
-  two server copies on a test machine, not on the live server:
+  two server copies on a test machine. The fixes are live; the proofs were not
+  repeated on the live server:
   - **#53:** approvals work across two server copies. Computer-use stays
     switched off in version 1.
   - **#54:** when Redis goes down nobody gets in, and after it restarts
@@ -325,7 +330,7 @@ Turn modules on one at a time, each with its own proof:
 
 | # | Check | Now | Closed in |
 |---|---|---|---|
-| 1 | Live server at a stable address answers `/health` | ❌ staging only | Phase 2 |
+| 1 | Live server at a stable address answers `/health` | ✅ `https://api.lionbi.app`, 2026-12-23 | Phase 2 |
 | 2 | Download page serves Mac and Windows installers | ❌ drafts only | Phase 3 |
 | 3 | Installs on a clean Windows PC | ❌ | Phase 3 |
 | 4 | Installs on a clean Mac | ❌ | Phase 3 |

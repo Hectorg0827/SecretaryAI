@@ -207,6 +207,13 @@ class UnifiedDataAdapter:
             log.error("Outlook token refresh could not be persisted")
             raise RuntimeError("Outlook token refresh could not be persisted") from exc
 
+    @property
+    def google_sheets(self) -> Optional[GoogleSheetsConnector]:
+        """Sheets uses the same Google sign-in as Gmail; None when Google is not connected."""
+        if self._sheets is None and self._gmail is not None:
+            return GoogleSheetsConnector(credentials=self._gmail._creds_dict)
+        return self._sheets
+
     def set_db(self, db) -> None:
         """Attach a DB client so the AccessRouter can log path decisions."""
         from app.router.access_router import AccessRouter

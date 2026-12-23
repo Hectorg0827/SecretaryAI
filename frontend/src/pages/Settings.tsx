@@ -17,6 +17,7 @@ import { AlertChannelsSection } from './AlertChannelsSection';
 import { IndustryPackageSection } from './IndustryPackageSection';
 import { BusinessConnections } from '../components/connections/BusinessConnections';
 import { ARPreviewCheck } from '../components/ARPreviewCheck';
+import { GoogleSheetsExport } from '../components/connections/GoogleSheetsExport';
 import { QuietHoursSettings } from '../components/lola/QuietHoursSettings';
 import toast from 'react-hot-toast';
 
@@ -1081,7 +1082,7 @@ export function Settings() {
                 {/* Google Sheets — shares Gmail token */}
                 <IntegrationRow
                   label="Google Sheets"
-                  description="Export reports and sync data — uses the same Google account as Gmail"
+                  description="Export your inventory or customer list — uses the same Google account as Gmail"
                   connected={integrations?.google_sheets.connected ?? false}
                   loading={integLoading || !!actionLoading['gmail']}
                   onConnect={connectGmail}
@@ -1089,6 +1090,8 @@ export function Settings() {
                   connectLabel="Connect with Google"
                   canManage={role === 'owner'}
                 />
+
+                {integrations?.google_sheets.connected && <GoogleSheetsExport />}
 
                 {/* Outlook is a separate Microsoft delegated mailbox connection */}
                 <IntegrationRow

@@ -86,6 +86,14 @@
 - Ocean tracking: `logistics/vessel_tracking.py` (Terminal49 + Vizion adapters, 6-hourly Celery job `tasks.vessel_tracking.poll_all`). Off unless `LOGISTICS_ENABLED` and `VESSEL_TRACKING_ENABLED` are true and `TERMINAL49_API_KEY` / `VIZION_API_KEY` is set. Live provider acceptance: **NOT RUN** (mocked HTTP only).
 - Lot traceability, inventory planning and recall API under `/api/logistics/inventory/*`; Stock Planning tab in the web Logistics page; depletion/inventory report parsing in `app/file_ingestion/supply_reports.py`; 9-stage end-to-end test `test_nine_stage_end_to_end.py`.
 
+## 4c. Approved drafts are sent (2026-12-22, code only, NOT deployed)
+
+- Approving a customer reply (`email_reply`), supplier purchase order (`purchase_order`) or payment reminder (`draft_collection_reminder`) now freezes the exact email and queues it (`/api/actions/approve`, on by default; `SECRETARYAI_DURABLE_APPROVAL_ENABLED=0` switches it off). Celery beat `approved-email-delivery` (every 2 min, `tasks.approved_email_delivery.deliver_due`) sends it once through the company's own Gmail/Outlook after the kill switch, approver re-check and outbound watchdog; explicit refusals retry with backoff (max 5), unclear outcomes are never resent.
+- Sends only where `SECRETARYAI_DEPLOYMENT_ENV=production` (or staging with the one-mailbox pilot) **and** the live-email switch (`SECRETARYAI_EMAIL_DELIVERY_MODE=live`, `SECRETARYAI_LIVE_EMAIL_DELIVERY_APPROVED=1`) **and** `SECRETARYAI_EXECUTION_DATABASE_URL` (role `secretary_executor`, LOGIN credential provisioned by an operator) are set.
+- Migration `backend/supabase/migrations/20261222200000_approved_draft_email_delivery.sql` (needs V10–V15) is **NOT applied anywhere**; tested in disposable PostgreSQL 16 via `scripts/validate_schema.sh` + `scripts/test_approved_draft_delivery_integration.py`. Live Gmail/Outlook send: **NOT RUN**.
+- Financial consent is decided by the server at approval: if the frozen subject/body matches the watchdog's `contains_financial_data` (amounts **or** words such as invoice, past due, balance due) and goes to a non-team address, `/approve` answers 422 `financial_consent_required` and the draft stays pending; the dashboard card and email inbox ask, then retry with `financial_disclosure_approved`. Emails already frozen without consent still fail at the worker (`financial_not_approved`) and cannot be re-approved; the owner re-drafts them.
+- Paused companies (`automation_controls.paused`) are left out of `list_due_outbound_emails`, and the worker looks further (bounded) past any emails it must leave waiting, so one paused company cannot block others; their emails send after resume. The migration now needs `20261221120000` applied first.
+
 ## 5. Immediate Next Actions (Phase 2)
 
 1. **Merge the Phase 2 Prep PR (`phase2/production-deploy-checklist` → `claude/secretaryai-tech-spec-lqBZj`):**

@@ -278,8 +278,10 @@ export default function Work() {
       setItems((prev) => prev.map((i) => i.id === itemId ? { ...i, done: true } : i));
       if (notice.severity === 'success') toast.success(notice.message);
       else toast(notice.message);
-    } catch {
-      toast.error('Approval failed');
+    } catch (err) {
+      // Show the server's plain reason (e.g. financial details need consent).
+      const reason = err instanceof Error && err.message ? `: ${err.message}` : '';
+      toast.error(`Approval failed${reason}`);
     }
   };
 

@@ -336,12 +336,22 @@ def _po_plan(item_id, product_name, edits: dict) -> tuple[str, dict] | dict:
     if qty_dec is None or qty_dec <= 0 or qty_dec != qty_dec.to_integral_value():
         return {"status": "needs_edit", "fields": ["qty"],
                 "message": "Tell Lola how many cases to order (Edit), then it goes for approval."}
-    return "purchase_order", {
+    supplier_email = str(edits.get("to") or "").strip()
+    if supplier_email and not _EMAIL_ADDRESS.fullmatch(supplier_email):
+        return {"status": "needs_edit", "fields": ["to"],
+                "message": "Check the supplier's email address (Edit)."}
+    content = {
         "item_id": item_id,
         "product_name": product_name,
         "qty": int(qty_dec),
         "notes": str(edits.get("notes") or "Drafted from a Lola low-stock alert")[:500],
     }
+    # The supplier email the approver reviews; sent only after approval.
+    from app.actions.outbound_email import compose_purchase_order_email
+    content.update(compose_purchase_order_email(
+        product_name=product_name, qty=content["qty"], notes=content["notes"],
+        supplier_email=supplier_email))
+    return "purchase_order", content
 
 
 async def _queue_draft(db, user: dict, item: dict, action_type: str, content: dict) -> dict:

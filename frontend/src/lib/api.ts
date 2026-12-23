@@ -305,6 +305,31 @@ export interface ActionApprovalResult {
   already_processed?: boolean;
 }
 
+/** Body of POST /api/actions/approve/{id}. */
+export interface ActionApprovalRequest {
+  edited_content?: Record<string, unknown>;
+  /** The approver agreed to share the money amounts in this message with its outside recipient. */
+  financial_disclosure_approved?: boolean;
+}
+
+export type DeliveryStatus =
+  | 'not_queued' | 'queued' | 'paused' | 'sending' | 'retrying'
+  | 'sent' | 'failed' | 'needs_check' | 'unknown';
+
+/** One approved draft and whether its email went out (GET /api/actions/recent). */
+export interface RecentDelivery {
+  draft_id: string;
+  action_type: string;
+  recipient: string;
+  subject: string;
+  approved_at: string | null;
+  delivery_status: DeliveryStatus;
+  reason_code: string | null;
+  attempts: number;
+  next_attempt_at: string | null;
+  sent_at: string | null;
+}
+
 export interface AgentStatus {
   connected: boolean;
   last_seen: string | null;
@@ -711,8 +736,9 @@ export const api = {
 
   actions: {
     pending: () => api.get<{ drafts: Draft[] }>('/api/actions/pending'),
-    approve: (id: string, edits?: Record<string, unknown>) =>
+    approve: (id: string, edits?: ActionApprovalRequest) =>
       api.post<ActionApprovalResult>(`/api/actions/approve/${id}`, edits ?? {}),
+    recent:  () => api.get<{ items: RecentDelivery[]; automation_paused: boolean }>('/api/actions/recent'),
     reject:  (id: string, reason?: string) =>
       api.post<void>(`/api/actions/reject/${id}`, { reason: reason ?? 'Rejected by user' }),
   },

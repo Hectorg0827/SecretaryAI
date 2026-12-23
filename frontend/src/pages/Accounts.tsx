@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { TrendingUp, TrendingDown, AlertTriangle, Clock, Search, Users } from 'lucide-react';
 import { api, Account } from '../lib/api';
+import { isQuickBooksNotConnected } from '../lib/quickbooks';
+import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { Badge } from '../components/ui/Badge';
 import { AccountDetail } from '../components/accounts/AccountDetail';
 
@@ -61,6 +63,7 @@ export function Accounts() {
   const [accounts, setAccounts]           = useState<Account[]>([]);
   const [loading,  setLoading]            = useState(true);
   const [loadError, setLoadError]          = useState(false);
+  const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const [reload, setReload]               = useState(0);
   const [total, setTotal]                 = useState<number | null>(null);
   const [search,   setSearch]             = useState('');
@@ -72,6 +75,7 @@ export function Accounts() {
     let current = true;
     setLoading(true);
     setLoadError(false);
+    setNeedsQuickBooks(false);
     api.accounts.list()
       .then((r) => {
         if (!r || !Array.isArray(r.accounts) || !Number.isSafeInteger(r.total) || r.total < r.accounts.length) {
@@ -82,8 +86,9 @@ export function Accounts() {
           setTotal(r.total);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (current) {
+          setNeedsQuickBooks(isQuickBooksNotConnected(error));
           setAccounts([]);
           setTotal(null);
           setLoadError(true);
@@ -149,6 +154,8 @@ export function Accounts() {
       <div className="flex-1 overflow-auto">
         {loading ? (
           <div className="flex items-center justify-center h-40 text-slate-400 text-sm">Loading…</div>
+        ) : needsQuickBooks ? (
+          <ConnectQuickBooks />
         ) : loadError ? (
           <div role="alert" className="flex flex-col items-center justify-center h-40 gap-3 text-sm text-slate-600">
             <p>Accounts could not be loaded. Please try again.</p>

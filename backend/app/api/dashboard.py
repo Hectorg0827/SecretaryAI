@@ -15,6 +15,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.connectors.errors import QuickBooksNotConnected
 from app.api.deps import get_adapter, get_db
 from app.connectors.unified_adapter import read_invoice_summaries
 from app.auth.rbac import get_current_user, require_permission, ROLE_PERMISSIONS
@@ -135,6 +136,8 @@ async def get_dashboard_summary(
         try:
             cached_payload = await compute_dashboard_payload(adapter)
         except SnapshotSourceUnavailable as exc:
+            if isinstance(exc.__cause__, QuickBooksNotConnected):
+                raise exc.__cause__
             log.warning("Dashboard summary source unavailable")
             raise HTTPException(
                 status_code=503,

@@ -12,6 +12,7 @@ Decision logic:
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from app.connectors.errors import QuickBooksNotConnected
 from app.connectors.base import Customer, Invoice, InventoryItem, Payment, PurchaseOrder, QuickBooksAdapter
 from app.connectors.qb_desktop import QBDesktopAdapter
 from app.connectors.qb_online import QBOnlineAdapter
@@ -222,12 +223,12 @@ class UnifiedDataAdapter:
 
     async def get_all_customers(self) -> list[Customer]:
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.get_customers()
 
     async def get_orders_last_n_days(self, days: int = 30) -> list[Invoice]:
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         date_to = date.today()
         date_from = date_to - timedelta(days=days)
         return await self._qb.get_invoices(date_from, date_to)
@@ -239,7 +240,7 @@ class UnifiedDataAdapter:
         product line detail. Desktop still uses its existing strict source.
         """
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         date_to = date.today()
         date_from = date_to - timedelta(days=days)
         if isinstance(self._qb, QBOnlineAdapter):
@@ -249,7 +250,7 @@ class UnifiedDataAdapter:
 
     async def get_inventory_qb(self) -> list[InventoryItem]:
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.get_inventory()
 
     async def get_qbo_bill_read_only(self, bill_id: str) -> dict:
@@ -385,7 +386,7 @@ class UnifiedDataAdapter:
         whether the Sales Rep field is configured. Nothing is written.
         """
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         current_invoices = await self._qb.get_invoices(*current)
         prior_invoices = await self._qb.get_invoices(*prior)
         if isinstance(self._qb, QBOnlineAdapter):
@@ -413,7 +414,7 @@ class UnifiedDataAdapter:
         QuickBooks Desktop has no brand hint here, so brand is None for it.
         """
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         if isinstance(self._qb, QBOnlineAdapter):
             return await self._qb.get_item_brand_hints()
         return {
@@ -439,11 +440,11 @@ class UnifiedDataAdapter:
             return "quickbooks_online"
         if isinstance(self._qb, QBDesktopAdapter):
             return "quickbooks_desktop"
-        raise RuntimeError("No QB connector configured")
+        raise QuickBooksNotConnected()
 
     async def _finance_read(self, method: str, *args):
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         reader = getattr(self._qb, method, None)
         if reader is None:
             raise RuntimeError("This QuickBooks connection cannot provide that finance data")
@@ -473,12 +474,12 @@ class UnifiedDataAdapter:
     async def get_invoices_between(self, date_from: date, date_to: date) -> list[Invoice]:
         """Full invoices (with product lines) issued in [date_from, date_to]."""
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.get_invoices(date_from, date_to)
 
     async def get_purchase_orders(self) -> list[PurchaseOrder]:
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.get_purchase_orders()
 
     async def create_purchase_order(
@@ -490,7 +491,7 @@ class UnifiedDataAdapter:
     ) -> PurchaseOrder:
         """Create a PO in QuickBooks (Desktop or Online)."""
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.create_purchase_order(
             vendor_id=vendor_id,
             line_items=line_items,
@@ -505,7 +506,7 @@ class UnifiedDataAdapter:
     ) -> Invoice:
         """Update invoice status in QuickBooks (currently supports 'void')."""
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.update_invoice_status(invoice_id=invoice_id, status=status)
 
     async def create_payment(
@@ -518,7 +519,7 @@ class UnifiedDataAdapter:
     ) -> Payment:
         """Record a customer payment in QuickBooks."""
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         from decimal import Decimal
         return await self._qb.create_payment(
             customer_id=customer_id,

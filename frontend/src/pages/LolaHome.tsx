@@ -13,6 +13,7 @@ import { BRAND_LABELS } from '../lib/brand';
 import { useAuth } from '../hooks/useAuth';
 import { useLolaVoiceStore } from '../stores/lolaVoiceStore';
 import { api, type DashboardSummary } from '../lib/api';
+import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
 import { useServerModules } from '../lib/modules';
@@ -70,6 +71,7 @@ export function LolaHome() {
   const [preferenceKey, setPreferenceKey] = useState<string | null>(null);
   const [voiceGreeting, setVoiceGreeting] = useState(false);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const [snapshotLoading, setSnapshotLoading] = useState(canReadSnapshot);
   const [prompt, setPrompt] = useState('');
   const [conversationActive, setConversationActive] = useState(false);
@@ -112,8 +114,10 @@ export function LolaHome() {
     let cancelled = false;
     api.dashboard.summary().then((value) => {
       if (!cancelled) setSummary(verifiedDashboardSummary(value));
-    }).catch(() => {
-      if (!cancelled) setSummary(null);
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      setSummary(null);
+      setNeedsQuickBooks(isQuickBooksNotConnected(error));
     }).finally(() => {
       if (!cancelled) setSnapshotLoading(false);
     });
@@ -318,7 +322,7 @@ export function LolaHome() {
               <div className="lola-home__source-line" role="status">
                 {snapshotLoading ? t('home.checkingSnapshot') : summary
                   ? `${t('home.snapshotLine', { time: freshness ?? t('home.timeUnavailable') })} ${stale ? t('home.staleNote') : t('home.currentNote')}`
-                  : t('home.snapshotUnavailable')}
+                  : needsQuickBooks ? t('quickbooks.notConnectedTitle') : t('home.snapshotUnavailable')}
               </div>
             )}
             {tiles.length > 0 && <div className="lola-home__stat-grid">

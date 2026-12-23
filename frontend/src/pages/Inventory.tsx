@@ -3,6 +3,8 @@ import clsx from 'clsx';
 import { Package, AlertTriangle, XCircle, ShoppingCart, Search, Loader2, CheckCircle2, TrendingUp } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api, InventoryAlert } from '../lib/api';
+import { isQuickBooksNotConnected } from '../lib/quickbooks';
+import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { useAuth } from '../hooks/useAuth';
 import { ForecastPanel } from '../components/inventory/ForecastPanel';
 
@@ -126,6 +128,7 @@ export function Inventory() {
   const [items,    setItems]    = useState<InventoryItem[]>([]);
   const [loading,  setLoading]  = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [reload, setReload] = useState(0);
   const [forecastItem, setForecastItem] = useState<{ id: string; name: string } | null>(null);
@@ -138,6 +141,7 @@ export function Inventory() {
     let current = true;
     setLoading(true);
     setLoadError(null);
+    setNeedsQuickBooks(false);
     setProgress(null);
     loadAllInventory((loaded, total) => { if (current) setProgress({ loaded, total }); })
       .then((all) => { if (current) setItems(all); })
@@ -146,6 +150,7 @@ export function Inventory() {
         // A failed read is an outage, never an empty "all healthy" list, and
         // a partly loaded list is never shown as the whole inventory.
         setItems([]);
+        setNeedsQuickBooks(isQuickBooksNotConnected(err));
         setLoadError(err instanceof Error && err.message ? err.message : 'Inventory is unavailable right now.');
       })
       .finally(() => { if (current) setLoading(false); });
@@ -230,6 +235,8 @@ export function Inventory() {
               ? `Loading products… ${progress.loaded.toLocaleString()} of ${progress.total.toLocaleString()}`
               : 'Loading…'}
           </div>
+        ) : needsQuickBooks ? (
+          <ConnectQuickBooks />
         ) : loadError ? (
           <div className="p-6">
             <div role="alert" className="flex gap-2 items-start rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

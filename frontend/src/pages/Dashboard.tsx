@@ -14,6 +14,8 @@ import { WeeklyReport } from '../components/dashboard/WeeklyReport';
 import { ChatDrawer } from '../components/chat/ChatDrawer';
 import { SkeletonCard } from '../components/ui/Skeleton';
 import { api, DashboardSummary } from '../lib/api';
+import { isQuickBooksNotConnected } from '../lib/quickbooks';
+import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useAuth } from '../hooks/useAuth';
 import { localeFor, tr, useT } from '../lib/i18n';
@@ -21,6 +23,7 @@ import { localeFor, tr, useT } from '../lib/i18n';
 export function Dashboard() {
   const { t, lang } = useT();
   const [summary, setSummary]       = useState<DashboardSummary | null>(null);
+  const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const [loading, setLoading]       = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError]   = useState(false);
@@ -31,14 +34,16 @@ export function Dashboard() {
     const requestId = ++summaryRequest.current;
     setLoading(true);
     setLoadError(false);
+    setNeedsQuickBooks(false);
     try {
       const s = verifiedDashboardSummary(await api.dashboard.summary());
       if (requestId !== summaryRequest.current) return;
       if (!s) throw new Error(tr('dash.summaryIncomplete'));
       setSummary(s);
-    } catch {
+    } catch (error) {
       if (requestId === summaryRequest.current) {
         setSummary(null);
+        setNeedsQuickBooks(isQuickBooksNotConnected(error));
         setLoadError(true);
       }
     } finally {
@@ -124,7 +129,8 @@ export function Dashboard() {
 
       {/* Main grid */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 pt-4">
-        {loadError && <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+        {needsQuickBooks && <ConnectQuickBooks />}
+        {loadError && !needsQuickBooks && <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           {t('dash.loadError')}
           <button onClick={handleRefresh} className="ml-2 inline-flex min-h-6 items-center underline font-semibold" disabled={refreshing}>{t('common.retry')}</button>
         </div>}

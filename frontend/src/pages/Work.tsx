@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../lib/api';
+import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { approvalNotice } from '../lib/approvalStatus';
 import { useAuth } from '../hooks/useAuth';
 
@@ -248,7 +249,10 @@ export default function Work() {
           payload:  { item_id: item.item_id, product_name: item.product_name },
         });
       }
-    } catch { failures.push('Inventory'); }
+    } catch (error) {
+      // Not connected yet means nothing to suggest, not a failed read.
+      if (!isQuickBooksNotConnected(error)) failures.push('Inventory');
+    }
 
     // Sort: overdue → today → high priority
     next.sort((a, b) => {

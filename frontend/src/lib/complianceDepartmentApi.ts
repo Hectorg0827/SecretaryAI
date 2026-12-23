@@ -68,7 +68,41 @@ export interface ExciseDraft {
   grand_total_tax_due: string | null;
 }
 
+export type RecallStatus = 'open' | 'investigating' | 'notifying' | 'retrieving' | 'closed';
+
+export interface Recall {
+  id: string;
+  sku: string;
+  lot_code: string;
+  reason: string;
+  severity: 'undetermined' | 'low' | 'medium' | 'high';
+  status: RecallStatus;
+  affected: {
+    traceability_connected: boolean;
+    shipments: { customer_id: string; customer_name: string; invoice_ref: string; shipped_on: string; quantity_cases: string }[];
+  };
+  steps: { label: string; done: boolean }[];
+  opened_at: string;
+  closed_at: string | null;
+}
+
+export interface RecallEvent {
+  event_type: string;
+  from_status: string | null;
+  to_status: string | null;
+  note: string;
+  created_at: string;
+}
+
 export const complianceDepartmentApi = {
+  recalls: () => api.get<{ recalls: Recall[] }>(`${BASE}/recalls`),
+  openRecall: (body: { sku: string; lot_code: string; reason: string; severity: string }) =>
+    api.post<Recall>(`${BASE}/recalls`, body),
+  recallStatus: (id: string, body: { status: RecallStatus; note: string }) =>
+    api.post<Recall>(`${BASE}/recalls/${id}/status`, body),
+  recallStep: (id: string, body: { step: number; done: boolean }) =>
+    api.post<Recall>(`${BASE}/recalls/${id}/steps`, body),
+  recallHistory: (id: string) => api.get<{ events: RecallEvent[] }>(`${BASE}/recalls/${id}/history`),
   listRules: (jurisdiction?: string) =>
     api.get<RulebookList>(`${BASE}/rulebook/rules${jurisdiction ? `?jurisdiction=${encodeURIComponent(jurisdiction)}` : ''}`),
   verifyRule: (id: string, body: { source_url: string; note: string; value_decimal?: string; value_text?: string }) =>

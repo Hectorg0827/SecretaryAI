@@ -155,6 +155,8 @@ Production receives **one exact, version-ordered 56-file set** (verified automat
 
 ## Part B — Create the 5 production services (Railway)
 
+> **Already done (checked 2026-12-23).** `SecretaryAI-Production` has all five services online. They follow the default branch, so **merging a pull request updates the live server automatically**, without waiting for GitHub's checks. Apply any database migration a change needs before merging it.
+
 Production runs **five** services inside one new Railway project: **Redis**, **Server (`api`)**, **Background Worker (`worker`)**, **Scheduler (`beat`)**, and **Website (`web`)**.
 
 1. **[You]** Go to **railway.app**, sign in, and confirm a payment card is attached (**Workspace Settings → Billing**).
@@ -236,6 +238,21 @@ Only the website's sign-up page uses this login. Keeping it off `worker` and `be
 | `SECRETARYAI_REGISTRAR_DATABASE_URL` | `postgresql://secretary_registrar.<PROD_REF>:REGISTRAR_DB_PASSWORD@<POOLER_HOST>:6543/postgres` | Restricted sign-up login from Part A Step A3.4 |
 
 The app refuses to start in production with the sign-up login switched on unless `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` is `true`, and it only talks to the sign-up login over an encrypted connection.
+
+#### Send-only login — **`worker` service only**
+Approved customer replies, purchase orders and payment reminders stay queued until this is set.
+1. **[You]** In your password manager, generate a new password (letters and numbers only).
+2. **[You]** In Supabase (production) → **SQL Editor** → **New query**, run this with your password inside the quotes, then delete the query:
+   ```sql
+   ALTER ROLE secretary_executor WITH LOGIN PASSWORD 'PASTE_EXECUTOR_DB_PASSWORD_HERE';
+   ```
+3. **[You]** In Railway, click **`worker`** → **Variables** → **New Variable**, and add this one (not in Shared Variables):
+
+| Variable | Exact value to enter |
+|---|---|
+| `SECRETARYAI_EXECUTION_DATABASE_URL` | `postgresql://secretary_executor.<PROD_REF>:EXECUTOR_DB_PASSWORD@<POOLER_HOST>:5432/postgres?sslmode=require` |
+
+Use port `5432` (Supabase's session pooler), not `6543`: this connection uses prepared statements, which the transaction pooler doesn't support.
 
 #### Web addresses & version 1 module switches
 | Variable | Exact value to enter | Why |

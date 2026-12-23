@@ -68,7 +68,8 @@ logs/
 *.key
 *.p12
 *.pfx
-.claude/
+.claude/*
+!.claude/settings.json
 
 # Local Redis snapshots written by test runs
 dump.rdb

@@ -29,6 +29,7 @@ import { Tasks } from './pages/Tasks';
 import { Knowledge } from './pages/Knowledge';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { FinancePlanning } from './pages/FinancePlanning';
+import { CustomFeatures } from './pages/CustomFeatures';
 import { TeamLink } from './pages/TeamLink';
 import { SalesDesk } from './pages/SalesDesk';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
@@ -198,6 +199,14 @@ function AppShell() {
           />
           {/* Every active team member can ask and answer; the server re-checks each request. */}
           <Route path="/team-link" element={<TeamLink />} />
+          <Route
+            path="/custom-features"
+            element={
+              <RoleGuard roles={['owner', 'manager']}>
+                <CustomFeatures />
+              </RoleGuard>
+            }
+          />
           <Route path="/account-security" element={<ChangePassword />} />
           <Route
             path="/logistics"

@@ -105,7 +105,7 @@ def staging(monkeypatch):
 async def test_owner_changes_staff_role_and_stale_role_session_is_denied(staging, monkeypatch):
     from app.auth.jwt import password_session_version
     monkeypatch.setattr(gate6c, "get_db", lambda: staging)
-    monkeypatch.setattr(gate6c, "is_token_revoked", lambda _jti: False)
+    monkeypatch.setattr(gate6c, "is_token_revoked", lambda _jti, _iat=None: False)
     old_payload = {"sub": STAFF, "company_id": COMPANY, "role": "manager", "jti": "old-token",
                    "pwd": password_session_version(STAFF, "test-staff-hash")}
     assert gate6c._session_check(old_payload) is None
@@ -127,7 +127,7 @@ async def test_owner_changes_staff_role_and_stale_role_session_is_denied(staging
 async def test_owner_soft_removal_blocks_existing_session(staging, monkeypatch):
     from app.auth.jwt import password_session_version
     monkeypatch.setattr(gate6c, "get_db", lambda: staging)
-    monkeypatch.setattr(gate6c, "is_token_revoked", lambda _jti: False)
+    monkeypatch.setattr(gate6c, "is_token_revoked", lambda _jti, _iat=None: False)
     payload = {"sub": STAFF, "company_id": COMPANY, "role": "manager", "jti": "old-token",
                "pwd": password_session_version(STAFF, "test-staff-hash")}
     result = await team.deactivate_team_member(UUID(STAFF), ACTOR)

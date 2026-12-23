@@ -63,7 +63,7 @@ def setup(monkeypatch):
     revoked = set()
     monkeypatch.setattr(gate6c, "get_settings", lambda: SimpleNamespace(secretaryai_deployment_env="staging"))
     monkeypatch.setattr(gate6c, "get_db", lambda: db)
-    monkeypatch.setattr(gate6c, "is_token_revoked", lambda jti: jti in revoked)
+    monkeypatch.setattr(gate6c, "is_token_revoked", lambda jti, _iat=None: jti in revoked)
     app = FastAPI()
     app.add_middleware(FinanceRoleBoundaryMiddleware)
     app.add_middleware(gate6c.ActiveSessionBoundaryMiddleware)
@@ -183,7 +183,7 @@ def test_database_outage_fails_closed_without_sensitive_response(setup):
 
 def test_revocation_outage_fails_closed(setup, monkeypatch):
     client, _, _ = setup
-    def offline(_jti):
+    def offline(_jti, _iat=None):
         raise RuntimeError("Redis unavailable")
     monkeypatch.setattr(gate6c, "is_token_revoked", offline)
     assert _get(client, _token()).status_code == 503
@@ -233,7 +233,7 @@ def test_global_app_runs_rate_limiter_before_session_lookup():
 
 def test_revocation_outage_logs_stage_and_type_only(setup, monkeypatch, caplog):
     client, _, _ = setup
-    def offline(_jti):
+    def offline(_jti, _iat=None):
         raise RuntimeError("Redis unavailable at redis://secret-host:6379")
     monkeypatch.setattr(gate6c, "is_token_revoked", offline)
     with caplog.at_level("WARNING", logger=gate6c.__name__):

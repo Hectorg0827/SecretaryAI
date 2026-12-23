@@ -17,7 +17,7 @@ Recovery objectives, backup scope, and a restore drill for SecretaryAI.
 Encryption at rest is provided by the managed providers; integration tokens are
 additionally app-encrypted before storage.
 
-**Security prerequisite:** fail-closed JWT checks prevent access while Redis is down, but a Redis restart with an empty blacklist can resurrect a previously revoked unexpired token. Before GA, verify your production Redis vendor has durable AOF/persistence and test that a revoked token stays revoked after a Redis restart. If this cannot be guaranteed, move the revocation ledger to durable database storage instead. This has not been verified and defect #54 remains open pending that proof.
+**Security prerequisite:** JWT checks refuse access while Redis is down. After a Redis restart, sessions issued before the restart are refused too, because their logout records may be lost; everyone signs in again (defect #54, `tests/test_session_revocation_real_redis.py`). This relies on the server's `INFO` uptime, so the Redis service must support `INFO`, use the `noeviction` policy, and never be flushed (`FLUSHALL`) or restored from a snapshot without a restart. A failover to a replica that was already running is not detected; use a single Redis instance.
 
 ## Enabling backups (owner action)
 1. Supabase → Database → **Backups**: confirm daily backups; enable **PITR** on

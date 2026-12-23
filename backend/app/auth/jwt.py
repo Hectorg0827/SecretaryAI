@@ -4,6 +4,10 @@ JWT session token management with JTI-based revocation.
 On logout, the token's JTI (unique ID) is written to Redis for as long as the
 token could still be used OR refreshed: its remaining lifetime plus the
 refresh window. get_current_user and /auth/refresh check the blacklist.
+
+Redis can lose recent writes when it restarts, so a restarted store cannot
+prove that an older session was never logged out. Sessions issued before the
+running Redis started are therefore refused and the user signs in again.
 """
 import uuid
 import logging
@@ -22,6 +26,9 @@ settings = get_settings()
 ALGORITHM = "HS256"
 
 _REVOKE_PREFIX = "jwt_revoked:"
+# Token iat and Redis uptime are both whole seconds; sessions issued this close
+# to a Redis start are treated as older than it.
+_STORE_START_MARGIN_SECONDS = 2
 log = logging.getLogger(__name__)
 
 
@@ -43,10 +50,12 @@ def _revocation_alarm(operation: str, exc: Exception) -> None:
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (
+    now = datetime.now(timezone.utc)
+    to_encode["exp"] = now + (
         expires_delta or timedelta(minutes=settings.access_token_expire_minutes)
     )
-    to_encode["exp"] = expire
+    # Compared with the Redis start time by is_token_revoked().
+    to_encode.setdefault("iat", int(now.timestamp()))
     to_encode.setdefault("jti", str(uuid.uuid4()))  # unique token ID for revocation
     # Token *scope* separates full user sessions ("access") from special-purpose
     # tokens minted with the same key (2FA pre-auth "2fa_pending", long-lived
@@ -123,12 +132,27 @@ def revoke_token(token: str) -> None:
         raise RevocationStoreUnavailable("Redis revocation store unavailable") from exc
 
 
-def is_token_revoked(jti: str) -> bool:
-    """Return True if the JTI is on the Redis blacklist."""
+def _predates_revocation_store(client, issued_at: Optional[int]) -> bool:
+    """True when the running Redis cannot vouch for a session this old.
+
+    A logout recorded before Redis last started may have been lost with it.
+    A missing issue time is treated as too old.
+    """
+    if isinstance(issued_at, bool) or not isinstance(issued_at, int):
+        return True
+    uptime = int(client.info("server")["uptime_in_seconds"])
+    store_started_at = datetime.now(timezone.utc).timestamp() - uptime
+    return issued_at < store_started_at + _STORE_START_MARGIN_SECONDS
+
+
+def is_token_revoked(jti: str, issued_at: Optional[int] = None) -> bool:
+    """True if the JTI is blacklisted, or was issued before Redis last started."""
     try:
         import redis as redis_lib
         r = redis_lib.from_url(settings.redis_url, decode_responses=True)
-        return r.exists(f"{_REVOKE_PREFIX}{jti}") == 1
+        if r.exists(f"{_REVOKE_PREFIX}{jti}") == 1:
+            return True
+        return _predates_revocation_store(r, issued_at)
     except Exception as exc:
         _revocation_alarm("is_token_revoked", exc)
         raise RevocationStoreUnavailable("Redis revocation store unavailable") from exc

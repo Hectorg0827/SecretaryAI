@@ -280,17 +280,19 @@ for a public launch.
   one gets in (check 8).
 - [ ] **4.5 You — one real card payment,** and the money shows in Stripe
   (check 9). It can be your own card, refunded afterwards.
-- [ ] **4.6 Claude — close the 4 known open bugs** (check 13; listed in
-  `docs/PRODUCTION_READINESS.md`):
-  - **#53:** prove it on the live server with two copies running, or keep
-    computer-use switched off.
-  - **#54:** prove what happens when Redis goes down.
-  - **#55:** confirm no connector secrets are stored as plain text in
-    production.
-  - **#56:** keep QuickBooks write tasks blocked.
+- [x] **4.6 Claude — close the 4 known open bugs** (check 13; listed in
+  `docs/PRODUCTION_READINESS.md`). Done 2026-12-23, proven with real Redis and
+  two server copies on a test machine, not on the live server:
+  - **#53:** approvals work across two server copies. Computer-use stays
+    switched off in version 1.
+  - **#54:** when Redis goes down nobody gets in, and after it restarts
+    everyone signs in again, so a logged-out session can't come back.
+  - **#55:** no plain-text connector secrets in production or staging, and the
+    database refuses them.
+  - **#56:** QuickBooks write tasks stay blocked.
 
 > **Ready-to-paste instruction (Phase 4):**
-> Read `docs/ACTION_PLAN_TO_LAUNCH.md` and do steps 4.1 and 4.6 against the
+> Read `docs/ACTION_PLAN_TO_LAUNCH.md` and do step 4.1 against the
 > production server `https://api.<your domain>`. Use only test accounts you
 > create, read QuickBooks only, and report each check as passed or failed with
 > evidence.
@@ -335,7 +337,7 @@ Turn modules on one at a time, each with its own proof:
 | 10 | Terms and Privacy published and linked | ❌ drafts only | Phase 5 |
 | 11 | Automated tests green on the default branch | ✅ green on `claude/secretaryai-tech-spec-lqBZj` (`79fa6399`) | Phase 1 (Done) |
 | 12 | Signed installers, no security warning | ❌ needs certificates | Phase 3 |
-| 13 | Serious known bugs closed | 🟡 fixes written, not proven | Phase 4 |
+| 13 | Serious known bugs closed | ✅ closed 2026-12-23 (`docs/PRODUCTION_READINESS.md`) | Phase 4 (Done) |
 | 14 | Backup restore drill done | ❌ not done | Phase 2 |
 | 15 | Someone is alerted when the server is down | ❌ | Phase 2 |
 

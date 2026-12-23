@@ -4,6 +4,7 @@ import { Truck, ClipboardList, FileText, PackageCheck, Warehouse, Undo2, Wrench,
 
 import { ReorderQueue } from '../components/logistics/ReorderQueue';
 import { StockPlanning } from '../components/logistics/StockPlanning';
+import { ParcelLookup } from '../components/logistics/ParcelLookup';
 import { ShipmentControlTower } from '../components/logistics/ShipmentControlTower';
 import { PurchaseCoveragePanel } from '../components/logistics/PurchaseCoveragePanel';
 import { PurchasingRecords } from '../components/logistics/PurchasingRecords';
@@ -133,6 +134,7 @@ function LogisticsWorkspace() {
             <div className="p-4 sm:p-6 space-y-4">
               <PurchaseCoveragePanel />
               <ShipmentControlTower />
+              <ParcelLookup />
             </div>
           )}
 

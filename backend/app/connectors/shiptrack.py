@@ -9,9 +9,16 @@ Company config keys (optional — only needed for authenticated endpoints):
 """
 from __future__ import annotations
 import logging
+import re
 from typing import Optional
 
 log = logging.getLogger(__name__)
+
+
+def clean_tracking_number(raw: str) -> Optional[str]:
+    """Letters and digits only: the number becomes part of a carrier web address."""
+    value = re.sub(r"[\s-]", "", raw or "").upper()
+    return value if re.fullmatch(r"[A-Z0-9]{8,39}", value) else None
 
 
 class ShipTrackConnector:
@@ -69,60 +76,99 @@ class ShipTrackConnector:
                 # Return a stub when credentials aren't configured
                 return self._stub_result(tracking_number, carrier)
         except Exception as exc:
-            log.error("Track %s (%s) failed: %s", tracking_number, carrier, exc)
-            return self._stub_result(tracking_number, carrier, error=str(exc))
+            log.error("Tracking with %s failed: %s", carrier, type(exc).__name__)
+            return self._stub_result(
+                tracking_number, carrier,
+                error=f"{carrier.upper()} has no answer for this number right now. "
+                      "Check the number and try again.")
+
+    async def check_access(self, carrier: str) -> None:
+        """Raise KeysRejected when the carrier refuses these keys. Tracks nothing."""
+        import httpx
+        from app.utils.provider_check import KeysRejected
+        async with httpx.AsyncClient() as client:
+            if carrier == "fedex":
+                resp = await self._fedex_token(client)
+            elif carrier == "ups":
+                resp = await self._ups_token(client)
+            else:
+                # DHL has no sign-in step. A made-up number answers "not found"
+                # when the key is good and "unauthorized" when it is not.
+                resp = await client.get("https://api-eu.dhl.com/track/shipments",
+                                        params={"trackingNumber": "0000000000"},
+                                        headers={"DHL-API-Key": self._dhl_key}, timeout=15)
+                if resp.status_code in (400, 404):
+                    return
+        if resp.status_code in (400, 401, 403):
+            raise KeysRejected(f"{carrier.upper()} did not accept these keys")
+        resp.raise_for_status()
+
+    async def _fedex_token(self, client):
+        return await client.post(
+            "https://apis.fedex.com/oauth/token",
+            data={"grant_type": "client_credentials", "client_id": self._fedex_key,
+                  "client_secret": self._fedex_secret},
+            timeout=10,
+        )
+
+    async def _ups_token(self, client):
+        import base64
+        creds = base64.b64encode(f"{self._ups_id}:{self._ups_secret}".encode()).decode()
+        return await client.post(
+            "https://onlinetools.ups.com/security/v1/oauth/token",
+            headers={"Authorization": f"Basic {creds}",
+                     "Content-Type": "application/x-www-form-urlencoded"},
+            data={"grant_type": "client_credentials"},
+            timeout=10,
+        )
 
     async def _track_fedex(self, tn: str) -> dict:
         import httpx
         # FedEx OAuth2 token
         async with httpx.AsyncClient() as client:
-            tok_resp = await client.post(
-                "https://apis.fedex.com/oauth/token",
-                data={"grant_type": "client_credentials", "client_id": self._fedex_key, "client_secret": self._fedex_secret},
-                timeout=10,
-            )
+            tok_resp = await self._fedex_token(client)
             tok_resp.raise_for_status()
             token = tok_resp.json()["access_token"]
 
             track_resp = await client.post(
                 "https://apis.fedex.com/track/v1/trackingnumbers",
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                json={"trackingInfo": [{"trackingNumberInfo": {"trackingNumber": tn}}]},
+                # FedEx returns scan history only when it is asked for.
+                json={"includeDetailedScans": True,
+                      "trackingInfo": [{"trackingNumberInfo": {"trackingNumber": tn}}]},
                 timeout=15,
             )
             track_resp.raise_for_status()
             data = track_resp.json()
 
         pkg = data.get("output", {}).get("completeTrackResults", [{}])[0].get("trackResults", [{}])[0]
-        status = pkg.get("latestStatusDetail", {})
+        if pkg.get("error"):
+            raise ValueError("FedEx reported no result for this number")
+        status = pkg.get("latestStatusDetail") or {}
         events = [
             {
                 "timestamp": e.get("date", ""),
-                "location": e.get("scanLocation", {}).get("city", ""),
+                "location": (e.get("scanLocation") or {}).get("city", ""),
                 "description": e.get("eventDescription", ""),
             }
-            for e in pkg.get("dateAndTimes", [])
+            for e in pkg.get("scanEvents") or []
         ]
+        estimated = next((d.get("dateTime", "") for d in pkg.get("dateAndTimes") or []
+                          if d.get("type") == "ESTIMATED_DELIVERY"), "")
         return {
             "tracking_number": tn,
             "carrier": "fedex",
             "status": status.get("code", "unknown"),
             "description": status.get("description", ""),
-            "estimated_delivery": pkg.get("estimatedDeliveryTimeWindow", {}).get("window", {}).get("ends", ""),
-            "last_location": pkg.get("lastUpdateTime", ""),
+            "estimated_delivery": estimated,
+            "last_location": (status.get("scanLocation") or {}).get("city", ""),
             "events": events,
         }
 
     async def _track_ups(self, tn: str) -> dict:
-        import httpx, base64
-        creds = base64.b64encode(f"{self._ups_id}:{self._ups_secret}".encode()).decode()
+        import httpx
         async with httpx.AsyncClient() as client:
-            tok_resp = await client.post(
-                "https://onlinetools.ups.com/security/v1/oauth/token",
-                headers={"Authorization": f"Basic {creds}", "Content-Type": "application/x-www-form-urlencoded"},
-                data={"grant_type": "client_credentials"},
-                timeout=10,
-            )
+            tok_resp = await self._ups_token(client)
             tok_resp.raise_for_status()
             token = tok_resp.json()["access_token"]
 
@@ -151,7 +197,8 @@ class ShipTrackConnector:
         import httpx
         async with httpx.AsyncClient() as client:
             resp = await client.get(
-                f"https://api-eu.dhl.com/track/shipments?trackingNumber={tn}",
+                "https://api-eu.dhl.com/track/shipments",
+                params={"trackingNumber": tn},
                 headers={"DHL-API-Key": self._dhl_key},
                 timeout=15,
             )

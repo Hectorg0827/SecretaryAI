@@ -98,19 +98,22 @@ class UnifiedDataAdapter:
             )
 
         # Shopify connector
-        if cfg.get("shopify_shop_domain") and cfg.get("shopify_access_token"):
+        if cfg.get("shopify_shop_domain") and (
+                cfg.get("shopify_access_token") or cfg.get("shopify_client_secret")):
             self._shopify = ShopifyConnector(
                 shop_domain=cfg["shopify_shop_domain"],
-                access_token=cfg["shopify_access_token"],
+                access_token=cfg.get("shopify_access_token") or "",
+                client_id=cfg.get("shopify_client_id") or "",
+                client_secret=cfg.get("shopify_client_secret") or "",
             )
 
         # Shipment tracking connector (credentials optional)
         self._shiptrack = ShipTrackConnector(
-            fedex_api_key=cfg.get("fedex_api_key", ""),
-            fedex_secret_key=cfg.get("fedex_secret_key", ""),
-            ups_client_id=cfg.get("ups_client_id", ""),
-            ups_client_secret=cfg.get("ups_client_secret", ""),
-            dhl_api_key=cfg.get("dhl_api_key", ""),
+            fedex_api_key=cfg.get("fedex_api_key") or "",
+            fedex_secret_key=cfg.get("fedex_secret_key") or "",
+            ups_client_id=cfg.get("ups_client_id") or "",
+            ups_client_secret=cfg.get("ups_client_secret") or "",
+            dhl_api_key=cfg.get("dhl_api_key") or "",
         )
 
         # Computer Use Engine — kept as last-resort fallback inside AccessRouter

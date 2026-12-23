@@ -4,7 +4,8 @@ Pulls orders and products to enrich QB data with e-commerce context.
 
 Company config keys:
   shopify_shop_domain  (e.g. "mystore.myshopify.com")
-  shopify_access_token
+  shopify_client_id + shopify_client_secret  (apps made since January 2026)
+  shopify_access_token                       (older custom apps)
 """
 from __future__ import annotations
 import logging
@@ -15,13 +16,49 @@ log = logging.getLogger(__name__)
 
 
 class ShopifyConnector:
-    def __init__(self, shop_domain: str, access_token: str):
+    def __init__(self, shop_domain: str, access_token: str = "",
+                 client_id: str = "", client_secret: str = ""):
         self._shop = shop_domain.rstrip("/")
         self._token = access_token
+        self._client_id = client_id
+        self._client_secret = client_secret
         self._base = f"https://{self._shop}/admin/api/2024-01"
 
-    def _headers(self) -> dict:
+    async def _headers(self) -> dict:
+        """Request headers, exchanging the app's ID and secret for a 24-hour token if needed."""
+        if not self._token:
+            import httpx
+            async with httpx.AsyncClient() as client:
+                resp = await client.post(
+                    f"https://{self._shop}/admin/oauth/access_token",
+                    data={"grant_type": "client_credentials", "client_id": self._client_id,
+                          "client_secret": self._client_secret},
+                    timeout=15,
+                )
+                resp.raise_for_status()
+                self._token = resp.json()["access_token"]
         return {"X-Shopify-Access-Token": self._token, "Content-Type": "application/json"}
+
+    async def check_access(self) -> None:
+        """Raise KeysRejected unless this store accepts the keys and lets us read orders."""
+        import httpx
+        from app.utils.provider_check import KeysRejected
+        try:
+            headers = await self._headers()
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(f"https://{self._shop}/admin/oauth/access_scopes.json",
+                                        headers=headers, timeout=15)
+                resp.raise_for_status()
+            scopes = {s.get("handle") for s in resp.json().get("access_scopes", [])}
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                raise KeysRejected("Shopify has no store at that address") from None
+            if 400 <= exc.response.status_code < 500 and exc.response.status_code != 429:
+                raise KeysRejected("Shopify did not accept these keys for that store") from None
+            raise
+        if not scopes & {"read_orders", "write_orders"}:
+            raise KeysRejected("Shopify accepted the keys, but the app cannot read orders. "
+                               "Give it the read_orders permission and try again.")
 
     async def get_recent_orders(self, days: int = 30) -> list[dict]:
         """Fetch recent Shopify orders as a list of dicts."""
@@ -31,7 +68,7 @@ class ShopifyConnector:
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
                     f"{self._base}/orders.json",
-                    headers=self._headers(),
+                    headers=await self._headers(),
                     params={
                         "status": "any",
                         "created_at_min": since,
@@ -72,7 +109,7 @@ class ShopifyConnector:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
                 f"{self._base}/orders.json",
-                headers=self._headers(),
+                headers=await self._headers(),
                 params={
                     "status": "open",
                     "created_at_min": since,
@@ -100,7 +137,7 @@ class ShopifyConnector:
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
                     f"{self._base}/products.json",
-                    headers=self._headers(),
+                    headers=await self._headers(),
                     params={"limit": limit, "fields": "id,title,handle,variants,status"},
                     timeout=15,
                 )

@@ -329,6 +329,8 @@ app.include_router(finance_ar_preview_router.router, prefix="/api/finance", tags
 app.include_router(finance_planning_router.router, prefix="/api/finance/planning", tags=["finance-planning"], dependencies=[*_PAID, Depends(require_entitlement("finance_workspace"))])
 app.include_router(accounts.router,         prefix="/api/accounts",      tags=["accounts"],      dependencies=_PAID)
 app.include_router(inventory.router,        prefix="/api/inventory",     tags=["inventory"],     dependencies=_PAID)
+from app.api import google_sheets as google_sheets_router
+app.include_router(google_sheets_router.router, prefix="/api/google-sheets", tags=["google-sheets"], dependencies=_PAID)
 app.include_router(actions.router,          prefix="/api/actions",       tags=["actions"],       dependencies=_PAID)
 app.include_router(agent.router,            prefix="/api/agent",         tags=["agent"],         dependencies=_PAID)
 app.include_router(notifications.router,    prefix="/api/notifications", tags=["notifications"], dependencies=_PAID)

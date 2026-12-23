@@ -114,6 +114,29 @@ describe('approved email status where drafts are approved', () => {
     expect(mocks.toast).toHaveBeenCalled();
   });
 
+  it.each([
+    ['24', { to: 'orders@supplier.test', qty: 24 }],
+    ['2.5', null],
+  ])('asks how many to order when an automatic order has no quantity (%s)', async (quantity, expected) => {
+    mocks.pending.mockResolvedValue({ drafts: [{
+      id: 'po-2', action_type: 'purchase_order', status: 'pending', created_at: '2026-12-22T09:00:00Z',
+      content: { product_name: 'Gin', qty: null, to: '', subject: 'Purchase order: ? x Gin', body: 'Please accept.' },
+    }] });
+    mocks.approve.mockRejectedValueOnce(Object.assign(new Error('Add details'), {
+      code: 'recipient_missing', detail: { code: 'recipient_missing', fields: ['to', 'qty'] } }));
+    if (expected) {
+      mocks.approve.mockResolvedValueOnce({ draft_id: 'po-2', status: 'edited_and_approved', execution_status: 'queued' });
+    }
+    window.confirm = vi.fn().mockReturnValue(true);
+    window.prompt = vi.fn().mockReturnValueOnce(quantity).mockReturnValueOnce('orders@supplier.test');
+    const node = await render(<PendingApprovals />);
+    const approveButton = [...node.querySelectorAll('button')].find((b) => b.textContent?.includes('Approve'));
+    await act(async () => { approveButton?.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    if (expected) expect(mocks.approve.mock.calls[1][1]).toMatchObject({ edited_content: expected });
+    else expect(mocks.approve).toHaveBeenCalledTimes(1);
+  });
+
   it('asks for consent when the server finds financial details, then retries with it', async () => {
     mocks.pending.mockResolvedValue({ drafts: [{
       id: 'r-1', action_type: 'email_reply', status: 'pending', created_at: '2026-12-22T09:00:00Z',

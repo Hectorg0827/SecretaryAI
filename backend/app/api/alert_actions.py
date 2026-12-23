@@ -393,6 +393,14 @@ async def _queue_draft(db, user: dict, item: dict, action_type: str, content: di
                     "already_queued": True,
                     "message": "Already waiting for approval in your inbox."}
 
+    # An automatic workflow may have drafted from this alert already.
+    from app.workflows.auto_drafts import pending_draft_for_alert
+    automatic = pending_draft_for_alert(db, company_id, item["item_id"]) if item["source"] == "feed" else None
+    if automatic:
+        return {"status": "queued_for_approval", "draft_id": automatic["id"], "already_queued": True,
+                "message": "A draft for this alert is already waiting in your approval inbox. "
+                           "Open it there to add or change details."}
+
     content = {**content, "lola_source": {
         "item_source": item["source"], "item_id": item["item_id"],
         "alert_type": item["alert_type"]}}

@@ -424,6 +424,8 @@ export const en = {
   'approvals.unavailable': 'Approvals source unavailable. Pending status is unknown.',
   'approvals.empty': 'Nothing waiting for approval',
   'approvals.type.reminder': 'Payment Reminder',
+  'approvals.askQuantity': 'How many cases of {product} should be ordered? Enter a whole number:',
+  'approvals.badQuantity': 'Enter a whole number, such as 24. Nothing was sent.',
   'approvals.askRecipient': 'Who should receive this email? Enter one email address:',
   'approvals.badRecipient': 'That is not a single valid email address. Nothing was sent.',
   'approvals.confirmMoney': 'This message includes financial details (such as amounts, an invoice or a past-due balance). OK shares them with {recipient}. Cancel keeps the draft waiting.',

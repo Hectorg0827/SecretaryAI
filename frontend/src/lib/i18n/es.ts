@@ -419,6 +419,8 @@ export const es: Record<TranslationKey, string> = {
   'approvals.unavailable': 'La fuente de aprobaciones no está disponible. Se desconoce qué está pendiente.',
   'approvals.empty': 'Nada pendiente de aprobación',
   'approvals.type.reminder': 'Recordatorio de pago',
+  'approvals.askQuantity': '¿Cuántas cajas de {product} desea pedir? Escriba un número entero:',
+  'approvals.badQuantity': 'Escriba un número entero, por ejemplo 24. No se envió nada.',
   'approvals.askRecipient': '¿Quién debe recibir este correo? Escriba una dirección de correo:',
   'approvals.badRecipient': 'Esa no es una sola dirección de correo válida. No se envió nada.',
   'approvals.confirmMoney': 'Este mensaje incluye datos financieros (como montos, una factura o un saldo vencido). Aceptar los comparte con {recipient}. Cancelar deja el borrador en espera.',

@@ -12,7 +12,7 @@ Usage:
         return  # caller handles approval flow
 
     engine.advance(run_id, step_result={"draft_id": "..."})
-    engine.complete(run_id)
+    engine.complete(run_id, {"draft_id": "..."})
 """
 from __future__ import annotations
 import logging
@@ -206,6 +206,19 @@ class WorkflowEngine:
         if status == "completed":
             update["completed_at"] = datetime.now(timezone.utc).isoformat()
         self._db.table("workflow_runs").update(update).eq("id", run_id).eq("company_id", self._company_id).execute()
+
+    def complete(self, run_id: str, result: dict) -> None:
+        """Finish a run, recording its final result."""
+        run = self._get_run(run_id)
+        if not run:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        self._db.table("workflow_runs").update({
+            "status": "completed",
+            "current_step": run["total_steps"],
+            "step_results": [*(run.get("step_results") or []), {"result": result, "at": now}],
+            "completed_at": now,
+        }).eq("id", run_id).eq("company_id", self._company_id).execute()
 
     def fail(self, run_id: str, error: str) -> None:
         run = self._get_run(run_id)

@@ -17,12 +17,10 @@ submits a portal form on her own.
 """
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
-from urllib.parse import urlsplit
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -43,9 +41,6 @@ class SubmitApprovalRequired(Exception):
 @dataclass
 class SubmitGuard:
     blocked: list[dict] = field(default_factory=list)
-    # Answers "may the browser contact this host?". None allows every host.
-    host_allowed: Optional[Callable[[str], bool]] = None
-    _hosts: dict[str, bool] = field(default_factory=dict)
     _login_depth: int = 0
     _login_requests: int = 0
 
@@ -71,25 +66,10 @@ class SubmitGuard:
             return True
         return False
 
-    async def may_contact(self, url: str) -> bool:
-        if self.host_allowed is None:
-            return True
-        parts = urlsplit(url)
-        if parts.scheme in ("data", "blob"):
-            return True
-        host = parts.hostname or ""
-        if host not in self._hosts:
-            self._hosts[host] = await asyncio.to_thread(self.host_allowed, host)
-        return self._hosts[host]
-
     async def on_route(self, route: Any, request: Any = None) -> None:
         request = request or route.request
         method = str(getattr(request, "method", "")).upper()
         if self.allows(method):
-            if not await self.may_contact(str(getattr(request, "url", ""))):
-                log.warning("Browser request to a non-public host blocked")
-                await route.abort("addressunreachable")
-                return
             await route.continue_()
             return
         url = str(getattr(request, "url", ""))

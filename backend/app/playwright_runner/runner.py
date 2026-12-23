@@ -4,8 +4,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from app.playwright_runner.submit_guard import SubmitApprovalRequired, SubmitGuard
+from app.playwright_runner.public_only_proxy import start_public_only_proxy
 from app.playwright_runner.workflows import WORKFLOWS
-from app.utils.public_host import is_public_host
 
 log = logging.getLogger(__name__)
 
@@ -45,20 +45,34 @@ class PlaywrightRunner:
     ):
         self._config = company_config
         self._approval_requester = approval_requester
-        # The server sits next to private services; the browser may only reach the internet.
-        self._guard = SubmitGuard(host_allowed=is_public_host)
+        self._guard = SubmitGuard()
         company_id = company_config.get("id", "default")
         STATE_DIR.mkdir(exist_ok=True)
         self._state_path = str(_state_file(company_id))
         self._playwright = None
+        self._proxy = None
         self._browser = None
         self._context: Optional[BrowserContext] = None
 
     async def __aenter__(self) -> "PlaywrightRunner":
+        try:
+            await self._start()
+        except BaseException:
+            await self.__aexit__()
+            raise
+        return self
+
+    async def _start(self) -> None:
         from playwright.async_api import async_playwright
 
+        self._proxy, proxy_url = await start_public_only_proxy()
         self._playwright = await async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(headless=True)
+        self._browser = await self._playwright.chromium.launch(
+            headless=True,
+            proxy={"server": proxy_url},
+            # Video-call traffic is the one kind that would go around the proxy.
+            args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+        )
 
         storage_state = self._state_path if os.path.exists(self._state_path) else None
         self._context = await self._browser.new_context(
@@ -67,15 +81,18 @@ class PlaywrightRunner:
         )
         # Network-level stop-before-submit, for every page in this context.
         await self._context.route("**/*", self._guard.on_route)
-        return self
 
     async def __aexit__(self, *_):
-        if self._context:
-            await self._context.close()
-        if self._browser:
-            await self._browser.close()
-        if self._playwright:
-            await self._playwright.stop()
+        try:
+            if self._context:
+                await self._context.close()
+            if self._browser:
+                await self._browser.close()
+            if self._playwright:
+                await self._playwright.stop()
+        finally:
+            if self._proxy:
+                self._proxy.close()
 
     async def run_workflow(self, workflow_name: str, params: dict) -> dict:
         workflow_cls = WORKFLOWS.get(workflow_name)

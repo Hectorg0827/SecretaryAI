@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.api.deps import get_db
 from app.auth.rbac import get_current_user, require_permission
@@ -31,8 +32,8 @@ _save_limiter = RedisRateLimiter(max_calls=10, window_seconds=300, prefix="rl:cu
 
 
 class PortalBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=120)
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     url: str = Field(min_length=8, max_length=1000)
     username: str = Field(min_length=1, max_length=300)
     password: str = Field(min_length=1, max_length=300)

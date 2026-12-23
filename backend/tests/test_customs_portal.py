@@ -1,6 +1,7 @@
 """Owners connect a customs portal; the browser only signs in and reads."""
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from app.config import get_settings
 from app.connectors.customs_portal_login import clean_portal_url, opened
 from app.main import app
 from app.middleware import module_guard
+from app.playwright_runner import public_only_proxy
 from app.playwright_runner.submit_guard import SubmitGuard
 from app.playwright_runner.workflows.customs_portal import CustomsPortalWorkflow
 from app.safety.kill_switch import AutomationPausedError
@@ -120,31 +122,74 @@ def test_saved_login_must_be_readable():
     assert clean_portal_url(" https://portal.example.com/a ") == "https://portal.example.com/a"
 
 
-@pytest.mark.asyncio
-async def test_browser_cannot_reach_private_hosts():
-    class Route:
-        def __init__(self, url):
-            self.request = SimpleNamespace(method="GET", url=url)
-            self.result = None
-
-        async def continue_(self):
-            self.result = "sent"
-
-        async def abort(self, _reason):
-            self.result = "blocked"
-
-    guard = SubmitGuard(host_allowed=lambda host: host == "portal.example.com")
-    outside, inside = Route("https://portal.example.com/a"), Route("http://redis.internal:6379/")
-    await guard.on_route(outside)
-    await guard.on_route(inside)
-    assert (outside.result, inside.result) == ("sent", "blocked")
+async def _ask_proxy(request: str) -> bytes:
+    server, url = await public_only_proxy.start_public_only_proxy()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", int(url.rsplit(":", 1)[1]))
+        writer.write(f"{request}\r\nHost: x\r\n\r\n".encode() + b"hello")
+        reply = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        if b" 200 " in reply:
+            reply += await asyncio.wait_for(reader.readexactly(5), 5)
+        writer.close()
+        return reply
+    finally:
+        server.close()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("landed", ["http://portal.example.com/", "https://inside.example.com/"])
-async def test_no_password_is_typed_after_an_unsafe_redirect(landed):
+@pytest.mark.parametrize("request_line,resolved", [
+    ("CONNECT redis.example.com:443 HTTP/1.1", ["10.0.0.5"]),
+    ("CONNECT mixed.example.com:443 HTTP/1.1", ["8.8.8.8", "169.254.169.254"]),
+    ("CONNECT site.example.com:6379 HTTP/1.1", ["8.8.8.8"]),
+    ("GET http://site.example.com/ HTTP/1.1", ["8.8.8.8"]),
+    ("nonsense", ["8.8.8.8"])])
+async def test_browser_connections_to_anything_but_public_https_are_refused(monkeypatch, request_line, resolved):
+    async def lookup(*_a, **_k):
+        return [(0, 0, 0, "", (address, 443)) for address in resolved]
+
+    real, contacted = asyncio.open_connection, []
+
+    async def connect(host, port, **kw):
+        if port == 443:
+            contacted.append(host)
+            raise AssertionError("must not connect")
+        return await real(host, port, **kw)
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
+    monkeypatch.setattr(asyncio, "open_connection", connect)
+    assert b" 403 " in await _ask_proxy(request_line)
+    assert contacted == []
+
+
+@pytest.mark.asyncio
+async def test_browser_is_connected_to_the_exact_address_that_was_checked(monkeypatch):
+    async def echo(reader, writer):
+        writer.write(await reader.read(5))
+        await writer.drain()
+
+    site = await asyncio.start_server(echo, "127.0.0.1", 0)
+    real, contacted = asyncio.open_connection, []
+
+    async def lookup(*_a, **_k):
+        return [(0, 0, 0, "", ("8.8.8.8", 443))]
+
+    async def connect(host, port, **kw):
+        if port != 443:
+            return await real(host, port, **kw)
+        contacted.append(host)
+        return await real("127.0.0.1", site.sockets[0].getsockname()[1], **kw)
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
+    monkeypatch.setattr(asyncio, "open_connection", connect)
+    assert (await _ask_proxy("CONNECT site.example.com:443 HTTP/1.1")).endswith(b"hello")
+    assert contacted == ["8.8.8.8"]
+    site.close()
+
+
+@pytest.mark.asyncio
+async def test_no_password_is_typed_on_an_insecure_page():
     class Page:
-        url = landed
+        url = "http://portal.example.com/"
 
         async def goto(self, *_a, **_k):
             return None
@@ -155,10 +200,17 @@ async def test_no_password_is_typed_after_an_unsafe_redirect(landed):
         async def query_selector(self, *_a):
             raise AssertionError("the sign-in form must not be touched")
 
-    workflow = CustomsPortalWorkflow()
-    workflow.submit_guard = SubmitGuard(host_allowed=lambda host: host == "portal.example.com")
     with pytest.raises(RuntimeError):
-        await workflow.run(Page(), {"portal_url": "https://portal.example.com/", "username": "u", "password": "p"})
+        await CustomsPortalWorkflow().run(Page(), {"portal_url": "https://portal.example.com/", "username": "u",
+                                                   "password": "p"})
+
+
+def test_password_is_saved_exactly_as_typed(client, db):
+    assert client.put(URL, headers=_auth(), json={**BODY, "name": " Broker ", "password": " spaced "}).status_code == 200
+    row = db.tables["companies"][0]
+    assert row["customs_portal_name"] == "Broker"
+    assert opened(row, get_settings().secret_key)["password"] == " spaced "
+    assert client.put(URL, headers=_auth(), json={**BODY, "name": "  "}).status_code == 422
 
 
 def test_runner_uses_only_names_the_real_browser_package_has():

@@ -23,9 +23,9 @@ class CustomsPortalWorkflow(BaseWorkflow):
     async def run(self, page, params: dict) -> dict:
         await page.goto(params["portal_url"], wait_until="domcontentloaded")
         await self.settle(page)
-        await self._require_safe_page(page)
+        self._require_secure_page(page)
         await self.login(page, params.get("username", ""), params.get("password", ""))
-        await self._require_safe_page(page)
+        self._require_secure_page(page)
         # Still asking for a password means the sign-in was not accepted.
         if await page.query_selector("input[type='password']:visible"):
             return {"shipments": [], "signed_in": False, "source": "playwright"}
@@ -37,9 +37,7 @@ class CustomsPortalWorkflow(BaseWorkflow):
         log.info("CustomsPortalWorkflow: read %d rows", len(shipments))
         return {"shipments": shipments, "signed_in": True, "source": "playwright"}
 
-    async def _require_safe_page(self, page) -> None:
-        """A redirect is not seen by the request guard, so check where the browser ended up."""
+    @staticmethod
+    def _require_secure_page(page) -> None:
         if urlsplit(page.url).scheme != "https":
             raise RuntimeError("The portal did not stay on a secure page")
-        if self.submit_guard and not await self.submit_guard.may_contact(page.url):
-            raise RuntimeError("The portal moved to an address that is not public")

@@ -27,7 +27,7 @@ class TriggerHit:
 
 def _name(people: Mapping[str, Mapping], user_id: str) -> str:
     row = people.get(user_id) or {}
-    return str(row.get("full_name") or row.get("name") or "your teammate").strip()[:80]
+    return str(row.get("full_name") or "your teammate").strip()[:80]
 
 
 def unregistered_brand_where_rep_sells(
@@ -104,7 +104,7 @@ def misrouted_item(
     order = ROLE_PRIORITY.get(topic, ())
     candidates.sort(key=lambda p: order.index(p["role"]) if p["role"] in order else len(order))
     target = candidates[0]
-    name = str(target.get("full_name") or target.get("name") or "a teammate")[:80]
+    name = str(target.get("full_name") or "a teammate")[:80]
     label = ROLE_LABELS.get(str(target.get("role")), "team")
     return [TriggerHit(
         str(received_by["id"]), str(target["id"]), "misrouted_item", topic,

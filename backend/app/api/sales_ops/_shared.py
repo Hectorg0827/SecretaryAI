@@ -78,9 +78,9 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date) -> t
     accounts = account_index(db_rows(
         lambda: db.table("accounts").select("qb_customer_id,assigned_rep_id,territory,state,name")
         .eq("company_id", company_id).execute(), "Account assignments"))
-    users = db_rows(lambda: db.table("users").select("id,full_name,name,email")
+    users = db_rows(lambda: db.table("users").select("id,full_name,email")
                     .eq("company_id", company_id).execute(), "Team members")
-    rep_names = {str(u["id"]): str(u.get("full_name") or u.get("name") or u.get("email") or "Rep") for u in users}
+    rep_names = {str(u["id"]): str(u.get("full_name") or u.get("email") or "Rep") for u in users}
     unit_costs: dict[str, Decimal] = {}
     cost_source = "quickbooks_purchase_cost"
     try:

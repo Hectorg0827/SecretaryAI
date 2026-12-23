@@ -24,7 +24,7 @@ from app.utils.audit import write_audit_event
 
 NOT_AVAILABLE = "Sorry, that information isn't available right now."
 OPEN_STATUSES = ("pending", "waiting_busy")
-_USER_COLUMNS = "id,company_id,role,full_name,name,is_active"
+_USER_COLUMNS = "id,company_id,role,full_name,is_active"
 
 
 class TeamLinkError(Exception):
@@ -49,7 +49,7 @@ def _rows(result) -> list[dict]:
 
 def display_name(row: Optional[dict]) -> str:
     row = row or {}
-    return str(row.get("full_name") or row.get("name") or "A teammate").strip()[:80]
+    return str(row.get("full_name") or "A teammate").strip()[:80]
 
 
 def role_label(role: Optional[str]) -> str:

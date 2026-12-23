@@ -6,6 +6,7 @@ import React, { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { CheckCircle, XCircle, Edit2, Mail, ShoppingCart, FileText, Loader2 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { draftTotal } from '../../lib/draftTotal';
 
 interface Draft {
   id: string;
@@ -153,11 +154,12 @@ function DraftPreview({ actionType, content }: { actionType: string; content: Re
 
   if (actionType === 'draft_purchase_order') {
     const items = (content.line_items as any[]) ?? [];
+    const total = draftTotal(content);
     return (
       <div className="text-sm bg-gray-50 rounded-lg p-3 space-y-1">
         <div><span className="text-gray-500">Vendor:</span> <span className="text-gray-800">{String(content.vendor_name ?? '')}</span></div>
         <div><span className="text-gray-500">Items:</span> <span className="text-gray-800">{items.length} line item(s)</span></div>
-        <div><span className="text-gray-500">Total:</span> <span className="font-medium text-gray-800">${Number(content.subtotal ?? 0).toLocaleString()}</span></div>
+        <div><span className="text-gray-500">Total:</span> <span className="font-medium text-gray-800">{total === null ? 'Not known yet' : `$${total.toLocaleString()}`}</span></div>
         {Boolean(content.created_reason) && (
           <div className="text-gray-500 text-xs mt-1">{String(content.created_reason)}</div>
         )}

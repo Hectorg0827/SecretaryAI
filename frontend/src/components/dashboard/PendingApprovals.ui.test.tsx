@@ -71,6 +71,20 @@ describe('human approval inbox widget (synthetic fixtures only)', () => {
     expect(node.textContent).toContain('Nothing waiting for approval');
   });
 
+  it.each([
+    ['missing', {}], ['null', { subtotal: null }], ['blank', { subtotal: ' ' }], ['unreadable', { subtotal: 'n/a' }],
+  ])('says a %s purchase order total is not known, never $0.00', async (_name, content) => {
+    mocks.pending.mockResolvedValue({ drafts: [{ ...draft, content: { product_name: 'Fixture', ...content } }] });
+    const node = await render();
+    expect(node.textContent).toContain('Total: Not known yet');
+    expect(node.textContent).not.toContain('$0.00');
+  });
+
+  it.each([[0, '$0.00'], ['1234.5', '$1,234.50']])('still shows a real saved total of %s', async (subtotal, shown) => {
+    mocks.pending.mockResolvedValue({ drafts: [{ ...draft, content: { vendor_name: 'V', subtotal } }] });
+    expect((await render()).textContent).toContain(`Total: ${shown}`);
+  });
+
   it('does not expose approve or reject controls to a viewer role', async () => {
     mocks.auth.canApprove = false;
     const node = await render();

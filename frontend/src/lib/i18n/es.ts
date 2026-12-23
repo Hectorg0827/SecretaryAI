@@ -409,6 +409,7 @@ export const es: Record<TranslationKey, string> = {
   'approvals.subject': 'Asunto:',
   'approvals.vendor': 'Proveedor:',
   'approvals.total': 'Total:',
+  'approvals.notKnown': 'Aún no se conoce',
   'approvals.confirm': '¿Aprobar este borrador? La aprobación puede poner en cola una acción externa. La entrega debe verificarse por separado.',
   'approvals.approveFailed': 'No se pudo aprobar',
   'approvals.rejectFailed': 'No se pudo rechazar',

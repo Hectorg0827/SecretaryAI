@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 from pathlib import Path
@@ -13,7 +14,8 @@ STATE_DIR = Path(".playwright_state")
 
 
 def _state_file(company_id: str) -> Path:
-    return STATE_DIR / f"{company_id}.json"
+    # A digest is always a plain file name, whatever the ID contains.
+    return STATE_DIR / f"{hashlib.sha256(company_id.encode()).hexdigest()}.json"
 
 
 def forget_sign_in(company_id: str) -> None:
@@ -48,7 +50,7 @@ class PlaywrightRunner:
         self._guard = SubmitGuard()
         company_id = company_config.get("id", "default")
         STATE_DIR.mkdir(exist_ok=True)
-        self._state_path = str(_state_file(company_id))
+        self._state_path = str(_state_file(str(company_id)))
         self._playwright = None
         self._proxy = None
         self._browser = None

@@ -17,7 +17,7 @@ from app.config import get_settings
 from app.connectors.customs_portal_login import clean_portal_url, opened
 from app.main import app
 from app.middleware import module_guard
-from app.playwright_runner import public_only_proxy
+from app.playwright_runner import public_only_proxy, runner
 from app.playwright_runner.submit_guard import SubmitGuard
 from app.playwright_runner.workflows.customs_portal import CustomsPortalWorkflow
 from app.safety.kill_switch import AutomationPausedError
@@ -237,3 +237,14 @@ async def test_nothing_can_be_sent_once_the_sign_in_page_is_left():
         assert guard.allows("GET")
     async with guard.login_phase():
         assert guard.allows("POST")
+
+
+def test_disconnect_deletes_only_that_companys_saved_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "STATE_DIR", tmp_path / "state")
+    runner.STATE_DIR.mkdir()
+    outside = tmp_path / "x.json"
+    for path in (runner._state_file("a"), runner._state_file("b"), outside):
+        path.write_text("{}")
+    runner.forget_sign_in("../x")
+    runner.forget_sign_in("a")
+    assert outside.exists() and runner._state_file("b").exists() and not runner._state_file("a").exists()

@@ -239,14 +239,14 @@ Only the website's sign-up page uses this login. Keeping it off `worker` and `be
 
 The app refuses to start in production with the sign-up login switched on unless `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` is `true`, and it only talks to the sign-up login over an encrypted connection.
 
-#### Send-only login — **`worker` service only**
-Approved customer replies, purchase orders and payment reminders stay queued until this is set.
+#### Approve-and-send login — **`api` and `worker`** (not `beat`)
+`api` uses it to approve customer replies, purchase orders and payment reminders; `worker` uses it to send them. Without it, clicking **Approve** on one of these shows an error and the draft stays pending.
 1. **[You]** In your password manager, generate a new password (letters and numbers only).
 2. **[You]** In Supabase (production) → **SQL Editor** → **New query**, run this with your password inside the quotes, then delete the query:
    ```sql
    ALTER ROLE secretary_executor WITH LOGIN PASSWORD 'PASTE_EXECUTOR_DB_PASSWORD_HERE';
    ```
-3. **[You]** In Railway, click **`worker`** → **Variables** → **New Variable**, and add this one (not in Shared Variables):
+3. **[You]** In Railway, click **`worker`** → **Variables** → **New Variable**, and add the one below. Then do the same on **`api`**. Do not add it to Shared Variables:
 
 | Variable | Exact value to enter |
 |---|---|

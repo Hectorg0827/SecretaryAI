@@ -268,9 +268,22 @@ def test_api_flow_and_roles():
         assert call("POST", f"/recipes/{rid}/approve", "owner", {}).status_code == 200
         run = call("POST", f"/recipes/{rid}/run", "owner")
         assert run.status_code == 200 and run.json()["draft_id"] is None
+        assert isinstance(run.json()["steps"]["items"], list)  # the screen shows this list
         bad = call("PUT", f"/recipes/{rid}", "owner",
                    {"recipe": {"version": 1, "name": "x", "steps": [{"id": "s", "read": "users"}],
                                "output": {"type": "summary", "from": "s"}}})
         assert bad.status_code == 422
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.parametrize("text,template,schedule", [
+    ("Muéstreme los productos con inventario bajo", "low_stock", "manual"),
+    ("clientes que dejaron de comprar", "dormant_accounts", "manual"),
+    ("¿Quién me debe dinero? cada semana", "balances", "weekly"),
+    ("facturas vencidas todos los días", "balances", "daily"),
+])
+def test_spanish_requests_are_understood(text, template, schedule):
+    from app.feature_builder.spec import write_spec
+    spec = write_spec(text)["spec"]
+    assert (spec["template"], spec["schedule"]) == (template, schedule)

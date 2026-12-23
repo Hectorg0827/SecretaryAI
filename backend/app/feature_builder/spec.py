@@ -14,7 +14,8 @@ from app.feature_builder.dsl import validate_recipe
 _TEMPLATES = [
     {
         "key": "low_stock",
-        "match": re.compile(r"\b(low|running out|out of stock|reorder|stock(?:s)? (?:is|are) low|inventory)\b", re.I),
+        "match": re.compile(r"\b(low|running out|out of stock|reorder|stock(?:s)? (?:is|are) low|inventory"
+                            r"|inventario|existencias|agotad[oa]s?|se (?:est[aá]n? )?acaba(?:n|ndo)?)\b", re.I),
         "goal": "Show products that are low, critical or out of stock.",
         "recipe": {
             "version": 1, "name": "Low stock watch",
@@ -28,7 +29,8 @@ _TEMPLATES = [
     },
     {
         "key": "dormant_accounts",
-        "match": re.compile(r"\b(dormant|stopped (?:ordering|buying)|haven'?t ordered|lost customers?|inactive)\b", re.I),
+        "match": re.compile(r"\b(dormant|stopped (?:ordering|buying)|haven'?t ordered|lost customers?|inactive"
+                            r"|inactiv[oa]s?|dejaron de (?:comprar|pedir)|no han (?:comprado|pedido))\b", re.I),
         "goal": "List customers who have gone quiet so a rep can call them.",
         "recipe": {
             "version": 1, "name": "Dormant customers",
@@ -41,7 +43,8 @@ _TEMPLATES = [
     },
     {
         "key": "balances",
-        "match": re.compile(r"\b(owe|owing|balance|unpaid|overdue|collections?)\b", re.I),
+        "match": re.compile(r"\b(owe|owing|balance|unpaid|overdue|collections?"
+                            r"|deben?|saldos?|vencid[oa]s?|cobrar|cobranzas?)\b", re.I),
         "goal": "List customers with the largest open balances.",
         "recipe": {
             "version": 1, "name": "Largest open balances",
@@ -54,8 +57,10 @@ _TEMPLATES = [
     },
 ]
 
-_SCHEDULE = [(re.compile(r"\b(every ?day|daily|each morning|every morning)\b", re.I), "daily"),
-             (re.compile(r"\b(every ?week|weekly|each week|mondays?)\b", re.I), "weekly")]
+_SCHEDULE = [(re.compile(r"\b(every ?day|daily|each morning|every morning"
+                         r"|cada d[ií]a|todos los d[ií]as|diari[oa]|cada ma[ñn]ana)\b", re.I), "daily"),
+             (re.compile(r"\b(every ?week|weekly|each week|mondays?"
+                         r"|cada semana|semanal|todas las semanas|cada lunes)\b", re.I), "weekly")]
 
 
 def write_spec(request_text: str) -> dict:

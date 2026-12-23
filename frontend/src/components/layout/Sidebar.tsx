@@ -48,6 +48,7 @@ const ALL_NAV_ITEMS = [
   { to: '/logistics',   label: 'Logistics', labelKey: 'nav.logistics',   icon: 'logistics',     exact: false, roles: ['owner', 'manager', 'back_office'],             badge: null, module: 'logistics'  },
   { to: '/compliance',  label: 'Compliance', labelKey: 'nav.compliance',  icon: 'compliance',     exact: false, roles: ['owner', 'manager'],                            badge: null, module: 'compliance' },
   { to: '/connectors', label: 'Connectors', labelKey: 'nav.connectors', icon: 'connectors',     exact: false, roles: ['owner', 'manager'],                            badge: null        },
+  { to: '/custom-features', label: 'Custom Features', labelKey: 'nav.customFeatures', icon: 'work', exact: true, roles: ['owner', 'manager'], badge: null },
   { to: '/audit-log',  label: 'Audit Log', labelKey: 'nav.auditLog',  icon: 'audit',    exact: false, roles: ['owner', 'manager'],                            badge: null        },
   { to: '/admin',      label: 'Diagnostics', labelKey: 'nav.diagnostics', icon: 'diagnostics',  exact: false, roles: ['owner', 'manager'],                            badge: null        },
   { to: '/settings',  label: 'Settings', labelKey: 'nav.settings',  icon: 'settings',      exact: false, roles: ['owner', 'manager'],                            badge: null        },

@@ -5,10 +5,20 @@ from typing import Any, Awaitable, Callable, Optional
 
 from app.playwright_runner.submit_guard import SubmitApprovalRequired, SubmitGuard
 from app.playwright_runner.workflows import WORKFLOWS
+from app.utils.public_host import is_public_host
 
 log = logging.getLogger(__name__)
 
 STATE_DIR = Path(".playwright_state")
+
+
+def _state_file(company_id: str) -> Path:
+    return STATE_DIR / f"{company_id}.json"
+
+
+def forget_sign_in(company_id: str) -> None:
+    """Drop the saved portal session on this server."""
+    _state_file(str(company_id)).unlink(missing_ok=True)
 
 
 class PlaywrightWorkflowError(Exception):
@@ -35,16 +45,17 @@ class PlaywrightRunner:
     ):
         self._config = company_config
         self._approval_requester = approval_requester
-        self._guard = SubmitGuard()
+        # The server sits next to private services; the browser may only reach the internet.
+        self._guard = SubmitGuard(host_allowed=is_public_host)
         company_id = company_config.get("id", "default")
         STATE_DIR.mkdir(exist_ok=True)
-        self._state_path = str(STATE_DIR / f"{company_id}.json")
+        self._state_path = str(_state_file(company_id))
         self._playwright = None
         self._browser = None
         self._context: Optional[BrowserContext] = None
 
     async def __aenter__(self) -> "PlaywrightRunner":
-        from playwright.async_api import async_playwright, PlaywrightTimeoutError  # noqa: F401
+        from playwright.async_api import async_playwright
 
         self._playwright = await async_playwright().start()
         self._browser = await self._playwright.chromium.launch(headless=True)
@@ -77,7 +88,6 @@ class PlaywrightRunner:
         page = await self._context.new_page()
         page.set_default_timeout(30_000)
         try:
-            from playwright.async_api import PlaywrightTimeoutError
             workflow = workflow_cls()
             workflow.submit_guard = self._guard
             blocked_before = len(self._guard.blocked)
@@ -94,8 +104,8 @@ class PlaywrightRunner:
                 )
             return result
         except Exception as exc:
-            # Catch PlaywrightTimeoutError by name to avoid import at module level
-            if "PlaywrightTimeoutError" in type(exc).__name__ or "TimeoutError" in type(exc).__name__:
+            # Matched by name to avoid importing playwright at module level.
+            if "TimeoutError" in type(exc).__name__:
                 raise PlaywrightWorkflowError(workflow_name, f"Timeout: {exc}") from exc
             raise PlaywrightWorkflowError(workflow_name, str(exc)) from exc
         finally:

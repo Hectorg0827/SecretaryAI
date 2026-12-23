@@ -362,6 +362,13 @@ app.include_router(
     tags=["logistics"],
     dependencies=[*_PAID, Depends(require_module_enabled("logistics_enabled", "Logistics")), Depends(require_entitlement("logistics_pipeline"))],
 )
+from app.api import customs_portal as customs_portal_router
+app.include_router(
+    customs_portal_router.router,
+    prefix="/api/logistics/customs-portal",
+    tags=["logistics"],
+    dependencies=[*_PAID, Depends(require_module_enabled("logistics_enabled", "Logistics")), Depends(require_entitlement("logistics_pipeline"))],
+)
 from app.api import compliance as compliance_router
 app.include_router(
     compliance_router.router,

@@ -26,6 +26,8 @@ from app.connectors.saved_keys import (
 )
 from app.connectors.shiptrack import ShipTrackConnector, clean_tracking_number
 from app.connectors.shopify import ShopifyConnector
+from app.middleware.module_guard import require_module_enabled
+from app.services.entitlements import require_entitlement
 from app.utils.audit import write_audit_event
 from app.utils.provider_check import KeysRejected
 from app.utils.rate_limiter import RedisRateLimiter, require_rate_limit
@@ -70,7 +72,7 @@ def _save(db, user: dict, provider: str, values: dict, event: str) -> None:
     try:
         db.table("companies").update(values).eq("id", user["company_id"]).execute()
     except Exception as exc:
-        log.error("Connection change failed for %s (%s)", provider, type(exc).__name__)
+        log.error("Connection change failed (%s)", type(exc).__name__)
         raise HTTPException(503, "The change could not be saved. Try again.") from exc
     write_audit_event(db, company_id=user["company_id"], event_type=event,
                       actor_id=user["sub"], metadata={"provider": provider})
@@ -114,7 +116,7 @@ async def connect(provider: Provider, body: ConnectBody,
     except KeysRejected as exc:
         raise HTTPException(400, str(exc)) from None
     except Exception as exc:
-        log.warning("Could not check %s keys (%s)", provider, type(exc).__name__)
+        log.warning("Could not check provider keys (%s)", type(exc).__name__)
         raise HTTPException(503, "The service could not be reached to check the keys. "
                                  "Nothing was saved; try again.") from None
     _save(db, user, provider, values, "connection_added")
@@ -130,7 +132,12 @@ async def disconnect(provider: Provider, user: dict = Depends(require_permission
     return {"status": "disconnected"}
 
 
-@router.post("/track", dependencies=[Depends(require_rate_limit(_track_limiter))])
+# Same switch and plan as the rest of Logistics, where this is shown.
+@router.post("/track", dependencies=[
+    Depends(require_module_enabled("logistics_enabled", "Logistics")),
+    Depends(require_entitlement("logistics_pipeline")),
+    Depends(require_rate_limit(_track_limiter)),
+])
 async def track_parcel(body: TrackBody, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Look up one parcel with the company's own carrier account."""
     if user.get("role") not in _TRACKING_ROLES:

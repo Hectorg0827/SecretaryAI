@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.connectors.saved_keys import open_saved_keys
 from app.connectors.unified_adapter import UnifiedDataAdapter
 from app.main import app
+from app.middleware import module_guard
 from lola_alert_fakes import FakeDB
 
 BASE = "/api/company-connections"
@@ -35,6 +36,9 @@ def db():
 def client(db, monkeypatch):
     app.dependency_overrides[get_db] = lambda: db
     monkeypatch.setattr("app.utils.rate_limiter.RedisRateLimiter.is_allowed", lambda *a: True)
+    real = module_guard.get_settings()
+    monkeypatch.setattr(module_guard, "get_settings",
+                        lambda: SimpleNamespace(**{**real.__dict__, "logistics_enabled": True}))
     yield TestClient(app)
     app.dependency_overrides.pop(get_db, None)
 
@@ -198,3 +202,10 @@ def test_an_unreadable_saved_key_counts_as_not_connected():
 def test_roles_without_logistics_cannot_look_up_parcels(client, outside, role):
     assert client.post(f"{BASE}/track", headers=_auth(role),
                        json={"tracking_number": "123456789012"}).status_code == 403
+
+
+def test_parcel_lookup_follows_the_logistics_switch(client, outside, monkeypatch):
+    monkeypatch.setattr(module_guard, "get_settings", lambda: SimpleNamespace(logistics_enabled=False))
+    assert client.post(f"{BASE}/track", headers=_auth(),
+                       json={"tracking_number": "123456789012"}).status_code == 403
+    assert client.get(BASE, headers=_auth()).status_code == 200  # connecting is not part of Logistics

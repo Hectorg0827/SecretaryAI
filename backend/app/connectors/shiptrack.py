@@ -76,7 +76,7 @@ class ShipTrackConnector:
                 # Return a stub when credentials aren't configured
                 return self._stub_result(tracking_number, carrier)
         except Exception as exc:
-            log.error("Tracking with %s failed: %s", carrier, type(exc).__name__)
+            log.error("Parcel tracking failed: %s", type(exc).__name__)
             return self._stub_result(
                 tracking_number, carrier,
                 error=f"{carrier.upper()} has no answer for this number right now. "

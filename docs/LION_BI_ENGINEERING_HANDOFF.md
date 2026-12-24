@@ -7,6 +7,17 @@
 
 ---
 
+## Steady database connections (2026-12-24)
+
+- Production incident, 2026-12-24 16:27 UTC: nine requests got 503 at once
+  (`Session check unavailable at user_lookup (WriteError)`). The Supabase
+  library shares one HTTP/2 connection per process and does not notice when it
+  has dropped. The same error was reproduced locally against an HTTP/2 server.
+- `app/utils/steady_db.py` gives the shared client (`get_db()`) and AI cost
+  tracking separate HTTP/1.1 connections and repeats a dropped *read* once.
+  Writes are never repeated. Clients that single tasks and login create for
+  themselves are unchanged.
+
 ## AI switchboard and cost tracking (2026-12-24)
 
 - `app/ai/switchboard.py` is the only module that calls an AI model; a test

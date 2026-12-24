@@ -25,6 +25,7 @@ from typing import Any, Iterator, Optional
 
 from app.ai.model_prices import MICRO_USD, TokenUsage, cost_micro_usd
 from app.config import get_settings
+from app.utils.steady_db import steady
 
 log = logging.getLogger(__name__)
 
@@ -124,10 +125,10 @@ def _client():
         from supabase.lib.client_options import ClientOptions
 
         settings = get_settings()
-        _db = create_client(
+        _db = steady(create_client(
             settings.supabase_url, settings.supabase_service_role_key,
             options=ClientOptions(postgrest_client_timeout=DB_TIMEOUT_SECONDS),
-        )
+        ))
     return _db
 
 

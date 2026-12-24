@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { FollowUpNote } from '../../api/dashboard';
-import { COLORS, RADIUS, SHADOW } from '../../theme';
+import { COLORS, RADIUS, SHADOW, localDay } from '../../theme';
 
 interface Props {
   notes: FollowUpNote[];
@@ -49,9 +49,9 @@ export default function NotesList({ notes, onToggle }: Props) {
               {note.due_date ? (
                 <Text style={[
                   styles.dueDate,
-                  new Date(note.due_date) < new Date() && !note.done && { color: COLORS.danger },
+                  localDay(note.due_date) < new Date(new Date().setHours(0, 0, 0, 0)) && !note.done && { color: COLORS.danger },
                 ]}>
-                  {new Date(note.due_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                  {localDay(note.due_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                 </Text>
               ) : null}
             </View>

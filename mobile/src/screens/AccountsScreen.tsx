@@ -14,7 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { getAccounts, Account } from '../api/accounts';
 import { AccountsStackParamList } from '../navigation/types';
-import { COLORS, RADIUS, SHADOW } from '../theme';
+import { COLORS, RADIUS, SHADOW, localDay } from '../theme';
 
 type Props = NativeStackScreenProps<AccountsStackParamList, 'AccountsList'>;
 
@@ -51,7 +51,7 @@ function AccountCard({ account, onPress }: { account: Account; onPress: () => vo
           <Text style={styles.statLabel}>Last Order</Text>
           <Text style={styles.statValue}>
             {account.last_order_date
-              ? new Date(account.last_order_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+              ? localDay(account.last_order_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
               : '—'}
           </Text>
         </View>

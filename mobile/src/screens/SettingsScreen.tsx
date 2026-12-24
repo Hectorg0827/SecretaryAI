@@ -343,7 +343,7 @@ export default function SettingsScreen() {
           <SettingRow icon="log-out" label="Sign out" onPress={handleLogout} danger />
         </View>
 
-        <Text style={styles.footer}>Secretary AI · Access is controlled by your account permissions</Text>
+        <Text style={styles.footer}>Lion BI · Access is controlled by your account permissions</Text>
       </ScrollView>
 
       <Modal

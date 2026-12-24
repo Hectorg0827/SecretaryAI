@@ -1,4 +1,4 @@
-import { API_BASE, getToken, parseSseStream } from './client';
+import { API_BASE, getToken, postStream } from './client';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -24,28 +24,18 @@ export async function* streamChat(
   message: string,
   conversationId?: string,
 ): AsyncGenerator<StreamChunk> {
-  const token = await getToken();
-  const res = await fetch(`${API_BASE}/api/chat/message`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({
-      message,
-      ...(conversationId ? { conversation_id: conversationId } : {}),
-    }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error((err as { detail?: string }).detail ?? `Chat error: ${res.status}`);
-  }
-
-  for await (const event of parseSseStream(res)) {
+  let completed = false;
+  let answered = false;
+  for await (const event of postStream('/api/chat/message', {
+    message, ...(conversationId ? { conversation_id: conversationId } : {}),
+  })) {
+    if (typeof event.error === 'string') throw new Error(event.error);
+    if (event.done === true) completed = true;
+    if (typeof event.text === 'string' && event.text) answered = true;
     yield event as StreamChunk;
   }
+  // A cut-off answer must not look like a finished one.
+  if (!completed || !answered) throw new Error('Lola’s answer was cut off. Please try again.');
 }
 
 export async function getChatHistory(

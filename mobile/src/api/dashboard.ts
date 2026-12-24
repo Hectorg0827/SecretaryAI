@@ -61,7 +61,14 @@ export async function getSalesData(days = 30): Promise<SalesData> {
 }
 
 export async function getEmails(): Promise<{ emails: Email[] }> {
-  return apiFetch<{ emails: Email[] }>('/api/dashboard/emails');
+  // The server names the sender `from`; an email with no name must not crash the screen.
+  const data = await apiFetch<{ emails: (Email & { from?: string })[] }>('/api/dashboard/emails');
+  return {
+    emails: (data.emails ?? []).map((email) => ({
+      ...email,
+      from_name: email.from_name || email.from || email.from_email || 'Unknown sender',
+    })),
+  };
 }
 
 export async function markEmailRead(emailId: string): Promise<void> {

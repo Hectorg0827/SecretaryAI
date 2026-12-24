@@ -6,11 +6,13 @@ Endpoints
 GET  /api/admin/audit-log       — Paginated, filterable audit event log
 GET  /api/admin/system-health   — Aggregate status across all subsystems
 GET  /api/admin/workflow-runs   — Recent workflow runs with step detail
+GET  /api/admin/ai-usage        — This month's AI use against the allowance (owner)
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -239,6 +241,57 @@ def _audit_count(db, company_id: str, since: str) -> int:
     except Exception as exc:
         log.warning("audit_count query failed (%s)", type(exc).__name__)
         return 0
+
+
+# ─── AI usage ─────────────────────────────────────────────────────────────────
+
+@router.get("/ai-usage")
+async def get_ai_usage(user: dict = Depends(get_current_user), db=Depends(get_db)):
+    """
+    This month's AI use for the company. Owner only.
+
+    Dollar amounts are what Lion BI itself pays, so they are returned only for
+    companies listed in AI_COST_VISIBLE_COMPANY_IDS.
+    """
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    from app.ai.usage import spend_from_row
+    from app.config import get_settings
+
+    company_id = user["company_id"]
+    month = datetime.now(timezone.utc).date().replace(day=1).isoformat()
+    try:
+        spend = spend_from_row(db.rpc("get_ai_spend", {"p_company_id": company_id}).execute().data)
+        rows = (db.table("ai_usage_monthly").select("task, model, calls, cost_micro_usd")
+                .eq("company_id", company_id).eq("month", month).execute().data or [])
+    except Exception as exc:
+        log.warning("ai-usage query failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="AI usage is not available yet") from None
+
+    visible = {c.strip() for c in get_settings().ai_cost_visible_company_ids.split(",") if c.strip()}
+    show_cost = str(company_id) in visible
+
+    def dollars(micro: int) -> str:
+        return str((Decimal(micro) / 1_000_000).quantize(Decimal("0.0001")))
+
+    tasks: dict[str, dict] = {}
+    for row in rows:
+        entry = tasks.setdefault(row["task"], {"task": row["task"], "calls": 0, "micro": 0})
+        entry["calls"] += int(row["calls"])
+        entry["micro"] += int(row["cost_micro_usd"])
+    ordered = sorted(tasks.values(), key=lambda e: (-e["micro"], e["task"]))
+    out = {
+        "month": month,
+        "percent_used": spend.percent_used,
+        "limit_reached": spend.reached,
+        "calls": sum(e["calls"] for e in ordered),
+        "tasks": [{"task": e["task"], "calls": e["calls"],
+                   **({"cost_usd": dollars(e["micro"])} if show_cost else {})} for e in ordered],
+    }
+    if show_cost:
+        out["cost_usd"] = dollars(spend.spent_micro_usd)
+        out["limit_usd"] = None if spend.limit_micro_usd is None else dollars(spend.limit_micro_usd)
+    return out
 
 
 # ─── Workflow runs ────────────────────────────────────────────────────────────

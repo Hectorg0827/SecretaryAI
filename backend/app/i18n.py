@@ -114,6 +114,14 @@ def resolve_user_language(db, user: dict) -> str:
 # ── Text templates ───────────────────────────────────────────────────────────
 
 _TEMPLATES: dict[str, dict[str, str]] = {
+    "ai.limit_reached": {
+        ENGLISH: "Lola's AI allowance for this month is used up, so I can't answer questions right now. "
+                 "Your dashboard, reports and records still work as usual. "
+                 "The allowance starts again on the 1st. To raise it sooner, ask your account owner.",
+        SPANISH: "La cuota de IA de Lola para este mes se agotó, así que no puedo responder preguntas por ahora. "
+                 "Su panel, informes y registros siguen funcionando como siempre. "
+                 "La cuota se renueva el día 1. Para aumentarla antes, hable con el dueño de la cuenta.",
+    },
     "briefing.subject": {
         ENGLISH: "Good morning — your {company_name} briefing",
         SPANISH: "Buenos días — su resumen de {company_name}",

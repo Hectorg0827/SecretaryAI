@@ -247,9 +247,11 @@ async def reject_action(req: ApprovalRequest, user: dict = Depends(get_current_u
 
 async def _run_engine(state: _SessionState, company_config: dict, db) -> None:
     try:
+        from app.ai.usage import ai_company
         from app.computer_use.engine import ComputerUseEngine
         engine = ComputerUseEngine(company_config)
-        result = await engine.extract_data(app_name=state.app_name, task=state.task)
+        with ai_company(state.company_id):
+            result = await engine.extract_data(app_name=state.app_name, task=state.task)
         await _write(state.session_id, status="done", result=json.dumps(result))
         log.info("CU session %s completed successfully", state.session_id)
         try:

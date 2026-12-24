@@ -5,6 +5,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../hooks/useAuth';
+import { AiUsagePanel } from './AiUsagePanel';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -276,6 +278,7 @@ function WorkflowRunsTable() {
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export function AdminDiag() {
+  const { role } = useAuth();
   const [health, setHealth]   = useState<SystemHealth | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -319,6 +322,8 @@ export function AdminDiag() {
             Refresh
           </button>
         </div>
+
+        {role === 'owner' && <AiUsagePanel />}
 
         {/* Audit event count */}
         {health && (

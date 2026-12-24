@@ -105,7 +105,7 @@ def env(monkeypatch):
     adapter.send_email_reply = AsyncMock()
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_adapter] = lambda: adapter
-    monkeypatch.setattr(comms, "get_ai_call", lambda task: None)
+    monkeypatch.setattr(comms, "get_ai_call", lambda task, company_id=None: None)
     yield SimpleNamespace(db=db, adapter=adapter, client=TestClient(app))
     app.dependency_overrides.pop(get_db, None)
     app.dependency_overrides.pop(get_adapter, None)
@@ -263,7 +263,7 @@ def test_reply_draft_goes_to_approval_queue_not_sent(env):
 def test_new_email_in_english_with_ai(env, monkeypatch):
     seen = {}
 
-    def factory(task):
+    def factory(task, company_id=None):
         async def call(prompt):
             seen["prompt"] = prompt
             return "Hello Tom,\nWe will confirm the delivery date.\nBest regards"

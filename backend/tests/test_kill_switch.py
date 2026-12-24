@@ -418,7 +418,7 @@ async def test_computer_use_engine_refuses_when_paused(monkeypatch):
         monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(AsyncAnthropic=MagicMock()))
     from app.computer_use import engine as cu_engine
 
-    monkeypatch.setattr(cu_engine.anthropic, "AsyncAnthropic", MagicMock())
+    monkeypatch.setattr("anthropic.AsyncAnthropic", MagicMock())
     eng = cu_engine.ComputerUseEngine({"id": COMPANY}, db=MagicMock())
     eng._audit = AsyncMock()
     with pytest.raises(AutomationPausedError):
@@ -449,7 +449,7 @@ async def test_computer_use_pause_mid_session_stops_before_next_action(monkeypat
         return AutomationState(len(checks) > 1, "company")
 
     monkeypatch.setattr(ks_mod.KillSwitch, "state", state)
-    monkeypatch.setattr(cu_engine.anthropic, "AsyncAnthropic", MagicMock())
+    monkeypatch.setattr("anthropic.AsyncAnthropic", MagicMock())
     shots = MagicMock()
     shots.capture_b64 = AsyncMock(return_value="png")
     monkeypatch.setattr(screenshot_manager, "ScreenshotManager", lambda: shots)

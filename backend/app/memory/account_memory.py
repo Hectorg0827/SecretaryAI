@@ -72,9 +72,9 @@ def extract_and_save_memory(db, company_id: str, account_name: str, ai_response:
     Parse the AI response for durable facts about an account and upsert them.
     Called asynchronously after each conversation turn.
     """
-    import anthropic
     from app.config import get_settings
     from app.ai.model_router import model_for
+    from app.ai.switchboard import Switchboard
     import asyncio, json
 
     safe_account = _sanitize_memory_text(account_name, max_len=120)
@@ -83,7 +83,7 @@ def extract_and_save_memory(db, company_id: str, account_name: str, ai_response:
 
     async def _extract():
         settings = get_settings()
-        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        client = Switchboard(company_id)
         safe_excerpt = _sanitize_memory_text(ai_response[:1000], max_len=1000)
         prompt = (
             f"Extract 0-3 durable business facts about the account '{safe_account}' from the "
@@ -98,6 +98,7 @@ def extract_and_save_memory(db, company_id: str, account_name: str, ai_response:
         )
         try:
             resp = await client.messages.create(
+                task="account_memory",
                 model=model_for("classify_intent"),
                 max_tokens=256,
                 messages=[{"role": "user", "content": prompt}],

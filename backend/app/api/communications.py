@@ -54,7 +54,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def get_ai_call(task: str):
+def get_ai_call(task: str, company_id: Optional[str] = None):
     """Return an async ``prompt -> text`` callable, or None if AI is not configured.
 
     Callers must already have fenced any untrusted text in the prompt.
@@ -66,10 +66,11 @@ def get_ai_call(task: str):
         return None
 
     async def call(prompt: str) -> str:
-        import anthropic
         from app.ai.model_router import model_for
-        client = anthropic.AsyncAnthropic(api_key=key)
+        from app.ai.switchboard import Switchboard
+        client = Switchboard(company_id)
         response = await client.messages.create(
+            task=task,
             model=model_for(task), max_tokens=800,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -170,7 +171,7 @@ def _existing_keys(db, company_id: str, emails: list[triage.IncomingEmail]) -> s
 
 async def _store_triaged(db, company_id: str, emails: list[triage.IncomingEmail], use_ai: bool) -> dict:
     rules = _sender_rules(db, company_id)
-    ai_call = get_ai_call("email_priority_batch") if use_ai else None
+    ai_call = get_ai_call("email_priority_batch", company_id) if use_ai else None
     existing = _existing_keys(db, company_id, emails)
     created = []
     for email in emails:
@@ -453,7 +454,7 @@ async def create_email_draft(body: DraftRequest, user: dict = Depends(_act), db=
         composed = await drafting.compose(
             to=to, subject=subject, language=language, prompt=prompt, fallback_category=category,
             recipient_name=recipient_name, body=body.body,
-            ai_call=get_ai_call("draft_email_reply") if body.use_ai else None)
+            ai_call=get_ai_call("draft_email_reply", company_id) if body.use_ai else None)
     except drafting.DraftValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
@@ -480,7 +481,7 @@ class MeetingNotes(BaseModel):
 async def _save_followups(db, user: dict, notes: str, title: str, meeting_date: Optional[date],
                           use_ai: bool) -> dict:
     items = followups.extract_followups(notes, meeting_date)
-    ai_call = get_ai_call("detect_action_proposal") if use_ai else None
+    ai_call = get_ai_call("detect_action_proposal", user["company_id"]) if use_ai else None
     if ai_call is not None:
         items = followups.merge(items, await followups.extract_with_ai(notes, ai_call, meeting_date))
     saved = []

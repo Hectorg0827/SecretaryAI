@@ -16,12 +16,12 @@ from datetime import date, datetime, timedelta, timezone
 from math import isfinite
 from typing import Literal, Optional
 
-import anthropic
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import get_settings
 from app.connectors.unified_adapter import read_invoice_summaries
 from app.ai.model_router import model_for
+from app.ai.switchboard import Switchboard
 from app.scheduler.dashboard_snapshot import (
     SnapshotReadUnavailable,
     _invoice_amount,
@@ -224,7 +224,7 @@ async def generate_weekly_report(
     if period_start is None or period_end is None:
         period_start, period_end = report_period(datetime.now(timezone.utc).date())
 
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+    client = Switchboard(company_id)
 
     prompt = f"""Generate a weekly business report for {company_name}.
 Week: {period_start.isoformat()} to {period_end.isoformat()}
@@ -246,6 +246,7 @@ Business data:
 {data_summary}"""
 
     response = await client.messages.create(
+        task="weekly_report",
         model=model_for("weekly_report"),
         max_tokens=700,
         messages=[{"role": "user", "content": prompt}],

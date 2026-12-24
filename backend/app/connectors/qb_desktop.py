@@ -206,6 +206,8 @@ class QBDesktopAdapter(QuickBooksAdapter):
             line_items=line_items,
             currency=self._currency(raw),
             number=str(raw.get("refNumber") or "") or None,
+            tax=total - subtotal,
+            exchange_rate=optional_decimal_field(raw.get("exchangeRate"), "Conductor exchangeRate"),
         )
 
     def _normalize_inventory_item(self, raw: dict) -> InventoryItem:
@@ -256,6 +258,36 @@ class QBDesktopAdapter(QuickBooksAdapter):
         )
         # Pending invoices are not posted in QuickBooks yet, so they are not sales.
         return [self._normalize_invoice(i) for i in raw if i.get("isPending") is not True]
+
+    async def get_open_invoice_summaries(self) -> list[Invoice]:
+        """Every unpaid invoice, however old."""
+        raw = await self._paginate("/quickbooks-desktop/invoices", {"paymentStatus": "not_paid"})
+        return [self._normalize_invoice(i) for i in raw if i.get("isPending") is not True]
+
+    async def _money_documents(self, path: str, date_from: date, date_to: date) -> list[dict]:
+        raw = await self._paginate(f"/quickbooks-desktop/{path}", {
+            "transactionDateFrom": date_from.isoformat(), "transactionDateTo": date_to.isoformat(),
+        })
+        result = []
+        for item in raw:
+            if item.get("isPending") is True:
+                continue
+            customer_id, customer_name = self._ref(item, "customer")
+            result.append({
+                "id": str(item["id"]), "txn_date": item.get("transactionDate"), "customer_id": customer_id,
+                "customer_name": customer_name,
+                "total": decimal_field(item.get("totalAmount"), f"Conductor {path} totalAmount"),
+                "tax": optional_decimal_field(item.get("salesTaxTotal"), f"Conductor {path} salesTaxTotal"),
+                "exchange_rate": optional_decimal_field(item.get("exchangeRate"), "Conductor exchangeRate"),
+            })
+        return result
+
+    async def get_sales_receipts_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        return await self._money_documents("sales-receipts", date_from, date_to)
+
+    async def get_sales_credits_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        """Credit memos: in QuickBooks Desktop a refund is recorded as one too."""
+        return await self._money_documents("credit-memos", date_from, date_to)
 
     async def get_inventory(self) -> list[InventoryItem]:
         raw = await self._paginate("/quickbooks-desktop/inventory-items")

@@ -154,7 +154,7 @@ async def test_second_invoice_read_failure_also_blocks_successful_snapshot():
     adapter = CompleteReader()
 
     async def invoice_reader(days):
-        if days == 30:
+        if days == 29:
             raise TimeoutError("Provider timeout")
         return []
 

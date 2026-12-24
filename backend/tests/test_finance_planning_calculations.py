@@ -230,6 +230,9 @@ def test_brand_pnl_allocates_pools_and_explains():
     assert total_alloc == D("49.00")
     assert rows["Bodega Rioja"]["allocations"]["samples"] == "10.00"
     assert pnl["totals"]["brand_profit"] == "1.00"
+    # A brand with no cost in QuickBooks has an unknown profit, never a loss.
+    assert pnl["brands_without_cost"] == [b for b, r in rows.items() if r["brand_profit"] is None] != []
+    assert "brand_costs_missing" in pnl["exceptions"]
     assert len(pnl["explanations"]) == 3 and "share of net revenue" in pnl["explanations"][0]["explanation"]
     assert pnl["allocation_model_set"] is True
 

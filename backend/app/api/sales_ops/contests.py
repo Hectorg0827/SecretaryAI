@@ -18,7 +18,7 @@ from app.api.insights._common import advisory_response
 from app.auth.rbac import require_permission
 from app.intelligence.sales_ops import contests as engine
 
-from ._shared import db_rows, first_row, is_rep_scoped, load_sales_lines, rows
+from ._shared import db_rows, first_row, is_rep_scoped, load_sales_lines, rows, subtract_returns
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -89,6 +89,13 @@ async def list_contests(user: dict = Depends(require_permission("view_own_accoun
     return {"contests": found}
 
 
+async def _net_of_returns(adapter, contest, lines: list, end: date) -> list:
+    """Returns lower money and case totals. They never change who was sold to."""
+    if contest.metric not in ("revenue", "cases", "gross_margin"):
+        return lines
+    return await subtract_returns(adapter, lines, contest.start, end)
+
+
 @router.get("/{contest_id}/leaderboard")
 async def contest_leaderboard(contest_id: str, user: dict = Depends(require_permission("view_own_accounts")),
                               adapter=Depends(get_adapter), db=Depends(get_db)):
@@ -104,7 +111,7 @@ async def contest_leaderboard(contest_id: str, user: dict = Depends(require_perm
     # only their own name, others are anonymised.
     reader = {**user, "role": "manager"} if is_rep_scoped(user) else user
     lines, quality = await load_sales_lines(adapter, db, reader, contest.start, end)
-    board = engine.leaderboard(contest, lines)
+    board = engine.leaderboard(contest, await _net_of_returns(adapter, contest, lines, end))
     if is_rep_scoped(user):
         for r in board["rows"]:
             if r["rep_key"] != me:
@@ -127,6 +134,7 @@ async def propose_payouts(contest_id: str, user: dict = Depends(require_permissi
     if any(p.get("status") != "rejected" for p in existing):
         raise HTTPException(409, "Payouts for this contest already exist")
     lines, _ = await load_sales_lines(adapter, db, user, contest.start, contest.end)
+    lines = await _net_of_returns(adapter, contest, lines, contest.end)
     result = engine.calculate_payouts(contest, engine.leaderboard(contest, lines))
     if result["status"] != "proposed":
         raise HTTPException(409, result["reason"])

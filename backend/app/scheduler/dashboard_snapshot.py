@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from math import isfinite
 
@@ -133,6 +133,7 @@ async def compute_dashboard_payload(adapter) -> dict:
     from app.intelligence.account_health import score_account
     from app.intelligence.inventory_monitor import evaluate_inventory
     from app.connectors.unified_adapter import read_invoice_summaries
+    from app.intelligence.net_sales import read_sales_documents
 
     health_counts: Counter = Counter()
     inventory_alerts: list[dict] = []
@@ -274,16 +275,16 @@ async def compute_dashboard_payload(adapter) -> dict:
 
     # ── 30-day sales ──────────────────────────────────────────────────────
     try:
-        invoices_30 = _billable_invoice_rows(await read_invoice_summaries(adapter, 30))
-        sales_30d = sum(
-            inv["total"]
-            for inv in invoices_30
-        )
+        today = date.today()
+        documents = await read_sales_documents(adapter, today - timedelta(days=29), today)
+        sales_30d = float(sum((d.amount for d in documents), Decimal("0")))
         if not isfinite(sales_30d):
             raise ValueError("Thirty-day revenue aggregate is not finite")
     except Exception as exc:
         log.error("Dashboard snapshot: sales total failed")
         raise SnapshotSourceUnavailable("sales_30d") from exc
+
+    overdue = await _overdue_receivables(adapter)
 
     return {
         "scoring_policy_version": DASHBOARD_SCORING_POLICY_VERSION,
@@ -303,8 +304,30 @@ async def compute_dashboard_payload(adapter) -> dict:
         "inventory_unassessed": inventory_unassessed,
         # Products QuickBooks shows below zero (also counted as unassessed).
         "inventory_count_errors": inventory_count_errors,
+        # Before sales tax, after credits and refunds (app/intelligence/net_sales.py).
         "sales_30d":        round(sales_30d, 2),
+        # None when unpaid invoices could not be read: unknown, never $0.
+        "receivables_overdue": overdue,
     }
+
+
+async def _overdue_receivables(adapter) -> dict | None:
+    """How much is past due right now, from every unpaid invoice."""
+    from app.intelligence.net_sales import home_amount
+
+    reader = getattr(type(adapter), "get_open_invoice_summaries", None)
+    if reader is None:
+        return None
+    try:
+        today, amount, count = date.today(), Decimal("0"), 0
+        for inv in await reader(adapter):
+            due, balance = _row_value(inv, "due_date"), _row_value(inv, "balance")
+            if due is not None and due < today and balance and _row_value(inv, "status") != "void":
+                amount, count = amount + home_amount(inv, balance), count + 1
+        return {"amount": str(amount.quantize(Decimal("0.01"))), "count": count}
+    except Exception:
+        log.warning("Dashboard snapshot: overdue total unavailable")
+        return None
 
 
 def store_snapshot(db, company_id: str, report_type: str, payload: dict, generated_by: str = "scheduler") -> None:

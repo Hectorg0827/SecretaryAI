@@ -38,7 +38,10 @@ async def _generate_for_company(company_id: str, adapter) -> list[dict]:
     invoices = [invoice for invoice in invoices if str(getattr(invoice, 'status', '')).casefold()
                 not in {'void', 'voided', 'cancelled', 'canceled', 'deleted', 'draft'}]
     inventory = await adapter.get_inventory_merged()
-    return detect_opportunities(customers, invoices, inventory)
+    # Every unpaid invoice counts as overdue, however old it is.
+    open_invoices = [invoice for invoice in await adapter.get_open_invoice_summaries()
+                     if str(getattr(invoice, "status", "")).casefold() != "void"]
+    return detect_opportunities(customers, invoices, inventory, open_invoices=open_invoices)
 
 
 def _save_events(db, company_id: str, events: list[dict]) -> None:

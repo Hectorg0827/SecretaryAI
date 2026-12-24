@@ -431,8 +431,6 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
             else:
                 data["accounts"] = []
                 for customer in customers:
-                    if len(data["accounts"]) >= 100:
-                        break
                     try:
                         snapshot = _account_snapshot(customer, by_customer.get(_field(customer, "qb_id"), []))
                         full_snapshots.append(snapshot)

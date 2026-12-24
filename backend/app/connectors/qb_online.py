@@ -476,7 +476,17 @@ class QBOnlineAdapter(QuickBooksAdapter):
             sales_rep=_invoice_sales_rep(raw),
             currency=_source_currency(raw),
             number=str(raw.get("DocNumber") or "") or None,
+            **self._tax_and_rate(raw),
         )
+
+    @staticmethod
+    def _tax_and_rate(raw: dict) -> dict:
+        detail = raw.get("TxnTaxDetail")
+        return {
+            "tax": optional_decimal_field(
+                detail.get("TotalTax") if isinstance(detail, dict) else None, "QBO TotalTax"),
+            "exchange_rate": optional_decimal_field(raw.get("ExchangeRate"), "QBO ExchangeRate"),
+        }
 
     def _normalize_invoice_summary(self, raw: dict) -> Invoice:
         """Validate invoice *headers* for account and revenue summaries.
@@ -512,6 +522,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             line_items=[],  # Not loaded by this explicitly header-only method.
             line_items_observed=False,
             currency=_source_currency(raw),
+            **self._tax_and_rate(raw),
         )
 
     def _normalize_inventory_item(self, raw: dict) -> InventoryItem:
@@ -565,6 +576,34 @@ class QBOnlineAdapter(QuickBooksAdapter):
         where = f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'"
         raw = await self._query_all("Invoice", where)
         return [self._normalize_invoice_summary(i) for i in raw]
+
+    async def get_open_invoice_summaries(self) -> list[Invoice]:
+        """Every unpaid invoice, however old."""
+        raw = await self._query_all("Invoice", "Balance > '0'")
+        return [self._normalize_invoice_summary(i) for i in raw]
+
+    async def _money_documents(self, entity: str, date_from: date, date_to: date) -> list[dict]:
+        """Headers of sales receipts, credit memos or refunds, as positive totals."""
+        raw = await self._query_all(
+            entity, f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'")
+        result = []
+        for item in raw:
+            customer_id, customer_name = self._ref(item, "CustomerRef")
+            total = decimal_field(item.get("TotalAmt"), f"QBO {entity} TotalAmt")
+            result.append({
+                "id": str(item["Id"]), "txn_date": item.get("TxnDate"), "customer_id": customer_id,
+                "customer_name": customer_name, "total": total,
+                "status": self._invoice_status(item, total, Decimal("0")), **self._tax_and_rate(item),
+            })
+        return result
+
+    async def get_sales_receipts_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        return await self._money_documents("SalesReceipt", date_from, date_to)
+
+    async def get_sales_credits_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        """Credit memos and refunds: money given back on earlier sales."""
+        return [*await self._money_documents("CreditMemo", date_from, date_to),
+                *await self._money_documents("RefundReceipt", date_from, date_to)]
 
     async def get_invoice_headers_read_only(self) -> list[Invoice]:
         """Bounded QBO invoice headers for count-only AR visibility."""
@@ -856,11 +895,16 @@ class QBOnlineAdapter(QuickBooksAdapter):
         for item in raw:
             customer_id, customer_name = self._ref(item, "CustomerRef")
             lines = []
-            for line in item.get("Line") or []:
-                if not isinstance(line, dict) or line.get("DetailType") != "SalesItemLineDetail":
+            raw_lines = [line for line in item.get("Line") or [] if isinstance(line, dict)]
+            for bundle in [line for line in raw_lines if line.get("DetailType") == "GroupLineDetail"]:
+                raw_lines.extend((bundle.get("GroupLineDetail") or {}).get("Line") or [])
+            for line in raw_lines:
+                if line.get("DetailType") != "SalesItemLineDetail":
                     continue
                 detail = line.get("SalesItemLineDetail") or {}
                 item_ref = detail.get("ItemRef") or {}
+                if item_ref.get("value") == "SHIPPING_ITEM_ID":
+                    continue
                 lines.append({
                     "item_id": str(item_ref.get("value") or ""),
                     "quantity": optional_decimal_field(detail.get("Qty"), "QBO CreditMemo Qty") or Decimal("0"),

@@ -445,7 +445,10 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
     for c in aging.get("contributions") or []:
         if c["bucket"] not in ("current", "unaged"):
             overdue_counts[c["customer_id"]] = overdue_counts.get(c["customer_id"], 0) + 1
-    return {"result": result, "emails": emails, "overdue_counts": overdue_counts,
+    # QuickBooks' own customer balance already takes off unused credits and
+    # payments, so it can be lower than the overdue invoices.
+    net_balances = {str(row_value(c, "qb_id")): row_value(c, "balance") for c in customers}
+    return {"result": result, "emails": emails, "overdue_counts": overdue_counts, "net_balances": net_balances,
             "skipped": skipped, "foreign": foreign, "source_system": source_system}
 
 
@@ -538,6 +541,11 @@ async def create_reminder_drafts(
         if wanted is not None and cid not in wanted:
             continue
         ok, reason = eligible_for_reminder(row)
+        net = data["net_balances"].get(cid)
+        if ok and (net is None or Decimal(str(net)) < row["collectible_overdue_amount"]):
+            # Asking for the full amount would ignore a credit or payment the
+            # customer already has. A person should apply it in QuickBooks first.
+            ok, reason = False, "unused_credit_or_payment" if net is not None else "balance_not_reported"
         if ok and cid in already:
             ok, reason = False, "reminder_already_pending"
         if not ok:

@@ -41,6 +41,10 @@ class Invoice:
     currency: Optional[str] = None
     # The number printed on the document; the ids above are internal.
     number: Optional[str] = None
+    # Sales tax included in ``total``. None means the source reported none.
+    tax: Optional[Decimal] = None
+    # Home-currency units for one unit of ``currency``; None means home currency.
+    exchange_rate: Optional[Decimal] = None
 
 
 @dataclass

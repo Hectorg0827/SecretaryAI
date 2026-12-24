@@ -23,6 +23,7 @@ from typing import Any, Iterable, Mapping
 from app.intelligence.finance._money import (
     ZERO, check_currency, clean_text, money, to_date, to_decimal,
 )
+from app.intelligence.sales_ops.common import split_evenly
 
 WEEKS = 13
 DOUBTFUL_AFTER_DAYS = 90
@@ -46,6 +47,12 @@ def customer_payment_delays(history: Iterable[Mapping[str, Any]]) -> tuple[dict[
     result = {cid: int(median(vals)) for cid, vals in per.items() if len(vals) >= MIN_HISTORY}
     company = int(median(everyone)) if len(everyone) >= MIN_HISTORY else None
     return result, company
+
+
+# Money already past its expected day is assumed to arrive evenly over this
+# many weeks: up to 30 days late, or later than that.
+LATE_SPREAD_WEEKS = 4
+VERY_LATE_SPREAD_WEEKS = 8
 
 
 def _week_index(day: date, as_of: date) -> int | None:
@@ -100,6 +107,7 @@ def build_cash_forecast(
     beyond = {"ar": ZERO, "ap": ZERO, "po": ZERO}
     basis_counts = {"customer_history": 0, "company_history": 0, "due_date": 0}
     foreign_invoices: list[dict] = []
+    late_total = ZERO
 
     for inv in open_invoices:
         get = (lambda k: inv.get(k)) if isinstance(inv, dict) else (lambda k: getattr(inv, k, None))
@@ -132,7 +140,16 @@ def build_cash_forecast(
         else:
             shift, basis = 0, "due_date"
         basis_counts[basis] += 1
-        idx = _week_index(due + timedelta(days=shift), as_of)
+        expected = due + timedelta(days=shift)
+        if expected < as_of:
+            # Already later than this customer usually pays. Nobody knows the
+            # day, so it is spread out instead of all counted this week.
+            weeks = LATE_SPREAD_WEEKS if (as_of - expected).days <= 30 else VERY_LATE_SPREAD_WEEKS
+            for i, part in enumerate(split_evenly(balance, weeks)):
+                inflow[i] += part
+            late_total += balance
+            continue
+        idx = _week_index(expected, as_of)
         if idx is None:
             beyond["ar"] += balance
         else:
@@ -239,6 +256,7 @@ def build_cash_forecast(
             "purchase_orders": money(sum(outflow_po, ZERO)),
         },
         "beyond_13_weeks": {k: money(v) for k, v in beyond.items()},
+        "late_receivables_spread": money(late_total),
         "doubtful_receivables_excluded": doubtful,
         "doubtful_total": money(sum((Decimal(d["amount"]) for d in doubtful), ZERO)),
         "unscheduled": unscheduled,
@@ -250,6 +268,8 @@ def build_cash_forecast(
             "Opening cash is the current QuickBooks bank balance (uncleared items are not adjusted).",
             "Each invoice is expected on its due date shifted by that customer's median days late "
             "from recent payments; with too little history the company median, else the due date.",
+            f"Invoices already past that day are spread evenly over the next {LATE_SPREAD_WEEKS} weeks "
+            f"({VERY_LATE_SPREAD_WEEKS} weeks when over 30 days late), because the day they arrive is unknown.",
             f"Invoices more than {DOUBTFUL_AFTER_DAYS} days past due are left out as doubtful.",
             "Bills are paid on their due date; overdue bills are assumed paid in week 1.",
             "Open purchase orders count on their expected date only if no bill exists for them yet.",

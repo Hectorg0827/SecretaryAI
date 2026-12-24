@@ -346,6 +346,39 @@ async def test_chat_explains_when_no_ai_answers(language, words):
     assert words in json.loads(body.split("\n\n")[0][6:])["text"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("written", [[], ["Sales are"]])
+async def test_both_ais_failing_during_the_answer_does_not_break_the_chat(written):
+    from app.api import chat
+
+    async def fails(*_, **__):
+        for piece in written:
+            yield piece
+        raise AIUnavailable()
+
+    user = {"company_id": "c1", "sub": "u1", "role": "owner"}
+    save = MagicMock()
+    with patch.object(chat, "classify_intent", AsyncMock(return_value="general_question")), \
+         patch.object(chat, "_load_history", return_value=[]), patch.object(chat, "_industry_config", return_value={}), \
+         patch.object(chat, "resolve_user_language", return_value="English"), \
+         patch.object(chat, "_fetch_data_for_intent", AsyncMock(return_value={})), \
+         patch.object(chat, "build_query_context", return_value=""), \
+         patch.object(chat, "load_account_memory", return_value=""), \
+         patch.object(chat, "load_recent_summaries", return_value=""), \
+         patch.object(chat, "stream_chat", fails), patch.object(chat, "_save_turn", save), \
+         patch("app.team_link.chat_hook.team_link_chat_suggestion", return_value=None):
+        response = await chat.send_message(chat.ChatRequest(message="Hi"), user=user, adapter=MagicMock(), db=MagicMock())
+        body = "".join([p if isinstance(p, str) else p.decode() async for p in response.body_iterator])
+    events = [json.loads(e[6:]) for e in body.split("\n\n") if e.startswith("data: ")]
+    assert "aren't responding" in "".join(e.get("text", "") for e in events) and events[-1].get("done") is True
+    if written:
+        assert save.call_args.args[5].startswith("Sales are\n\nI can't answer")
+    else:
+        # Nothing was saved, so no conversation id may be handed out.
+        save.assert_not_called()
+        assert all("conversation_id" not in e for e in events)
+
+
 @pytest.mark.parametrize("model,tokens,expected", [
     ("gpt-6.2-sol", TokenUsage(600, 50, 0, 400), 1740),
     ("gpt-6-luna", TokenUsage(1000, 20), 110),

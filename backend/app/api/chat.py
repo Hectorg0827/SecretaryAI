@@ -856,11 +856,22 @@ async def send_message(
         # The limit was checked when this question arrived; an answer that has
         # started is always finished and saved.
         with ai_company(company_id, user_id, limit_checked=True), veteran_tool_scope(tool_runtime):
-            async for chunk in stream_chat(
-                request.message, history, data_summary, company_context, industry_config,
-            ):
-                full_response.append(chunk)
-                yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"
+            try:
+                async for chunk in stream_chat(
+                    request.message, history, data_summary, company_context, industry_config,
+                ):
+                    full_response.append(chunk)
+                    yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"
+            except AIUnavailable:
+                language = company_context["preferred_language"]
+                if not "".join(full_response).strip():
+                    for event in _notice_events(request.conversation_id, language, "ai.unavailable"):
+                        yield event
+                    return
+                # Keep the part already on screen, say why it stops, and save it.
+                notice = "\n\n" + t("ai.unavailable", language)
+                full_response.append(notice)
+                yield f"data: {json.dumps({'text': notice, 'conversation_id': conversation_id})}\n\n"
 
         # 6. Persist conversation turn
         assistant_text = "".join(full_response)

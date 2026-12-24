@@ -32,6 +32,8 @@ import { FinancePlanning } from './pages/FinancePlanning';
 import { CustomFeatures } from './pages/CustomFeatures';
 import { TeamLink } from './pages/TeamLink';
 import { SalesDesk } from './pages/SalesDesk';
+import { PricingDesk } from './pages/PricingDesk';
+import { RateChanges } from './pages/RateChanges';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 import { useT } from './lib/i18n';
 import { syncLanguageWithServer } from './lib/i18n/sync';
@@ -181,6 +183,8 @@ function AppShell() {
               </RoleGuard>
             }
           />
+          <Route path="/pricing" element={<RoleGuard roles={['owner', 'manager', 'pricing_billbacks', 'compliance', 'finance_controller']}><PricingDesk /></RoleGuard>} />
+          <Route path="/rate-changes" element={<RoleGuard roles={['owner', 'manager', 'pricing_billbacks', 'compliance', 'finance_controller']}><RateChanges /></RoleGuard>} />
           <Route
             path="/inventory"
             element={

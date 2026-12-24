@@ -482,6 +482,20 @@ class UnifiedDataAdapter:
     async def get_item_costs_read_only(self) -> dict[str, dict]:
         return await self._finance_read("get_item_costs_read_only")
 
+    async def get_product_items(self) -> list[dict]:
+        """Products as QuickBooks holds them, for the pricing desk sync."""
+        return await self._finance_read("get_product_items")
+
+    async def create_product_item(self, values: dict, *, idempotency_key: str) -> dict:
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.create_product_item(values, idempotency_key=idempotency_key)
+
+    async def update_product_item(self, item_id: str, values: dict) -> dict:
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.update_product_item(item_id, values)
+
     async def get_open_purchase_orders_read_only(self) -> list[dict]:
         return await self._finance_read("get_open_purchase_orders_read_only")
 

@@ -43,6 +43,8 @@ const ALL_NAV_ITEMS = [
   // domain owner provides a scoped account read contract.
   { to: '/accounts',  label: 'Accounts', labelKey: 'nav.accounts',  icon: 'accounts',         exact: false, roles: ['owner', 'manager', 'back_office'], badge: null        },
   { to: '/sales-desk', label: 'Sales Desk', labelKey: 'nav.salesDesk', icon: 'accounts',      exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: null        },
+  { to: '/pricing', label: 'Pricing Desk', labelKey: 'nav.pricingDesk', icon: 'finance', exact: true, roles: ['owner', 'manager', 'pricing_billbacks', 'compliance', 'finance_controller'], badge: null },
+  { to: '/rate-changes', label: 'Rate Changes', labelKey: 'nav.rateChanges', icon: 'notification', exact: true, roles: ['owner', 'manager', 'pricing_billbacks', 'compliance', 'finance_controller'], badge: null },
   { to: '/inventory', label: 'Inventory', labelKey: 'nav.inventory', icon: 'inventory',       exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse'], badge: null        },
   { to: '/insights',  label: 'Insights', labelKey: 'nav.insights',  icon: 'insights',     exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks'], badge: null        },
   { to: '/logistics',   label: 'Logistics', labelKey: 'nav.logistics',   icon: 'logistics',     exact: false, roles: ['owner', 'manager', 'back_office', 'warehouse'],             badge: null, module: 'logistics'  },

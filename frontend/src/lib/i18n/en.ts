@@ -31,6 +31,8 @@ export const en = {
   'nav.dashboard': 'Detailed Dashboard',
   'nav.finance': 'Finance Workspace',
   'nav.accounts': 'Accounts',
+  'nav.pricingDesk': 'Pricing Desk',
+  'nav.rateChanges': 'Rate Changes',
   'nav.inventory': 'Inventory',
   'nav.insights': 'Insights',
   'nav.logistics': 'Logistics',

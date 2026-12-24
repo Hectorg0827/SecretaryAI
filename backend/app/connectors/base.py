@@ -148,3 +148,17 @@ class QuickBooksAdapter(ABC):
         If invoice_id is provided, applies the payment to that invoice.
         """
         ...
+
+    # ── Product sync (pricing desk) ───────────────────────────────────────────
+    # Implemented by both adapters. Writes are reached only through
+    # app.pricing_desk.quickbooks_sync, which holds the switches and the audit.
+
+    async def get_product_items(self) -> list[dict]:
+        """[{id, name, sku, price, cost, brand, active}] with exact Decimals or None."""
+        raise NotImplementedError
+
+    async def create_product_item(self, values: dict, *, idempotency_key: str) -> dict:
+        raise NotImplementedError
+
+    async def update_product_item(self, item_id: str, values: dict) -> dict:
+        raise NotImplementedError

@@ -7,6 +7,7 @@ import {
 import { tr, useT, type TranslationKey } from '../lib/i18n';
 import { LanguageSwitcher } from '../components/i18n/LanguageSwitcher';
 import { AutomationKillSwitch } from '../components/safety/AutomationKillSwitch';
+import { DEFAULT_TIME_ZONE, deviceTimeZone, timeZoneOptions } from '../lib/timeZones';
 import { api, IntegrationsResponse } from '../lib/api';
 import { safeExternalHref } from '../lib/safeUrl';
 import { DEFAULT_DESKTOP_DOWNLOADS, detectUserOS } from '../components/onboarding/OnboardingChecklist';
@@ -504,11 +505,13 @@ function readBillingReturn(): BillingReturn | null {
   return value === 'success' || value === 'cancelled' || value === 'portal' ? value : null;
 }
 
-function BriefingSection() {
+export function BriefingSection() {
   const { t } = useT();
+  const deviceZone = deviceTimeZone();
   const [enabled, setEnabled] = useState(true);
   const [alertEmail, setAlertEmail] = useState('');
   const [language, setLanguage] = useState('English');
+  const [timezone, setTimezone] = useState(DEFAULT_TIME_ZONE);
   const [ownerEmail, setOwnerEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -525,6 +528,7 @@ function BriefingSection() {
       setEnabled(s.morning_briefing_enabled ?? true);
       setAlertEmail(s.alert_email ?? '');
       setLanguage(s.preferred_language || 'English');
+      setTimezone(s.timezone || DEFAULT_TIME_ZONE);
       setOwnerEmail(typeof me.email === 'string' ? me.email : '');
       setLoadError(false);
     } catch {
@@ -549,6 +553,7 @@ function BriefingSection() {
         morning_briefing_enabled: enabled,
         alert_email: cleaned,
         preferred_language: language,
+        timezone,
       });
       setAlertEmail(cleaned);
       toast.success(tr('briefing.saved'));
@@ -622,6 +627,34 @@ function BriefingSection() {
         <p className="text-xs text-slate-400">
           {t('briefing.recipientHelp')}
         </p>
+      </div>
+
+      <div className="space-y-1.5 border-b border-slate-100 pb-4">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="briefing-timezone" className="text-sm font-medium text-slate-800">
+            {t('briefing.timezone')}
+          </label>
+          {deviceZone && deviceZone !== timezone && (
+            <button
+              type="button"
+              onClick={() => setTimezone(deviceZone)}
+              className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+            >
+              {t('briefing.useMyTimezone', { zone: deviceZone.replace(/_/g, ' ') })}
+            </button>
+          )}
+        </div>
+        <select
+          id="briefing-timezone"
+          value={timezone}
+          onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setTimezone(e.target.value)}
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 bg-white focus:border-blue-500 focus:outline-none"
+        >
+          {timeZoneOptions(timezone).map((zone) => (
+            <option key={zone} value={zone}>{zone.replace(/_/g, ' ')}</option>
+          ))}
+        </select>
+        <p className="text-xs text-slate-400">{t('briefing.timezoneHelp')}</p>
       </div>
 
       <div className="space-y-1.5 pb-1">

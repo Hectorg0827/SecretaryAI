@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.config import get_settings
+from app.utils.deployment import collects_live_document_counts
 from celery_app import app
 from tasks.base import (
     get_supabase, get_active_companies, build_adapter, task_lock, locked_task,
@@ -89,7 +91,10 @@ def refresh_company_snapshot(
 def refresh_dashboard_snapshot(self, company_id: str) -> dict:
     """Read-only dashboard refresh; no communications or financial writes."""
     db = get_supabase()
+    companies = get_active_companies(db)
+    company = next((c for c in companies if c.get("id") == company_id), {})
     return refresh_company_snapshot(
-        company_id, db=db, companies=get_active_companies(db),
+        company_id, db=db, companies=companies,
         adapter_factory=build_adapter,
+        include_finance_document_coverage=collects_live_document_counts(get_settings(), company),
     )

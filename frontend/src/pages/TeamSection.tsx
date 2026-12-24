@@ -98,7 +98,7 @@ export function TeamSection() {
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
-      <p className="text-sm text-slate-600">Invite a Manager or a read-only finance department specialist. Only Managers can approve purchase orders; finance specialists cannot post payments, approve expenses, or change pricing. Invites expire after 48 hours and are limited to the configured staging test mailbox. General outgoing email remains disabled.</p>
+      <p className="text-sm text-slate-600">Invite a Manager or a read-only finance department specialist. Only Managers can approve purchase orders; finance specialists cannot post payments, approve expenses, or change pricing. Invites expire after 48 hours and can be used once.</p>
       <form onSubmit={invite} className="space-y-3">
         <label className="block text-sm font-medium" htmlFor="team-role">Department role</label>
         <select id="team-role" value={role} onChange={(e) => setRole(e.target.value as InviteRole)}
@@ -113,7 +113,7 @@ export function TeamSection() {
           onChange={(e) => setEmail(e.target.value)} className="w-full border rounded-lg px-3 py-2" />
         <button className="rounded-lg bg-blue-600 text-white font-medium px-4 py-2 disabled:opacity-50"
           disabled={loading || name.trim().length < 2 || !email.includes('@')} type="submit">
-          {loading ? 'Sending invitation…' : 'Send staging invitation'}
+          {loading ? 'Sending invitation…' : 'Send invitation'}
         </button>
       </form>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

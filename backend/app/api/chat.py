@@ -610,7 +610,7 @@ def _verified_finance_chat_context(user: dict, db) -> str:
         "ledger_reconciled": workspace["ledger_reconciled"],
         "sections": workspace["sections"],
         "guardrail": (
-            "Aggregate staging snapshot counts only; balances are NOT GL-reconciled "
+            "Aggregate snapshot counts only; balances are NOT GL-reconciled "
             "and external collection communications require human approval (DRAFT AND WAIT)."
         ),
     }, ensure_ascii=False, default=str)

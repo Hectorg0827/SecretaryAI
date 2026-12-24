@@ -15,6 +15,8 @@ from math import isfinite
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.deps import get_db
+from app.config import get_settings
+from app.utils.deployment import quickbooks_label
 from app.auth.rbac import require_permission
 from app.domain.briefing_contract import (
     BriefingSection, DigestEntry, EvidenceRef, RoleBriefing,
@@ -184,8 +186,8 @@ def build_owner_briefing(
                 "report_income_amount_missing": "QuickBooks did not return an income total amount",
                 "report_income_amount_ambiguous": "QuickBooks returned multiple income total values",
                 "report_income_amount_invalid": "QuickBooks income total is not a valid amount",
-                "provider_auth_failed": "QuickBooks sandbox authorization needs attention",
-                "provider_access_denied": "QuickBooks denied access to the sandbox report",
+                "provider_auth_failed": f"{quickbooks_label(get_settings())} authorization needs attention",
+                "provider_access_denied": "QuickBooks denied access to the report",
                 "provider_rate_limited": "QuickBooks temporarily limited report requests",
             }.get(finance["reason"])
             title = ("QuickBooks accrual Profit & Loss unavailable; invoice sales "
@@ -251,6 +253,7 @@ def build_owner_briefing(
         ):
             source = finance_documents[kind]
             quality = source["source_quality"]
+            header_label = quickbooks_label(get_settings()).replace("QuickBooks sandbox", "QBO sandbox")
             document_evidence = (EvidenceRef(
                 source_system=source_name,
                 source_record_id=(f"{company_id}:{source_name}:"
@@ -260,12 +263,12 @@ def build_owner_briefing(
             ),)
             if source["status"] == "unavailable":
                 add(f"{kind}-document-unavailable", BriefingSection.YELLOW_ALERTS,
-                    f"{name} QuickBooks sandbox document source unavailable; "
+                    f"{name} {quickbooks_label(get_settings())} document source unavailable; "
                     "no open-balance conclusion can be drawn",
                     entry_evidence=document_evidence, status="source_unavailable")
             else:
                 add(f"{kind}-document-counts", BriefingSection.SCOREBOARD,
-                    f"{name} QBO sandbox headers: {source['open_count']} open, "
+                    f"{name} {header_label} headers: {source['open_count']} open, "
                     f"{source['overdue_count']} past due, "
                     f"{source['due_date_missing_count']} open without due date "
                     f"({source['headers_examined']} headers examined; counts only)",
@@ -273,7 +276,7 @@ def build_owner_briefing(
         # Each source may be readable independently. The note uses the
         # trusted snapshot itself, not any unverified monetary inference.
         add("finance-documents-uncertified", BriefingSection.YELLOW_ALERTS,
-            "AR/AP document counts are sandbox observations only; currency, "
+            f"AR/AP document counts are {quickbooks_label(get_settings())} observations only; currency, "
             "payment application and ledger reconciliation are not verified",
             entry_evidence=evidence)
 

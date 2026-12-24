@@ -157,9 +157,9 @@ def test_current_db_role_and_tenant_must_match_token():
 
 
 @pytest.mark.asyncio
-async def test_production_never_reads_finance_workspace_data():
+async def test_undeployed_server_never_reads_finance_workspace_data():
     with patch("app.api.finance_workspace.get_settings") as settings:
-        settings.return_value.secretaryai_deployment_env = "production"
+        settings.return_value.secretaryai_deployment_env = ""
         with pytest.raises(HTTPException) as exc:
             await get_finance_workspace(
                 Response(), user={"role": "owner", "sub": "a", "company_id": "c"}, db=None,

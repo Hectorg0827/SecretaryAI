@@ -273,12 +273,16 @@ class UnifiedDataAdapter:
         return await self._qb.get_bill_read_only(bill_id)
 
     async def get_qbo_finance_document_headers_read_only(self, entity: str) -> list:
-        """Staging sandbox only; QBO invoice/bill headers for aggregate counts."""
+        """Read-only QBO invoice/bill headers for aggregate counts.
+
+        Live books only from the production server; otherwise the sandbox.
+        """
         from app.config import get_settings
-        if get_settings().intuit_environment != "sandbox":
-            raise RuntimeError("Finance document coverage requires QuickBooks sandbox")
+        from app.utils.deployment import quickbooks_document_counts_allowed
+        if not quickbooks_document_counts_allowed(get_settings()):
+            raise RuntimeError("Finance document coverage requires production or QuickBooks sandbox")
         if not isinstance(self._qb, QBOnlineAdapter):
-            raise RuntimeError("QuickBooks Online sandbox connection unavailable")
+            raise RuntimeError("QuickBooks Online connection unavailable")
         if entity == "ar":
             return await self._qb.get_invoice_headers_read_only()
         if entity == "ap":

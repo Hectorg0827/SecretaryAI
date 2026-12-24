@@ -118,6 +118,7 @@ describe('OnboardingChecklist for non-technical owners', () => {
       morning_briefing_enabled: true,
       alert_email: 'owner@caribebev.com',
       preferred_language: 'English',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
 
     // Click "I work solo for now" -> updates progress to 2 of 4

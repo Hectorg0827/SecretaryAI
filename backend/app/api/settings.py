@@ -32,6 +32,15 @@ class CompanySettings(BaseModel):
     morning_briefing_enabled: bool | None = None
     alert_email: str | None = None
 
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str | None) -> str | None:
+        # The morning briefing goes out at 6 AM in this zone.
+        from app.scheduler.alert_routing import valid_timezone
+        if value is not None and not valid_timezone(value):
+            raise ValueError("Unknown time zone")
+        return value
+
     @field_validator("alert_email")
     @classmethod
     def validate_alert_email(cls, value: str | None) -> str | None:

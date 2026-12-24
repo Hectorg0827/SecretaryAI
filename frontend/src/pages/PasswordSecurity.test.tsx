@@ -48,7 +48,7 @@ async function submit() {
   });
 }
 
-describe('staging identity screens', () => {
+describe('identity screens', () => {
   it('requests a reset without revealing an account', async () => {
     mocks.post.mockResolvedValue({ status: 'ok' });
     const node = await render(<ForgotPassword />);
@@ -56,6 +56,7 @@ describe('staging identity screens', () => {
     await submit();
     expect(mocks.post).toHaveBeenCalledWith('/auth/forgot-password', { email: 'pilot@example.com' });
     expect(node.textContent).toContain('If that email has an account');
+    expect(node.textContent).not.toMatch(/staging/i);
   });
 
   it('uses the fragment reset token once and clears it from the address', async () => {

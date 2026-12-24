@@ -1,7 +1,7 @@
-"""Gate 6C: reject stale user JWTs before legacy routes run (staging only).
+"""Gate 6C: reject stale user JWTs before legacy routes run (staging and production).
 
 Older handlers may check the JWT's signed role without looking up the current
-employee record. Every staging Bearer *user* session is checked against the
+employee record. Every deployed Bearer *user* session is checked against the
 active database row on every request; no cache may preserve removed privileges.
 Connector tokens are separate machine credentials, permitted only on their
 exact connector endpoints and validated there by get_connector_identity.
@@ -18,6 +18,7 @@ from app.api.deps import get_db
 from app.auth.jwt import decode_access_token, is_token_revoked, password_session_version
 from app.auth.rbac import ROLE_PERMISSIONS
 from app.config import get_settings
+from app.utils.deployment import deployed_environment
 
 # Login, refresh and password recovery authenticate their own credentials/body.
 # They must remain reachable even if a prior session is stale or deactivated.
@@ -94,7 +95,7 @@ def _session_check(payload: dict) -> tuple[int, str] | None:
 
 class ActiveSessionBoundaryMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
-        if get_settings().secretaryai_deployment_env.strip().lower() != "staging":
+        if not deployed_environment(get_settings()):
             return await call_next(request)
         method_path = (request.method, request.url.path)
         if request.method == "OPTIONS" or method_path in _SESSION_BOOTSTRAP:

@@ -68,10 +68,11 @@ app.conf.beat_schedule = {
         "task": "tasks.overnight.run_overnight_scan_all_companies",
         "schedule": crontab(hour=2, minute=0),
     },
-    # Morning briefing — 7 AM UTC every weekday
+    # Morning briefing — weekdays at 6 AM in each company's own time zone.
+    # Checked every 15 minutes because some zones are 30 or 45 minutes off UTC.
     "morning-briefing": {
-        "task": "tasks.morning_briefing.send_morning_briefing_all",
-        "schedule": crontab(hour=7, minute=0, day_of_week="mon-fri"),
+        "task": "tasks.morning_briefing.dispatch_due_briefings",
+        "schedule": crontab(minute="*/15"),
     },
     # Weekly leadership report — Sunday 6 AM UTC
     "weekly-report": {
@@ -108,7 +109,7 @@ app.conf.beat_schedule = {
         "task": "tasks.proactive_insights.generate_all",
         "schedule": crontab(hour=8, minute=0),
     },
-    # Compliance alert check — 8:15 AM UTC daily (after morning briefing)
+    # Compliance alert check — 8:15 AM UTC daily
     "compliance-alerts": {
         "task": "tasks.compliance_alerts.check_all",
         "schedule": crontab(hour=8, minute=15),

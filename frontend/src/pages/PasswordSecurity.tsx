@@ -30,7 +30,7 @@ export function ForgotPassword() {
     finally { setBusy(false); }
   };
   return <RecoveryShell title={t('pw.forgotTitle')}>
-    <p className="text-sm text-slate-600">{t('pw.stagingNote')}</p>
+    <p className="text-sm text-slate-600">{t('pw.forgotNote')}</p>
     {done ? <p role="status" className="text-emerald-700 text-sm">{t('pw.sent')}</p>
       : <form onSubmit={submit} className="space-y-3">
         <label htmlFor="recovery-email" className="block text-sm font-medium">{t('pw.email')}</label>

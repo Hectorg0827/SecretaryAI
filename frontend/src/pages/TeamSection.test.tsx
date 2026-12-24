@@ -36,10 +36,11 @@ async function renderTeam() {
   return container;
 }
 
-describe('staging-only role invitations', () => {
+describe('role invitations', () => {
   it('labels finance permissions and submits the explicitly selected role only', async () => {
     const node = await renderTeam();
     expect(node.textContent).toContain('read-only finance department specialist');
+    expect(node.textContent).not.toMatch(/staging/i);
     const role = node.querySelector<HTMLSelectElement>('#team-role')!;
     const name = node.querySelector<HTMLInputElement>('#team-name')!;
     const email = node.querySelector<HTMLInputElement>('#team-email')!;

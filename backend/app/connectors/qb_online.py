@@ -550,7 +550,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
         return [self._normalize_invoice_summary(i) for i in raw]
 
     async def get_invoice_headers_read_only(self) -> list[Invoice]:
-        """Bounded QBO sandbox invoice headers for count-only AR visibility."""
+        """Bounded QBO invoice headers for count-only AR visibility."""
         raw = await self._query_all("Invoice", record_limit=5000)
         return [self._normalize_invoice_summary(item) for item in raw]
 
@@ -636,7 +636,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
         return count
 
     async def get_bill_headers_read_only(self) -> list[dict]:
-        """Bounded QBO sandbox bill headers; never fetch details or issue writes."""
+        """Bounded QBO bill headers; never fetch details or issue writes."""
         raw = await self._query_all("Bill", record_limit=5000)
         results: list[dict] = []
         for item in raw:

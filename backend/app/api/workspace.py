@@ -720,14 +720,19 @@ def _compliance_calendar(db, actor: dict) -> dict:
 
 def _ar_ap(db, actor: dict) -> dict:
     from app.config import get_settings
-    if get_settings().secretaryai_deployment_env.strip().lower() != "staging":
+    from app.utils.deployment import deployed_environment
+    if not deployed_environment(get_settings()):
         return {"status": "not_assessed", "note": "The finance workspace is not enabled here yet."}
     from app.api.finance_workspace import build_finance_workspace
     from app.scheduler.dashboard_snapshot import read_snapshot
     snapshot = read_snapshot(db, actor["company_id"], "dashboard_summary")
     if not snapshot:
         return {"status": "not_assessed", "note": "No finance snapshot yet."}
-    workspace = build_finance_workspace(role="accounting", snapshot=snapshot)
+    try:
+        workspace = build_finance_workspace(role="accounting", snapshot=snapshot)
+    except ValueError:
+        # Older than a day (for example at a weekend) or unusable: say so.
+        return {"status": "not_assessed", "note": "The latest finance snapshot is out of date."}
     return {"status": "observed", "as_of": workspace["snapshot_generated_at"],
             "sections": {k: workspace["sections"][k] for k in ("ar", "ap") if k in workspace["sections"]},
             "note": "Document counts only; balances are not reconciled."}

@@ -1,9 +1,9 @@
-"""Staging-only password recovery and password changes for existing accounts.
+"""Password recovery and password changes for existing accounts.
 
 Uses the current `users.hashed_password` field, not the older Pass 4 database
 layout. Reset links are short-lived, single-use opaque tokens held only as
-SHA-256 digests in Redis. No provider call is made outside the configured
-staging mailbox allowlist.
+SHA-256 digests in Redis. Staging only ever emails its one approved mailbox;
+production emails account holders once account email is switched on.
 """
 from __future__ import annotations
 
@@ -14,15 +14,17 @@ import logging
 import re
 import secrets
 from uuid import UUID
-from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.jwt import create_access_token, hash_password, password_session_version, verify_password
 from app.auth.rbac import get_current_user
 from app.config import get_settings
+from app.utils.deployment import (
+    deployed_environment, identity_email_allowed, product_name, trusted_web_origin,
+)
 from app.utils.qbo_token_store import create_qbo_client
 from app.utils.rate_limiter import RedisRateLimiter, require_rate_limit
 
@@ -50,7 +52,7 @@ def _is_plausible_email(value: str) -> bool:
 
 def _settings():
     settings = get_settings()
-    if settings.secretaryai_deployment_env.strip().lower() != "staging":
+    if not deployed_environment(settings):
         raise HTTPException(status_code=404, detail="Not found")
     return settings
 
@@ -84,25 +86,22 @@ def _reset_key(token: str) -> str:
 
 
 def _reset_url(token: str, settings) -> str:
-    address = urlsplit(settings.frontend_url)
-    if (address.scheme != "https" or address.hostname != "secretaryai-web-staging.up.railway.app"
-            or address.username or address.password or address.port is not None
-            or address.query or address.fragment):
+    origin = trusted_web_origin(settings)
+    if origin is None:
         raise HTTPException(status_code=503, detail="Recovery URL not configured safely")
     # The fragment stays in the browser and is not sent in the HTTP request.
-    return f"https://{address.hostname}/reset-password#token={token}"
+    return f"{origin}/reset-password#token={token}"
 
 
 def _send_reset_mail(email: str, url: str, settings) -> None:
-    if (not settings.secretaryai_invite_delivery_enabled
-            or email != settings.secretaryai_invite_email_recipient.strip().lower()):
+    if not identity_email_allowed(settings, email):
         raise HTTPException(status_code=403, detail="Password recovery email disabled")
     message = (
-        "Someone requested a password reset for your Lion BI staging account.\n\n"
+        f"Someone requested a password reset for your {product_name(settings)} account.\n\n"
         "Open this link within 30 minutes to choose a new password:\n"
         f"{url}\n\nIf you didn't request this, you can ignore this email.\n\nLion BI"
     )
-    subject = "Lion BI staging — Reset your password"
+    subject = f"{product_name(settings)} — Reset your password"
     resend_key = settings.resend_api_key or settings.resed_api_key
     if resend_key:
         import httpx
@@ -125,7 +124,7 @@ def _send_reset_mail(email: str, url: str, settings) -> None:
         if response.status_code not in (200, 201, 202):
             raise RuntimeError("Mail provider rejected password reset")
         return
-    raise RuntimeError("No staging identity email provider configured")
+    raise RuntimeError("No identity email provider configured")
 
 
 def _require_audit(db, *, company_id: str, actor_id: str, event_type: str) -> None:
@@ -134,7 +133,7 @@ def _require_audit(db, *, company_id: str, actor_id: str, event_type: str) -> No
         audit_id = write_audit_event(
             db, company_id=company_id, event_type=event_type,
             actor_id=actor_id, action_class="commit", capability="account_security",
-            path_used="api", metadata={"gate": "staging_password_security"},
+            path_used="api", metadata={"gate": "password_security"},
         )
     except Exception:
         audit_id = None
@@ -177,26 +176,43 @@ class ChangePasswordRequest(BaseModel):
 
 
 @router.post("/forgot-password", dependencies=[Depends(require_rate_limit(_IP_LIMITER))])
-async def forgot_password(body: ForgotPasswordRequest):
+async def forgot_password(body: ForgotPasswordRequest, background: BackgroundTasks = None):
     settings = _settings()
     generic = {"status": "ok", "message": "If that email has an account, a reset link is on its way."}
     email = body.email.strip().lower()
+    if (deployed_environment(settings) == "production"
+            and not settings.secretaryai_invite_delivery_enabled):
+        # Same answer for every address, so it reveals nothing about accounts,
+        # and nobody waits for an email that cannot be sent.
+        raise HTTPException(
+            status_code=503,
+            detail="Password reset emails are not switched on yet. Please contact support.",
+        )
     # Staging: never email an unapproved test mailbox or reveal whether it exists.
-    if (not _is_plausible_email(email) or not settings.secretaryai_invite_delivery_enabled
-            or email != settings.secretaryai_invite_email_recipient.strip().lower()):
+    if not _is_plausible_email(email) or not identity_email_allowed(settings, email):
         return generic
     if not _EMAIL_LIMITER.is_allowed(email):
         return generic
-    db = _db()
+    if background is None:
+        await _issue_reset_link(email, settings)
+    else:
+        # Reply first: otherwise a slower answer would show that an account exists.
+        background.add_task(_issue_reset_link, email, settings)
+    return generic
+
+
+async def _issue_reset_link(email: str, settings) -> None:
+    """Email a one-use link if the account exists. Never raises or reports back."""
     try:
+        db = _db()
         rows = db.table("users").select("id,company_id,hashed_password,is_active").eq(
             "email", email
         ).limit(2).execute().data
     except Exception:
         log.warning("Password recovery lookup unavailable")
-        return generic
+        return
     if len(rows or []) != 1 or rows[0].get("is_active") is not True or not rows[0].get("hashed_password"):
-        return generic
+        return
     row = rows[0]
     try:
         _require_audit(db, company_id=row["company_id"], actor_id=row["id"],
@@ -217,7 +233,6 @@ async def forgot_password(body: ForgotPasswordRequest):
             raise
     except Exception:
         log.warning("Password recovery request could not be delivered")
-    return generic
 
 
 @router.post("/reset-password", dependencies=[Depends(require_rate_limit(_IP_LIMITER))])

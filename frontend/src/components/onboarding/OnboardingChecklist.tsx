@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { deviceTimeZone } from '../../lib/timeZones';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Circle, Download, ExternalLink, Loader2, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -136,11 +137,13 @@ export function OnboardingChecklist({ userId }: { userId: string | null }) {
       return;
     }
     setSavingBriefing(true);
+    const zone = deviceTimeZone();
     try {
       await api.patch('/api/settings/', {
         morning_briefing_enabled: true,
         alert_email: targetEmail,
         preferred_language: briefingLang,
+        ...(zone ? { timezone: zone } : {}),
       });
       toast.success(`Daily morning briefing turned on for ${targetEmail}!`);
       await loadStatus();

@@ -28,7 +28,7 @@ data and troubleshoot. Do not promise anonymization or zero AI-provider
 retention without vendor-contract verification.
 
 ## Storage and vendors
-Supabase (PostgreSQL), Redis, local encrypted desktop cache, Anthropic (AI),
+Supabase (PostgreSQL), Redis, local encrypted desktop cache, Anthropic (AI), OpenAI (backup AI),
 Intuit/Conductor (QuickBooks), Google (Gmail), SendGrid (outbound email),
 Stripe (billing), Sentry (telemetry) and hosting providers may process data.
 Confirm exact vendors, subprocessors, hosting regions, transfer mechanisms

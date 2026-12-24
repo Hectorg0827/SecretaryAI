@@ -47,7 +47,15 @@ _TEAM_PATTERNS: tuple[tuple[str, str], ...] = (
 _PRICING_PATTERNS: tuple[tuple[str, str], ...] = (
     ("GET|POST|PUT", r"/api/insights/(price-book|price-waterfall|pricing-health|pricing-integrity"
                      r"|pricing-suggestions|cost-creep|landed-price-builder|shipment-pricing"
-                     r"|fob-pricing|rate-changes|bill-backs)(/[A-Za-z0-9_.%/\-]+)?"),
+                     r")(/[A-Za-z0-9_.%/\-]+)?"),
+    ("GET|POST|PUT", r"/api/(pricing-desk|rate-changes|bill-backs)(/[A-Za-z0-9_.%/\-]+)?"),
+)
+_CONTROLLER_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("GET", r"/api/pricing-desk/[A-Za-z0-9_.%/\-]+"),
+    ("GET|POST", r"/api/rate-changes(/[A-Za-z0-9_.%/\-]+)?"),
+)
+_BILL_BACK_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("GET|POST|PUT", r"/api/bill-backs(/[A-Za-z0-9_.%/\-]+)?"),
 )
 _PATTERNS_BY_ROLE = {
     role: tuple(
@@ -56,8 +64,8 @@ _PATTERNS_BY_ROLE = {
             *_TEAM_PATTERNS,
             *(_PRICING_PATTERNS if role == "pricing_billbacks" else ()),
             # Finance reads the effect of a tax or tariff change and signs off its own step.
-            *((("GET|POST", r"/api/insights/(rate-changes|bill-backs)(/[A-Za-z0-9_.%/\-]+)?"),)
-              if role in ("finance_controller", "ap_specialist") else ()),
+            *(_CONTROLLER_PATTERNS if role == "finance_controller" else ()),
+            *(_BILL_BACK_PATTERNS if role in ("finance_controller", "ap_specialist") else ()),
         )
     )
     for role in FINANCE_EMPLOYEE_ROLES

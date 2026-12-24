@@ -49,8 +49,8 @@ _BY_ROLE: dict[str, tuple[tuple[str, str], ...]] = {
         ("GET", r"/api/compliance/.+"),
         ("POST", r"/api/compliance/.+"),
         ("PUT", r"/api/compliance/.+"),
-        ("GET", r"/api/insights/(rate-changes|fob-pricing)(/.+)?"),
-        ("POST", r"/api/insights/(rate-changes|fob-pricing)(/.+)?"),
+        ("GET", r"/api/(rate-changes|pricing-desk)(/.+)?"),
+        ("POST", r"/api/(rate-changes|pricing-desk)(/.+)?"),
     ),
     "accounting": (
         ("GET", r"/api/finance/workspace"),

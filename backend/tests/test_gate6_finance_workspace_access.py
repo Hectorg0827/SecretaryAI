@@ -165,3 +165,20 @@ async def test_undeployed_server_never_reads_finance_workspace_data():
                 Response(), user={"role": "owner", "sub": "a", "company_id": "c"}, db=None,
             )
     assert exc.value.status_code == 404
+
+
+def test_pricing_and_bill_back_pages_are_open_only_to_the_roles_that_use_them():
+    from app.middleware.department_role_boundary import department_endpoint_allowed as department
+    from app.middleware.finance_role_boundary import finance_endpoint_allowed as finance
+
+    assert finance("pricing_billbacks", "PUT", "/api/pricing-desk/products")
+    assert finance("pricing_billbacks", "POST", "/api/bill-backs/claims")
+    assert finance("finance_controller", "GET", "/api/pricing-desk/proposals")
+    assert not finance("finance_controller", "POST", "/api/pricing-desk/proposals")
+    assert finance("ap_specialist", "GET", "/api/bill-backs")
+    assert not finance("ap_specialist", "GET", "/api/pricing-desk/products")
+    assert not finance("ar_specialist", "GET", "/api/bill-backs")
+    assert not finance("pricing_billbacks", "GET", "/api/pricing-desk/../settings/users")
+    assert department("compliance", "POST", "/api/pricing-desk/proposals/1/posted")
+    assert not department("compliance", "PUT", "/api/pricing-desk/settings")
+    assert not department("warehouse", "GET", "/api/pricing-desk/products")

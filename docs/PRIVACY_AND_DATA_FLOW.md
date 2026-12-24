@@ -31,7 +31,7 @@ How SecretaryAI collects, stores, moves, and deletes data. Pairs with
 5. **Integrations** → OAuth tokens encrypted before storage; refreshed server-side.
 
 ## Cross-border / third parties
-Anthropic (AI), Supabase (DB/auth), Intuit (QuickBooks), Google (Gmail),
+Anthropic (AI), OpenAI (backup AI, and speech-to-text), Supabase (DB/auth), Intuit (QuickBooks), Google (Gmail),
 SendGrid (email), Sentry (errors), Conductor (QB Desktop). Data shared is the
 minimum needed per feature.
 

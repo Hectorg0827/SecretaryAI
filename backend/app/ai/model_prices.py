@@ -8,6 +8,7 @@ understated.
 
 Sources (checked 2026-12-24):
   https://platform.claude.com/docs/en/about-claude/pricing
+  https://developers.openai.com/api/docs/pricing
 """
 from __future__ import annotations
 
@@ -50,10 +51,16 @@ MODEL_PRICES: dict[str, ModelPrice] = {
     "claude-sonnet-5-5": _price("2", "10", "2.50", "0.10"),
     "claude-sonnet-5-6": _price("2", "10", "2.50", "0.10"),
     "claude-opus-5-6": _price("4", "20", "5", "0.20"),
+    "gpt-6.2-sol": _price("2", "10", "2.50", "0.10"),
+    "gpt-6.1-terra": _price("1", "5", "1.25", "0.05"),
+    "gpt-6-luna": _price("0.10", "0.50", "0.125", "0.01"),
 }
 # Models that charge more once the whole prompt passes a size.
 LONG_PROMPT_PRICES: dict[str, tuple[int, ModelPrice]] = {
     "claude-haiku-5-5": (100_000, _price("0.50", "2.50", "0.625", "0.05")),
+    "gpt-6.2-sol": (272_000, _price("4", "15", "5", "0.20")),
+    "gpt-6.1-terra": (272_000, _price("2", "7.50", "2.50", "0.10")),
+    "gpt-6-luna": (272_000, _price("0.20", "0.75", "0.25", "0.02")),
 }
 # An unlisted model is charged at more than any price above, so a missing entry
 # can never make spend look small.

@@ -164,6 +164,12 @@ class Settings(BaseSettings):
 
     # OpenAI (optional — used for Whisper speech-to-text transcription)
     openai_api_key: str = ""
+    # OpenAI also answers for Lola when Claude fails (app/ai/switchboard.py).
+    ai_backup_enabled: bool = True
+    ai_backup_small_model: str = "gpt-6-luna"
+    ai_backup_strong_model: str = "gpt-6.2-sol"
+    # Practice run: send everything the backup can do to OpenAI. Leave off.
+    ai_backup_drill: bool = False
 
     # Industry Module — controls which intelligence module is loaded
     default_industry_module: str = "wholesale_distribution"

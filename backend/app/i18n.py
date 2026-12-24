@@ -114,6 +114,12 @@ def resolve_user_language(db, user: dict) -> str:
 # ── Text templates ───────────────────────────────────────────────────────────
 
 _TEMPLATES: dict[str, dict[str, str]] = {
+    "ai.unavailable": {
+        ENGLISH: "I can't answer right now because the AI services aren't responding. "
+                 "Your dashboard, reports and records still work. Please try again in a few minutes.",
+        SPANISH: "No puedo responder en este momento porque los servicios de IA no responden. "
+                 "Su panel, informes y registros siguen funcionando. Intente de nuevo en unos minutos.",
+    },
     "ai.limit_reached": {
         ENGLISH: "Lola's AI allowance for this month is used up, so I can't answer questions right now. "
                  "Your dashboard, reports and records still work as usual. "

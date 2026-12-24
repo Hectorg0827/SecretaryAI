@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.ai import switchboard, usage
+from app.ai import usage
 from app.ai.model_prices import TokenUsage, cost_micro_usd
 from app.ai.switchboard import Switchboard, UnsupportedModel
 from app.ai.usage import AISpendingLimitReached, ai_company
@@ -75,9 +75,10 @@ def test_only_the_switchboard_talks_to_anthropic():
     assert offenders == []
 
 
-def test_unknown_ai_company_is_refused():
+@pytest.mark.asyncio
+async def test_unknown_ai_company_is_refused():
     with pytest.raises(UnsupportedModel):
-        switchboard.provider_for("someone-elses-model")
+        await Switchboard().messages.create(task="chat", model="someone-elses-model", messages=[])
 
 
 # ─── Exact cost ───────────────────────────────────────────────────────────────
@@ -208,11 +209,11 @@ async def test_a_companys_own_limit_wins(track, own, default, spent, blocked):
 
 @pytest.mark.parametrize("language,word", [("English", "allowance"), ("Spanish", "cuota")])
 def test_limit_message_is_plain_and_gives_no_id_for_an_unsaved_chat(language, word):
-    from app.api.chat import _limit_reached_events
+    from app.api.chat import _notice_events
 
-    first, last = [json.loads(e[6:]) for e in _limit_reached_events(None, language)]
+    first, last = [json.loads(e[6:]) for e in _notice_events(None, language)]
     assert word in first["text"] and last == {"done": True}
-    assert json.loads(list(_limit_reached_events("c1", language))[0][6:])["conversation_id"] == "c1"
+    assert json.loads(list(_notice_events("c1", language))[0][6:])["conversation_id"] == "c1"
 
 
 @pytest.mark.asyncio

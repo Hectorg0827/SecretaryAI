@@ -25,6 +25,7 @@ from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user, require_permission
 from app.ai.secretary import classify_intent, stream_chat, chat as ai_chat, detect_action_in_response
 from app.ai.data_summarizer import build_query_context
+from app.ai.switchboard import AIUnavailable
 from app.ai.usage import AISpendingLimitReached, ai_company
 from app.memory.account_memory import load_account_memory, extract_and_save_memory
 from app.memory.conversation_summary import load_recent_summaries, summarise_and_save
@@ -661,14 +662,14 @@ def _company_knowledge_context(db, company_id: str, role: str, question: str) ->
 
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
-def _limit_reached_events(conversation_id: str | None, language: str):
-    """Tell the person plainly that the AI allowance is used up.
+def _notice_events(conversation_id: str | None, language: str, notice: str = "ai.limit_reached"):
+    """Tell the person plainly why Lola cannot answer.
 
     Nothing is saved, so a brand-new conversation gets no id: handing one out
     would make the next message fail as "Conversation not found".
     """
     ref = {"conversation_id": conversation_id} if conversation_id else {}
-    yield f"data: {json.dumps({'text': t('ai.limit_reached', language), **ref})}\n\n"
+    yield f"data: {json.dumps({'text': t(notice, language), **ref})}\n\n"
     yield f"data: {json.dumps({'done': True, **ref})}\n\n"
 
 
@@ -731,8 +732,12 @@ async def send_message(
         with ai_company(company_id, user_id):
             intent = await classify_intent(focus + request.message, company_config=industry_config)
     except AISpendingLimitReached:
-        return StreamingResponse(_limit_reached_events(request.conversation_id, resolve_user_language(db, user)),
+        return StreamingResponse(_notice_events(request.conversation_id, resolve_user_language(db, user)),
                                  media_type="text/event-stream")
+    except AIUnavailable:
+        return StreamingResponse(
+            _notice_events(request.conversation_id, resolve_user_language(db, user), "ai.unavailable"),
+            media_type="text/event-stream")
     log.debug("Intent classified: %s for message: %.60s", intent, request.message)
 
     # 3. Authorize the data scope BEFORE retrieving records. Sales reps have

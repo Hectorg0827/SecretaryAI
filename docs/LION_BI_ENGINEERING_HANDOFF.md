@@ -21,8 +21,11 @@
 ## AI switchboard and cost tracking (2026-12-24)
 
 - `app/ai/switchboard.py` is the only module that calls an AI model; a test
-  enforces it. Models are unchanged. A second provider is one entry in
-  `_PROVIDERS` (not built yet: there is **no backup AI today**).
+  enforces it. Models are unchanged.
+- Backup: `app/ai/openai_backup.py` answers when Claude fails or is too slow,
+  once `OPENAI_API_KEY` is set. It has only been tested against a simulated
+  OpenAI. `AI_BACKUP_DRILL=true` sends everything to OpenAI for a practice run.
+  Screen control has no backup.
 - `app/ai/usage.py` records each call's exact cost and enforces
   `AI_MONTHLY_LIMIT_USD` (default 175 per company, UTC month; a row in
   `ai_spending_limits` overrides it). Morning briefing and weekly report are

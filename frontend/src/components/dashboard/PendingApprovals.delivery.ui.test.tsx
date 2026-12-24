@@ -68,7 +68,7 @@ describe('approved email status where drafts are approved', () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]).toContain('Sent');
     expect(rows[1]).toContain('Not sent');
-    expect(rows[1]).toContain('not on your allowed recipients list');
+    expect(rows[1]).toContain('would not send to a new address');
     expect(rows[2]).toContain('Waiting to send');
   });
 

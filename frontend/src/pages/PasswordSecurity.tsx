@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
-import { useT } from '../lib/i18n';
+import { tl, useT } from '../lib/i18n';
 import { LanguageSwitcher } from '../components/i18n/LanguageSwitcher';
 
 function RecoveryShell({ title, children }: { title: string; children: ReactNode }) {
@@ -74,6 +74,33 @@ export function ResetPassword() {
           className="w-full border rounded-lg p-2" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         <button disabled={busy} className="w-full bg-blue-600 text-white rounded-lg p-2 disabled:opacity-50">{busy ? t('pw.saving') : t('pw.change')}</button>
       </form>}
+    {error && <p role="alert" className="text-red-700 text-sm">{error}</p>}
+  </RecoveryShell>;
+}
+
+/** Landing page for the "Confirm your email" link. The code after # never reaches the server logs. */
+export function VerifyEmail() {
+  useT();
+  const [token] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('token') || '');
+  const [state, setState] = useState<'ready' | 'busy' | 'done'>('ready');
+  const [error, setError] = useState('');
+  useEffect(() => { window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`); }, []);
+  // A button, not an automatic call: email scanners open links and would use it up.
+  const confirm = async () => {
+    setState('busy'); setError('');
+    try {
+      await api.post('/auth/verify-email', { token });
+      setState('done');
+    } catch (reason) {
+      setError(reason instanceof Error && reason.message ? reason.message : tl('This link is invalid or expired. Sign in and ask for a new one.', 'Este enlace no es válido o venció. Inicie sesión y pida uno nuevo.'));
+      setState('ready');
+    }
+  };
+  return <RecoveryShell title={tl('Confirm your email', 'Confirme su correo')}>
+    {!token ? <p role="alert" className="text-red-700 text-sm">{tl('This link is incomplete. Open it again from the email, or sign in and ask for a new one.', 'Este enlace está incompleto. Ábralo de nuevo desde el correo, o inicie sesión y pida uno nuevo.')}</p>
+      : state === 'done' ? <p role="status" className="text-emerald-700 text-sm">{tl('Your email address is confirmed. You can go back to Lion BI.', 'Su correo está confirmado. Ya puede volver a Lion BI.')}</p>
+      : <button type="button" onClick={() => void confirm()} disabled={state === 'busy'} className="w-full bg-blue-600 rounded-lg text-white p-2 disabled:opacity-50">
+        {state === 'busy' ? tl('Confirming…', 'Confirmando…') : tl('Confirm my email', 'Confirmar mi correo')}</button>}
     {error && <p role="alert" className="text-red-700 text-sm">{error}</p>}
   </RecoveryShell>;
 }

@@ -4,7 +4,7 @@ import {
   Settings as SettingsIcon, Database, ShieldCheck, CreditCard,
   Check, AlertTriangle, Loader2, X, ExternalLink, Copy, Users, Mail, Download, Laptop, Languages, OctagonPause, Bell, Briefcase,
 } from 'lucide-react';
-import { tr, useT, type TranslationKey } from '../lib/i18n';
+import { tl, tr, useT, type TranslationKey } from '../lib/i18n';
 import { LanguageSwitcher } from '../components/i18n/LanguageSwitcher';
 import { AutomationKillSwitch } from '../components/safety/AutomationKillSwitch';
 import { DEFAULT_TIME_ZONE, deviceTimeZone, timeZoneOptions } from '../lib/timeZones';
@@ -56,7 +56,7 @@ export function isTrustedConsentUrl(rawUrl: string, expectedHost: string): boole
 
 // ─── Two-Factor Authentication section ────────────────────────────────────────
 
-function TwoFASection() {
+export function TwoFASection() {
   type Step = 'idle' | 'setup' | 'verify' | 'enabled';
 
   const [step,     setStep]     = useState<Step>('idle');
@@ -95,7 +95,7 @@ function TwoFASection() {
       setSecret(res.secret);
       setStep('setup');
     } catch {
-      toast.error('Could not start 2FA setup. Please try again.');
+      toast.error(tl('Could not start 2FA setup. Please try again.', 'No se pudo iniciar la verificación en dos pasos. Inténtelo de nuevo.'));
     } finally {
       setLoading(false);
     }
@@ -106,15 +106,15 @@ function TwoFASection() {
     if (code.length !== 6) return;
     setLoading(true);
     try {
-      await api.post('/auth/2fa/verify', { totp_code: code });
+      await api.post('/auth/2fa/verify', { code });
       setEnabled(true);
       setStatusError(false);
       setStep('enabled');
       setSecret('');
       setCode('');
-      toast.success('Two-factor authentication enabled.');
+      toast.success(tl('Two-factor authentication enabled.', 'Verificación en dos pasos activada.'));
     } catch {
-      toast.error('Invalid code. Try again.');
+      toast.error(tl('Invalid code. Try again.', 'Código incorrecto. Inténtelo de nuevo.'));
     } finally {
       setLoading(false);
     }
@@ -125,15 +125,15 @@ function TwoFASection() {
     if (disCode.length !== 6) return;
     setLoading(true);
     try {
-      await api.deleteWithBody('/auth/2fa/disable', { totp_code: disCode });
+      await api.deleteWithBody('/auth/2fa/disable', { code: disCode });
       setEnabled(false);
       setStatusError(false);
       setStep('idle');
       setDisCode('');
       setDisOpen(false);
-      toast.success('Two-factor authentication disabled.');
+      toast.success(tl('Two-factor authentication disabled.', 'Verificación en dos pasos desactivada.'));
     } catch {
-      toast.error('Invalid code. Could not disable 2FA.');
+      toast.error(tl('Invalid code. Could not disable 2FA.', 'Código incorrecto. No se pudo desactivar.'));
     } finally {
       setLoading(false);
     }
@@ -141,17 +141,17 @@ function TwoFASection() {
 
   const copySecret = () => {
     navigator.clipboard.writeText(secret);
-    toast.success('Secret copied to clipboard');
+    toast.success(tl('Secret copied to clipboard', 'Clave copiada'));
   };
 
   return (
     <div className="space-y-0">
-      <SettingRow label="Two-Factor Authentication" description="Require a time-based one-time code in addition to your password.">
+      <SettingRow label={tl('Two-Factor Authentication', 'Verificación en dos pasos')} description={tl('Require a time-based one-time code in addition to your password.', 'Pide un código temporal además de su contraseña.')}>
         {statusLoading ? (
-          <span role="status" className="text-xs text-slate-500">Checking MFA status…</span>
+          <span role="status" className="text-xs text-slate-500">{tl('Checking MFA status…', 'Revisando el estado…')}</span>
         ) : statusError ? (
           <button onClick={refreshEnrollment} type="button" className="text-xs text-amber-700 underline">
-            MFA status unavailable — retry
+            {tl('MFA status unavailable — retry', 'Estado no disponible — reintentar')}
           </button>
         ) : step === 'idle' && !enabled && (
           <button
@@ -160,19 +160,19 @@ function TwoFASection() {
             className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5"
           >
             {loading && <Loader2 size={11} className="animate-spin" />}
-            Enable
+            {tl('Enable', 'Activar')}
           </button>
         )}
         {!statusLoading && !statusError && enabled && (
           <div className="flex items-center gap-2">
             <span className="flex items-center gap-1 text-xs text-emerald-600 font-medium">
-              <Check size={12} /> Active
+              <Check size={12} /> {tl('Active', 'Activa')}
             </span>
             <button
               onClick={() => setDisOpen(true)}
               className="px-3 py-1.5 text-xs font-medium text-slate-600 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
             >
-              Disable
+              {tl('Disable', 'Desactivar')}
             </button>
           </div>
         )}
@@ -182,14 +182,14 @@ function TwoFASection() {
       {step === 'setup' && (
         <div className="py-5 space-y-4 border-b border-slate-100">
           <p className="text-sm text-slate-600">
-            Add the setup key below to your authenticator app manually, then enter its 6-digit code to confirm.
+            {tl('Add the setup key below to your authenticator app manually, then enter its 6-digit code to confirm.', 'Agregue la clave de abajo en su aplicación de autenticación y luego escriba el código de 6 dígitos para confirmar.')}
           </p>
 
           {/* Do not send a TOTP enrollment URI or secret to an external QR service. */}
           <div className="flex items-center gap-4">
-            <p className="text-xs text-slate-600 max-w-40">For your security, enter the setup key manually in your authenticator app. Lion BI never sends it to a QR-image provider.</p>
+            <p className="text-xs text-slate-600 max-w-40">{tl('For your security, enter the setup key manually in your authenticator app. Lion BI never sends it to a QR-image provider.', 'Por su seguridad, escriba la clave a mano en su aplicación de autenticación. Lion BI nunca la envía a un proveedor de códigos QR.')}</p>
             <div className="min-w-0">
-              <p className="text-xs text-slate-500 mb-1">Authenticator setup key:</p>
+              <p className="text-xs text-slate-500 mb-1">{tl('Authenticator setup key:', 'Clave de configuración:')}</p>
               <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                 <code className="text-xs font-mono text-slate-700 break-all">{secret}</code>
                 <button onClick={copySecret} className="flex-shrink-0 text-slate-400 hover:text-slate-600">
@@ -215,10 +215,10 @@ function TwoFASection() {
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50 transition-colors flex items-center gap-1.5"
             >
               {loading && <Loader2 size={13} className="animate-spin" />}
-              Verify & activate
+              {tl('Verify & activate', 'Verificar y activar')}
             </button>
             <button onClick={() => { setStep('idle'); setSecret(''); }} className="text-xs text-slate-400 hover:text-slate-600 px-2">
-              Cancel
+              {tl('Cancel', 'Cancelar')}
             </button>
           </div>
         </div>
@@ -227,7 +227,7 @@ function TwoFASection() {
       {/* Disable confirmation */}
       {disOpen && (
         <div className="py-5 border-b border-slate-100 space-y-3">
-          <p className="text-sm text-slate-600">Enter the 6-digit code from your authenticator app to confirm.</p>
+          <p className="text-sm text-slate-600">{tl('Enter the 6-digit code from your authenticator app to confirm.', 'Escriba el código de 6 dígitos de su aplicación de autenticación para confirmar.')}</p>
           <div className="flex items-center gap-2">
             <input
               type="text"
@@ -245,10 +245,10 @@ function TwoFASection() {
               className="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-50 transition-colors flex items-center gap-1.5"
             >
               {loading && <Loader2 size={13} className="animate-spin" />}
-              Disable 2FA
+              {tl('Disable 2FA', 'Desactivar verificación')}
             </button>
             <button onClick={() => { setDisOpen(false); setDisCode(''); }} className="text-xs text-slate-400 hover:text-slate-600 px-2">
-              Cancel
+              {tl('Cancel', 'Cancelar')}
             </button>
           </div>
         </div>
@@ -297,10 +297,10 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
       }
       setAuthorizationUrl(url.toString());
       setStep('waiting');
-      setStatusMsg('Open the authorization link below, then follow the QuickBooks prompts.');
+      setStatusMsg(tl('Open the authorization link below, then follow the QuickBooks prompts.', 'Abra el enlace de autorización de abajo y siga las indicaciones de QuickBooks.'));
       beginPolling();
     } catch (e: any) {
-      setErrorMsg(e.message ?? 'Could not start setup. Check that Conductor is configured.');
+      setErrorMsg(e.message ?? tl('Could not start setup. Check that Conductor is configured.', 'No se pudo iniciar la configuración. Inténtelo de nuevo o avise a soporte.'));
       setStep('error');
     } finally {
       setStarting(false);
@@ -330,7 +330,7 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
         failuresRef.current += 1;
         if (failuresRef.current >= 3) {
           if (pollRef.current) clearInterval(pollRef.current);
-          setErrorMsg('QuickBooks connection status could not be verified after repeated attempts.');
+          setErrorMsg(tl('QuickBooks connection status could not be verified after repeated attempts.', 'No se pudo verificar la conexión con QuickBooks después de varios intentos.'));
           setStep('error');
         }
       }
@@ -342,23 +342,22 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
       <div className="bg-white rounded-xl shadow-xl border border-slate-100 w-full max-w-md p-6">
         {/* Header */}
         <div className="flex items-center justify-between mb-5">
-          <h2 className="text-base font-bold text-slate-900">Connect QuickBooks Desktop</h2>
+          <h2 className="text-base font-bold text-slate-900">{tl('Connect QuickBooks Desktop', 'Conectar QuickBooks Desktop')}</h2>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600"><X size={16} /></button>
         </div>
 
         {step === 'start' && (
           <>
             <p className="text-sm text-slate-600 mb-4 leading-relaxed">
-              Click <strong>Open Setup</strong> — a browser window will guide you through
-              downloading a small file and authorizing access in QuickBooks.
-              No technical knowledge needed.
+              {tl('Click “Open Setup” — a browser window will guide you through downloading a small file and authorizing access in QuickBooks. No technical knowledge needed.',
+                'Haga clic en “Abrir configuración”: una ventana del navegador le guiará para descargar un archivo pequeño y autorizar el acceso en QuickBooks. No necesita conocimientos técnicos.')}
             </p>
             <div className="bg-slate-50 rounded-lg p-3 mb-5 space-y-2">
               {[
-                'A setup page opens in your browser',
-                'Download the .QWC file when prompted',
-                'Open it — QuickBooks will ask for permission',
-                'Click "Yes, always allow access"',
+                tl('A setup page opens in your browser', 'Se abre una página de configuración en su navegador'),
+                tl('Download the .QWC file when prompted', 'Descargue el archivo .QWC cuando se lo pida'),
+                tl('Open it — QuickBooks will ask for permission', 'Ábralo: QuickBooks le pedirá permiso'),
+                tl('Click "Yes, always allow access"', 'Haga clic en "Yes, always allow access" (Sí, permitir siempre)'),
               ].map((txt, i) => (
                 <div key={i} className="flex items-start gap-2.5">
                   <span className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center mt-0.5">{i + 1}</span>
@@ -368,7 +367,7 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
             </div>
             <div className="flex gap-3">
               <button onClick={onClose} className="flex-1 px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">
-                Cancel
+                {tl('Cancel', 'Cancelar')}
               </button>
               <button
                 onClick={startSetup}
@@ -376,7 +375,7 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
                 className="flex-1 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors flex items-center justify-center gap-2"
               >
                 {starting ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
-                {starting ? 'Opening…' : 'Open Setup'}
+                {starting ? tl('Opening…', 'Abriendo…') : tl('Open Setup', 'Abrir configuración')}
               </button>
             </div>
           </>
@@ -386,16 +385,16 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
           <>
             <div className="flex flex-col items-center py-4 gap-3">
               <Loader2 size={32} className="animate-spin text-blue-600" />
-              <p className="text-sm font-medium text-slate-700">Waiting for QuickBooks…</p>
+              <p className="text-sm font-medium text-slate-700">{tl('Waiting for QuickBooks…', 'Esperando a QuickBooks…')}</p>
               <p className="text-xs text-slate-400 text-center leading-relaxed">{statusMsg}</p>
             </div>
             <p className="text-xs text-slate-400 text-center mb-4">
-              Complete the steps in the browser window, then authorize in QuickBooks when prompted.
+              {tl('Complete the steps in the browser window, then authorize in QuickBooks when prompted.', 'Complete los pasos en la ventana del navegador y autorice en QuickBooks cuando se lo pida.')}
             </p>
             {safeExternalHref(authorizationUrl) && (
               <a href={safeExternalHref(authorizationUrl)!} target="_blank" rel="noopener noreferrer"
                 className="w-full px-4 py-2 text-sm font-medium text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors flex items-center justify-center gap-1.5">
-                <ExternalLink size={13} /> Open QuickBooks authorization
+                <ExternalLink size={13} /> {tl('Open QuickBooks authorization', 'Abrir autorización de QuickBooks')}
               </a>
             )}
           </>
@@ -406,10 +405,10 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
             <div className="w-12 h-12 rounded-full bg-emerald-100 flex items-center justify-center">
               <Check size={24} className="text-emerald-600" />
             </div>
-            <p className="text-sm font-bold text-slate-800">QuickBooks authorization is active</p>
-            <p className="text-xs text-slate-500">The provider reports an active connection. First successful data sync and freshness still require verification.</p>
+            <p className="text-sm font-bold text-slate-800">{tl('QuickBooks authorization is active', 'La autorización de QuickBooks está activa')}</p>
+            <p className="text-xs text-slate-500">{tl('The provider reports an active connection. First successful data sync and freshness still require verification.', 'La conexión está activa. Todavía falta confirmar la primera lectura de datos.')}</p>
             <button onClick={onClose} className="mt-2 px-6 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors">
-              Done
+              {tl('Done', 'Listo')}
             </button>
           </div>
         )}
@@ -419,11 +418,11 @@ function QBDSetupModal({ onClose, onConnected }: { onClose: () => void; onConnec
             <div className="w-12 h-12 rounded-full bg-red-50 flex items-center justify-center">
               <AlertTriangle size={24} className="text-red-500" />
             </div>
-            <p className="text-sm font-bold text-slate-800">Setup failed</p>
+            <p className="text-sm font-bold text-slate-800">{tl('Setup failed', 'La configuración falló')}</p>
             <p className="text-xs text-slate-400">{errorMsg}</p>
             <div className="flex gap-3 mt-2 w-full">
-              <button onClick={onClose} className="flex-1 px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">Cancel</button>
-              <button onClick={() => { setStep('start'); setErrorMsg(''); }} className="flex-1 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors">Try Again</button>
+              <button onClick={onClose} className="flex-1 px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">{tl('Cancel', 'Cancelar')}</button>
+              <button onClick={() => { setStep('start'); setErrorMsg(''); }} className="flex-1 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors">{tl('Try Again', 'Intentar de nuevo')}</button>
             </div>
           </div>
         )}
@@ -449,7 +448,7 @@ interface IntegrationRowProps {
 
 export function IntegrationRow({
   label, description, connected, needsReconnect = false, loading, onConnect, onDisconnect,
-  connectLabel = 'Connect', reconnectLabel, canManage,
+  connectLabel = tl('Connect', 'Conectar'), reconnectLabel, canManage,
 }: IntegrationRowProps) {
   return (
     <div className="flex flex-wrap items-center gap-4 py-4 border-b border-slate-100 last:border-0">
@@ -465,11 +464,11 @@ export function IntegrationRow({
         {loading
           ? <Loader2 size={11} className="animate-spin" />
           : connected ? <Check size={11} /> : <AlertTriangle size={11} />}
-        {loading ? 'Checking…' : connected ? 'Connected' : needsReconnect ? 'Reconnect required' : 'Not connected'}
+        {loading ? tl('Checking…', 'Revisando…') : connected ? tl('Connected', 'Conectado') : needsReconnect ? tl('Reconnect required', 'Hay que reconectar') : tl('Not connected', 'Sin conectar')}
       </div>
 
       {loading ? null : !canManage ? (
-        <span className="text-xs text-slate-500">Owner permission required</span>
+        <span className="text-xs text-slate-500">{tl('Owner permission required', 'Se necesita permiso del dueño')}</span>
       ) : connected ? (
         <div className="flex flex-wrap items-center gap-2">
           {reconnectLabel && (
@@ -484,7 +483,7 @@ export function IntegrationRow({
             onClick={onDisconnect}
             className="text-xs text-red-500 hover:text-red-600 font-medium border border-red-100 rounded-lg px-2.5 py-1.5 bg-red-50 hover:bg-red-100 transition-colors flex-shrink-0"
           >
-            Disconnect
+            {tl('Disconnect', 'Desconectar')}
           </button>
         </div>
       ) : (
@@ -492,7 +491,7 @@ export function IntegrationRow({
           onClick={onConnect}
           className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 font-medium border border-blue-200 rounded-lg px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 transition-colors flex-shrink-0"
         >
-          {needsReconnect ? 'Reconnect with Intuit' : connectLabel} <ExternalLink size={11} />
+          {needsReconnect ? tl('Reconnect with Intuit', 'Reconectar con Intuit') : connectLabel} <ExternalLink size={11} />
         </button>
       )}
     </div>
@@ -707,13 +706,13 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
   const macIntel = safeExternalHref(downloads.mac_intel_dmg);
 
   return (
-    <div aria-label="Desktop Companion downloads" className="rounded-xl border border-slate-100 bg-white shadow-sm p-5 space-y-5">
+    <div aria-label={tl('Desktop Companion downloads', 'Descargas de la aplicación de escritorio')} className="rounded-xl border border-slate-100 bg-white shadow-sm p-5 space-y-5">
       <div>
         <h2 className="text-sm font-bold text-slate-900">
-          Lion BI Desktop Companion (v{downloads.version})
+          {tl('Lion BI Desktop Companion', 'Aplicación de escritorio Lion BI')} (v{downloads.version})
         </h2>
         <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-          Install the Desktop Companion on the Windows computer that runs QuickBooks Desktop, or on your Mac for instant desktop access. No technical configuration required.
+          {tl('Install the Desktop Companion on the Windows computer that runs QuickBooks Desktop, or on your Mac for instant desktop access. No technical configuration required.', 'Instale la aplicación en la computadora con Windows donde usa QuickBooks Desktop, o en su Mac para tener acceso desde el escritorio. No requiere configuración técnica.')}
         </p>
       </div>
 
@@ -723,15 +722,15 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
           userOS === 'windows' ? 'border-blue-300 bg-blue-50/50' : 'border-slate-200 bg-slate-50/40',
         )}>
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-slate-800">Windows PC</span>
+            <span className="text-sm font-semibold text-slate-800">{tl('Windows PC', 'PC con Windows')}</span>
             {userOS === 'windows' && (
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
-                Detected for your computer
+                {tl('Detected for your computer', 'Detectado para su computadora')}
               </span>
             )}
           </div>
           <p className="text-xs text-slate-500">
-            Recommended for Windows 10 &amp; 11 (especially machines running QuickBooks Desktop).
+            {tl('Recommended for Windows 10 & 11 (especially machines running QuickBooks Desktop).', 'Recomendado para Windows 10 y 11 (sobre todo si usa QuickBooks Desktop).')}
           </p>
           <div className="flex flex-wrap gap-2">
             {winExe && (
@@ -741,7 +740,7 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors"
               >
-                <Download size={13} /> Download Windows Installer (.exe)
+                <Download size={13} /> {tl('Download Windows Installer (.exe)', 'Descargar instalador para Windows (.exe)')}
               </a>
             )}
             {winMsi && (
@@ -765,12 +764,12 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
             <span className="text-sm font-semibold text-slate-800">Mac (macOS)</span>
             {userOS === 'mac' && (
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
-                Detected for your computer
+                {tl('Detected for your computer', 'Detectado para su computadora')}
               </span>
             )}
           </div>
           <p className="text-xs text-slate-500">
-            For Apple Silicon Macs (M1, M2, M3, M4 — 2020 and newer) or older Intel Macs.
+            {tl('For Apple Silicon Macs (M1, M2, M3, M4 — 2020 and newer) or older Intel Macs.', 'Para Mac con Apple Silicon (M1, M2, M3, M4; 2020 en adelante) o Mac Intel más antiguas.')}
           </p>
           <div className="flex flex-wrap gap-2">
             {macArm && (
@@ -780,7 +779,7 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors"
               >
-                <Download size={13} /> Download for Mac (Apple Silicon)
+                <Download size={13} /> {tl('Download for Mac (Apple Silicon)', 'Descargar para Mac (Apple Silicon)')}
               </a>
             )}
             {macIntel && (
@@ -798,18 +797,21 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
       </div>
 
       <div className="rounded-lg bg-slate-50 border border-slate-200 p-4 space-y-2">
-        <div className="text-xs font-semibold text-slate-800">3 Simple Steps After Downloading:</div>
+        <div className="text-xs font-semibold text-slate-800">{tl('3 Simple Steps After Downloading:', '3 pasos sencillos después de descargar:')}</div>
         <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1.5 leading-relaxed">
           <li>
-            <strong>Open the downloaded installer</strong> (on Windows, if a blue SmartScreen prompt appears, click{' '}
-            <em>More info → Run anyway</em>; on Mac, drag to Applications, then right-click and choose <em>Open</em>).
+            <strong>{tl('Open the downloaded installer', 'Abra el instalador descargado')}</strong>{' '}
+            {tl('(on Windows, if a blue SmartScreen prompt appears, click More info → Run anyway; on Mac, drag it to Applications, then right-click and choose Open).',
+              '(en Windows, si aparece un aviso azul de SmartScreen, haga clic en Más información → Ejecutar de todas formas; en Mac, arrástrelo a Aplicaciones, haga clic derecho y elija Abrir).')}
           </li>
           <li>
-            <strong>Sign in with your Lion BI email and password</strong> — the same login you use here.
+            <strong>{tl('Sign in with your Lion BI email and password', 'Inicie sesión con su correo y contraseña de Lion BI')}</strong>{' '}
+            {tl('— the same login you use here.', '— los mismos que usa aquí.')}
           </li>
           <li>
-            <strong>Using QuickBooks Desktop?</strong> Keep QuickBooks open and follow the guided prompt (click{' '}
-            <em>&ldquo;Yes, always allow access&rdquo;</em> when QuickBooks asks).
+            <strong>{tl('Using QuickBooks Desktop?', '¿Usa QuickBooks Desktop?')}</strong>{' '}
+            {tl('Keep QuickBooks open and follow the guided prompt (click “Yes, always allow access” when QuickBooks asks).',
+              'Mantenga QuickBooks abierto y siga las indicaciones (haga clic en “Yes, always allow access” cuando QuickBooks lo pida).')}
           </li>
         </ol>
         {canManageQBD && (
@@ -819,7 +821,7 @@ function DesktopAppSection({ onOpenQBDSetup, canManageQBD }: { onOpenQBDSetup: (
               onClick={onOpenQBDSetup}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
             >
-              Launch Guided QuickBooks Desktop Setup <ExternalLink size={12} />
+              {tl('Launch Guided QuickBooks Desktop Setup', 'Abrir la configuración guiada de QuickBooks Desktop')} <ExternalLink size={12} />
             </button>
           </div>
         )}
@@ -893,24 +895,24 @@ export function Settings() {
     const gmail = params.get('gmail');
     const outlook = params.get('outlook');
     if (qbo === 'connected') {
-      toast('Returned from QuickBooks authorization. Verify the status below.');
+      toast(tl('Returned from QuickBooks authorization. Verify the status below.', 'Regresó de la autorización de QuickBooks. Revise el estado abajo.'));
       loadIntegrations();
     } else if (qbo === 'error') {
-      toast.error('QuickBooks authorization was not completed.');
+      toast.error(tl('QuickBooks authorization was not completed.', 'La autorización de QuickBooks no se completó.'));
     }
 
     if (gmail === 'connected') {
-      toast('Returned from Google authorization. Verify the status below.');
+      toast(tl('Returned from Google authorization. Verify the status below.', 'Regresó de la autorización de Google. Revise el estado abajo.'));
       loadIntegrations();
     } else if (gmail === 'error') {
-      toast.error('Google authorization was not completed.');
+      toast.error(tl('Google authorization was not completed.', 'La autorización de Google no se completó.'));
     }
 
     if (outlook === 'connected') {
-      toast('Returned from Microsoft authorization. Verify the Outlook status below.');
+      toast(tl('Returned from Microsoft authorization. Verify the Outlook status below.', 'Regresó de la autorización de Microsoft. Revise el estado de Outlook abajo.'));
       loadIntegrations();
     } else if (outlook === 'error') {
-      toast.error('Microsoft authorization was not completed.');
+      toast.error(tl('Microsoft authorization was not completed.', 'La autorización de Microsoft no se completó.'));
     }
 
     // Clean up URL params without triggering a reload
@@ -935,7 +937,7 @@ export function Settings() {
       if (!isTrustedConsentUrl(url, 'appcenter.intuit.com')) throw new Error('Untrusted consent URL');
       window.location.href = url;
     } catch {
-      toast.error('Could not start QuickBooks connection');
+      toast.error(tl('Could not start QuickBooks connection', 'No se pudo iniciar la conexión con QuickBooks'));
       setLoading('qbo', false);
     }
   };
@@ -944,17 +946,17 @@ export function Settings() {
     setLoading('qbo', true);
     try {
       await api.settings.qboDisconnect();
-      toast.success('QuickBooks Online disconnected');
+      toast.success(tl('QuickBooks Online disconnected', 'QuickBooks Online desconectado'));
       await loadIntegrations();
     } catch {
-      toast.error('Failed to disconnect QuickBooks');
+      toast.error(tl('Failed to disconnect QuickBooks', 'No se pudo desconectar QuickBooks'));
     } finally {
       setLoading('qbo', false);
     }
   };
 
   const onQBDConnected = async () => {
-    toast('QuickBooks Desktop authorization active. First sync and data freshness still need verification.');
+    toast(tl('QuickBooks Desktop authorization active. First sync and data freshness still need verification.', 'Autorización de QuickBooks Desktop activa. Falta confirmar la primera lectura de datos.'));
     await loadIntegrations();
   };
 
@@ -962,10 +964,10 @@ export function Settings() {
     setLoading('qbd', true);
     try {
       await api.settings.disconnectQBD();
-      toast.success('QuickBooks Desktop disconnected');
+      toast.success(tl('QuickBooks Desktop disconnected', 'QuickBooks Desktop desconectado'));
       await loadIntegrations();
     } catch {
-      toast.error('Failed to disconnect QuickBooks Desktop');
+      toast.error(tl('Failed to disconnect QuickBooks Desktop', 'No se pudo desconectar QuickBooks Desktop'));
     } finally {
       setLoading('qbd', false);
     }
@@ -978,7 +980,7 @@ export function Settings() {
       if (!isTrustedConsentUrl(url, 'accounts.google.com')) throw new Error('Untrusted consent URL');
       window.location.href = url;
     } catch {
-      toast.error('Could not start Google connection');
+      toast.error(tl('Could not start Google connection', 'No se pudo iniciar la conexión con Google'));
       setLoading('gmail', false);
     }
   };
@@ -987,10 +989,10 @@ export function Settings() {
     setLoading('gmail', true);
     try {
       await api.settings.gmailDisconnect();
-      toast.success('Gmail & Google Sheets disconnected');
+      toast.success(tl('Gmail & Google Sheets disconnected', 'Gmail y Google Sheets desconectados'));
       await loadIntegrations();
     } catch {
-      toast.error('Failed to disconnect Google');
+      toast.error(tl('Failed to disconnect Google', 'No se pudo desconectar Google'));
     } finally {
       setLoading('gmail', false);
     }
@@ -1003,7 +1005,7 @@ export function Settings() {
       if (!isTrustedConsentUrl(url, 'login.microsoftonline.com')) throw new Error('Untrusted consent URL');
       window.location.href = url;
     } catch {
-      toast.error('Could not start Outlook connection');
+      toast.error(tl('Could not start Outlook connection', 'No se pudo iniciar la conexión con Outlook'));
       setLoading('outlook', false);
     }
   };
@@ -1012,10 +1014,10 @@ export function Settings() {
     setLoading('outlook', true);
     try {
       await api.settings.outlookDisconnect();
-      toast.success('Microsoft Outlook disconnected');
+      toast.success(tl('Microsoft Outlook disconnected', 'Microsoft Outlook desconectado'));
       await loadIntegrations();
     } catch {
-      toast.error('Failed to disconnect Outlook');
+      toast.error(tl('Failed to disconnect Outlook', 'No se pudo desconectar Outlook'));
     } finally {
       setLoading('outlook', false);
     }
@@ -1069,21 +1071,21 @@ export function Settings() {
             <div className="bg-white rounded-xl border border-slate-100 shadow-sm px-5">
               {integError ? (
                   <p role="alert" className="my-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                    Integration status unavailable. Connection states are unknown; retry before taking any action.
+                    {tl('Integration status unavailable. Connection states are unknown; retry before taking any action.', 'El estado de las conexiones no está disponible. Vuelva a intentarlo antes de hacer cambios.')}
                   </p>
                 ) : (
                 <>
                 {/* QB Online */}
                 <IntegrationRow
                   label="QuickBooks Online"
-                  description="Cloud accounting sync — reconnect if saved authorization no longer reads data"
+                  description={tl('Cloud accounting sync — reconnect if saved authorization no longer reads data', 'Contabilidad en la nube; reconecte si ya no se pueden leer los datos')}
                   connected={integrations?.quickbooks_online.connected ?? false}
                   needsReconnect={integrations?.quickbooks_online.needs_reconnect ?? false}
                   loading={integLoading || !!actionLoading['qbo']}
                   onConnect={connectQBO}
                   onDisconnect={disconnectQBO}
-                  connectLabel="Connect with Intuit"
-                  reconnectLabel="Reconnect"
+                  connectLabel={tl('Connect with Intuit', 'Conectar con Intuit')}
+                  reconnectLabel={tl('Reconnect', 'Reconectar')}
                   canManage={role === 'owner'}
                 />
                 {role === 'owner' && integrations?.quickbooks_online.connected && <ARPreviewCheck />}
@@ -1091,36 +1093,36 @@ export function Settings() {
                 {/* QB Desktop */}
                 <IntegrationRow
                   label="QuickBooks Desktop"
-                  description="On-premise QuickBooks — guided setup connects in minutes, no technical knowledge needed"
+                  description={tl('On-premise QuickBooks — guided setup connects in minutes, no technical knowledge needed', 'QuickBooks instalado en su computadora; la configuración guiada toma minutos')}
                   connected={integrations?.quickbooks_desktop.connected ?? false}
                   loading={integLoading || !!actionLoading['qbd']}
                   onConnect={() => setShowQBDModal(true)}
                   onDisconnect={disconnectQBD}
-                  connectLabel="Set up"
+                  connectLabel={tl('Set up', 'Configurar')}
                   canManage={role === 'owner'}
                 />
 
                 {/* Gmail */}
                 <IntegrationRow
                   label="Gmail"
-                  description="Monitor and respond to customer emails via your Google account"
+                  description={tl('Monitor and respond to customer emails via your Google account', 'Vea y responda correos de clientes con su cuenta de Google')}
                   connected={integrations?.gmail.connected ?? false}
                   loading={integLoading || !!actionLoading['gmail']}
                   onConnect={connectGmail}
                   onDisconnect={disconnectGmail}
-                  connectLabel="Connect with Google"
+                  connectLabel={tl('Connect with Google', 'Conectar con Google')}
                   canManage={role === 'owner'}
                 />
 
                 {/* Google Sheets — shares Gmail token */}
                 <IntegrationRow
                   label="Google Sheets"
-                  description="Export your inventory or customer list — uses the same Google account as Gmail"
+                  description={tl('Export your inventory or customer list — uses the same Google account as Gmail', 'Exporte su inventario o lista de clientes; usa la misma cuenta de Google que Gmail')}
                   connected={integrations?.google_sheets.connected ?? false}
                   loading={integLoading || !!actionLoading['gmail']}
                   onConnect={connectGmail}
                   onDisconnect={disconnectGmail}
-                  connectLabel="Connect with Google"
+                  connectLabel={tl('Connect with Google', 'Conectar con Google')}
                   canManage={role === 'owner'}
                 />
 
@@ -1129,28 +1131,28 @@ export function Settings() {
                 {/* Outlook is a separate Microsoft delegated mailbox connection */}
                 <IntegrationRow
                   label="Microsoft Outlook"
-                  description="Read, triage, and reply through a Microsoft 365 mailbox"
+                  description={tl('Read, triage, and reply through a Microsoft 365 mailbox', 'Lea, ordene y responda con un buzón de Microsoft 365')}
                   connected={integrations?.outlook?.connected ?? false}
                   loading={integLoading || !!actionLoading['outlook']}
                   onConnect={connectOutlook}
                   onDisconnect={disconnectOutlook}
-                  connectLabel="Connect with Microsoft"
+                  connectLabel={tl('Connect with Microsoft', 'Conectar con Microsoft')}
                   canManage={role === 'owner'}
                 />
                 </>
                 )}
 
                 <p className="text-xs text-slate-400 py-3">
-                  AI model, database, and email delivery credentials are managed by Lion BI — you never need to enter them.
+                  {tl('AI model, database, and email delivery credentials are managed by Lion BI — you never need to enter them.', 'Lion BI administra las claves de la IA, la base de datos y el envío de correos; usted nunca tiene que escribirlas.')}
                 </p>
                 <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3 mb-3">
-                  Need the Windows or Mac Desktop Companion for QuickBooks Desktop?{' '}
+                  {tl('Need the Windows or Mac Desktop Companion for QuickBooks Desktop?', '¿Necesita la aplicación para Windows o Mac para QuickBooks Desktop?')}{' '}
                   <button
                     type="button"
                     onClick={() => setActive('desktop')}
                     className="text-blue-600 hover:text-blue-700 font-semibold underline"
                   >
-                    Open Desktop App Downloads
+                    {tl('Open Desktop App Downloads', 'Abrir descargas')}
                   </button>
                   {role === 'owner' && (
                     <>
@@ -1160,7 +1162,7 @@ export function Settings() {
                         onClick={() => setActive('briefing')}
                         className="text-blue-600 hover:text-blue-700 font-semibold underline"
                       >
-                        Configure Daily Morning Briefing
+                        {tl('Configure Daily Morning Briefing', 'Configurar el resumen diario')}
                       </button>
                     </>
                   )}

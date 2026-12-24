@@ -107,6 +107,9 @@ export const communications = {
     api.post<{ id: string; status: string }>(`${BASE}/attachments/${id}/review`, { decision }),
   draftReply: (triageId: string, language?: 'en' | 'es', instructions?: string) =>
     api.post<EmailDraftResult>(`${BASE}/drafts`, { triage_id: triageId, language, instructions: instructions ?? '' }),
+  /** A new email Lola writes from a short instruction. It waits for approval. */
+  draftNew: (email: { to: string; subject: string; purpose: string; language: 'en' | 'es' }) =>
+    api.post<EmailDraftResult>(`${BASE}/drafts`, email),
   meetingNotes: (notes: string, title: string) =>
     api.post<{ created: number; items: Followup[] }>(`${BASE}/meeting-notes`, { notes, title }),
   followups: () => api.get<{ items: Followup[] }>(`${BASE}/followups`),

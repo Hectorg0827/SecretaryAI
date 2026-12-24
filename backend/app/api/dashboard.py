@@ -196,6 +196,11 @@ async def get_dashboard_summary(
             cached_payload.get("inventory_unassessed")
             if ("view_inventory" in perms or has_view_all) else None
         ),
+        # Products QuickBooks shows below zero; their counts need correcting.
+        "inventory_count_errors": (
+            cached_payload.get("inventory_count_errors")
+            if ("view_inventory" in perms or has_view_all) else None
+        ),
         # Financial figures visible to owner + manager only
         "sales_30d":        round(float(sales_30d), 2) if ("view_financials" in perms or has_view_all) else None,
         # Ledger comparison is staging-only and always marked not certified.
@@ -569,6 +574,7 @@ async def get_sales_data(
 
 @router.get("/notes")
 async def list_notes(
+    account_name: Optional[str] = Query(None, min_length=1, max_length=300),
     user: dict = Depends(require_permission("view_own_accounts")),
     db=Depends(get_db),
 ):
@@ -583,6 +589,8 @@ async def list_notes(
         # follow-ups. Only the owning employee's records may be returned.
         if user.get("role") == "sales_rep":
             query = query.eq("user_id", user["sub"])
+        if account_name:
+            query = query.eq("account_name", account_name)
         result = query.order("created_at", desc=True).execute()
         return {"notes": result.data or []}
     except Exception as exc:

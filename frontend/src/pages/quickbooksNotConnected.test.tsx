@@ -57,7 +57,7 @@ describe.each([
     answer(409, NOT_CONNECTED);
     const node = await mount(page);
     expect(node.textContent).toContain('QuickBooks is not connected yet');
-    expect(node.querySelector('a[href="/connectors"]')).not.toBeNull();
+    expect(node.querySelector('a[href="/settings?tab=integrations"]')).not.toBeNull();
     expect(node.textContent).not.toContain(outageText);
   });
 
@@ -74,5 +74,5 @@ it('sends people who cannot open Connectors to their owner', async () => {
   answer(409, NOT_CONNECTED);
   const node = await mount(<Accounts />);
   expect(node.textContent).toContain('Ask your company owner');
-  expect(node.querySelector('a[href="/connectors"]')).toBeNull();
+  expect(node.querySelector('a[href="/settings?tab=integrations"]')).toBeNull();
 });

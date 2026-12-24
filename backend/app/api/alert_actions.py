@@ -216,7 +216,7 @@ def _resolve_item(db, user: dict, source: str, item_id: str) -> dict:
                                       record_path="/inbox", record_label="Open approvals"),
         }
     if prefix == "email":
-        rows = _rows(db.table("emails").select("id,subject,ai_priority,received_at")
+        rows = _rows(db.table("email_triage").select("id,subject,priority,created_at")
                      .eq("company_id", company_id).eq("id", rest).limit(1).execute())
         if not rows:
             raise HTTPException(status_code=404, detail="Email not found")

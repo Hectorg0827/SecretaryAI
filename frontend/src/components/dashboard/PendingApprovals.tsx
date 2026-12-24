@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle, XCircle, Mail, ShoppingCart, FileText, Loader2, ClipboardList, BellRing } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { api, Draft, type ActionApprovalRequest, type RecentDelivery } from '../../lib/api';
-import { approvalNotice, deliveryNotice } from '../../lib/approvalStatus';
+import { api, Draft, type RecentDelivery } from '../../lib/api';
+import { approveWithNotice, recipientOf } from '../../lib/approveDraft';
+import { deliveryNotice } from '../../lib/approvalStatus';
 import { draftTotal } from '../../lib/draftTotal';
 import { verifiedPendingDrafts } from '../../lib/sourceEvidence';
 import { Card, CardHeader } from '../ui/Card';
@@ -20,12 +21,6 @@ const ACTION_META: Record<string, { label: TranslationKey; icon: React.ElementTy
 };
 
 const EMAILED_TYPES = new Set(['email_reply', 'purchase_order', 'draft_collection_reminder']);
-const ONE_ADDRESS = /^[^@,;<>\s]{1,64}@[^@,;<>\s]+\.[^@,;<>\s]+$/;
-
-function recipientOf(content: Record<string, unknown>): string {
-  const to = typeof content.to === 'string' && content.to.trim() ? content.to : content.to_email;
-  return typeof to === 'string' ? to.trim() : '';
-}
 
 function DraftPreview({ draft }: { draft: Draft }) {
   const { t, lang } = useT();
@@ -73,64 +68,12 @@ function DraftCard({ draft, onRemove, canApprove, onApproved }: {
 
   const approve = async () => {
     if (!window.confirm(tr('approvals.confirm'))) return;
-    const content = draft.content;
     setBusy('approve');
-    try {
-      // The server is the judge of what an approval needs. It answers 422 with
-      // a code when the recipient is missing or when the message holds
-      // financial details that need explicit consent; ask, then try again.
-      let request: ActionApprovalRequest = {};
-      let result;
-      for (let step = 0; step < 3 && !result; step += 1) {
-        try {
-          result = Object.keys(request).length > 0
-            ? await api.actions.approve(draft.id, request)
-            : await api.actions.approve(draft.id);
-        } catch (err) {
-          const code = (err as { code?: string }).code;
-          if ((code === 'recipient_missing' || code === 'draft_incomplete') && !request.edited_content) {
-            const fields = (err as { detail?: { fields?: unknown } }).detail?.fields;
-            const missing = Array.isArray(fields) ? fields : [];
-            const edited: Record<string, unknown> = { ...content };
-            // An order drafted from a stock alert has no quantity until a person decides.
-            if (missing.includes('qty')) {
-              const answer = window.prompt(tr('approvals.askQuantity', { product: String(content.product_name ?? '') }))?.trim();
-              if (!answer) return;
-              if (!/^[1-9]\d{0,6}$/.test(answer)) { toast.error(tr('approvals.badQuantity')); return; }
-              edited.qty = Number(answer);
-            }
-            // No recipient on file (e.g. a supplier or customer without an email).
-            if (code === 'recipient_missing') {
-              const answer = window.prompt(tr('approvals.askRecipient'))?.trim();
-              if (!answer) return;
-              if (!ONE_ADDRESS.test(answer)) { toast.error(tr('approvals.badRecipient')); return; }
-              edited.to = answer;
-            }
-            if (code === 'draft_incomplete' && !missing.includes('qty')) throw err;
-            request = { ...request, edited_content: edited };
-          } else if (code === 'financial_consent_required' && !request.financial_disclosure_approved) {
-            const detail = (err as { detail?: { recipient?: unknown } }).detail;
-            const recipient = typeof detail?.recipient === 'string' && detail.recipient
-              ? detail.recipient : recipientOf(content) || '—';
-            // Cancel keeps the draft waiting; nothing is approved or sent.
-            if (!window.confirm(tr('approvals.confirmMoney', { recipient }))) return;
-            request = { ...request, financial_disclosure_approved: true };
-          } else {
-            throw err;
-          }
-        }
-      }
-      if (!result) return;
-      const notice = approvalNotice(result);
-      if (notice.severity === 'success') toast.success(notice.message);
-      else toast(notice.message);
-      onRemove(draft.id);
-      onApproved?.();
-    } catch (err) {
-      const message = err instanceof Error && err.message ? err.message : '';
-      toast.error(message ? `${tr('approvals.approveFailed')}: ${message}` : tr('approvals.approveFailed'));
-    }
-    finally   { setBusy(null); }
+    const approved = await approveWithNotice(draft.id, draft.content);
+    setBusy(null);
+    if (approved === null) return;
+    onRemove(draft.id);
+    onApproved?.();
   };
 
   const reject = async () => {

@@ -150,6 +150,7 @@ export function verifiedDashboardSummary(value: unknown): DashboardSummary | nul
       needs_po: item.needs_po === true,
     })),
     inventory_unassessed: count(value.inventory_unassessed) ? value.inventory_unassessed : null,
+    inventory_count_errors: count(value.inventory_count_errors) ? value.inventory_count_errors : null,
     pending_actions: pendingActions,
     unread_emails: unreadEmails,
     generated_at: generatedAt,

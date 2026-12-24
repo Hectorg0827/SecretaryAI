@@ -34,7 +34,7 @@ describe('approved email delivery status', () => {
     const notice = deliveryNotice({ delivery_status: 'failed', reason_code: 'not_allowlisted' });
     expect(notice.tone).toBe('problem');
     expect(notice.label).toBe('Not sent');
-    expect(notice.reason).toContain('allowed recipients list');
+    expect(notice.reason).toContain('would not send to a new address');
   });
 
   it('never presents an unconfirmed send as sent', () => {

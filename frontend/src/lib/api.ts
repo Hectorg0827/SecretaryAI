@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 import type { LolaContext } from './lolaContext';
+import { tl } from './i18n';
+import { useAccountNoticeStore } from '../stores/accountNoticeStore';
 /**
  * API client for the Lion BI backend.
  * All requests are authenticated via JWT Bearer token.
@@ -74,6 +76,12 @@ async function endServerSession(): Promise<boolean> {
 async function responseError(response: Response): Promise<Error> {
   const payload = await response.json().catch(() => null);
   const detail = payload?.detail;
+  if (response.status === 402) useAccountNoticeStore.getState().report('subscriptionEnded');
+  if (payload?.error === 'qbo_reconnect_required') {
+    useAccountNoticeStore.getState().report('quickBooksExpired');
+    return Object.assign(new Error(tl('QuickBooks needs to be reconnected in Settings.', 'Hay que reconectar QuickBooks en Configuración.')),
+      { code: 'qbo_reconnect_required', status: response.status });
+  }
   if (typeof detail === 'string') return new Error(detail);
   if (detail && typeof detail === 'object' && !Array.isArray(detail)
       && typeof (detail as { message?: unknown }).message === 'string') {
@@ -166,6 +174,8 @@ export interface DashboardSummary {
   inventory_alerts: InventoryAlert[];
   /** Products with stock on hand but no verified sell rate; null means coverage is unknown or access is masked. */
   inventory_unassessed: number | null;
+  /** Products QuickBooks shows below zero; null when unknown or masked. */
+  inventory_count_errors?: number | null;
   pending_actions: number | null;
   unread_emails: number | null;
   /** ISO timestamp of when the QB-derived data was last computed by the scheduler */
@@ -321,9 +331,11 @@ export interface Account {
   health_status: 'healthy' | 'slowing' | 'at_risk' | 'dormant' | 'unknown';
   health_score: number;
   last_order_date: string | null;
-  current_balance: number;
+  /** null when QuickBooks did not report a balance. */
+  current_balance: number | null;
   avg_order_value: number;
   assigned_rep: string | null;
+  assigned_rep_id?: string | null;
 }
 
 export interface Draft {
@@ -346,6 +358,8 @@ export interface ActionApprovalRequest {
   edited_content?: Record<string, unknown>;
   /** The approver agreed to share the money amounts in this message with its outside recipient. */
   financial_disclosure_approved?: boolean;
+  /** The approver checked an outside address that was never emailed before. */
+  recipient_approved?: boolean;
 }
 
 export type DeliveryStatus =
@@ -788,7 +802,7 @@ export const api = {
   },
 
   accounts: {
-    list: () => api.get<{ accounts: Account[]; total: number }>('/api/accounts/'),
+    list: () => api.get<{ accounts: Account[]; total: number }>('/api/accounts/?limit=5000'),
   },
 
   inventory: {
@@ -1037,7 +1051,7 @@ export const api = {
             continue;
           }
           if (typeof payload.error === 'string') {
-            throw new Error('Lola could not complete the response.');
+            throw Object.assign(new Error(payload.error), { code: 'lola_failed' });
           }
           if (payload.done === true) completed = true;
           const conversationId = typeof payload.conversation_id === 'string'

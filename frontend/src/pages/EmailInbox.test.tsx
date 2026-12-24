@@ -76,7 +76,7 @@ describe('EmailInbox', () => {
     const approveButton = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Approve & send');
     await click(approveButton);
     await flush();
-    expect(approveSpy).toHaveBeenCalledWith('d1', {});
+    expect(approveSpy).toHaveBeenCalledWith('d1');
   });
 
   it('shows a load error instead of an empty inbox', async () => {
@@ -135,7 +135,7 @@ describe('EmailInbox', () => {
     expect((el.querySelector('input[aria-label="Subject"]') as HTMLInputElement).value).toBe('Re: Queja');
     await click(Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Approve & send'));
     await flush();
-    expect(approveSpy).toHaveBeenCalledWith('d2', {});
+    expect(approveSpy).toHaveBeenCalledWith('d2');
   });
 
   it('shows every extracted price-list line with its source before acceptance', async () => {

@@ -44,7 +44,7 @@ fi
 echo -e "${GREEN}✓ backend/.env${NC} exists"
 
 # Verify Intuit credentials are set
-if grep -q "INTUIT_CLIENT_ID=ABuH2jRPl2YGs8kgbLjZiUtYf6hPruUUGKceK3pDZ4LBSoDANS" backend/.env; then
+if grep -q "INTUIT_CLIENT_ID=<your sandbox Client ID>" backend/.env; then
     echo -e "${GREEN}✓ Intuit credentials${NC} configured"
 else
     echo -e "${RED}✗ Intuit credentials not found in backend/.env${NC}"

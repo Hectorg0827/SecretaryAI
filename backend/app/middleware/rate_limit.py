@@ -8,15 +8,17 @@ Rate limit table (requests per minute, burst allowance):
   /api/chat      → 20 rpm + 5  burst
   /api/agent     → 30 rpm + 10 burst
   /api/logistics → 60 rpm + 20 burst
-  default        → 120 rpm + 30 burst
+  default        → 300 rpm + 60 burst
 """
 import time
+import uuid
 import logging
 import redis as redis_lib
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response, JSONResponse
 from app.config import get_settings
+from app.utils.rate_limiter import get_client_key
 
 log = logging.getLogger(__name__)
 
@@ -27,12 +29,14 @@ def _redis_unavailable(exc: Exception) -> JSONResponse:
     return JSONResponse({'detail': 'Rate limiter temporarily unavailable'}, status_code=503)
 
 
+KEY_PREFIX = "rl"
+
 RATE_LIMITS: dict[str, tuple[int, int]] = {
     # endpoint_prefix: (requests_per_minute, burst)
     "/api/chat":      (20, 5),
     "/api/agent":     (30, 10),
     "/api/logistics": (60, 20),
-    "default":        (120, 30),
+    "default":        (300, 60),
 }
 
 
@@ -58,7 +62,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 return _redis_unavailable(ConnectionError("Redis rate limiter unavailable"))
             return await call_next(request)  # debug-only fallback
 
-        company_id = getattr(request.state, "company_id", None) or "anonymous"
+        # Before sign-in there is no company, so each caller has a bucket of
+        # their own: strangers must never use up each other's allowance.
+        company_id = getattr(request.state, "company_id", None) or f"anonymous:{get_client_key(request)}"
         path = request.url.path
 
         # Find the most-specific matching limit
@@ -72,13 +78,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # e.g. /api/chat/stream  →  bucket "chat"
         parts = path.split("/")
         bucket = parts[2] if len(parts) > 2 else "root"
-        key = f"rl:{company_id}:{bucket}"
+        key = f"{KEY_PREFIX}:{company_id}:{bucket}"
         window = 60  # 1-minute sliding window (seconds)
 
         try:
-            now = int(time.time())
+            now = time.time()
             pipe = r.pipeline()
-            pipe.zadd(key, {str(now): now})
+            # Every request is its own entry. Entries named only by the second
+            # overwrote each other, so 3,000 calls a minute counted as 60.
+            pipe.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
             pipe.zremrangebyscore(key, 0, now - window)
             pipe.zcard(key)
             pipe.expire(key, window * 2)

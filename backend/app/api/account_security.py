@@ -94,14 +94,16 @@ def _reset_url(token: str, settings) -> str:
 
 
 def _send_reset_mail(email: str, url: str, settings) -> None:
-    if not identity_email_allowed(settings, email):
-        raise HTTPException(status_code=403, detail="Password recovery email disabled")
-    message = (
+    _send_identity_mail(email, f"{product_name(settings)} — Reset your password", (
         f"Someone requested a password reset for your {product_name(settings)} account.\n\n"
         "Open this link within 30 minutes to choose a new password:\n"
         f"{url}\n\nIf you didn't request this, you can ignore this email.\n\nLion BI"
-    )
-    subject = f"{product_name(settings)} — Reset your password"
+    ), settings)
+
+
+def _send_identity_mail(email: str, subject: str, message: str, settings) -> None:
+    if not identity_email_allowed(settings, email):
+        raise HTTPException(status_code=403, detail="Account emails are disabled")
     resend_key = settings.resend_api_key or settings.resed_api_key
     if resend_key:
         import httpx
@@ -112,7 +114,7 @@ def _send_reset_mail(email: str, url: str, settings) -> None:
             timeout=10.0,
         )
         if response.status_code not in (200, 201, 202):
-            raise RuntimeError("Mail provider rejected password reset")
+            raise RuntimeError("Mail provider rejected the account email")
         return
     if settings.sendgrid_api_key:
         from sendgrid import SendGridAPIClient
@@ -122,7 +124,7 @@ def _send_reset_mail(email: str, url: str, settings) -> None:
                  plain_text_content=message)
         )
         if response.status_code not in (200, 201, 202):
-            raise RuntimeError("Mail provider rejected password reset")
+            raise RuntimeError("Mail provider rejected the account email")
         return
     raise RuntimeError("No identity email provider configured")
 
@@ -327,3 +329,93 @@ async def change_password(body: ChangePasswordRequest, actor: dict = Depends(get
         "sub": user["id"], "company_id": user["company_id"], "role": user["role"],
         "pwd": password_session_version(user["id"], new_hash),
     }), "token_type": "bearer"}
+
+
+# ── Confirming that a new owner really has the email address they typed ──────
+
+_VERIFY_SECONDS = 48 * 60 * 60
+_VERIFY_PREFIX = "lionbi_verify_email:"
+_VERIFY_LIMITER = RedisRateLimiter(max_calls=3, window_seconds=60 * 60, prefix="rl:verify-email")
+
+
+def _verify_key(token: str) -> str:
+    # The token is 32 random bytes, so one SHA-256 is enough to store it safely.
+    return _VERIFY_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def send_verification_email(user_id: str, company_id: str, email: str) -> bool:
+    """Email a one-use link. False when account emails are off or it could not go."""
+    settings = get_settings()
+    try:
+        origin = trusted_web_origin(settings)
+        if origin is None or not deployed_environment(settings) or not identity_email_allowed(settings, email):
+            return False
+        token = secrets.token_urlsafe(32)
+        if not _redis().setex(_verify_key(token), _VERIFY_SECONDS,
+                              json.dumps({"user_id": user_id, "company_id": company_id, "email": email})):
+            return False
+        await run_in_threadpool(_send_identity_mail, email, f"{product_name(settings)} — Confirm your email", (
+            f"Welcome to {product_name(settings)}.\n\nOpen this link within 48 hours to confirm your email address:\n"
+            f"{origin}/verify-email#token={token}\n\nIf you did not create this account, ignore this email.\n\nLion BI"
+        ), settings)
+        return True
+    except Exception as exc:
+        log.warning("Email confirmation could not be sent (%s)", type(exc).__name__)
+        return False
+
+
+class VerifyEmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=200)
+
+
+@router.post("/verify-email", dependencies=[Depends(require_rate_limit(_IP_LIMITER))])
+async def verify_email(body: VerifyEmailRequest):
+    from datetime import datetime, timezone
+
+    _settings()
+    bad = HTTPException(status_code=400, detail="This link is invalid or expired. Sign in and ask for a new one.")
+    try:
+        raw = _redis().getdel(_verify_key(body.token))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Email confirmation is temporarily unavailable") from None
+    if not raw:
+        raise bad
+    try:
+        link = json.loads(raw)
+        user_id, company_id, email = str(UUID(link["user_id"])), str(UUID(link["company_id"])), str(link["email"])
+    except (ValueError, TypeError, KeyError):
+        raise bad from None
+    try:
+        # The address is checked too: a link never confirms a different address.
+        updated = _db().table("users").update({"email_verified_at": datetime.now(timezone.utc).isoformat()}).eq(
+            "id", user_id).eq("company_id", company_id).eq("email", email).execute().data
+    except Exception:
+        raise HTTPException(status_code=503, detail="Email confirmation is temporarily unavailable") from None
+    if len(updated or []) != 1:
+        raise bad
+    return {"status": "ok", "message": "Your email address is confirmed."}
+
+
+@router.get("/verify-email/status")
+async def verification_status(actor: dict = Depends(get_current_user)):
+    try:
+        rows = _db().table("users").select("email,email_verified_at").eq("id", actor["sub"]).eq(
+            "company_id", actor["company_id"]).limit(1).execute().data
+    except Exception:
+        raise HTTPException(status_code=503, detail="Account temporarily unavailable") from None
+    if not rows:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return {"email": rows[0].get("email"), "verified": bool(rows[0].get("email_verified_at"))}
+
+
+@router.post("/verify-email/send")
+async def resend_verification(actor: dict = Depends(get_current_user)):
+    state = await verification_status(actor)
+    if state["verified"]:
+        return {"status": "already_verified"}
+    if not _VERIFY_LIMITER.is_allowed(actor["sub"]):
+        raise HTTPException(status_code=429, detail="Too many emails requested. Please wait an hour.")
+    if not await send_verification_email(actor["sub"], actor["company_id"], state["email"]):
+        raise HTTPException(status_code=503, detail="The email could not be sent. Please try again later or contact support.")
+    return {"status": "sent"}

@@ -10,11 +10,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
+from rep_fakes import AssignmentsDB
 from app.connectors.qb_online import QBOnlineAdapter
 from app.connectors.gmail_connector import GmailConnector
 from app.connectors.outlook import OutlookConnector
 from app.connectors.unified_adapter import UnifiedDataAdapter
 from app.api.accounts import get_account, list_accounts
+
+
+REPS = AssignmentsDB({"cust-1": "rep-2", "one": "rep-1", "two": "rep-2"})
 
 
 def _customer(qb_id="cust-1", *, assigned_rep_id=None):
@@ -184,7 +188,7 @@ async def test_sales_rep_without_verified_owner_sees_no_accounts():
     adapter.get_all_customers.return_value = [_customer()]
     adapter.get_orders_last_n_days.return_value = []
     result = await list_accounts(
-        limit=50, user={"role": "sales_rep", "sub": "rep-1"}, adapter=adapter,
+        limit=50, user={"role": "sales_rep", "sub": "rep-1", "company_id": "co-1"}, adapter=adapter, db=REPS,
     )
     assert result["accounts"] == []
 
@@ -197,7 +201,7 @@ async def test_sales_rep_cannot_fetch_another_reps_account_detail():
     adapter.get_all_customers.return_value = [_customer(assigned_rep_id="rep-2")]
     adapter.get_orders_last_n_days.return_value = []
     with pytest.raises(HTTPException) as exc:
-        await get_account("cust-1", user={"role": "sales_rep", "sub": "rep-1"}, adapter=adapter)
+        await get_account("cust-1", user={"role": "sales_rep", "sub": "rep-1", "company_id": "co-1"}, adapter=adapter, db=REPS)
     assert exc.value.status_code == 403
 
 
@@ -208,7 +212,7 @@ async def test_sales_rep_cannot_fetch_account_without_ownership_field():
     adapter = AsyncMock()
     adapter.get_all_customers.return_value = [_customer()]
     with pytest.raises(HTTPException) as exc:
-        await get_account("cust-1", user={"role": "sales_rep", "sub": "rep-1"}, adapter=adapter)
+        await get_account("cust-1", user={"role": "sales_rep", "sub": "rep-1", "company_id": "co-1"}, adapter=adapter, db=AssignmentsDB())
     assert exc.value.status_code == 403
     adapter.get_orders_last_n_days.assert_not_awaited()
 
@@ -222,6 +226,6 @@ async def test_sales_rep_can_read_only_a_verified_owned_account():
     ]
     adapter.get_orders_last_n_days.return_value = []
     result = await list_accounts(
-        limit=50, user={"role": "sales_rep", "sub": "rep-1"}, adapter=adapter,
+        limit=50, user={"role": "sales_rep", "sub": "rep-1", "company_id": "co-1"}, adapter=adapter, db=REPS,
     )
     assert [c["id"] for c in result["accounts"]] == ["one"]

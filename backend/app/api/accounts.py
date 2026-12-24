@@ -3,10 +3,13 @@ import logging
 import math
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from typing import Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
 
-from app.api.deps import get_adapter
+from app.api.deps import get_adapter, get_db
 from app.connectors.unified_adapter import read_invoice_summaries
 from app.auth.rbac import get_current_user, require_permission
 from app.intelligence.account_health import score_account
@@ -27,10 +30,38 @@ def _field(record, name: str, default=None):
     return getattr(record, name, default)
 
 
-def _owned_by_sales_rep(customer, user: dict) -> bool:
+def _assignments(db, company_id: str) -> dict[str, str]:
+    """Customer id -> the sales rep it is assigned to in Lion BI."""
+    found: dict[str, str] = {}
+    try:
+        if not company_id:
+            raise ValueError("No company on this session")
+        for start in range(0, 100_000, 1000):
+            rows = (db.table("accounts").select("qb_customer_id,assigned_rep_id").eq("company_id", company_id)
+                    .not_.is_("assigned_rep_id", "null").order("qb_customer_id").range(start, start + 999).execute().data) or []
+            found.update({str(r["qb_customer_id"]): str(r["assigned_rep_id"]) for r in rows
+                          if r.get("qb_customer_id") and r.get("assigned_rep_id")})
+            if len(rows) < 1000:
+                break
+    except Exception as exc:
+        log.error("Account assignments unavailable (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Account assignments could not be read") from None
+    return found
+
+
+def _rep_names(db, company_id: str) -> dict[str, str]:
+    try:
+        rows = db.table("users").select("id,full_name,email").eq("company_id", company_id).limit(500).execute().data or []
+    except Exception:
+        log.warning("Team names unavailable for the accounts list")
+        return {}
+    return {str(r["id"]): str(r.get("full_name") or r.get("email") or "Rep") for r in rows if r.get("id")}
+
+
+def _owned_by_sales_rep(customer, user: dict, assigned: dict[str, str]) -> bool:
     """An absent or unverified assignment grants no sales-rep access."""
-    assigned_rep = _field(customer, "assigned_rep_id")
-    return bool(assigned_rep and assigned_rep == user.get("sub"))
+    rep = assigned.get(str(_field(customer, "qb_id") or ""))
+    return bool(rep and rep == user.get("sub"))
 
 
 def _finite_amount(value, *, field: str, signed: bool = False) -> Decimal:
@@ -168,12 +199,18 @@ def _to_account_dict(customer, orders: list[dict], last_order_str: str | None) -
     }
 
 
+def _rep_fields(customer_id: str, assigned: dict[str, str], names: dict[str, str]) -> dict:
+    rep = assigned.get(str(customer_id or ""))
+    return {"assigned_rep_id": rep, "assigned_rep": names.get(rep, "Rep") if rep else None}
+
+
 @router.get("/")
 @router.get("", include_in_schema=False)
 async def list_accounts(
     limit: int = Query(50, ge=1, le=5000),
     user: dict = Depends(get_current_user),
     adapter=Depends(get_adapter),
+    db=Depends(get_db),
 ):
     """
     List customers with their latest health score.
@@ -188,9 +225,17 @@ async def list_accounts(
     if role not in ("owner", "manager", "sales_rep", "back_office"):
         raise HTTPException(status_code=403, detail="Insufficient permissions to view accounts")
 
+    try:
+        assigned = _assignments(db, user.get("company_id"))
+    except HTTPException:
+        # A rep's list depends on this; for everyone else it only fills a column.
+        if role == "sales_rep":
+            raise
+        assigned = {}
+    names = _rep_names(db, user.get("company_id")) if assigned else {}
     customers = await adapter.get_all_customers()
     if role == "sales_rep":
-        customers = [customer for customer in customers if _owned_by_sales_rep(customer, user)]
+        customers = [customer for customer in customers if _owned_by_sales_rep(customer, user, assigned)]
     invoices = await read_invoice_summaries(adapter, 365)
 
     # Normalize and check duplicate source identities before calculating any
@@ -217,7 +262,8 @@ async def list_accounts(
         orders = by_customer.get(cid, [])
         dates = [o["date"] for o in orders if o["date"]]
         last_order_str = max(dates, default=None)
-        results.append(_to_account_dict(customer, orders, last_order_str))
+        results.append({**_to_account_dict(customer, orders, last_order_str),
+                        **_rep_fields(cid, assigned, names)})
 
     return {"accounts": results, "total": len(customers)}
 
@@ -227,6 +273,7 @@ async def get_account(
     account_id: str,
     user: dict = Depends(get_current_user),
     adapter=Depends(get_adapter),
+    db=Depends(get_db),
 ):
     """Get a single account with full order history and velocity analysis."""
     # Same role gate as list_accounts — viewers cannot read account detail.
@@ -241,7 +288,13 @@ async def get_account(
     )
     if not customer:
         raise HTTPException(status_code=404, detail="Account not found")
-    if role == "sales_rep" and not _owned_by_sales_rep(customer, user):
+    try:
+        assigned = _assignments(db, user.get("company_id"))
+    except HTTPException:
+        if role == "sales_rep":
+            raise
+        assigned = {}
+    if role == "sales_rep" and not _owned_by_sales_rep(customer, user, assigned):
         raise HTTPException(status_code=403, detail="Account is not assigned to this sales representative")
 
     invoices = await read_invoice_summaries(adapter, 365)
@@ -266,6 +319,7 @@ async def get_account(
 
     return {
         **base,
+        **_rep_fields(account_id, assigned, _rep_names(db, user.get("company_id")) if assigned else {}),
         "velocity":       velocity,
         "trend_30d":      trend,
         "recent_invoices": recent_invoices,
@@ -318,6 +372,7 @@ async def get_account_orders(
     limit: int = Query(100, ge=1, le=500),
     user: dict = Depends(get_current_user),
     adapter=Depends(get_adapter),
+    db=Depends(get_db),
 ):
     """Invoices billed to one account in the last 365 days, newest first.
 
@@ -343,7 +398,7 @@ async def get_account_orders(
     )
     if not customer:
         raise HTTPException(status_code=404, detail="Account not found")
-    if role == "sales_rep" and not _owned_by_sales_rep(customer, user):
+    if role == "sales_rep" and not _owned_by_sales_rep(customer, user, _assignments(db, user["company_id"])):
         raise HTTPException(status_code=403, detail="Account is not assigned to this sales representative")
 
     try:
@@ -385,3 +440,59 @@ async def get_account_orders(
         "history_window_days": ORDER_HISTORY_DAYS,
         "unmatched_invoices": unmatched,
     }
+
+
+class AssignRepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rep_id: Optional[UUID] = None  # None takes the customer away from any rep
+
+
+@router.put("/{account_id}/rep")
+async def assign_rep(
+    account_id: str,
+    body: AssignRepRequest,
+    user: dict = Depends(get_current_user),
+    adapter=Depends(get_adapter),
+    db=Depends(get_db),
+):
+    """Give a customer to a sales rep. The rep then sees it, and its sales count for them."""
+    if user.get("role") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Only an owner or manager can assign customers")
+    company_id, rep_id = user["company_id"], str(body.rep_id) if body.rep_id else None
+    customer = next((c for c in await adapter.get_all_customers() if _field(c, "qb_id", "") == account_id), None)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    try:
+        if rep_id:
+            rows = (db.table("users").select("id,role,is_active").eq("id", rep_id)
+                    .eq("company_id", company_id).limit(1).execute().data)
+            if not rows or rows[0].get("role") != "sales_rep" or rows[0].get("is_active") is not True:
+                raise HTTPException(status_code=422, detail="Choose an active sales rep on your team")
+        saved = db.table("accounts").upsert({
+            "company_id": company_id, "qb_customer_id": account_id,
+            "name": _field(customer, "name") or account_id, "assigned_rep_id": rep_id,
+        }, on_conflict="company_id,qb_customer_id").execute().data
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.error("Account assignment failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The assignment could not be saved") from None
+    if not saved:
+        raise HTTPException(status_code=503, detail="The assignment could not be saved")
+    from app.utils.audit import write_audit_event
+    write_audit_event(db, company_id=company_id, event_type="account_rep_assigned", actor_id=user["sub"],
+                      action_class="commit", metadata={"account_ref": account_id, "rep_id": rep_id})
+    return {"account_id": account_id, **_rep_fields(account_id, {account_id: rep_id} if rep_id else {}, _rep_names(db, company_id))}
+
+
+@router.get("/reps/list")
+async def list_reps(user: dict = Depends(get_current_user), db=Depends(get_db)):
+    """Active sales reps, for the assignment menu."""
+    if user.get("role") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Only an owner or manager can assign customers")
+    try:
+        rows = (db.table("users").select("id,full_name,email").eq("company_id", user["company_id"])
+                .eq("role", "sales_rep").eq("is_active", True).order("full_name").limit(500).execute().data) or []
+    except Exception:
+        raise HTTPException(status_code=503, detail="Sales reps could not be read") from None
+    return {"reps": [{"id": r["id"], "name": r.get("full_name") or r.get("email") or "Rep"} for r in rows]}

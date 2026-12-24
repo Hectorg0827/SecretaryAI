@@ -65,8 +65,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # Bind to $PORT when the platform injects one. Railway, Render, Heroku and
 # Cloud Run all assign a port and route only to that port; an app hardcoded to
 # 8000 is unreachable there and the deploy fails its health check with no
-# obvious cause. Falls back to 8000 for local use. docker-compose.prod.yml
-# overrides this command with an explicit port and is unaffected.
+# obvious cause. Falls back to 8000 for local use.
 # Shell form with `exec` so uvicorn replaces the shell as PID 1 and still
 # receives SIGTERM for graceful shutdown.
 CMD ["sh", "-c", "exec uvicorn app.main:app \

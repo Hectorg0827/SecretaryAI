@@ -184,6 +184,21 @@ def plan_id_for_configured_price(price_id: str) -> Optional[str]:
     return None
 
 
+# Sold as names only: nothing in the product does these yet.
+_NOT_BUILT = frozenset({"multi_location", "api_access"})
+_SWITCHES = {"logistics_pipeline": "logistics_enabled", "purchasing": "logistics_enabled",
+             "compliance": "compliance_enabled", "computer_use": "computer_use_enabled"}
+
+
+def offered_features(plan: Plan) -> list[str]:
+    """What a plan can truthfully promise on this server today."""
+    from app.config import get_settings
+
+    settings = get_settings()
+    return [f for f in plan.features if f not in _NOT_BUILT
+            and (f not in _SWITCHES or getattr(settings, _SWITCHES[f], False) is True)]
+
+
 # ── Serialisation for the API ────────────────────────────────────────────────
 def plan_payload(plan: Plan) -> dict:
     return {
@@ -199,7 +214,8 @@ def plan_payload(plan: Plan) -> dict:
         "max_skus": plan.max_skus,
         "max_locations": plan.max_locations,
         "entitlements": list(plan.features),
-        "entitlement_labels": [FEATURE_LABELS[f] for f in plan.features],
+        # Shown to buyers: only what works on this server.
+        "entitlement_labels": [FEATURE_LABELS[f] for f in offered_features(plan)],
         "is_public": plan.is_public,
         "sort_order": plan.sort_order,
     }

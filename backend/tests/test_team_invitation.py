@@ -66,7 +66,7 @@ class Query:
 class FakeDB:
     def __init__(self):
         self.users = [{"id": OWNER, "company_id": COMPANY, "email": "hector@example.com",
-                       "role": "owner", "is_active": True}]
+                       "role": "owner", "is_active": True, "email_verified_at": "2026-12-01T00:00:00+00:00"}]
         self.fail_insert = False
 
     def table(self, name):

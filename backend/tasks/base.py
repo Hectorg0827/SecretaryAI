@@ -97,14 +97,16 @@ def locked_task(task_name, ttl_seconds: int = 3600):
 
 
 def get_active_companies(db: Client) -> list[dict]:
-    """Fetch all companies with an active QB connection."""
+    """Companies with an active QuickBooks connection and a live subscription."""
+    from app.middleware.subscription_guard import companies_with_access
+
     result = (
         db.table("companies")
         .select("*")
         .neq("qb_connection_status", "disconnected")
         .execute()
     )
-    return result.data or []
+    return companies_with_access(db, result.data or [])
 
 
 def _refresh_qbo_if_needed(company: dict, cfg: dict, db) -> None:

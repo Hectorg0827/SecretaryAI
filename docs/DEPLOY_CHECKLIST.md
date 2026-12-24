@@ -88,7 +88,7 @@ Once Step A2 passes and the three pieces above are merged:
 6. **[Claude]** Re-runs the read-only safety verification to confirm all **85** tables have Row-Level Security on, client `TRUNCATE` is `0`, `companies` / `logistics_events` `DELETE` is `0`, and both restricted roles have zero admin privileges.
 
 ### Exact 56-file production migration manifest (for audit reference — do not paste by hand)
-Production receives **one exact, version-ordered 56-file set** (verified automatically in GitHub Actions workflow `.github/workflows/finance-canonical-local-replay.yml`):
+A new database first receives **one exact, version-ordered 56-file set**, and then the newer files listed in point 3. The 56 are listed here (verified automatically in GitHub Actions workflow `.github/workflows/finance-canonical-local-replay.yml`):
 
 1. **46 Canonical Core Migrations** (`docs/ops/finance_canonical_replay_20261119/migrations/`, verified by `materialize.py` SHA-1/MD5 provenance):
    - `20240101000000_initial_schema.sql`
@@ -148,7 +148,39 @@ Production receives **one exact, version-ordered 56-file set** (verified automat
    - `backend/supabase/migrations/20261115050000_price_posting_accounting_observations.sql`
    - `backend/supabase/migrations/20261115060000_price_posting_capture_bindings.sql`
    - `supabase/migrations/20261129130000_product_brand_overrides.sql` *(powers brand grouping in the v1 Insights YoY Sales Report)*
-3. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
+3. **31 newer files** (applied after the set above, in this order; `backend/tests/test_deploy_guide_is_complete.py` fails when one is missing here):
+   - `backend/supabase/migrations/20261221010000_lola_alert_actions_learning.sql`
+   - `backend/supabase/migrations/20261221020000_owner_goals_watch_research.sql`
+   - `backend/supabase/migrations/20261221030000_alert_delivery_channels.sql`
+   - `backend/supabase/migrations/20261221040000_user_preferred_language.sql`
+   - `backend/supabase/migrations/20261221050000_finance_planning_settings.sql`
+   - `backend/supabase/migrations/20261221060000_pricing_integrity_inputs.sql`
+   - `backend/supabase/migrations/20261221070000_logistics_company_delete_restrict.sql`
+   - `backend/supabase/migrations/20261221071000_import_inventory_traceability.sql`
+   - `backend/supabase/migrations/20261221080000_sales_ops.sql`
+   - `backend/supabase/migrations/20261221090000_compliance_department.sql`
+   - `backend/supabase/migrations/20261221090100_compliance_rulebook_seed.sql`
+   - `backend/supabase/migrations/20261221100000_email_communications.sql`
+   - `backend/supabase/migrations/20261221110000_department_staff_roles.sql`
+   - `backend/supabase/migrations/20261221110100_team_workspace.sql`
+   - `backend/supabase/migrations/20261221120000_automation_kill_switch.sql`
+   - `backend/supabase/migrations/20261221120100_tamper_evident_action_log.sql`
+   - `backend/supabase/migrations/20261221120200_outbound_recipient_allowlist.sql`
+   - `backend/supabase/migrations/20261221120300_feature_builder_recipes.sql`
+   - `backend/supabase/migrations/20261221120400_atomic_kill_switch_change.sql`
+   - `backend/supabase/migrations/20261221130000_team_link.sql`
+   - `backend/supabase/migrations/20261221140000_brand_portfolio_intelligence.sql`
+   - `backend/supabase/migrations/20261221150000_pricing_tiers_and_entitlements.sql`
+   - `backend/supabase/migrations/20261221150100_company_industry_module.sql`
+   - `backend/supabase/migrations/20261222160000_pricing_update_2026_12_22.sql`
+   - `backend/supabase/migrations/20261222170000_sales_order_channel.sql`
+   - `backend/supabase/migrations/20261222190000_connector_registration_codes.sql`
+   - `backend/supabase/migrations/20261222200000_approved_draft_email_delivery.sql`
+   - `backend/supabase/migrations/20261224100000_pricing_autopilot.sql`
+   - `backend/supabase/migrations/20261224110000_supplier_bill_backs.sql`
+   - `backend/supabase/migrations/20261224120000_drafts_can_expire.sql`
+   - `backend/supabase/migrations/20261224130000_user_email_verification.sql`
+4. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 
 ---
@@ -252,6 +284,15 @@ The app refuses to start in production with the sign-up login switched on unless
 |---|---|
 | `SECRETARYAI_EXECUTION_DATABASE_URL` | `postgresql://secretary_executor.<PROD_REF>:EXECUTOR_DB_PASSWORD@<POOLER_HOST>:5432/postgres?sslmode=require` |
 
+4. **[You]** Emails are sent only when both switches below are on. Add them to **`worker`** when you are ready for real emails to go out. Until then approved emails wait in line and nothing is lost:
+
+| Variable | Exact value to enter |
+|---|---|
+| `SECRETARYAI_EMAIL_DELIVERY_MODE` | `live` |
+| `SECRETARYAI_LIVE_EMAIL_DELIVERY_APPROVED` | `1` |
+
+`SECRETARYAI_DEPLOYMENT_ENV` must also be `production` on **`worker`**.
+
 Use port `5432` (Supabase's session pooler), not `6543`: this connection uses prepared statements, which the transaction pooler doesn't support.
 
 #### Web addresses & version 1 module switches
@@ -298,6 +339,14 @@ Set all three together on **`api`** and **`worker`**: the server refuses to star
 
 **[You]** In `developer.intuit.com` → your app → **Keys & credentials (Production) → Redirect URIs**, add `https://api.<your-domain>/auth/qbo/callback` and click **Save**.
 
+#### QuickBooks Desktop (optional)
+| Variable | Exact value to enter |
+|---|---|
+| `CONDUCTOR_API_KEY` | Conductor dashboard → your project → API keys → **Secret key** (`sk_...`) |
+| `CONDUCTOR_PUBLISHABLE_KEY` | Same page → **Publishable key** (`pk_...`) |
+
+Set both on **`api`** and **`worker`**. QuickBooks Desktop setup cannot start without both.
+
 #### Billing (Stripe — Launch Checks 8 & 9)
 Choose **one** of these two modes depending on your Decision `0A.3`:
 
@@ -307,7 +356,15 @@ Choose **one** of these two modes depending on your Decision `0A.3`:
   | `BILLING_ENABLED` | `true` |
   | `STRIPE_SECRET_KEY` | `sk_live_...` (Stripe Dashboard → Live mode → Developers → API keys) |
   | `STRIPE_PUBLISHABLE_KEY` | `pk_live_...` (same page) |
-  | `STRIPE_WEBHOOK_SECRET` | `whsec_...` (Stripe Dashboard → Developers → Webhooks → Add endpoint `https://api.<your-domain>/webhooks/stripe` → Signing secret) |
+  | `STRIPE_WEBHOOK_SECRET` | `whsec_...` (Stripe Dashboard → Developers → Webhooks → Add endpoint `https://api.<your-domain>/api/billing/webhook` → Signing secret) |
+  | `STRIPE_PRICE_STARTER_MONTHLY` | `price_...` (Stripe Dashboard → Product catalog → Starter → the monthly price → copy the Price ID) |
+  | `STRIPE_PRICE_STARTER_YEARLY` | `price_...` (Stripe Dashboard → Product catalog → Starter → the yearly price → copy the Price ID) |
+  | `STRIPE_PRICE_PROFESSIONAL_MONTHLY` | `price_...` (Stripe Dashboard → Product catalog → Professional → the monthly price → copy the Price ID) |
+  | `STRIPE_PRICE_PROFESSIONAL_YEARLY` | `price_...` (Stripe Dashboard → Product catalog → Professional → the yearly price → copy the Price ID) |
+  | `STRIPE_PRICE_ENTERPRISE_MONTHLY` | `price_...` (Stripe Dashboard → Product catalog → Enterprise → the monthly price → copy the Price ID) |
+  | `STRIPE_PRICE_ENTERPRISE_YEARLY` | `price_...` (Stripe Dashboard → Product catalog → Enterprise → the yearly price → copy the Price ID) |
+  
+  Without the six `STRIPE_PRICE_...` settings nobody can buy a plan. Set everything in this table on **`api`** and **`worker`**.
 
 - **Option 2 — Free pilot for first 1–3 friendly importers (`BILLING_ENABLED=false`):**
   | Variable | Exact value to enter |

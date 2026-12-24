@@ -20,8 +20,9 @@
   team's share used and their own. To sell more use later, raise the company's
   row in `ai_spending_limits`.
 - Owners see detail at `/admin`; dollars only for `AI_COST_VISIBLE_COMPANY_IDS`.
-- Migration `20261224120000_ai_usage.sql` is **not applied anywhere**. Until it
-  is, Lola works but nothing is tracked and no limit applies.
+- Migration `20261224120000_ai_usage.sql` was applied to staging and production
+  on 2026-12-24 with the owner's approval, then #310 was merged. First live
+  costs were recorded the same day.
 - Whisper speech-to-text is not covered.
 
 ## Roles, pricing, bill backs and setup (2026-12-24)

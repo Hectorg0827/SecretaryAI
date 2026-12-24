@@ -141,7 +141,8 @@ def inviting(monkeypatch):
     monkeypatch.setattr(team, "get_settings", lambda: settings)
     monkeypatch.setattr(team, "_redis", lambda: store)
     monkeypatch.setattr(team, "_db", lambda: _db([{
-        "id": OWNER, "company_id": COMPANY, "role": "owner", "is_active": True}]))
+        "id": OWNER, "company_id": COMPANY, "role": "owner", "is_active": True,
+        "email_verified_at": "2026-12-01T00:00:00+00:00"}]))
     monkeypatch.setattr(team, "_require_invitation_audit", MagicMock())
     monkeypatch.setattr(team, "_audit", MagicMock())
     monkeypatch.setattr(team, "_COMPANY_INVITE_LIMITER", MagicMock(is_allowed=lambda _k: True))
@@ -214,7 +215,8 @@ async def test_production_finance_page_shows_live_counts_from_the_daily_refresh(
         desktop = await mb._dashboard_payload(adapter, {"qb_type": "desktop"})
     assert "finance_document_coverage" not in desktop
     snapshot = {"generated_at": datetime.now(timezone.utc).isoformat(), "payload": payload}
-    db = _db([{"id": OWNER, "company_id": COMPANY, "role": "owner", "is_active": True}])
+    db = _db([{"id": OWNER, "company_id": COMPANY, "role": "owner", "is_active": True,
+        "email_verified_at": "2026-12-01T00:00:00+00:00"}])
     with patch("app.api.finance_workspace.get_settings", return_value=settings), \
          patch("app.api.finance_workspace.read_snapshot", return_value=snapshot):
         page = await get_finance_workspace(Response(), user=ACTOR, db=db)

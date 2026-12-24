@@ -106,12 +106,11 @@ async def test_agent_trigger_sync_hides_raw_upstream_exception():
     canary = "conductor-api-token-canary-991"
     db = MagicMock()
     db.table.return_value.select.return_value.eq.return_value.execute.return_value = MagicMock(
-        data=[{"id": "co-1", "qbd_end_user_id": "end-u-1"}]
+        data=[{"id": "co-1", "qb_type": "desktop", "conductor_end_user_id": "end-u-1"}]
     )
-    qbd = MagicMock()
-    qbd.get_customers = AsyncMock(side_effect=RuntimeError(f"upstream rejected {canary}"))
+    failing = AsyncMock(side_effect=RuntimeError(f"upstream rejected {canary}"))
 
-    with patch("app.api.agent.QBDesktopAdapter", return_value=qbd):
+    with patch("app.api.setup.quickbooks_desktop_answers", new=failing):
         with pytest.raises(HTTPException) as err:
             await trigger_sync(user={"sub": "u-1", "company_id": "co-1", "role": "owner"}, db=db)
 

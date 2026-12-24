@@ -11,17 +11,19 @@ from pathlib import Path
 import pytest
 
 BACKEND = Path(__file__).resolve().parents[1]
-MIGRATIONS = BACKEND.parent / "supabase" / "migrations"
+MIGRATIONS = (BACKEND.parent / "supabase" / "migrations", BACKEND / "supabase" / "migrations")
 CONSTRAINT_WORDS = {"check", "constraint", "foreign", "primary", "unique"}
 
 
 def _users_columns() -> set[str]:
     columns: set[str] = set()
-    for path in sorted(MIGRATIONS.glob("*.sql")):
+    for path in sorted((p for folder in MIGRATIONS for p in folder.glob("*.sql")), key=lambda p: p.name):
         sql = re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8")).lower()
         created = re.search(
             r"create table (?:if not exists )?(?:public\.)?users\s*\((.*?)\n\)\s*;", sql, re.S)
-        if created:
+        # backend/supabase/migrations also keeps an early schema draft that was
+        # never the live users table; only its later changes count.
+        if created and path.parent == MIGRATIONS[0]:
             names = re.findall(r"^\s+([a-z_]+)\s", created.group(1), re.M)
             columns |= set(names) - CONSTRAINT_WORDS
         for change in re.findall(

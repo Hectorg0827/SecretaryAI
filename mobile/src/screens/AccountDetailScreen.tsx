@@ -13,7 +13,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AccountsStackParamList } from '../navigation/types';
 import { apiFetch } from '../api/client';
 import { Account } from '../api/accounts';
-import { COLORS, RADIUS, SHADOW } from '../theme';
+import { COLORS, RADIUS, SHADOW, localDay } from '../theme';
 
 type Props = NativeStackScreenProps<AccountsStackParamList, 'AccountDetail'>;
 
@@ -106,7 +106,7 @@ export default function AccountDetailScreen({ route, navigation }: Props) {
           <View style={styles.statsGrid}>
             <View style={styles.statCell}>
               <Text style={styles.statLabel}>Balance</Text>
-              <Text style={styles.statValue}>${detail.current_balance.toLocaleString()}</Text>
+              <Text style={styles.statValue}>{detail.current_balance == null ? '—' : `$${detail.current_balance.toLocaleString()}`}</Text>
             </View>
             <View style={styles.statCell}>
               <Text style={styles.statLabel}>Avg Order</Text>
@@ -120,7 +120,7 @@ export default function AccountDetailScreen({ route, navigation }: Props) {
               <Text style={styles.statLabel}>Last Order</Text>
               <Text style={styles.statValue}>
                 {detail.last_order_date
-                  ? new Date(detail.last_order_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                  ? localDay(detail.last_order_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
                   : '—'}
               </Text>
             </View>
@@ -193,7 +193,7 @@ export default function AccountDetailScreen({ route, navigation }: Props) {
               <View key={i} style={[styles.invoiceRow, i > 0 && styles.invoiceBorder]}>
                 <Text style={styles.invoiceDate}>
                   {inv.order_date
-                    ? new Date(inv.order_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                    ? localDay(inv.order_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                     : '—'}
                 </Text>
                 <Text style={[

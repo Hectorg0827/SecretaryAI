@@ -313,6 +313,12 @@ app.add_middleware(
 # that belong to Professional or Enterprise. Both are off when billing is off.
 if settings.billing_enabled:
     _PAID = [Depends(require_active_subscription())]
+    # A missing price stops only that plan's checkout, so warn instead of
+    # refusing to start.
+    from app.services.entitlements import missing_price_settings
+    if missing_price_settings():
+        log.warning("Billing is on but these settings are missing, so those plans cannot be bought: %s",
+                    ", ".join(missing_price_settings()))
 else:
     _PAID = []
     log.warning(

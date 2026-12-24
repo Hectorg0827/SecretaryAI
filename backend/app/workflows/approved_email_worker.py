@@ -124,7 +124,7 @@ RETRY_MAX_SECONDS = 6 * 3600
 # The web app shows its own English/Spanish wording for each code.
 REASONS = {
     "kill_switch": "Automation is paused for your company.",
-    "not_allowlisted": "The recipient is not on your company's allowed recipients list.",
+    "not_allowlisted": "You have not confirmed this address yet. Create the email again and confirm the address when you approve it.",
     "financial_not_approved": "The message includes money amounts, and sharing them with an "
                               "outside recipient was not approved.",
     "sensitive_data": "The message contains sensitive personal data and was blocked.",

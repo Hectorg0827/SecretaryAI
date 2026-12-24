@@ -2,6 +2,7 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from app.config import get_settings
 from app.scheduler.briefing_schedule import briefing_due_date
 from app.scheduler.finance_document_coverage import read_finance_document_coverage
@@ -10,7 +11,6 @@ from celery_app import app
 from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for
 from app.scheduler.morning_briefing import generate_morning_briefing
 from app.scheduler.dashboard_snapshot import compute_dashboard_payload, store_snapshot
-from app.ai.data_summarizer import build_query_context
 from app.scheduler.briefing_alerts import (
     alerts_to_text,
     build_briefing_alerts,
@@ -29,6 +29,20 @@ def _redis():
     return redis.from_url(get_settings().redis_url, decode_responses=True)
 
 
+def _claim_key(company_id: str, due) -> str:
+    return f"morning_briefing_queued:{company_id}:{due.isoformat()}"
+
+
+def _release_todays_claim(company: dict) -> None:
+    due = briefing_due_date(company, datetime.now(timezone.utc))
+    if due is None:
+        return
+    try:
+        _redis().delete(_claim_key(company["id"], due))
+    except Exception:
+        log.warning("Morning briefing claim not released")
+
+
 @app.task(name="tasks.morning_briefing.dispatch_due_briefings")
 @locked_task("morning_briefing_dispatch", ttl_seconds=600)
 def dispatch_due_briefings() -> dict:
@@ -40,7 +54,7 @@ def dispatch_due_briefings() -> dict:
         due = briefing_due_date(company, now)
         if due is None:
             continue
-        claim = f"morning_briefing_queued:{company['id']}:{due.isoformat()}"
+        claim = _claim_key(company["id"], due)
         claimed = False
         try:
             claimed = bool(cache.set(claim, "1", nx=True, ex=_CLAIM_SECONDS))
@@ -162,6 +176,9 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             )
         except Exception as e:
             log.error("Morning briefing failed for %s: %s", company["id"], type(e).__name__)
+            # QuickBooks may be back in a few minutes. Giving the claim back
+            # lets the next 15-minute check try again, until 9 AM local time.
+            _release_todays_claim(company)
 
 
 def _send_briefing_text(db, company_id: str, alert_result) -> None:
@@ -182,20 +199,34 @@ def _send_briefing_text(db, company_id: str, alert_result) -> None:
 
 
 def _payload_to_text(payload: dict, company_name: str) -> str:
-    """Convert the structured dashboard payload into a text summary for the LLM."""
-    try:
-        from app.ai.data_summarizer import build_query_context
-        accounts = payload.get("accounts", {})
-        inventory = payload.get("inventory_alerts", [])
-        return build_query_context(
-            "general_question",
-            {
-                "accounts": [
-                    {"name": f"{v} {k}", "health_status": k}
-                    for k, v in accounts.items() if k != "total" and v > 0
-                ],
-                "inventory": inventory,
-            },
-        )
-    except Exception:
+    """Convert the dashboard payload into plain facts for the briefing writer."""
+    accounts = payload.get("accounts")
+    if not isinstance(accounts, dict):
         return "Data unavailable for briefing."
+    lines = [
+        f"Customers: {accounts.get('total', 0)} in total.",
+        *(f"  {label}: {accounts.get(key, 0)}" for key, label in (
+            ("healthy", "Healthy"), ("slowing", "Slowing"), ("at_risk", "At risk"),
+            ("dormant", "Dormant"), ("unknown", "Not scored"))),
+    ]
+    sales = payload.get("sales_30d")
+    if isinstance(sales, (int, float)) and not isinstance(sales, bool):
+        lines.append(f"Sales in the last 30 days, before tax and after returns: ${sales:,.2f}.")
+    else:
+        lines.append("Sales total unavailable; do not state one.")
+    overdue = payload.get("receivables_overdue")
+    if isinstance(overdue, dict):
+        lines.append(f"Overdue customer invoices: {overdue['count']}, worth ${Decimal(overdue['amount']):,.2f}.")
+    else:
+        lines.append("Overdue total unavailable; do not state one.")
+    alerts = payload.get("inventory_alerts") or []
+    lines.append(f"Products needing attention: {len(alerts)}.")
+    for item in alerts[:10]:
+        weeks = item.get("weeks_remaining")
+        cover = f", about {weeks:.1f} weeks left" if weeks is not None else ""
+        lines.append(f"  {item.get('product_name')}: {str(item.get('stock_status')).replace('_', ' ')}{cover}")
+    if payload.get("inventory_count_errors"):
+        lines.append(f"Products whose count needs checking (below zero): {payload['inventory_count_errors']}.")
+    if payload.get("inventory_unassessed"):
+        lines.append(f"Products not assessed: {payload['inventory_unassessed']}. Do not call all stock healthy.")
+    return "\n".join(lines)

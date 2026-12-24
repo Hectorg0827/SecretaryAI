@@ -119,7 +119,7 @@ function CurrencyPrompt({ initial, onConfirm }: { initial: string; onConfirm: (c
     <form onSubmit={submit} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 max-w-lg">
       <h2 className="text-sm font-semibold text-slate-800">Which currency are your QuickBooks invoices in?</h2>
       <p className="text-xs text-slate-500">
-        SecretaryAI cannot read the currency from QuickBooks yet, so please confirm it once.
+        Lion BI cannot read the currency from QuickBooks yet, so please confirm it once.
         Amounts are shown exactly as QuickBooks records them; nothing is converted.
       </p>
       <div className="flex gap-2 items-center">

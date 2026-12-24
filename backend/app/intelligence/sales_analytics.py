@@ -96,11 +96,12 @@ def compute_period_sales(
         if not isinstance(items, list):
             raise ValueError("Sales line items must be a list")
         for item in items:
-            if not isinstance(item, dict) or item.get("quantity") is None or item.get("amount") is None:
-                raise ValueError("Sales line has missing quantity or amount")
+            if not isinstance(item, dict) or item.get("amount") is None:
+                raise ValueError("Sales line has missing amount")
             name = item.get("name") or "Unknown"
             try:
-                qty = float(item["quantity"])
+                # A flat-amount line has no quantity; its money still counts.
+                qty = float(item["quantity"]) if item.get("quantity") is not None else 0.0
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError("Sales line has invalid quantity") from exc
             if not math.isfinite(qty):

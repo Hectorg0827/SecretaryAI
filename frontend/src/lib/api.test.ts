@@ -61,7 +61,7 @@ describe('hosted API errors and session boundaries', () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { accounts: [], total: 0 }));
     vi.stubGlobal('fetch', fetchMock);
     await expect(api.accounts.list()).resolves.toEqual({ accounts: [], total: 0 });
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/accounts/');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/accounts/?limit=5000');
   });
 
   afterEach(() => {

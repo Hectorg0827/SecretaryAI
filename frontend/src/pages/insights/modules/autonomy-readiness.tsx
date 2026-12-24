@@ -142,7 +142,7 @@ export default function AutonomyReadinessPage() {
           <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-500 space-y-1">
             <div className="font-semibold text-slate-700">What the levels mean</div>
             <div><strong>Inform only:</strong> the AI shows the idea; nobody acts on it automatically.</div>
-            <div><strong>Draft for approval:</strong> the AI prepares it and waits for a person (how SecretaryAI works today).</div>
+            <div><strong>Draft for approval:</strong> the AI prepares it and waits for a person (how Lion BI works today).</div>
             <div><strong>Act within limits:</strong> could act alone inside preset limits, such as orders under $5,000.</div>
             <div><strong>Autonomous:</strong> could act alone and only escalate unusual or critical cases.</div>
           </div>

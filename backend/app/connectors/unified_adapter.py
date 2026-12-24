@@ -51,7 +51,7 @@ class UnifiedDataAdapter:
 
         # QB connector — Desktop or Online
         qb_type = cfg.get("qb_type")
-        if qb_type == "desktop":
+        if qb_type == "desktop" and cfg.get("conductor_end_user_id"):
             self._qb = QBDesktopAdapter(
                 api_key=cfg["conductor_api_key"],
                 end_user_id=cfg["conductor_end_user_id"],
@@ -257,6 +257,20 @@ class UnifiedDataAdapter:
             return await self._qb.get_invoice_summaries(date_from, date_to)
         return await self._qb.get_invoices(date_from, date_to)
 
+
+    async def get_sales_documents_between(self, date_from: date, date_to: date) -> tuple[list, list, list]:
+        """(invoices, sales receipts, credits) for app.intelligence.net_sales."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        invoices = (await self._qb.get_invoice_summaries(date_from, date_to)
+                    if isinstance(self._qb, QBOnlineAdapter)
+                    else await self._qb.get_invoices(date_from, date_to))
+        return (invoices, await self._qb.get_sales_receipts_read_only(date_from, date_to),
+                await self._qb.get_sales_credits_read_only(date_from, date_to))
+
+    async def get_open_invoice_summaries(self) -> list[Invoice]:
+        """Every unpaid invoice, however old."""
+        return await self._finance_read("get_open_invoice_summaries")
 
     async def get_inventory_qb(self) -> list[InventoryItem]:
         if not self._qb:
@@ -640,7 +654,7 @@ class UnifiedDataAdapter:
         ):
             raise RuntimeError("Required independent warehouse source unavailable or stale")
 
-        # Load weekly_sell_rate from Supabase inventory table (populated by Celery sync)
+        # Load weekly_sell_rate from Supabase inventory table (written by the overnight scan)
         sell_rate_by_qb_id: dict[str, float] = {}
         sell_rate_source_status = "missing"
         if self._db:
@@ -665,6 +679,8 @@ class UnifiedDataAdapter:
                 "sku": item.sku,
                 "qb_qty": float(item.quantity_on_hand),
                 "warehouse_qty": 0,
+                # QuickBooks can report less than zero in stock (sold before it
+                # was received). The number is kept, but no conclusion is drawn.
                 "total_qty": float(item.quantity_on_hand),
                 "reorder_point": float(item.reorder_point) if item.reorder_point else None,
                 "unit_price": float(item.unit_price),

@@ -48,15 +48,19 @@ interface GuidanceResp {
 interface SetupProps {
   /** Called when QB is confirmed connected so the parent can navigate away. */
   onComplete?: () => void;
+  /** Go to the dashboard without connecting QuickBooks Desktop. */
+  onSkip?: () => void;
+  onSignOut?: () => Promise<void>;
 }
 
-export default function Setup({ onComplete }: SetupProps = {}) {
+export default function Setup({ onComplete, onSkip, onSignOut }: SetupProps = {}) {
   const { t } = useT();
   const [step, setStep] = useState<Step>("checking");
   const [authFlowUrl, setAuthFlowUrl] = useState<string>("");
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [guidance, setGuidance] = useState<GuidanceResp | null>(null);
   const [error, setError] = useState<string>("");
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const guidanceRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -192,7 +196,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
   return (
     <div style={styles.container}>
       <div style={styles.card}>
-        <div style={styles.logo}>SecretaryAI</div>
+        <div style={styles.logo}>Lion BI</div>
         <h1 style={styles.title}>{t('setup.title')}</h1>
 
         {step === "checking" && (
@@ -301,6 +305,19 @@ export default function Setup({ onComplete }: SetupProps = {}) {
             </button>
           </WizardStep>
         )}
+
+        {step !== "done" && (onSkip || onSignOut) && (
+          <div style={{ display: "flex", gap: "10px", marginTop: "24px" }}>
+            {onSkip && <button style={styles.btnSecondary} onClick={onSkip}>{t('setup.skip')}</button>}
+            {onSignOut && (
+              <button style={styles.btnSecondary}
+                onClick={() => { setSignOutFailed(false); onSignOut().catch(() => setSignOutFailed(true)); }}>
+                {t('dash.signOut')}
+              </button>
+            )}
+          </div>
+        )}
+        {signOutFailed && <p role="alert" style={styles.stepBody}>{t('dash.signOutFailed')}</p>}
       </div>
     </div>
   );

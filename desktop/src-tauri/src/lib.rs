@@ -287,18 +287,17 @@ pub fn run() {
 
             // Start cloud heartbeat
             // Read config from the store; fall back to env vars
-            let api_url = std::env::var("SECRETARY_API_URL").unwrap_or_else(|_| {
-                if cfg!(debug_assertions) {
-                    "http://localhost:8000".to_string()
-                } else {
-                    "https://api.secretaryai.com".to_string()
-                }
-            });
+            let api_url = connector::helper_cloud_url();
             let company_id = std::env::var("SECRETARY_COMPANY_ID").unwrap_or_default();
             let version = env!("CARGO_PKG_VERSION").to_string();
-            tauri::async_runtime::spawn(async move {
-                heartbeat::start_heartbeat(api_url, company_id, version).await;
-            });
+            match api_url {
+                Ok(api_url) => {
+                    tauri::async_runtime::spawn(async move {
+                        heartbeat::start_heartbeat(api_url, company_id, version).await;
+                    });
+                }
+                Err(e) => warn!("Heartbeat not started: {e}"),
+            }
 
             startup_log("setup: done");
             Ok(())

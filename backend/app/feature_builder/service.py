@@ -178,7 +178,7 @@ class FeatureBuilder:
         if output["type"] == "draft_email":
             from app.actions.approval_queue import ApprovalQueue
             draft_id = await ApprovalQueue(self._db).enqueue(
-                company_id=self._company_id, action_type="draft_customer_email",
+                company_id=self._company_id, action_type="email_reply",
                 content=output["draft"], created_by="ai",
             )
         self._audit(actor, "feature_recipe_run",

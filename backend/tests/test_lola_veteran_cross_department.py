@@ -292,6 +292,9 @@ async def test_veteran_tool_runtime_rbac_and_module_switches(monkeypatch):
         "inspect_supplier_scorecards",
         "evaluate_new_brand",
         "inspect_supplier_bill_backs",
+        # Saves a draft for approval; never sends.
+        "save_email_draft",
+        "save_purchase_order_draft",
     } | set(LEADERSHIP_TOOL_SCHEMAS)  # owner goals/watch/what-if tools (app/leadership/chat_tools.py)
 
     rep_rt = VeteranToolRuntime(
@@ -496,7 +499,7 @@ async def test_veteran_tools_execute_cross_department_and_stream_with_untrusted_
     assert len(round_calls) == 2
     # 6 department + 4 finance planning + 4 pricing & cost + 1 bill back + 7 brand/portfolio/purchasing
     # tools, plus the owner leadership tools.
-    assert len(round_calls[0]["tools"]) == 22 + len(LEADERSHIP_TOOL_SCHEMAS)
+    assert len(round_calls[0]["tools"]) == 24 + len(LEADERSHIP_TOOL_SCHEMAS)
 
     # Second round must carry untrusted-context delimiters around every tool_result
     tool_result_msg = round_calls[1]["messages"][-1]

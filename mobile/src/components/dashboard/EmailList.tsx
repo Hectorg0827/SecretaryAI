@@ -42,7 +42,7 @@ export default function EmailList({ emails, onMarkRead }: Props) {
         >
           <View style={[styles.avatarBox, email.is_read && styles.avatarBoxRead]}>
             <Text style={[styles.avatarLetter, email.is_read && styles.avatarLetterRead]}>
-              {email.from_name[0]?.toUpperCase() ?? '?'}
+              {email.from_name?.[0]?.toUpperCase() ?? '?'}
             </Text>
           </View>
           <View style={styles.content}>

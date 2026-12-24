@@ -8,7 +8,7 @@ customers owe (QuickBooks open balances) is not cash.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
@@ -182,13 +182,16 @@ async def build_portfolio_report(db, adapter, company: dict, *, now: Optional[da
         bottleneck_text = bn.bottlenecks_text(bn.find_bottlenecks(db, company_id, now=now))
     except Exception:
         bottleneck_text = "Could not be checked."
-    month_start = now.date().replace(day=1).isoformat()
+    # The scheduled run is on the 1st, so it reports on the month that just ended.
+    covered = now.date() - timedelta(days=1) if now.day == 1 else now.date()
+    month_start = covered.replace(day=1).isoformat()
+    month_end = now.date().replace(day=1).isoformat() if now.day == 1 else "9999"
     try:
         confirmed = sum(1 for f in research.list_findings(db, company_id, status="confirmed", limit=200)
-                        if str(f.get("reviewed_at") or "") >= month_start)
+                        if month_start <= str(f.get("reviewed_at") or "") < month_end)
     except Exception:
         confirmed = 0
-    month_label = now.strftime("%B %Y")
+    month_label = covered.strftime("%B %Y")
     text = portfolio_report_text(company.get("name") or "Your company", month_label, health,
                                  goals_text, bottleneck_text, confirmed)
     return {"status": "ready", "month": month_label, "generated_at": now.isoformat(),

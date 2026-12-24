@@ -1,3 +1,4 @@
+import { version } from '../../../package.json';
 import { AiMeter } from './AiMeter';
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
@@ -236,7 +237,7 @@ export function Sidebar({
           <LionUIIcon kind="logout" size={12} />
           {t('sidebar.signOut')}
         </button>
-        <div className="text-[10px] text-slate-300 px-1">v1.0.0</div>
+        <div className="text-[10px] text-slate-300 px-1">v{version}</div>
       </div>
     </aside>
     </>

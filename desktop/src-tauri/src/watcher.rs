@@ -103,13 +103,7 @@ fn get_watch_folder(_app: &AppHandle) -> String {
 }
 
 async fn upload_report(app: &AppHandle, path: &std::path::Path) -> anyhow::Result<()> {
-    let api_url = std::env::var("SECRETARY_API_URL").unwrap_or_else(|_| {
-        if cfg!(debug_assertions) {
-            "http://localhost:8000".to_string()
-        } else {
-            "https://api.secretaryai.com".to_string()
-        }
-    });
+    let api_url = crate::connector::helper_cloud_url().map_err(|e| anyhow::anyhow!(e))?;
 
     let token =
         crate::credentials::get_credential("secretary-auth".to_string(), "token".to_string())

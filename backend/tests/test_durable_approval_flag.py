@@ -10,6 +10,8 @@ from app.workflows.execution_gateway import ExecutionDatabaseUnavailable
 
 def database():
     db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+        {"kind": "email", "value": "test@example.invalid"}]  # already confirmed by a person
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = [
         {"id": "draft-1", "status": "pending", "action_type": "email_reply",
          "content": {"to": "test@example.invalid", "body": "Synthetic"}}
@@ -35,7 +37,7 @@ async def test_enabled_durable_approval_only_queues(monkeypatch):
          patch.object(actions, "write_audit_event") as audit, \
          patch.object(actions, "_execute_approved_draft", new_callable=AsyncMock) as legacy:
         result = await actions.approve_draft(
-            "draft-1", actions.ApprovalRequest(),
+            "draft-1", actions.ApprovalRequest(recipient_approved=True),
             user={"company_id": "tenant-a", "sub": "actor-a"},
             db=db, adapter=adapter,
         )
@@ -58,7 +60,7 @@ async def test_enabled_missing_credentials_fails_before_approval(monkeypatch):
          patch.object(actions, "_execute_approved_draft", new_callable=AsyncMock) as legacy:
         with pytest.raises(HTTPException) as exc:
             await actions.approve_draft(
-                "draft-1", actions.ApprovalRequest(),
+                "draft-1", actions.ApprovalRequest(recipient_approved=True),
                 user={"company_id": "tenant-a", "sub": "actor-a"},
                 db=db, adapter=MagicMock(),
             )
@@ -74,7 +76,7 @@ async def test_enabled_policy_deny_never_queues(monkeypatch):
          patch.object(actions.PostgresDurableGateway, "from_environment") as gateway:
         with pytest.raises(HTTPException) as exc:
             await actions.approve_draft(
-                "draft-1", actions.ApprovalRequest(),
+                "draft-1", actions.ApprovalRequest(recipient_approved=True),
                 user={"company_id": "tenant-a", "sub": "actor-a"},
                 db=database(), adapter=MagicMock(),
             )
@@ -94,7 +96,7 @@ async def test_enabled_rejects_non_email_before_execution(monkeypatch):
          patch.object(actions.PostgresDurableGateway, "from_environment") as gateway:
         with pytest.raises(HTTPException) as exc:
             await actions.approve_draft(
-                "draft-1", actions.ApprovalRequest(),
+                "draft-1", actions.ApprovalRequest(recipient_approved=True),
                 user={"company_id": "tenant-a", "sub": "actor-a"},
                 db=db, adapter=MagicMock(),
             )

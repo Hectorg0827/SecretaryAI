@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Lock, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
+import { tl, useT } from '../lib/i18n';
 
 /** One plan as returned by /api/billing/plans and /api/billing/entitlements. */
 export type PlanSummary = {
@@ -38,7 +39,7 @@ export function monthlyPriceText(plan: PlanSummary): string | null {
   const low = formatCents(plan.price_monthly_cents);
   if (!low) return null;
   const high = formatCents(plan.price_monthly_max_cents);
-  return high && plan.price_monthly_max_cents !== plan.price_monthly_cents ? `${low} to ${high}` : low;
+  return high && plan.price_monthly_max_cents !== plan.price_monthly_cents ? `${low} ${tl('to', 'a')} ${high}` : low;
 }
 
 function isEntitlementsRead(value: unknown): value is EntitlementsRead {
@@ -69,29 +70,30 @@ export function UpgradePrompt({ featureLabel, requiredPlan }: {
   featureLabel: string;
   requiredPlan?: PlanSummary | null;
 }) {
+  useT();
   const { role } = useAuth();
   const price = requiredPlan ? monthlyPriceText(requiredPlan) : null;
   return (
-    <section role="status" aria-label="Upgrade required"
+    <section role="status" aria-label={tl('Upgrade required', 'Hay que mejorar el plan')}
       className="m-4 max-w-xl rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950 space-y-2">
       <h2 className="flex items-center gap-2 font-semibold">
-        <Lock className="h-4 w-4" aria-hidden="true" /> {featureLabel} is not in your current plan
+        <Lock className="h-4 w-4" aria-hidden="true" /> {featureLabel} {tl('is not in your current plan', 'no está en su plan actual')}
       </h2>
       {requiredPlan ? (
         <p>
-          It is included in the <strong>{requiredPlan.name ?? requiredPlan.id}</strong> plan
-          {price ? ` (${price} per month)` : ''}.
+          {tl('It is included in the', 'Está incluido en el plan')} <strong>{requiredPlan.name ?? requiredPlan.id}</strong>{tl(' plan', '')}
+          {price ? ` (${price} ${tl('per month', 'al mes')})` : ''}.
         </p>
       ) : (
-        <p>It is not available on a plan you can buy online right now.</p>
+        <p>{tl('It is not available on a plan you can buy online right now.', 'No está disponible en un plan que se pueda comprar en línea en este momento.')}</p>
       )}
       {role === 'owner' ? (
         <a href="/settings?tab=billing"
           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 font-medium text-white hover:bg-slate-700">
-          <Sparkles className="h-4 w-4" aria-hidden="true" /> See plans in Settings
+          <Sparkles className="h-4 w-4" aria-hidden="true" /> {tl('See plans in Settings', 'Ver planes en Configuración')}
         </a>
       ) : (
-        <p className="text-amber-900">Ask the account owner to upgrade in Settings, Billing.</p>
+        <p className="text-amber-900">{tl('Ask the account owner to upgrade in Settings, Billing.', 'Pida al dueño de la cuenta que mejore el plan en Configuración, Facturación.')}</p>
       )}
     </section>
   );

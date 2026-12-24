@@ -5,6 +5,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { Sidebar } from './components/layout/Sidebar';
 import { AutomationPausedIndicator } from './components/safety/AutomationPausedIndicator';
+import { AccountNotices } from './components/layout/AccountNotices';
 import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
 import { Dashboard } from './pages/Dashboard';
 import { LolaHome } from './pages/LolaHome';
@@ -14,7 +15,7 @@ import { Settings } from './pages/Settings';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { AcceptInvite } from './pages/AcceptInvite';
-import { ChangePassword, ForgotPassword, ResetPassword } from './pages/PasswordSecurity';
+import { ChangePassword, ForgotPassword, ResetPassword, VerifyEmail } from './pages/PasswordSecurity';
 import Inbox from './pages/Inbox';
 import EmailInbox from './pages/EmailInbox';
 import Work from './pages/Work';
@@ -124,8 +125,10 @@ function AppShell() {
         <span className="font-semibold text-[#e9c787] tracking-wider">LION BI</span>
       </header>
       <Sidebar mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} />
-      <main className="lion-workspace min-h-0 min-w-0 flex-1 overflow-hidden">
+      <main className="lion-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <AutomationPausedIndicator />
+        <AccountNotices />
+        <div className="min-h-0 flex-1 overflow-hidden">
         <Routes>
           <Route path="/" element={<RoleHome />} />
           <Route path="/dashboard" element={<Dashboard />} />
@@ -276,6 +279,7 @@ function AppShell() {
           {/* Catch-all → dashboard */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </div>
       </main>
       <LolaFloatingAssistant />
     </div>
@@ -292,6 +296,7 @@ export function App() {
         <Route path="/accept-invite" element={<AcceptInvite />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
 
         {/* Private — everything else goes through PrivateRoute */}
         <Route

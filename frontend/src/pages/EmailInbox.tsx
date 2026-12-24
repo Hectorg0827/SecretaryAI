@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { api } from '../lib/api';
-import { approvalNotice } from '../lib/approvalStatus';
+import { approveWithNotice } from '../lib/approveDraft';
 import {
   CATEGORY_LABELS, communications,
   type AttachmentExtraction, type EmailCategory, type EmailDraftResult, type FieldSource,
@@ -128,18 +128,7 @@ function DraftEditor({ draft, onDone }: { draft: EmailDraftResult; onDone: () =>
     setBusy(true);
     try {
       const request = edited ? { edited_content: { ...draft.content, to, subject, body, generated_by: 'user' } } : {};
-      let result;
-      try {
-        result = await api.actions.approve(draft.draft_id, request);
-      } catch (err) {
-        if ((err as { code?: string }).code !== 'financial_consent_required') throw err;
-        // The server found financial details (amounts, an invoice, a balance)
-        // going to an outside address: share them only with explicit consent.
-        if (!window.confirm(`${errorText(err)}\n\nOK shares them with ${to}. Cancel keeps the draft waiting.`)) return;
-        result = await api.actions.approve(draft.draft_id, { ...request, financial_disclosure_approved: true });
-      }
-      const notice = approvalNotice(result);
-      if (notice.severity === 'success') toast.success(notice.message); else toast(notice.message);
+      if (await approveWithNotice(draft.draft_id, { ...draft.content }, request) === null) return;
       onDone();
     } catch (err) {
       toast.error(errorText(err));

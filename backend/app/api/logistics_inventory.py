@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import require_permission
+from app.intelligence.inventory_monitor import count_needs_checking
 from app.intelligence.wholesale_distribution.logistics.inventory_planning import (
     PlanningInput, SupplyProfile, inbound_quantities, plan_sku,
 )
@@ -92,11 +93,14 @@ async def stock_plan(
     except LotStoreUnavailable:
         raise HTTPException(status_code=503, detail="Lot data unavailable") from None
 
-    plans = []
+    plans, counts_to_check = [], []
     for item in inventory:
         sku = str(item.get("sku") or item.get("qb_id") or "").strip()
         if not sku:
             continue
+        if count_needs_checking(item.get("total_qty")):
+            counts_to_check.append(sku)
+            continue  # QuickBooks shows less than zero: no plan from a wrong count
         try:
             on_hand = _dec(item.get("total_qty", 0), allow_none=False)
             rate = None
@@ -115,7 +119,7 @@ async def stock_plan(
         plans.append(plan.to_dict())
     order = {"order_now": 0, "order_soon": 1, "overstock": 2, "unassessed": 3, "ok": 4}
     plans.sort(key=lambda p: (order.get(p["status"], 9), p["sku"]))
-    return {"skus": plans, "count": len(plans), "as_of": date.today().isoformat(),
+    return {"skus": plans, "count": len(plans), "counts_to_check": counts_to_check, "as_of": date.today().isoformat(),
             "source_note": "Stock and sales rate from QuickBooks/warehouse data; on-water and on-order "
                            "quantities from recorded shipments; aging from recorded lots. Suggestions only."}
 

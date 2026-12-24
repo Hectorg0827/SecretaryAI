@@ -86,4 +86,22 @@ describe('setup route for a pending QuickBooks connection', () => {
     await flush();
     expect(host.textContent).toContain('Provider connection active');
   });
+
+  it('lets a person skip setup, and opens the dashboard when the company already has books', async () => {
+    await act(async () => root.render(<App />));
+    await flush();
+    const skip = [...host.querySelectorAll('button')].find((x) => x.textContent === 'Skip for now');
+    expect([...host.querySelectorAll('button')].some((x) => x.textContent === 'Sign out')).toBe(true);
+    await act(async () => skip!.click());
+    await flush();
+    expect(host.textContent).not.toContain('Skip for now');
+  });
+
+  it('does not trap a QuickBooks Online company in Desktop setup', async () => {
+    authFetchMock.mockImplementation(async () => json({ connected: false, status: 'pending', message: '', has_books: true }));
+    await act(async () => root.render(<App />));
+    await flush();
+    expect(host.textContent).not.toContain('Skip for now');
+    expect(host.textContent).toContain('Sign out');
+  });
 });

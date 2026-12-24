@@ -4,7 +4,7 @@ export function validatedApiBase(raw: string, devMode: boolean): string {
   try {
     url = new URL(raw.trim());
   } catch {
-    throw new Error('A valid SecretaryAI API address is required.');
+    throw new Error('A valid Lion BI API address is required.');
   }
 
   const hostname = url.hostname.toLowerCase();
@@ -15,7 +15,7 @@ export function validatedApiBase(raw: string, devMode: boolean): string {
 
   if (!trustedTransport || url.username || url.password || url.search || url.hash ||
       placeholder || (!devMode && loopback)) {
-    throw new Error('SecretaryAI requires a secure, configured API server.');
+    throw new Error('Lion BI requires a secure, configured API server.');
   }
 
   return url.toString().replace(/\/+$/, '');

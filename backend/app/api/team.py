@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import secrets
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -114,6 +115,15 @@ def _owner_record(db, actor: dict) -> dict:
     if len(rows or []) != 1 or rows[0].get("role") != "owner" or rows[0].get("is_active") is not True:
         raise HTTPException(status_code=403, detail="Only an active company owner can invite managers")
     return rows[0]
+
+
+def _email_is_verified(db, actor: dict) -> bool:
+    try:
+        rows = (db.table("users").select("email_verified_at").eq("id", actor["sub"])
+                .eq("company_id", actor["company_id"]).limit(1).execute().data)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Account lookup unavailable") from None
+    return bool(rows and rows[0].get("email_verified_at"))
 
 
 def _member_record(db, company_id: str, member_id: UUID) -> dict:
@@ -329,6 +339,10 @@ async def invite_manager(
     _owner_record(db, actor)
     if not settings.secretaryai_invite_delivery_enabled:
         raise HTTPException(status_code=503, detail="Invitation email delivery is not enabled")
+    if not _email_is_verified(db, actor):
+        raise HTTPException(
+            status_code=403, detail="Confirm your own email address first. Use the link we emailed you, or ask for a new one in Settings.",
+        )
     if not identity_email_allowed(settings, body.email):
         raise HTTPException(status_code=403, detail="Invitation recipient is not authorized in staging")
     if (deployed_environment(settings) == "production"
@@ -418,6 +432,8 @@ async def accept_invitation(body: AcceptInviteRequest, _=Depends(require_rate_li
                 "full_name": invitation["full_name"],
                 "role": invitation["role"], "is_active": True,
                 "hashed_password": password_hash,
+                # The invitation link reached this mailbox.
+                "email_verified_at": datetime.now(timezone.utc).isoformat(),
             }).execute().data
         )
     except Exception:
@@ -517,3 +533,30 @@ async def deactivate_team_member(
     _audit(db, actor["company_id"], "team_member_deactivated", actor["sub"],
            {"member_id": str(member_id), "prior_role": member["role"]})
     return {"status": "deactivated", "member_id": str(member_id)}
+
+
+@router.post("/members/{member_id}/reactivate",
+             dependencies=[Depends(require_active_subscription()), Depends(require_user_seat_available())])
+async def reactivate_team_member(member_id: UUID, actor: dict = Depends(get_current_user)):
+    """Turn a team member back on with the role they had. Their password still works."""
+    _team_settings()
+    db = _db()
+    _owner_record(db, actor)
+    member = _member_record(db, actor["company_id"], member_id)
+    if member["is_active"] is True:
+        raise HTTPException(status_code=409, detail="Team member is already active")
+    _require_team_mutation_audit(
+        db, company_id=actor["company_id"], actor_id=actor["sub"],
+        event="team_member_reactivation_requested", member_id=str(member_id), prior_role=member["role"],
+    )
+    try:
+        updated = (db.table("users").update({"is_active": True}).eq("id", str(member_id))
+                   .eq("company_id", actor["company_id"]).eq("role", member["role"]).eq("is_active", False)
+                   .execute().data)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Team member could not be turned back on") from None
+    if len(updated or []) != 1:
+        raise HTTPException(status_code=409, detail="Team member changed; refresh and retry")
+    _audit(db, actor["company_id"], "team_member_reactivated", actor["sub"],
+           {"member_id": str(member_id), "role": member["role"]})
+    return {"status": "active", "member_id": str(member_id)}

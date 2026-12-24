@@ -29,6 +29,7 @@ _SESSION_BOOTSTRAP = frozenset({
     ("POST", "/auth/refresh"),
     ("POST", "/auth/forgot-password"),
     ("POST", "/auth/reset-password"),
+    ("POST", "/auth/verify-email"),
 })
 _CONNECTOR_MACHINE_ROUTES = frozenset({
     ("POST", "/api/connectors/heartbeat"),

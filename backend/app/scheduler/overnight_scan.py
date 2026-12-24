@@ -7,11 +7,12 @@ No provider writes or notifications are performed here.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.intelligence.account_health import score_account
 from app.intelligence.inventory_monitor import evaluate_inventory
+from app.intelligence.net_sales import EXCLUDED
 
 
 async def run_overnight_scan(company_id: str, adapter) -> dict:
@@ -24,6 +25,7 @@ async def run_overnight_scan(company_id: str, adapter) -> dict:
         "alerts_queued": 0,  # legacy field: no delivery/queue is performed in this scan
         "inventory_alerts": [],
         "account_alerts": [],
+        "inventory_rows": [],
     }
 
     # UnifiedDataAdapter exposes these methods. Source-specific get_customers,
@@ -69,15 +71,25 @@ async def run_overnight_scan(company_id: str, adapter) -> dict:
             )
             results["alerts_detected"] += 1
 
+    rates = _sell_rates(invoices)
     for item in inventory:
-        weekly_rate = _estimate_sell_rate(item.qb_id, invoices)
+        weekly_rate = rates.get(item.qb_id, Decimal("0"))
+        row = {
+            "qb_item_id": item.qb_id, "product_name": item.name or item.qb_id, "sku": item.sku,
+            "warehouse_1_qty": int(item.quantity_on_hand), "warehouse_2_qty": 0,
+            "weekly_sell_rate": str(weekly_rate), "stock_status": "unknown",
+        }
+        results["inventory_rows"].append(row)
+        if item.quantity_on_hand < 0:
+            continue  # below zero: the count is wrong, so no stock alert
         status = evaluate_inventory(
             item_id=item.id,
             product_name=item.name,
             warehouse_1_qty=int(item.quantity_on_hand),
             warehouse_2_qty=0,
-            weekly_sell_rate=Decimal(str(weekly_rate)),
+            weekly_sell_rate=weekly_rate,
         )
+        row["stock_status"] = status.status
 
         if status.status in ("critical", "out_of_stock"):
             results["inventory_alerts"].append(
@@ -93,14 +105,40 @@ async def run_overnight_scan(company_id: str, adapter) -> dict:
     return results
 
 
-def _estimate_sell_rate(qb_item_id: str, invoices) -> float:
-    """Estimate weekly unit consumption over the trailing 90 days."""
-    cutoff = date.today() - timedelta(days=90)
-    total_qty = 0.0
+SELL_RATE_DAYS = 91
+
+
+def _weeks_of_history(invoices, today: date) -> int:
+    """Up to 13 weeks; fewer when the company has not sold for that long."""
+    first = min((inv.date for inv in invoices), default=today)
+    return max(1, min(SELL_RATE_DAYS // 7, ((today - first).days + 7) // 7))
+
+
+def _sell_rates(invoices, today: date | None = None) -> dict[str, Decimal]:
+    """Average units sold per week for each product, returns included."""
+    today = today or date.today()
+    cutoff = today - timedelta(days=SELL_RATE_DAYS)
+    sold: dict[str, Decimal] = {}
     for inv in invoices:
-        if inv.date < cutoff:
+        if inv.date <= cutoff or str(inv.status or "").casefold() in EXCLUDED:
             continue
         for line in inv.line_items:
-            if str(line.get("item_id", "")) == qb_item_id:
-                total_qty += float(line.get("quantity", 0))
-    return round(total_qty / 13, 2)  # 90 days is approximately 13 weeks
+            item_id, quantity = str(line.get("item_id") or ""), line.get("quantity")
+            if item_id and quantity is not None:
+                sold[item_id] = sold.get(item_id, Decimal("0")) + Decimal(str(quantity))
+    weeks = _weeks_of_history(invoices, today)
+    return {item: max(units / weeks, Decimal("0")).quantize(Decimal("0.01")) for item, units in sold.items()}
+
+
+def store_inventory(db, company_id: str, rows: list[dict]) -> None:
+    """Save tonight's stock and weekly sales rate for every product.
+
+    The dashboard, Inbox and stock pages read the rate from here. Products no
+    longer in QuickBooks are removed, so they cannot raise alerts.
+    """
+    stamp = datetime.now(timezone.utc).isoformat()
+    records = [{"company_id": company_id, **row, "last_updated": stamp} for row in rows]
+    for start in range(0, len(records), 500):
+        db.table("inventory").upsert(records[start:start + 500], on_conflict="company_id,qb_item_id").execute()
+    if records:
+        db.table("inventory").delete().eq("company_id", company_id).lt("last_updated", stamp).execute()

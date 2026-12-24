@@ -17,7 +17,7 @@ import json
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, field_validator
@@ -760,7 +760,7 @@ class RegisterRequest(BaseModel):
 
 
 @router.post("/register", status_code=201)
-async def register(body: RegisterRequest, _=Depends(require_rate_limit(login_limiter))):
+async def register(body: RegisterRequest, background: BackgroundTasks = None, _=Depends(require_rate_limit(login_limiter))):
     """Atomically create company, security defaults and owner or create nothing.
 
     Unlike the previous multi-request Supabase path, this flow never needs a
@@ -839,6 +839,11 @@ async def register(body: RegisterRequest, _=Depends(require_rate_limit(login_lim
         )
     except Exception:
         pass
+
+    # Reply first; a slow or switched-off mail provider never blocks sign-up.
+    from app.api.account_security import send_verification_email
+    if background is not None:
+        background.add_task(send_verification_email, str(user["id"]), str(company_id), body.email)
 
     return {
         "access_token": token,
@@ -1018,4 +1023,4 @@ def _app_base_url() -> str:
         return settings.frontend_url.rstrip("/")
     if settings.debug:
         return "http://localhost:5173"
-    return "https://app.secretaryai.com"
+    return "https://lionbi.app"

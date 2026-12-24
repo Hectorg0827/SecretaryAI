@@ -214,11 +214,9 @@ async def get_integrations(
         log.error("Integrations fetch failed for company %s (%s)", _sanitize_for_log(company_id), type(exc).__name__)
         row = {}
 
-    qbo_connected = (
-        row.get("qb_type") == "online"
-        and row.get("qb_connection_status") == "connected"
-        and bool(row.get("qbo_realm_id"))
-    )
+    from app.api.setup import desktop_connected, online_connected
+
+    qbo_connected = online_connected(row)
     # Revoked-token path deliberately retains realm_id but clears credentials;
     # an ordinary explicit disconnect clears realm_id as well.
     qbo_needs_reconnect = (
@@ -226,7 +224,7 @@ async def get_integrations(
         and row.get("qb_connection_status") == "disconnected"
         and bool(row.get("qbo_realm_id"))
     )
-    qbd_connected = bool(row.get("conductor_end_user_id"))
+    qbd_connected = desktop_connected(row)
     google_connected = bool(row.get("google_access_token"))
     outlook_connected = bool(row.get("ms_access_token") and row.get("ms_refresh_token"))
 
@@ -280,7 +278,7 @@ async def save_qbd(
     Conductor confirms it was created for THIS company (sourceId == company_id)
     and no other company already uses it.
     """
-    from app.api.setup import conductor_end_user_belongs_to
+    from app.api.setup import conductor_end_user_belongs_to, quickbooks_desktop_answers
 
     end_user_id = body.end_user_id.strip()
     if not end_user_id:
@@ -310,6 +308,11 @@ async def save_qbd(
         raise HTTPException(status_code=503, detail="Could not verify the QuickBooks Desktop connection")
     if clash.data:
         raise HTTPException(status_code=403, detail="That QuickBooks Desktop connection is already in use.")
+    if not await quickbooks_desktop_answers(end_user_id):
+        raise HTTPException(
+            status_code=409,
+            detail="QuickBooks did not answer. Open QuickBooks and the Web Connector, then try again.",
+        )
 
     try:
         db.table("companies").update({
@@ -333,13 +336,15 @@ async def disconnect_qbd(
     user: dict = Depends(require_permission("manage_users")),
     db=Depends(get_db),
 ):
-    """Clear QB Desktop configuration."""
+    """Clear QB Desktop configuration. QuickBooks Online is never touched."""
     company_id = user["company_id"]
     try:
+        # Only a company running on Desktop loses its connection. The type is
+        # checked by the database, so an Online company cannot be caught here.
         db.table("companies").update({
-            "conductor_end_user_id": None,
-            "qb_connection_status": "disconnected",
-        }).eq("id", company_id).execute()
+            "qb_type": None, "qb_connection_status": "disconnected",
+        }).eq("id", company_id).eq("qb_type", "desktop").execute()
+        db.table("companies").update({"conductor_end_user_id": None}).eq("id", company_id).execute()
     except Exception as exc:
         log.error(
             "QB Desktop disconnect failed for company %s (%s)",
@@ -414,12 +419,10 @@ async def get_onboarding_status(
     except Exception as exc:
         log.warning("Onboarding team lookup unavailable (%s)", type(exc).__name__)
 
-    qbo_connected = (
-        row.get("qb_type") == "online"
-        and row.get("qb_connection_status") == "connected"
-        and bool(row.get("qbo_realm_id"))
-    )
-    qbd_connected = bool(row.get("conductor_end_user_id"))
+    from app.api.setup import desktop_connected, online_connected
+
+    qbo_connected = online_connected(row)
+    qbd_connected = desktop_connected(row)
     accounting_done = qbo_connected or qbd_connected
 
     alert_email = str(row.get("alert_email") or "").strip()

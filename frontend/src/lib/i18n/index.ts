@@ -86,6 +86,16 @@ export function tr(key: TranslationKey, params?: TranslateParams): string {
   return translate(currentLang(), key, params);
 }
 
+/**
+ * One-off text for a single screen, with both languages side by side:
+ * `tl('Try again', 'Intentar de nuevo')`. Both are required, so neither can be
+ * forgotten. Call it while rendering (never in a module-level constant), and
+ * call `useT()` in the page so it redraws when the language changes.
+ */
+export function tl(english: string, spanish: string): string {
+  return currentLang() === 'es' ? spanish : english;
+}
+
 export function localeFor(lang: Lang): string {
   return lang === 'es' ? 'es-419' : 'en-US';
 }
@@ -102,7 +112,9 @@ export function formatCurrency(lang: Lang, value: number, currency = 'USD',
 
 export function formatDate(lang: Lang, value: Date | string | number,
   options: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' }): string {
-  const date = value instanceof Date ? value : new Date(value);
+  // A plain calendar date must not slip to the day before in the Americas.
+  const date = value instanceof Date ? value
+    : new Date(typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
   if (Number.isNaN(date.getTime())) return String(value);
   return new Intl.DateTimeFormat(localeFor(lang), options).format(date);
 }

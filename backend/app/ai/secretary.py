@@ -22,7 +22,20 @@ settings = get_settings()
 _client = Switchboard(reuse_connection=True)
 
 MAX_TOOL_ROUNDS = 3
-CHAT_MAX_TOKENS = 2048
+CHAT_MAX_TOKENS = 4096
+
+_CUT_SHORT = {
+    "Spanish": "\n\n_(La respuesta era muy larga y se cortó aquí. Escriba \"continúa\" para ver el resto.)_",
+    "English": "\n\n_(This answer was long and stops here. Type \"continue\" for the rest.)_",
+}
+_NO_ANSWER = {
+    "Spanish": "No pude terminar esta respuesta. Pruebe con una pregunta más corta o sobre un solo tema.",
+    "English": "I could not finish this answer. Try a shorter question, or one topic at a time.",
+}
+
+
+def _notice(texts: dict[str, str], company_context: dict) -> str:
+    return texts.get(str(company_context.get("preferred_language")), texts["English"])
 
 
 def _neutralize_delimiters(text: str) -> str:
@@ -128,6 +141,9 @@ async def chat(
         }
         if tools:
             create_kwargs["tools"] = tools
+            if _round == MAX_TOOL_ROUNDS:
+                # Last turn: answer with what was found instead of asking for more.
+                create_kwargs["tool_choice"] = {"type": "none"}
 
         response = await _client.messages.create(task="chat", **create_kwargs)
         round_texts = [
@@ -168,6 +184,10 @@ async def chat(
         messages.append({"role": "assistant", "content": response.content})
         messages.append({"role": "user", "content": tool_results})
 
+    if not any(collected_parts):
+        return _notice(_NO_ANSWER, company_context)
+    if getattr(response, "stop_reason", None) == "max_tokens":
+        collected_parts[-1] += _notice(_CUT_SHORT, company_context)
     return "\n\n".join(part for part in collected_parts if part)
 
 
@@ -213,6 +233,9 @@ async def stream_chat(
         }
         if tools:
             stream_kwargs["tools"] = tools
+            if _round == MAX_TOOL_ROUNDS:
+                # Last turn: answer with what was found instead of asking for more.
+                stream_kwargs["tool_choice"] = {"type": "none"}
 
         round_emitted = False
         final_message = None
@@ -224,7 +247,7 @@ async def stream_chat(
                     round_emitted = True
                 yield text
             get_final = getattr(stream, "get_final_message", None)
-            if callable(get_final) and tools and active_runtime is not None:
+            if callable(get_final):
                 final_message = await get_final()
 
         if round_emitted:
@@ -261,6 +284,11 @@ async def stream_chat(
             )
         messages.append({"role": "assistant", "content": final_message.content})
         messages.append({"role": "user", "content": tool_results})
+
+    if not emitted_prior_round_text:
+        yield _notice(_NO_ANSWER, company_context)
+    elif getattr(final_message, "stop_reason", None) == "max_tokens":
+        yield _notice(_CUT_SHORT, company_context)
 
 
 def detect_action_in_response(ai_response: str) -> Optional[dict]:

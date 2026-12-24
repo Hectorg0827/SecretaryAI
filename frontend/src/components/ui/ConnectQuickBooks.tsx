@@ -12,7 +12,7 @@ export function ConnectQuickBooks() {
       <p className="font-semibold">{t('quickbooks.notConnectedTitle')}</p>
       <p className="mt-1">{canConnect ? t('quickbooks.notConnectedBody') : t('quickbooks.askOwner')}</p>
       {canConnect && (
-        <Link to="/connectors" className="mt-3 inline-flex min-h-6 items-center font-semibold underline">
+        <Link to="/settings?tab=integrations" className="mt-3 inline-flex min-h-6 items-center font-semibold underline">
           {t('quickbooks.connect')}
         </Link>
       )}

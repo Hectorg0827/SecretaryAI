@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from app.connectors.errors import QuickBooksNotConnected
 from app.auth.rbac import ROLE_PERMISSIONS
-from app.intelligence.sales_ops.common import dec
+from app.intelligence.sales_ops.common import as_date, dec
 from app.intelligence.sales_ops.facts import (
     SalesLine, account_index, build_sales_lines, scope_to_rep,
 )
@@ -65,6 +65,50 @@ def db_rows(call, what: str) -> list[dict]:
     except Exception as exc:
         log.warning("Sales-ops source read failed")
         raise HTTPException(503, f"{what} could not be read; nothing was calculated") from exc
+
+
+async def subtract_returns(adapter, lines: list[SalesLine], start: date, end: date) -> list[SalesLine]:
+    """``lines`` plus one negative line for every product credited in the period.
+
+    A credit belongs to the rep who has that customer. When a customer's sales
+    were made by several reps, the credit goes to the rep of the latest sale of
+    that product (or of anything, if that product was never sold to them).
+    """
+    from dataclasses import replace
+
+    try:
+        credits = await adapter.get_credit_memos_read_only(start, end)
+    except QuickBooksNotConnected:
+        raise
+    except Exception as exc:
+        log.warning("Sales-ops credit memo read failed")
+        raise HTTPException(503, "Customer credits could not be read; nothing was calculated") from exc
+    latest: dict[tuple[str, str], SalesLine] = {}
+    products: dict[str, SalesLine] = {}
+    for line in sorted(lines, key=lambda x: x.day):
+        latest[(line.account_id, line.item_id)] = latest[(line.account_id, "")] = line
+        products[line.item_id] = line
+    out = list(lines)
+    for credit in credits:
+        day = as_date(credit.get("txn_date"))
+        account = str(credit.get("customer_id") or "")
+        for index, row in enumerate(credit.get("line_items") or []):
+            item = str(row.get("item_id") or "")
+            source = latest.get((account, item)) or latest.get((account, ""))
+            if day is None or source is None:
+                continue  # a customer with no sales in view cannot affect a rep's score
+            product = products.get(item)
+            # No quantity means money off, not goods coming back.
+            qty, amount = dec(row.get("quantity")) or Decimal("0"), dec(row.get("amount"))
+            if amount is None:
+                raise HTTPException(503, "A customer credit has no amount; nothing was calculated")
+            unit = product.cost / product.qty if product and product.cost is not None and product.qty else None
+            out.append(replace(
+                source, invoice_id=f"credit:{credit.get('source_credit_memo_id')}:{index}", day=day, item_id=item,
+                item_name=product.item_name if product else item, brand=product.brand if product else "",
+                category=product.category if product else "", qty=-qty, revenue=-amount,
+                cost=Decimal("0") if not qty else -unit * qty if unit is not None else None))
+    return out
 
 
 async def load_sales_lines(adapter, db, user: dict, start: date, end: date) -> tuple[list[SalesLine], dict]:
@@ -131,7 +175,7 @@ async def enqueue_customer_draft(db, user: dict, *, to: str, subject: str, body:
     payload = {"to": to, "subject": subject, "body": body, "context": context,
                "requested_by": user.get("sub")}
     try:
-        return await ActionEngine(db).process("draft_customer_email", payload,
+        return await ActionEngine(db).process("email_reply", payload,
                                               user["company_id"], str(user.get("sub") or ""))
     except Exception as exc:
         log.warning("Sales-ops draft enqueue failed")

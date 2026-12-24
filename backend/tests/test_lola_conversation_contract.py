@@ -79,8 +79,11 @@ class ConversationQuery:
 class ConversationDB:
     def __init__(self):
         self.rows = []
+        self.summaries = SimpleNamespace(rows=[])
 
     def table(self, name):
+        if name == "conversation_summaries":
+            return ConversationQuery(self.summaries)
         assert name == "conversations", "Unexpected database table accessed by test"
         return ConversationQuery(self)
 
@@ -262,7 +265,10 @@ async def test_delete_history_requires_both_user_and_company():
         with pytest.raises(HTTPException) as err:
             await delete_conversation("mine", user=foreign, db=db)
         assert err.value.status_code == 404
+    db.summaries.rows = [{"conversation_id": "mine", "company_id": "company-a", "user_id": "alice"},
+                         {"conversation_id": "other", "company_id": "company-a", "user_id": "bob"}]
     success = await delete_conversation("mine", user=alice, db=db)
+    assert [row["conversation_id"] for row in db.summaries.rows] == ["other"]
     assert success["deleted"] is True
     assert success["conversation_id"] == "mine"
     assert db.rows[0]["id"] == "other"

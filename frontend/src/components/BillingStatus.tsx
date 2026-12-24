@@ -3,6 +3,7 @@ import { AlertTriangle, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-reac
 import { api } from '../lib/api';
 import { useAuth, type Role } from '../hooks/useAuth';
 import { formatCents, monthlyPriceText, useEntitlements, type PlanSummary } from './PlanUpgrade';
+import { tl, useT } from '../lib/i18n';
 
 type SubscriptionRead = {
   status?: string;
@@ -48,13 +49,13 @@ export const BILLING_MANAGER_ROLES: readonly Role[] = ['owner'];
 // Stripe keeps billing these; a second checkout would start a second subscription.
 const BILLED_STATUSES = ['active', 'trialing', 'past_due'];
 
-const RETURN_NOTICES: Record<BillingReturn, string> = {
-  success: 'You finished checkout on Stripe. Your subscription appears below once Stripe confirms the payment, '
-    + 'which can take a minute. Use Refresh to check.',
-  cancelled: 'You left Stripe checkout before paying, so no payment was made.',
-  portal: 'You are back from Stripe. Any changes you made there appear below once Stripe confirms them. '
-    + 'Use Refresh to check.',
-};
+const returnNotice = (status: BillingReturn): string => ({
+  success: tl('You finished checkout on Stripe. Your subscription appears below once Stripe confirms the payment, which can take a minute. Use Refresh to check.',
+    'Terminó el pago en Stripe. Su suscripción aparece abajo cuando Stripe confirme el pago; puede tardar un minuto. Use Actualizar para revisar.'),
+  cancelled: tl('You left Stripe checkout before paying, so no payment was made.', 'Salió de Stripe antes de pagar, así que no se hizo ningún pago.'),
+  portal: tl('You are back from Stripe. Any changes you made there appear below once Stripe confirms them. Use Refresh to check.',
+    'Regresó de Stripe. Los cambios que hizo aparecen abajo cuando Stripe los confirme. Use Actualizar para revisar.'),
+})[status];
 
 /** Payment redirects may only go to Stripe's own HTTPS pages. */
 export function isStripePageUrl(rawUrl: unknown, host: 'checkout.stripe.com' | 'billing.stripe.com'): rawUrl is string {
@@ -68,9 +69,9 @@ export function isStripePageUrl(rawUrl: unknown, host: 'checkout.stripe.com' | '
 }
 
 function displayDate(value?: string | null): string {
-  if (!value) return 'Not provided by billing service';
+  if (!value) return tl('Not provided by billing service', 'El servicio de pagos no lo indica');
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? 'Date unavailable' : parsed.toLocaleDateString();
+  return Number.isNaN(parsed.getTime()) ? tl('Date unavailable', 'Fecha no disponible') : parsed.toLocaleDateString();
 }
 
 function displayPrice(value: number | string | null | undefined): string | null {
@@ -85,9 +86,14 @@ function featureList(value: unknown): string[] {
 
 /** The server's own plain-language reason, or a plain fallback when it never answered. */
 function failureMessage(reason: unknown, fallback: string): string {
-  if (reason instanceof TypeError) return 'SecretaryAI could not be reached. Check your internet connection and try again.';
+  if (reason instanceof TypeError) return tl('Lion BI could not be reached. Check your internet connection and try again.', 'No se pudo conectar con Lion BI. Revise su conexión a internet e inténtelo de nuevo.');
   return reason instanceof Error && reason.message ? reason.message : fallback;
 }
+
+const SUBSCRIPTION_ES: Record<string, string> = {
+  active: 'activa', trialing: 'en prueba', past_due: 'pago atrasado', canceled: 'cancelada', unpaid: 'sin pagar', incomplete: 'incompleta',
+};
+const subscriptionLabel = (status?: string) => status ? tl(status, SUBSCRIPTION_ES[status] ?? status) : tl('Unknown', 'Desconocido');
 
 function navigateTo(url: string) {
   window.location.assign(url);
@@ -126,7 +132,7 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
   useEffect(() => { loadPlans(); }, [loadPlans]);
 
   async function startCheckout() {
-    if (!planId) { setError('Choose a plan first.'); return; }
+    if (!planId) { setError(tl('Choose a plan first.', 'Primero elija un plan.')); return; }
     setBusy(true);
     setError('');
     try {
@@ -135,36 +141,36 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
       });
       const url = result?.checkout_url;
       if (!isStripePageUrl(url, 'checkout.stripe.com')) {
-        throw new Error('The payment service did not return a secure Stripe checkout page. Nothing was charged.');
+        throw new Error(tl('The payment service did not return a secure Stripe checkout page. Nothing was charged.', 'El servicio de pagos no devolvió una página segura de Stripe. No se cobró nada.'));
       }
       redirect(url);
       // Stay busy: the browser is leaving for Stripe.
     } catch (reason) {
-      setError(failureMessage(reason, 'Checkout could not be started. Nothing was charged.'));
+      setError(failureMessage(reason, tl('Checkout could not be started. Nothing was charged.', 'No se pudo iniciar el pago. No se cobró nada.')));
       setBusy(false);
     }
   }
 
   return (
-    <section aria-label="Choose a plan" className="space-y-3 border-t border-slate-200 pt-4">
-      <h2 className="text-sm font-semibold text-slate-800">Choose a plan</h2>
+    <section aria-label={tl('Choose a plan', 'Elija un plan')} className="space-y-3 border-t border-slate-200 pt-4">
+      <h2 className="text-sm font-semibold text-slate-800">{tl('Choose a plan', 'Elija un plan')}</h2>
       {plansError ? (
         <div className="space-y-2">
-          <ErrorText>Plans could not be loaded, so checkout is not available right now.</ErrorText>
-          <button type="button" onClick={loadPlans} className={BUTTON_SECONDARY}>Try again</button>
+          <ErrorText>{tl('Plans could not be loaded, so checkout is not available right now.', 'No se pudieron cargar los planes, así que no se puede pagar en este momento.')}</ErrorText>
+          <button type="button" onClick={loadPlans} className={BUTTON_SECONDARY}>{tl('Try again', 'Intentar de nuevo')}</button>
         </div>
       ) : plans === null ? (
-        <p role="status" className="text-sm text-slate-600">Loading plans…</p>
+        <p role="status" className="text-sm text-slate-600">{tl('Loading plans…', 'Cargando planes…')}</p>
       ) : plans.length === 0 ? (
-        <p role="status" className="text-sm text-slate-600">No plans are available to buy online right now.</p>
+        <p role="status" className="text-sm text-slate-600">{tl('No plans are available to buy online right now.', 'No hay planes disponibles para comprar en línea en este momento.')}</p>
       ) : (
         <>
-          <div role="radiogroup" aria-label="Billing period" className="inline-flex rounded-lg border border-slate-300 p-0.5 text-sm">
+          <div role="radiogroup" aria-label={tl('Billing period', 'Período de cobro')} className="inline-flex rounded-lg border border-slate-300 p-0.5 text-sm">
             {(['monthly', 'yearly'] as const).map((value) => (
               <button key={value} type="button" role="radio" aria-checked={period === value} disabled={busy}
                 onClick={() => setPeriod(value)}
                 className={`px-3 py-1.5 rounded-md ${period === value ? 'bg-slate-800 text-white' : 'text-slate-700'}`}>
-                {value === 'monthly' ? 'Pay monthly' : 'Pay yearly'}
+                {value === 'monthly' ? tl('Pay monthly', 'Pago mensual') : tl('Pay yearly', 'Pago anual')}
               </button>
             ))}
           </div>
@@ -182,11 +188,11 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
                     <span className="block font-medium text-slate-900">
                       {plan.name ?? plan.id}
                       {' · '}
-                      {price ? `${price} per ${period === 'yearly' ? 'year' : 'month'}` : 'Price shown at checkout'}
+                      {price ? `${price} ${period === 'yearly' ? tl('per year', 'al año') : tl('per month', 'al mes')}` : tl('Price shown at checkout', 'El precio se muestra al pagar')}
                     </span>
                     {plan.audience && <span className="block text-slate-600">{plan.audience}</span>}
                     {typeof plan.max_users === 'number' && (
-                      <span className="block text-slate-600">Up to {plan.max_users} users</span>
+                      <span className="block text-slate-600">{tl(`Up to ${plan.max_users} users`, `Hasta ${plan.max_users} usuarios`)}</span>
                     )}
                     {features.length > 0 && <span className="block text-xs text-slate-500">{features.join(' · ')}</span>}
                   </span>
@@ -195,11 +201,10 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
             })}
           </fieldset>
           <p className="text-xs text-slate-600">
-            You will enter your card and confirm the payment on Stripe’s secure page. Nothing is charged until you
-            finish there, and SecretaryAI never sees your card number.
+            {tl('You will enter your card and confirm the payment on Stripe’s secure page. Nothing is charged until you finish there, and Lion BI never sees your card number.', 'Escribirá su tarjeta y confirmará el pago en la página segura de Stripe. No se cobra nada hasta que termine allí, y Lion BI nunca ve el número de su tarjeta.')}
           </p>
           <button type="button" onClick={startCheckout} disabled={busy} className={BUTTON_PRIMARY}>
-            {busy ? 'Opening Stripe…' : <>Continue to secure payment <ExternalLink className="w-3 h-3" aria-hidden="true" /></>}
+            {busy ? tl('Opening Stripe…', 'Abriendo Stripe…') : <>{tl('Continue to secure payment', 'Continuar al pago seguro')} <ExternalLink className="w-3 h-3" aria-hidden="true" /></>}
           </button>
           {error && <ErrorText>{error}</ErrorText>}
         </>
@@ -215,8 +220,8 @@ function PlanEntitlements({ stillBilled, canManageBilling }: { stillBilled: bool
   const included = featureList(data.plan.entitlement_labels);
   const have = new Set(data.entitlements);
   return (
-    <section aria-label="Plan features" className="space-y-3 border-t border-slate-200 pt-4 text-sm">
-      <h2 className="font-semibold text-slate-800">Included in your {data.plan.name ?? data.plan.id} plan</h2>
+    <section aria-label={tl('Plan features', 'Funciones del plan')} className="space-y-3 border-t border-slate-200 pt-4 text-sm">
+      <h2 className="font-semibold text-slate-800">{tl(`Included in your ${data.plan.name ?? data.plan.id} plan`, `Incluido en su plan ${data.plan.name ?? data.plan.id}`)}</h2>
       {included.length > 0 && <p className="text-slate-700">{included.join(' · ')}</p>}
       {data.upgrades.map((plan) => {
         const extra = (plan.entitlements ?? [])
@@ -224,23 +229,23 @@ function PlanEntitlements({ stillBilled, canManageBilling }: { stillBilled: bool
           .filter((label): label is string => typeof label === 'string');
         const price = monthlyPriceText(plan);
         return (
-          <div key={plan.id} role="note" aria-label={`Upgrade to ${plan.name ?? plan.id}`}
+          <div key={plan.id} role="note" aria-label={tl(`Upgrade to ${plan.name ?? plan.id}`, `Mejorar a ${plan.name ?? plan.id}`)}
             className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-indigo-950">
             <p className="font-medium">
-              Upgrade to {plan.name ?? plan.id}{price ? ` · ${price} per month` : ''}
+              {tl('Upgrade to', 'Mejorar a')} {plan.name ?? plan.id}{price ? ` · ${price} ${tl('per month', 'al mes')}` : ''}
             </p>
             {plan.audience && <p className="text-xs text-indigo-900">{plan.audience}</p>}
-            {extra.length > 0 && <p className="mt-1">Adds: {extra.join(' · ')}</p>}
+            {extra.length > 0 && <p className="mt-1">{tl('Adds', 'Agrega')}: {extra.join(' · ')}</p>}
           </div>
         );
       })}
       {data.upgrades.length > 0 && (
         <p className="text-xs text-slate-600">
           {!canManageBilling
-            ? 'Only the account owner can change the plan.'
+            ? tl('Only the account owner can change the plan.', 'Solo el dueño de la cuenta puede cambiar el plan.')
             : stillBilled
-              ? 'To upgrade, use Manage subscription below. Stripe shows the new price before anything changes.'
-              : 'Choose a plan below to subscribe.'}
+              ? tl('To upgrade, use Manage subscription below. Stripe shows the new price before anything changes.', 'Para mejorar el plan, use Administrar suscripción abajo. Stripe muestra el precio nuevo antes de cambiar nada.')
+              : tl('Choose a plan below to subscribe.', 'Elija un plan abajo para suscribirse.')}
         </p>
       )}
     </section>
@@ -258,22 +263,22 @@ function ManageSubscription({ redirect }: { redirect: (url: string) => void }) {
       const result = await api.post<{ portal_url?: unknown }>('/api/billing/portal', {});
       const url = result?.portal_url;
       if (!isStripePageUrl(url, 'billing.stripe.com')) {
-        throw new Error('The payment service did not return a secure Stripe page. Nothing was changed.');
+        throw new Error(tl('The payment service did not return a secure Stripe page. Nothing was changed.', 'El servicio de pagos no devolvió una página segura de Stripe. No se cambió nada.'));
       }
       redirect(url);
     } catch (reason) {
-      setError(failureMessage(reason, 'The subscription page could not be opened. Nothing was changed.'));
+      setError(failureMessage(reason, tl('The subscription page could not be opened. Nothing was changed.', 'No se pudo abrir la página de suscripción. No se cambió nada.')));
       setBusy(false);
     }
   }
 
   return (
-    <section aria-label="Manage subscription" className="space-y-2 border-t border-slate-200 pt-4">
+    <section aria-label={tl('Manage subscription', 'Administrar suscripción')} className="space-y-2 border-t border-slate-200 pt-4">
       <p className="text-sm text-slate-700">
-        Change your plan, update your card, download invoices or cancel on Stripe’s secure page.
+        {tl('Change your plan, update your card, download invoices or cancel on Stripe’s secure page.', 'Cambie su plan, actualice su tarjeta, descargue facturas o cancele en la página segura de Stripe.')}
       </p>
       <button type="button" onClick={openPortal} disabled={busy} className={BUTTON_PRIMARY}>
-        {busy ? 'Opening Stripe…' : <>Manage subscription <ExternalLink className="w-3 h-3" aria-hidden="true" /></>}
+        {busy ? tl('Opening Stripe…', 'Abriendo Stripe…') : <>{tl('Manage subscription', 'Administrar suscripción')} <ExternalLink className="w-3 h-3" aria-hidden="true" /></>}
       </button>
       {error && <ErrorText>{error}</ErrorText>}
     </section>
@@ -286,6 +291,7 @@ export function BillingStatus({ returnStatus = null, redirect = navigateTo }: {
   /** Sends the browser to Stripe; replaceable in tests. */
   redirect?: (url: string) => void;
 }) {
+  useT();
   const { role } = useAuth();
   const canManageBilling = BILLING_MANAGER_ROLES.includes(role);
   const [billing, setBilling] = useState<BillingRead | null>(null);
@@ -317,56 +323,56 @@ export function BillingStatus({ returnStatus = null, redirect = navigateTo }: {
   const showPortal = canManageBilling && !loading && !error && Boolean(subscription?.stripe_customer_id);
 
   return (
-    <section aria-label="Billing status" className="space-y-4 py-4">
+    <section aria-label={tl('Billing status', 'Estado de facturación')} className="space-y-4 py-4">
       <div className="rounded-lg bg-blue-50 border border-blue-200 p-4 text-sm text-blue-900">
         <ShieldCheck className="inline-block h-4 w-4 mr-1" aria-hidden="true" />
-        Payments are taken by Stripe on its own secure page. SecretaryAI never sees your card number.
+        {tl('Payments are taken by Stripe on its own secure page. Lion BI never sees your card number.', 'Los pagos los cobra Stripe en su propia página segura. Lion BI nunca ve el número de su tarjeta.')}
       </div>
-      {returnStatus && RETURN_NOTICES[returnStatus] && (
+      {returnStatus && (
         <p role="status" className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-3">
-          {RETURN_NOTICES[returnStatus]}
+          {returnNotice(returnStatus)}
         </p>
       )}
       <div className="flex justify-between items-center gap-3">
-        <h2 className="text-sm font-semibold text-slate-800">Current subscription record</h2>
+        <h2 className="text-sm font-semibold text-slate-800">{tl('Current subscription record', 'Suscripción actual')}</h2>
         <button type="button" onClick={refresh} disabled={loading}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-slate-200 text-xs text-slate-700 disabled:opacity-50">
-          <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> {tl('Refresh', 'Actualizar')}
         </button>
       </div>
       {loading ? (
-        <p role="status" className="text-sm text-slate-600">Checking account billing data…</p>
+        <p role="status" className="text-sm text-slate-600">{tl('Checking account billing data…', 'Revisando su facturación…')}</p>
       ) : error ? (
         <p role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded p-3">
-          <AlertTriangle className="inline-block w-4 h-4 mr-1" /> Billing service unavailable. Subscription status is unknown,
-          so plans and payment changes are not offered until it loads. Use Refresh to try again.
+          <AlertTriangle className="inline-block w-4 h-4 mr-1" /> {tl('Billing service unavailable. Subscription status is unknown, so plans and payment changes are not offered until it loads. Use Refresh to try again.',
+            'La facturación no está disponible. No se conoce el estado de la suscripción, así que no se ofrecen planes ni cambios hasta que cargue. Use Actualizar para intentar de nuevo.')}
         </p>
       ) : !subscription ? (
         <p role="status" className="text-sm text-slate-600">
-          No subscription record returned for this account. This does not confirm trial or payment eligibility.
+          {tl('No subscription record returned for this account. This does not confirm trial or payment eligibility.', 'Esta cuenta todavía no tiene una suscripción registrada.')}
         </p>
       ) : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 text-sm">
           <dt className="text-slate-500">Plan</dt>
-          <dd className="font-medium text-slate-900">{billing?.plan?.name ?? billing?.plan?.slug ?? billing?.plan?.id ?? 'Plan not identified'}</dd>
-          <dt className="text-slate-500">Recorded status</dt>
-          <dd className="font-medium text-slate-900">{subscription.status ?? 'Unknown'}</dd>
-          <dt className="text-slate-500">Current period ends</dt>
+          <dd className="font-medium text-slate-900">{billing?.plan?.name ?? billing?.plan?.slug ?? billing?.plan?.id ?? tl('Plan not identified', 'Plan no identificado')}</dd>
+          <dt className="text-slate-500">{tl('Recorded status', 'Estado registrado')}</dt>
+          <dd className="font-medium text-slate-900">{subscriptionLabel(subscription.status)}</dd>
+          <dt className="text-slate-500">{tl('Current period ends', 'Fin del período actual')}</dt>
           <dd className="font-medium text-slate-900">{displayDate(subscription.current_period_end)}</dd>
-          <dt className="text-slate-500">Cancellation scheduled</dt>
+          <dt className="text-slate-500">{tl('Cancellation scheduled', 'Cancelación programada')}</dt>
           <dd className="font-medium text-slate-900">
-            {subscription.cancel_at_period_end === undefined ? 'Not reported' : subscription.cancel_at_period_end ? 'Yes' : 'No'}
+            {subscription.cancel_at_period_end === undefined ? tl('Not reported', 'No indicado') : subscription.cancel_at_period_end ? tl('Yes', 'Sí') : 'No'}
           </dd>
         </dl>
       )}
       <p className="text-xs text-slate-500">
-        Status above is SecretaryAI’s record. It changes only after Stripe confirms a payment or change.
+        {tl('Status above is Lion BI’s record. It changes only after Stripe confirms a payment or change.', 'El estado de arriba es el registro de Lion BI. Cambia solo cuando Stripe confirma un pago o cambio.')}
       </p>
       {!loading && !error && <PlanEntitlements stillBilled={stillBilled} canManageBilling={canManageBilling} />}
       {showPortal && <ManageSubscription redirect={redirect} />}
       {showPlans && <PlanPicker redirect={redirect} />}
       {!canManageBilling && (
-        <p className="text-xs text-slate-500">Only the account owner can buy or change the subscription.</p>
+        <p className="text-xs text-slate-500">{tl('Only the account owner can buy or change the subscription.', 'Solo el dueño de la cuenta puede comprar o cambiar la suscripción.')}</p>
       )}
     </section>
   );

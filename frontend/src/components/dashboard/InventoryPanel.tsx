@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { api, InventoryAlert } from '../../lib/api';
 import { Card, CardHeader } from '../ui/Card';
-import { formatNumber, tr, useT } from '../../lib/i18n';
+import { formatNumber, tl, tr, useT } from '../../lib/i18n';
 
 const STATUS_CFG = {
   out_of_stock: { label: 'stock.out_of_stock' as const, icon: XCircle,       border: 'border-l-red-500',    bg: 'bg-red-50',     text: 'text-red-700' },
@@ -46,7 +46,9 @@ function AlertRow({ alert, onDraftPO }: { alert: InventoryAlert; onDraftPO: (id:
   );
 }
 
-export function InventoryPanel({ alerts, unassessedCount }: { alerts: InventoryAlert[]; unassessedCount: number | null }) {
+export function InventoryPanel({ alerts, unassessedCount, countErrors }: {
+  alerts: InventoryAlert[]; unassessedCount: number | null; countErrors?: number | null;
+}) {
   const { t } = useT();
   const navigate = useNavigate();
   const [drafting, setDrafting] = useState<string | null>(null);
@@ -111,6 +113,12 @@ export function InventoryPanel({ alerts, unassessedCount }: { alerts: InventoryA
       ) : unassessedCount > 0 ? (
         <p role="status" className="px-5 pb-4 text-xs text-amber-700">
           {t(unassessedCount === 1 ? 'inv.unassessedOne' : 'inv.unassessedMany', { count: unassessedCount })}
+        </p>
+      ) : null}
+      {countErrors ? (
+        <p role="status" className="px-5 pb-4 text-xs text-amber-700">
+          {tl(`${countErrors} of these show less than zero on hand in QuickBooks. Correct their counts there.`,
+            `${countErrors} de estos aparecen con menos de cero en QuickBooks. Corrija sus conteos allí.`)}
         </p>
       ) : null}
     </Card>

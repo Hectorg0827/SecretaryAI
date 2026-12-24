@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Link } from 'react-router-dom';
 import { ChatInterface } from '../components/chat/ChatInterface';
@@ -11,6 +11,7 @@ import { LolaFindings } from '../components/lola/LolaFindings';
 import { WhatLolaChecked } from '../components/lola/WhatLolaChecked';
 import { BRAND_LABELS } from '../lib/brand';
 import { useAuth } from '../hooks/useAuth';
+import { useDictation } from '../hooks/useDictation';
 import { useLolaVoiceStore } from '../stores/lolaVoiceStore';
 import { api, type DashboardSummary } from '../lib/api';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
@@ -19,22 +20,6 @@ import { useChatStore } from '../stores/chatStore';
 import { useServerModules } from '../lib/modules';
 import { currentLang, translate, useT, localeFor, type Lang, type TranslationKey } from '../lib/i18n';
 import './lola-home.css';
-
-type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
-type BrowserSpeechRecognizer = {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((event: SpeechResult) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-};
-type SpeechBrowser = Window & {
-  SpeechRecognition?: new () => BrowserSpeechRecognizer;
-  webkitSpeechRecognition?: new () => BrowserSpeechRecognizer;
-};
 
 function greeting(lang: Lang = currentLang()): string {
   const hour = new Date().getHours();
@@ -76,10 +61,7 @@ export function LolaHome() {
   const [prompt, setPrompt] = useState('');
   const [conversationActive, setConversationActive] = useState(false);
   const [historyRequested, setHistoryRequested] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [micError, setMicError] = useState('');
   const greetingAttempted = useRef(false);
-  const recognitionRef = useRef<BrowserSpeechRecognizer | null>(null);
   const chatBusy = useChatStore((state) => state.isStreaming);
   const sendMessage = useChatStore((state) => state.sendMessage);
   const beginContext = useChatStore((state) => state.beginContext);
@@ -132,10 +114,10 @@ export function LolaHome() {
     speak(welcomeText(summary ? 'ready' : canReadSnapshot ? 'missing' : 'unknown', lang), { lang });
   }, [lang, preferenceKey, snapshotLoading, voiceGreeting, summary, canReadSnapshot, speak]);
 
-  useEffect(() => () => {
-    try { recognitionRef.current?.stop(); } catch { /* recognition may already be stopped */ }
-    stopSpeaking();
-  }, [stopSpeaking]);
+  useEffect(() => () => stopSpeaking(), [stopSpeaking]);
+
+  const addDictation = useCallback((text: string) => setPrompt((previous) => previous ? `${previous} ${text}` : text), []);
+  const { listening, micError, toggle: toggleMicrophone } = useDictation(addDictation, stopSpeaking);
 
 
   const toggleGreeting = () => {
@@ -157,43 +139,6 @@ export function LolaHome() {
     setHistoryRequested(false);
     setConversationActive(true);
     void sendMessage(cleaned);
-  };
-
-  const toggleMicrophone = () => {
-    setMicError('');
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
-    }
-    const browser = window as SpeechBrowser;
-    const Recognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-    if (!Recognition) {
-      setMicError(t('home.micUnsupported'));
-      return;
-    }
-    stopSpeaking();
-    const recognition = new Recognition();
-    recognitionRef.current = recognition;
-    recognition.lang = localeFor(lang);
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript;
-      if (transcript) setPrompt((previous) => previous ? `${previous} ${transcript}` : transcript);
-    };
-    recognition.onerror = () => {
-      setListening(false);
-      setMicError(t('home.micDenied'));
-    };
-    recognition.onend = () => setListening(false);
-    try {
-      recognition.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-      setMicError(t('home.micFailed'));
-    }
   };
 
   const freshness = summary?.generated_at ? new Date(summary.generated_at).toLocaleString(localeFor(lang)) : null;

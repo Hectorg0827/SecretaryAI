@@ -61,7 +61,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
   return (
     <div style={s.container}>
       <form onSubmit={handleSubmit} style={s.card}>
-        <div style={s.logo}>SecretaryAI</div>
+        <div style={s.logo}>Lion BI</div>
         <div style={{ alignSelf: 'flex-end' }}><LanguageToggle signedIn={false} /></div>
         <div style={s.subtitle}>{t('login.subtitle')}</div>
 

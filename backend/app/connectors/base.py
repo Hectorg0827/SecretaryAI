@@ -13,7 +13,7 @@ class Customer:
     email: Optional[str]
     phone: Optional[str]
     state: Optional[str]
-    balance: Decimal
+    balance: Optional[Decimal]  # None: QuickBooks did not report one
     # Lifetime/period sales are not part of a QuickBooks customer record.
     # None means "not observed"; compute sales from invoices instead. Never
     # fill this from a balance field (money owed is not money sold).
@@ -41,6 +41,10 @@ class Invoice:
     currency: Optional[str] = None
     # The number printed on the document; the ids above are internal.
     number: Optional[str] = None
+    # Sales tax included in ``total``. None means the source reported none.
+    tax: Optional[Decimal] = None
+    # Home-currency units for one unit of ``currency``; None means home currency.
+    exchange_rate: Optional[Decimal] = None
 
 
 @dataclass

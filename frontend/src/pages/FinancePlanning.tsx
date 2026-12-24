@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { CollectionsPanel } from './CollectionsPanel';
+import { tl, useT } from '../lib/i18n';
 
 /** Read-only finance planning: AP, 13-week cash, margins and brand P&L.
  *  Amounts arrive as exact decimal strings and are shown as-is (no float math). */
@@ -8,14 +9,16 @@ import { CollectionsPanel } from './CollectionsPanel';
 type Tab = 'collections' | 'ap' | 'cash' | 'margins' | 'brand';
 type Json = Record<string, unknown>;
 
-const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'ap', label: 'Bills to pay' },
-  { id: 'collections', label: 'Money to collect' },
-  { id: 'cash', label: 'Cash forecast' },
-  { id: 'margins', label: 'Margins' },
-  { id: 'brand', label: 'Brand P&L' },
+const TABS: Array<{ id: Tab; label: [string, string] }> = [
+  { id: 'ap', label: ['Bills to pay', 'Facturas por pagar'] },
+  { id: 'collections', label: ['Money to collect', 'Por cobrar'] },
+  { id: 'cash', label: ['Cash forecast', 'Pronóstico de efectivo'] },
+  { id: 'margins', label: [tl('Margins', 'Márgenes'), 'Márgenes'] },
+  { id: 'brand', label: [tl('Brand P&L', 'Resultados por marca'), 'Resultados por marca'] },
 ];
-const DIMENSIONS = ['brand', 'sku', 'account', 'rep', 'territory'] as const;
+const DIMENSIONS: Record<string, [string, string]> = {
+  brand: ['brand', 'marca'], sku: ['sku', 'producto'], account: ['account', 'cliente'], rep: ['rep', 'vendedor'], territory: ['territory', 'territorio'],
+};
 
 function isoDaysAgo(days: number): string {
   const d = new Date();
@@ -37,7 +40,7 @@ const th = 'px-3 py-2 text-left text-xs font-medium text-[#a7b6cf]';
 const td = 'px-3 py-2 text-sm text-[#eff0fa]';
 
 function Table({ columns, rows }: { columns: Array<[string, string]>; rows: Json[] }) {
-  if (!rows.length) return <p className="text-sm text-[#a9b7cf]">Nothing to show.</p>;
+  if (!rows.length) return <p className="text-sm text-[#a9b7cf]">{tl('Nothing to show.', 'No hay nada que mostrar.')}</p>;
   return <div className="overflow-x-auto"><table className="w-full">
     <thead><tr>{columns.map(([, label]) => <th key={label} className={th}>{label}</th>)}</tr></thead>
     <tbody>{rows.map((row, i) => <tr key={i} className="border-t border-[#2b3753]">
@@ -52,6 +55,7 @@ function Stat({ label, value }: { label: string; value: unknown }) {
 }
 
 export function FinancePlanning() {
+  useT();
   const [tab, setTab] = useState<Tab>('ap');
   const [currency, setCurrency] = useState('');
   const [dimension, setDimension] = useState<string>('brand');
@@ -75,64 +79,64 @@ export function FinancePlanning() {
   return <div className="h-full overflow-y-auto bg-[#0e1527] p-5 text-[#eff0fa] md:p-8">
     <div className="mx-auto max-w-6xl space-y-6">
       <header>
-        <h1 className="text-3xl font-semibold text-[#f5f2ff]">Lola · Finance Planning</h1>
-        <p className="mt-2 text-sm text-[#a9b7cf]">Read-only views from your QuickBooks. Estimates, not certified statements.</p>
+        <h1 className="text-3xl font-semibold text-[#f5f2ff]">{tl('Lola · Finance Planning', 'Lola · Planificación financiera')}</h1>
+        <p className="mt-2 text-sm text-[#a9b7cf]">{tl('Read-only views from your QuickBooks. Estimates, not certified statements.', 'Vistas de solo lectura de su QuickBooks. Son estimaciones, no estados certificados.')}</p>
       </header>
       <div className="flex flex-wrap items-center gap-2" role="tablist">
         {TABS.map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
-          className={`rounded-full px-4 py-1.5 text-sm ${tab === t.id ? 'bg-[#e9c787] text-[#0e1527]' : 'border border-[#3d4a68] text-[#cbd5e9]'}`}>{t.label}</button>)}
-        <label className="ml-auto text-sm text-[#a9b7cf]">Currency{' '}
-          <input aria-label="Currency" value={currency} maxLength={3} placeholder="USD"
+          className={`rounded-full px-4 py-1.5 text-sm ${tab === t.id ? 'bg-[#e9c787] text-[#0e1527]' : 'border border-[#3d4a68] text-[#cbd5e9]'}`}>{tl(t.label[0], t.label[1])}</button>)}
+        <label className="ml-auto text-sm text-[#a9b7cf]">{tl('Currency', 'Moneda')}{' '}
+          <input aria-label={tl('Currency', 'Moneda')} value={currency} maxLength={3} placeholder="USD"
             onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
             className="w-16 rounded border border-[#3d4a68] bg-[#151f35] px-2 py-1 text-white" />
         </label>
-        {tab === 'margins' && <select aria-label="Group by" value={dimension} onChange={(e) => setDimension(e.target.value)}
+        {tab === 'margins' && <select aria-label={tl('Group by', 'Agrupar por')} value={dimension} onChange={(e) => setDimension(e.target.value)}
           className="rounded border border-[#3d4a68] bg-[#151f35] px-2 py-1 text-sm text-white">
-          {DIMENSIONS.map((d) => <option key={d} value={d}>{d}</option>)}</select>}
+          {Object.entries(DIMENSIONS).map(([d, name]) => <option key={d} value={d}>{tl(name[0], name[1])}</option>)}</select>}
       </div>
 
       {error && <div role="alert" className="rounded-xl border border-[#916a37] bg-[#3a2a24] p-4 text-[#fce7c2]">
-        This finance view is unavailable or not part of your role. No zero balances are implied.
+        {tl('This finance view is unavailable or not part of your role. No zero balances are implied.', 'Esta vista financiera no está disponible o no es parte de su puesto. No significa que los saldos sean cero.')}
       </div>}
       {tab === 'collections' && <CollectionsPanel currency={currency} />}
-      {!error && !data && tab !== 'collections' && <p role="status">Reading your QuickBooks…</p>}
+      {!error && !data && tab !== 'collections' && <p role="status">{tl('Reading your QuickBooks…', 'Leyendo su QuickBooks…')}</p>}
       {unavailable && <p role="status" className={card}>
-        Confirm your QuickBooks currency (type it above, or ask the owner to set it in Finance settings) to see amounts.
+        {tl('Confirm your QuickBooks currency (type it above, or ask the owner to set it in Finance settings) to see amounts.', 'Confirme la moneda de su QuickBooks (escríbala arriba o pida al dueño que la configure en Configuración de la empresa) para ver los montos.')}
       </p>}
 
       {data && !unavailable && <>
-        <p className="text-xs text-[#a6b4cf]">Source: {String(data.source_system)} · as of {String(data.as_of ?? data.end ?? '')} · {cur} · not reconciled to the ledger</p>
+        <p className="text-xs text-[#a6b4cf]">{tl('Source', 'Fuente')}: {String(data.source_system)} · {tl('as of', 'al')} {String(data.as_of ?? data.end ?? '')} · {cur} · {tl('not reconciled to the ledger', 'sin conciliar con el libro mayor')}</p>
 
         {tab === 'ap' && <>
           <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`}>
-            <Stat label="Open bills" value={data.open_total} /><Stat label="Overdue" value={data.overdue_total} />
-            <Stat label="Due this week" value={data.due_this_week_total} /><Stat label="Unapplied vendor credits" value={data.vendor_credits_available} />
+            <Stat label={tl('Open bills', 'Facturas por pagar abiertas')} value={data.open_total} /><Stat label={tl('Overdue', 'Vencido')} value={data.overdue_total} />
+            <Stat label={tl('Due this week', 'Vence esta semana')} value={data.due_this_week_total} /><Stat label={tl('Unapplied vendor credits', 'Créditos de proveedores sin aplicar')} value={data.vendor_credits_available} />
           </dl>
-          <section className={card} aria-label="Due this week"><h2 className="mb-3 font-semibold">Due this week</h2>
-            <Table columns={[['due_date', 'Due'], ['vendor_name', 'Vendor'], ['category', 'Type'], ['balance', 'Amount']]} rows={(data.due_this_week as Json[]) ?? []} /></section>
-          <section className={card} aria-label="Overdue bills"><h2 className="mb-3 font-semibold">Overdue</h2>
-            <Table columns={[['days_overdue', 'Days late'], ['vendor_name', 'Vendor'], ['category', 'Type'], ['balance', 'Amount']]} rows={(data.overdue as Json[]) ?? []} /></section>
+          <section className={card} aria-label={tl('Due this week', 'Vence esta semana')}><h2 className="mb-3 font-semibold">{tl('Due this week', 'Vence esta semana')}</h2>
+            <Table columns={[['due_date', tl('Due', 'Vence')], ['vendor_name', tl('Vendor', 'Proveedor')], ['category', tl('Type', 'Tipo')], ['balance', tl('Amount', 'Monto')]]} rows={(data.due_this_week as Json[]) ?? []} /></section>
+          <section className={card} aria-label={tl('Overdue bills', 'Facturas vencidas')}><h2 className="mb-3 font-semibold">{tl('Overdue', 'Vencido')}</h2>
+            <Table columns={[['days_overdue', tl('Days late', 'Días de atraso')], ['vendor_name', tl('Vendor', 'Proveedor')], ['category', tl('Type', 'Tipo')], ['balance', tl('Amount', 'Monto')]]} rows={(data.overdue as Json[]) ?? []} /></section>
         </>}
 
         {tab === 'cash' && <>
           {Boolean(data.alert) && <div role="alert" className="rounded-xl border border-[#a64b4b] bg-[#3a2424] p-4 text-[#ffd9d9]">{String((data.alert as Json).message)}</div>}
           <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`}>
-            <Stat label="Opening cash" value={data.opening_cash} /><Stat label="Low-cash threshold" value={data.low_cash_threshold ?? 'not set'} />
-            <Stat label="Lowest week" value={(data.lowest_week as Json | null)?.closing} /><Stat label="Doubtful (left out)" value={data.doubtful_total} />
+            <Stat label={tl('Opening cash', 'Efectivo inicial')} value={data.opening_cash} /><Stat label={tl('Low-cash threshold', 'Límite de efectivo bajo')} value={data.low_cash_threshold ?? tl('not set', 'sin definir')} />
+            <Stat label={tl('Lowest week', 'Semana más baja')} value={(data.lowest_week as Json | null)?.closing} /><Stat label={tl('Doubtful (left out)', 'Cobro dudoso (no incluido)')} value={data.doubtful_total} />
           </dl>
-          <section className={card} aria-label="13 weeks">
-            <Table columns={[['week', 'Week'], ['week_start', 'Starts'], ['collections', 'Money in'], ['bills', 'Bills'], ['purchase_orders', 'POs'], ['closing', 'Closing']]} rows={(data.weeks as Json[]) ?? []} />
+          <section className={card} aria-label={tl('13 weeks', '13 semanas')}>
+            <Table columns={[['week', tl('Week', 'Semana')], ['week_start', tl('Starts', 'Empieza')], ['collections', tl('Money in', 'Entradas')], ['bills', tl('Bills', 'Facturas')], ['purchase_orders', tl('POs', 'Órdenes')], ['closing', tl('Closing', 'Cierre')]]} rows={(data.weeks as Json[]) ?? []} />
           </section>
           <ul className="list-disc pl-5 text-xs text-[#a9b7cf]">{((data.assumptions as string[]) ?? []).map((a) => <li key={a}>{a}</li>)}</ul>
         </>}
 
-        {tab === 'margins' && <section className={card} aria-label="Margins">
-          <Table columns={[['label', dimension], ['net_revenue', 'Net revenue'], ['credits_and_returns', 'Credits & returns'], ['gross_margin', 'Gross margin'], ['gross_margin_pct', 'Margin %'], ['cost_coverage_pct', 'Cost coverage %']]} rows={(data.rows as Json[]) ?? []} />
+        {tab === 'margins' && <section className={card} aria-label={tl('Margins', 'Márgenes')}>
+          <Table columns={[['label', tl(DIMENSIONS[dimension][0], DIMENSIONS[dimension][1])], ['net_revenue', tl('Net revenue', 'Ventas netas')], ['credits_and_returns', tl('Credits & returns', 'Créditos y devoluciones')], ['gross_margin', tl('Gross margin', 'Margen bruto')], ['gross_margin_pct', tl('Margin %', 'Margen %')], ['cost_coverage_pct', tl('Cost coverage %', 'Cobertura de costo %')]]} rows={(data.rows as Json[]) ?? []} />
         </section>}
 
         {tab === 'brand' && <>
-          <section className={card} aria-label="Brand P&L">
-            <Table columns={[['brand', 'Brand'], ['net_revenue', 'Net revenue'], ['gross_margin', 'Gross margin'], ['allocated_costs', 'Allocated costs'], ['brand_profit', 'Brand profit']]} rows={(data.rows as Json[]) ?? []} />
+          <section className={card} aria-label={tl('Brand P&L', 'Resultados por marca')}>
+            <Table columns={[['brand', tl('Brand', 'Marca')], ['net_revenue', tl('Net revenue', 'Ventas netas')], ['gross_margin', tl('Gross margin', 'Margen bruto')], ['allocated_costs', tl('Allocated costs', 'Costos asignados')], ['brand_profit', tl('Brand profit', 'Ganancia de la marca')]]} rows={(data.rows as Json[]) ?? []} />
           </section>
           <ul className="list-disc pl-5 text-xs text-[#a9b7cf]">
             {((data.explanations as Json[]) ?? []).map((e) => <li key={String(e.pool)}>{String(e.explanation)} ({String(e.amount)})</li>)}

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.i18n import personal_language, resolve_user_language, t
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user, require_permission
+from app.config import get_settings
 from app.ai.secretary import classify_intent, stream_chat, chat as ai_chat, detect_action_in_response
 from app.ai.data_summarizer import build_query_context
 from app.ai.usage import AISpendingLimitReached, ai_company
@@ -347,6 +348,9 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
     from app.intelligence.sales_analytics import compute_period_sales
 
     data: dict = {}
+    if not getattr(adapter, "_qb", True) and intent in ("inventory_check", "account_status", "sales_report", "general_question"):
+        # Without QuickBooks Lola can still talk, explain and answer from company documents.
+        return {"quickbooks_not_connected": True}
     try:
         if intent == "customs_status":
             data["customs"] = await adapter.get_customs_status()
@@ -432,8 +436,6 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
             else:
                 data["accounts"] = []
                 for customer in customers:
-                    if len(data["accounts"]) >= 100:
-                        break
                     try:
                         snapshot = _account_snapshot(customer, by_customer.get(_field(customer, "qb_id"), []))
                         full_snapshots.append(snapshot)
@@ -459,6 +461,24 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     "source": "QuickBooks invoice headers",
                     "product_breakdown_available": False,
                 }
+                # The dashboard's figure, so Lola and the dashboard always agree.
+                try:
+                    from app.intelligence.net_sales import read_sales_documents
+                    documents = await read_sales_documents(adapter, period_start, today)
+                    customers_total: dict[str, list] = {}
+                    for document in documents:
+                        entry = customers_total.setdefault(document.customer_name or "No customer name", [Decimal("0"), 0])
+                        entry[0] += document.amount
+                        entry[1] += document.is_order
+                    best = sorted(customers_total.items(), key=lambda row: row[1][0], reverse=True)[:5]
+                    data["sales_summary"].update(
+                        net_sales=float(sum((d.amount for d in documents), Decimal("0"))),
+                        net_order_count=sum(1 for d in documents if d.is_order),
+                        top_accounts=[{"name": name, "revenue": float(total), "order_count": orders}
+                                      for name, (total, orders) in best],
+                    )
+                except Exception as exc:
+                    log.warning("Net sales unavailable for Lola; giving invoices only (%s)", type(exc).__name__)
                 diag_inventory: list[dict] = []
                 if intent == "general_question":
                     try:
@@ -617,6 +637,64 @@ def _verified_finance_chat_context(user: dict, db) -> str:
     }, ensure_ascii=False, default=str)
 
 
+async def _finance_chat_context(user: dict, adapter, db) -> str:
+    """Who owes what, read from QuickBooks now. The morning snapshot is only extra.
+
+    The snapshot is a day old at most, so on weekends it used to be the reason
+    this question had no answer.
+    """
+    from app.ai.veteran_intelligence import VeteranToolRuntime
+
+    try:
+        snapshot = _verified_finance_chat_context(user, db)
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        snapshot = ""
+    live = ""
+    runtime = VeteranToolRuntime(user=user, adapter=adapter, db=db)
+    if getattr(adapter, "_qb", True) and "inspect_ar_aging_and_collections" in runtime.authorized_tool_names():
+        from app.api.finance_planning import load_settings
+        live = await runtime.execute("inspect_ar_aging_and_collections",
+                                     {"confirmed_currency": load_settings(db, user["company_id"]).get("currency")})
+        if live.startswith("[SOURCE UNAVAILABLE]"):
+            live = ""
+    if not snapshot and not live:
+        raise HTTPException(
+            status_code=503,
+            detail="QuickBooks could not be read right now, so no balances were given. Please try again in a few minutes.",
+        )
+    return "\n\n".join(part for part in (live, snapshot) if part)
+
+
+def _switched_off(what: str) -> str:
+    return (f"[Not available] This server does not have {what} switched on, so no records were read. "
+            "Tell the user plainly that this part of Lion BI is not switched on yet. Do not guess any record or status.")
+
+
+def _company_profile(db, company_id: str) -> dict:
+    """Company name, time zone and today's date there. Never fails the chat."""
+    from app.scheduler.briefing_schedule import company_zone
+
+    row: dict = {}
+    try:
+        found = db.table("companies").select("id,name,timezone").eq("id", company_id).limit(1).execute().data
+        if isinstance(found, list) and found and isinstance(found[0], dict):
+            row = found[0]
+    except Exception:
+        log.warning("Company profile lookup failed; using defaults")
+    zone = company_zone(row)
+    name = row.get("name")
+    return {"name": name if isinstance(name, str) and name.strip() else "your company", "timezone": zone.key,
+            "today": datetime.now(zone).strftime("%A, %B %d, %Y")}
+
+
+def _start_conversation(db, conversation_id: str, company_id: str, user_id: str) -> None:
+    db.table("conversations").insert({
+        "id": conversation_id, "company_id": company_id, "user_id": user_id, "messages": [],
+    }).execute()
+
+
 def _industry_config(db, company_id: str) -> dict | None:
     """The token company's industry package choice, for Lola's prompts.
 
@@ -727,6 +805,7 @@ async def send_message(
     if ui_context and ui_context.entity_label:
         focus = f"Regarding the {ui_context.workspace} item named {ui_context.entity_label}: "
     industry_config = _industry_config(db, company_id)
+    company = _company_profile(db, company_id)
     try:
         with ai_company(company_id, user_id):
             intent = await classify_intent(focus + request.message, company_config=industry_config)
@@ -761,13 +840,17 @@ async def send_message(
         data_summary = await rep_scoped_chat_context(user, adapter, db, request.message)
     elif role == "sales_rep" and intent == "general_question":
         data_summary = build_query_context(intent, {})
+    elif intent == "compliance_check" and not get_settings().compliance_enabled:
+        data_summary = _switched_off("compliance: licenses, permits and state rules")
+    elif logistics_lookup and not get_settings().logistics_enabled:
+        data_summary = _switched_off("logistics: containers, customs and shipments")
     elif intent == "compliance_check":
         data = await _verified_compliance_context(user, db)
         data_summary = build_query_context(intent, data)
     elif logistics_lookup:
         data_summary = _verified_logistics_chat_context(user, db, focus + request.message)
     elif finance_lookup:
-        data_summary = _verified_finance_chat_context(user, db)
+        data_summary = await _finance_chat_context(user, adapter, db)
     else:
         data = await _fetch_data_for_intent(intent, focus + request.message, adapter)
         data_summary = build_query_context(intent, data)
@@ -811,10 +894,11 @@ async def send_message(
 
     # 4. Build company context for system prompt
     company_context = {
-        "company_name": user.get("company_name", "your company"),
+        "company_name": company["name"],
+        "today": company["today"],
         "business_type": user.get("business_type", "importer/distributor"),
         "user_role": user.get("role", "viewer"),
-        "timezone": user.get("timezone", "America/New_York"),
+        "timezone": company["timezone"],
         # The session token does not carry a language, so read the person's
         # own preference, then the company's, then English. Never raises.
         "preferred_language": resolve_user_language(db, user),
@@ -848,6 +932,13 @@ async def send_message(
     team_link_offer = team_link_chat_suggestion(db, user, request.message)
 
     async def generate():
+        if not request.conversation_id:
+            # Saved before the answer, so a failed first answer can be retried.
+            try:
+                _start_conversation(db, conversation_id, company_id, user_id)
+            except Exception:
+                yield f"data: {json.dumps({'error': 'Conversation could not be saved'})}\n\n"
+                return
         # The limit was checked when this question arrived; an answer that has
         # started is always finished and saved.
         with ai_company(company_id, user_id, limit_checked=True), veteran_tool_scope(tool_runtime):
@@ -939,6 +1030,8 @@ async def list_conversations(
     rows = result.data or []
     for row in rows[:limit]:
         messages = row.get("messages") or []
+        if not messages:
+            continue  # its first answer never finished, so there is nothing to open
         first_user = next((m.get("content", "") for m in messages
                            if isinstance(m, dict) and m.get("role") == "user"), "")
         convos.append({
@@ -946,7 +1039,7 @@ async def list_conversations(
             "preview": (row.get("title") or first_user)[:80],
             "created_at": row.get("created_at"),
         })
-    return {"conversations": convos, "has_more": len(rows) > limit, "next_offset": offset + len(convos)}
+    return {"conversations": convos, "has_more": len(rows) > limit, "next_offset": offset + min(len(rows), limit)}
 
 
 
@@ -963,6 +1056,14 @@ async def delete_conversation(
              .eq("user_id", user["sub"]).limit(1).execute())
     if not owned.data:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    # Lola's own summary of this chat goes first: if that fails, nothing is
+    # removed and the person can try again.
+    try:
+        (db.table("conversation_summaries").delete().eq("conversation_id", conversation_id)
+         .eq("company_id", user["company_id"]).eq("user_id", user["sub"]).execute())
+    except Exception as exc:
+        log.error("Conversation summary could not be deleted (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The conversation could not be deleted. Please try again.") from None
     deleted = (db.table("conversations").delete()
                .eq("id", conversation_id)
                .eq("company_id", user["company_id"])

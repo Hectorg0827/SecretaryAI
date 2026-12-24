@@ -78,6 +78,8 @@ class Settings(BaseSettings):
 
     # Conductor (QB Desktop)
     conductor_api_key: str = ""
+    # Conductor's publishable key (pk_...). Its sign-in page needs both keys.
+    conductor_publishable_key: str = ""
     # Never reuse the operator's Conductor API key to authenticate inbound webhooks.
     conductor_webhook_secret: str = ""
     # The separately installed local QuickBooks Desktop connector (connector/).

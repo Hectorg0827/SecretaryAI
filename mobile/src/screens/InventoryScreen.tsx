@@ -11,17 +11,22 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { getInventory, InventoryItem } from '../api/inventory';
+import { getInventory, InventoryItem, StockStatus } from '../api/inventory';
 import { COLORS, RADIUS, SHADOW } from '../theme';
 
+const FILTERS: (StockStatus | null)[] = [null, 'out_of_stock', 'critical', 'low', 'healthy', 'unassessed'];
+const SORT_ORDER: Record<string, number> = { out_of_stock: 0, critical: 1, low: 2, unassessed: 3, healthy: 4 };
+
 const STATUS_CONFIG = {
+  out_of_stock: { label: 'Out of stock', color: COLORS.danger, bg: COLORS.dangerLight, icon: 'close-circle' as const },
+  unassessed: { label: 'Not assessed', color: COLORS.textSecondary, bg: COLORS.background, icon: 'help-circle' as const },
   critical: { label: 'Critical', color: COLORS.danger, bg: COLORS.dangerLight, icon: 'alert-circle' as const },
   low: { label: 'Low', color: COLORS.warning, bg: COLORS.warningLight, icon: 'warning' as const },
   healthy: { label: 'OK', color: COLORS.success, bg: COLORS.successLight, icon: 'checkmark-circle' as const },
 };
 
 function InventoryCard({ item }: { item: InventoryItem }) {
-  const config = STATUS_CONFIG[item.stock_status];
+  const config = STATUS_CONFIG[item.stock_status] ?? STATUS_CONFIG.unassessed;
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
@@ -31,18 +36,18 @@ function InventoryCard({ item }: { item: InventoryItem }) {
         </View>
         <View style={[styles.statusBadge, { backgroundColor: config.bg }]}>
           <Ionicons name={config.icon} size={12} color={config.color} />
-          <Text style={[styles.statusText, { color: config.color }]}>{config.label}</Text>
+          <Text style={[styles.statusText, { color: config.color }]}>{item.count_needs_checking ? 'Check count' : config.label}</Text>
         </View>
       </View>
 
       <View style={styles.statsRow}>
         <View style={styles.stat}>
           <Text style={styles.statLabel}>On Hand</Text>
-          <Text style={styles.statValue}>{item.total_qty.toLocaleString()}</Text>
+          <Text style={styles.statValue}>{(item.total_qty ?? 0).toLocaleString()}</Text>
         </View>
         <View style={styles.stat}>
           <Text style={styles.statLabel}>QB Qty</Text>
-          <Text style={styles.statValue}>{item.qb_qty.toLocaleString()}</Text>
+          <Text style={styles.statValue}>{(item.qb_qty ?? 0).toLocaleString()}</Text>
         </View>
         <View style={styles.stat}>
           <Text style={styles.statLabel}>Weeks Left</Text>
@@ -72,7 +77,7 @@ export default function InventoryScreen() {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [filtered, setFiltered] = useState<InventoryItem[]>([]);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'critical' | 'low' | 'healthy' | null>(null);
+  const [filter, setFilter] = useState<StockStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,17 +102,16 @@ export default function InventoryScreen() {
     if (filter) result = result.filter((i) => i.stock_status === filter);
     if (search.trim()) {
       const q = search.toLowerCase();
-      result = result.filter((i) => i.product_name.toLowerCase().includes(q) || (i.sku ?? '').toLowerCase().includes(q));
+      result = result.filter((i) => (i.product_name ?? '').toLowerCase().includes(q) || (i.sku ?? '').toLowerCase().includes(q));
     }
-    // Sort: critical first, then low, then healthy
+    // Most urgent first.
     result = [...result].sort((a, b) => {
-      const order = { critical: 0, low: 1, healthy: 2 };
-      return order[a.stock_status] - order[b.stock_status];
+      return (SORT_ORDER[a.stock_status] ?? 3) - (SORT_ORDER[b.stock_status] ?? 3);
     });
     setFiltered(result);
   }, [search, filter, items]);
 
-  const criticalCount = items.filter((i) => i.stock_status === 'critical').length;
+  const criticalCount = items.filter((i) => i.stock_status === 'critical' || i.stock_status === 'out_of_stock').length;
   const lowCount = items.filter((i) => i.stock_status === 'low').length;
 
   if (loading) {
@@ -164,7 +168,7 @@ export default function InventoryScreen() {
 
       {/* Filter chips */}
       <View style={styles.filterRow}>
-        {([null, 'critical', 'low', 'healthy'] as const).map((f) => (
+        {FILTERS.map((f) => (
           <TouchableOpacity
             key={String(f)}
             style={[styles.chip, filter === f && styles.chipActive]}
@@ -192,7 +196,7 @@ export default function InventoryScreen() {
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <Ionicons name="cube-outline" size={40} color={COLORS.textMuted} />
-            <Text style={styles.emptyText}>No items found</Text>
+            <Text style={styles.emptyText}>{error ? 'Inventory unavailable. Pull to retry.' : 'No items found'}</Text>
           </View>
         }
       />
@@ -221,7 +225,7 @@ const styles = StyleSheet.create({
   },
   searchIcon: { marginRight: 6 },
   searchInput: { flex: 1, paddingVertical: 10, fontSize: 14, color: COLORS.text },
-  filterRow: { flexDirection: 'row', paddingHorizontal: 16, marginBottom: 8, gap: 6 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 16, marginBottom: 8, gap: 6 },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 5,

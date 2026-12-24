@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 from app.api.deps import get_db
 from app.auth.rbac import get_current_user
 from app.config import get_settings
-from app.connectors.qb_desktop import QBDesktopAdapter
 from app.utils.log_safety import sanitize_log_value
 
 log = logging.getLogger(__name__)
@@ -110,10 +109,11 @@ async def trigger_sync(
     db=Depends(get_db),
 ):
     """
-    Called by the desktop agent to trigger a fresh QB Desktop data pull.
-    The backend fetches from Conductor using the stored end_user_id,
-    normalises the data, and persists it to Supabase.
-    Returns a brief summary of what changed.
+    Called by the desktop app every 5 minutes.
+
+    Checks that QuickBooks Desktop answers, keeps the connection status true,
+    and asks the server to refresh the dashboard numbers when they are older
+    than 30 minutes. Reading the books more often would slow QuickBooks down.
     """
     _require_agent_operator(user)
     company_id = user["company_id"]
@@ -122,41 +122,46 @@ async def trigger_sync(
         raise HTTPException(status_code=404, detail="Company not found")
 
     row = company.data[0]
-    end_user_id: str | None = row.get("qbd_end_user_id")
-    if not end_user_id:
+    end_user_id: str | None = row.get("conductor_end_user_id")
+    if not end_user_id or row.get("qb_type") != "desktop":
         return {"status": "skipped", "message": "QuickBooks Desktop not connected"}
 
+    from app.api.setup import quickbooks_desktop_answers
+
+    def mark(value: str) -> None:
+        if row.get("qb_connection_status") != value:
+            db.table("companies").update({"qb_connection_status": value}).eq("id", company_id).eq(
+                "conductor_end_user_id", end_user_id).eq("qb_type", "desktop").execute()
+
     try:
-        from datetime import date, timedelta
-        qbd = QBDesktopAdapter(
-            api_key=settings.conductor_api_key,
-            end_user_id=end_user_id,
-        )
-        # Fetch accounts and invoices — most frequently needed for health scoring
-        accounts = await qbd.get_customers()
-        today = date.today()
-        invoices = await qbd.get_invoices(
-            date_from=today - timedelta(days=90),
-            date_to=today,
-        )
-
-        counts = {"accounts": len(accounts), "invoices": len(invoices)}
-        log.info("QB sync for %s: %s", company_id, counts)
-
-        # Record sync timestamp
-        db.table("companies").update(
-            {"updated_at": datetime.now(timezone.utc).isoformat()}
-        ).eq("id", company_id).execute()
-
-        return {
-            "status": "ok",
-            "message": f"Synced {counts['accounts']} accounts and {counts['invoices']} invoices",
-            "counts": counts,
-        }
+        answered = await quickbooks_desktop_answers(end_user_id)
+        mark("connected" if answered else "error")
     except Exception as exc:
         from app.utils.log_safety import sanitize_log_value
         log.error("QB sync failed for %s: %s", sanitize_log_value(company_id), type(exc).__name__)
-        raise HTTPException(status_code=502, detail="QuickBooks sync failed. Please try again.")
+        raise HTTPException(status_code=502, detail="QuickBooks sync failed. Please try again.") from None
+    if not answered:
+        raise HTTPException(
+            status_code=502,
+            detail="QuickBooks is not answering. Check that QuickBooks and the Web Connector are open.",
+        )
+
+    if not _numbers_are_old(db, company_id):
+        return {"status": "ok", "message": "QuickBooks is connected. Your numbers are up to date.", "refreshing": False}
+    from app.api.webhooks import _queue_refresh
+    _queue_refresh(company_id)
+    return {"status": "ok", "message": "QuickBooks is connected. Refreshing your numbers.", "refreshing": True}
+
+
+def _numbers_are_old(db, company_id: str, minutes: int = 30) -> bool:
+    """True when the dashboard has no numbers yet, or they are over 30 minutes old."""
+    from app.scheduler.dashboard_snapshot import read_snapshot, snapshot_freshness
+
+    try:
+        snapshot = read_snapshot(db, company_id, "dashboard_summary")
+        return bool(snapshot_freshness((snapshot or {}).get("generated_at"), max_age_seconds=minutes * 60)["stale"])
+    except Exception:
+        return True
 
 
 # ── Report upload — desktop file watcher calls this when a new file is detected ─

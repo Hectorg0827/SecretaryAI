@@ -137,6 +137,21 @@ def test_leaderboard_anonymised_for_reps(env):
     assert client.get(f"/api/sales-ops/contests/{cid}/leaderboard", headers=auth("manager", company=B)).status_code == 404
 
 
+def test_returns_lower_the_contest_and_the_payout(env):
+    client, _, adapter = env
+    cid = _contest(client, payout_rule={"type": "rate", "rate": "0.10"}).json()["id"]
+    adapter.credits = [{"source_credit_memo_id": "9", "customer_id": "c1", "txn_date": (TODAY - timedelta(days=3)).isoformat(),
+                        "line_items": [{"item_id": "i1", "quantity": "8", "amount": "80.00"}]},
+                       {"source_credit_memo_id": "10", "customer_id": "stranger", "txn_date": TODAY.isoformat(),
+                        "line_items": [{"item_id": "i1", "quantity": "1", "amount": "500.00"}]}]
+    r = client.get(f"/api/sales-ops/contests/{cid}/leaderboard", headers=auth("manager"))
+    assert [row["value"] for row in r.json()["rows"]] == ["50.00", "20.00"]
+    r = client.post(f"/api/sales-ops/contests/{cid}/payouts/propose", headers=auth("manager"))
+    assert r.json()["total"] == "7.00"
+    adapter.fail.add("credits")
+    assert client.get(f"/api/sales-ops/contests/{cid}/leaderboard", headers=auth("manager")).status_code == 503
+
+
 def test_payout_requires_different_approver(env):
     client, db, _ = env
     cid = _contest(client).json()["id"]
@@ -300,7 +315,7 @@ def test_issue_reply_is_draft_and_wait(env):
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "pending_approval" and r.json()["sent"] is False
     drafts = db.tables["drafts"]
-    assert drafts[0]["action_type"] == "draft_customer_email" and drafts[0]["status"] == "pending"
+    assert drafts[0]["action_type"] == "email_reply" and drafts[0]["status"] == "pending"
     other = {**body, "account_ref": "c2"}
     assert client.post("/api/sales-ops/service/issues", json=other, headers=auth("sales_rep")).status_code == 403
 

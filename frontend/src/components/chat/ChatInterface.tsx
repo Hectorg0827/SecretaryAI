@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useDictation } from '../../hooks/useDictation';
 import { LionUIIcon } from '../lola/LionUIIcon';
 import { useChatStore } from '../../stores/chatStore';
 import { contextKey, type LolaContext } from '../../lib/lolaContext';
@@ -6,10 +7,16 @@ import { MessageBubble } from './MessageBubble';
 import { LolaOrb } from '../lola/LolaOrb';
 import { LolaGlyph } from '../lola/LolaGlyph';
 import { useLolaVoiceStore } from '../../stores/lolaVoiceStore';
-import { localeFor, useT, type TranslationKey } from '../../lib/i18n';
+import { localeFor, tl, useT, type TranslationKey } from '../../lib/i18n';
 import './lola-chat.css';
 
 const QUICK_PROMPTS: TranslationKey[] = ['chat.prompt1', 'chat.prompt2', 'chat.prompt3', 'chat.prompt4'];
+
+const WORKSPACE_ES: Record<string, string> = {
+  dashboard: 'panel', finance: 'finanzas', accounts: 'clientes', inventory: 'inventario', inbox: 'bandeja',
+  work: 'pendientes', logistics: 'logística', compliance: 'cumplimiento', insights: 'análisis', settings: 'configuración',
+};
+export const workspaceName = (workspace: string) => tl(workspace, WORKSPACE_ES[workspace] ?? workspace);
 
 export function ChatInterface({
   onBack, onClose, compact = false, context, initialHistoryOpen = false,
@@ -43,6 +50,9 @@ export function ChatInterface({
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
+
+  const addDictation = useCallback((text: string) => setInput((previous) => (previous ? `${previous} ${text}` : text).slice(0, 4000)), []);
+  const { listening, micError, toggle: toggleMicrophone } = useDictation(addDictation, stopSpeaking);
 
   const canReadAloud = typeof window !== 'undefined' &&
     'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
@@ -141,7 +151,7 @@ export function ChatInterface({
       )}
       {activeContext && activeContext.workspace !== 'home' && (
         <div className="lola-chat__context" role="status">
-          <span>{t('chat.viewing')} <strong>{activeContext.workspace}</strong>
+          <span>{t('chat.viewing')} <strong>{workspaceName(activeContext.workspace)}</strong>
             {activeContext.entity_label ? ` · ${activeContext.entity_label}` : ''}</span>
           <small>{t('chat.contextHint')}</small>
         </div>
@@ -170,10 +180,15 @@ export function ChatInterface({
           <label className="sr-only" htmlFor="lola-chat-input">{t('chat.messageLabel')}</label>
           <textarea id="lola-chat-input" value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKey}
             placeholder={t('chat.placeholder')} rows={2} maxLength={4000} disabled={isStreaming} />
+          <button type="button" onClick={toggleMicrophone} disabled={isStreaming} aria-pressed={listening}
+            aria-label={listening ? t('home.stopDictation') : t('home.startDictation')}>
+            <LionUIIcon kind={listening ? 'microphone-off' : 'microphone'} size={18} />
+          </button>
           <button type="button" onClick={() => handleSend()} disabled={!input.trim() || isStreaming} aria-label={t('chat.send')}>
             {isStreaming ? <LionUIIcon kind="loading" size={18} className="animate-spin" /> : <LionUIIcon kind="up" size={19} />}
           </button>
         </div>
+        {micError && <p role="alert" className="lola-chat__privacy">{micError}</p>}
         {canReadAloud && lastAnswer && !isStreaming && (
           <button type="button" className="lola-chat__read" onClick={() => {
             if (voiceStatus === 'speaking') stopSpeaking();

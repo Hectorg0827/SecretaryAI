@@ -9,6 +9,7 @@ Production fails closed with HTTP 503 when Redis is unreachable; the
 per-process fallback is used only for local DEBUG development.
 """
 import time
+import uuid
 import logging
 from collections import defaultdict, deque
 
@@ -52,7 +53,7 @@ class RedisRateLimiter:
             # Count remaining
             pipe.zcard(full_key)
             # Add current timestamp (score = timestamp, member = timestamp:random)
-            pipe.zadd(full_key, {f"{now}": now})
+            pipe.zadd(full_key, {f"{now}:{uuid.uuid4().hex}": now})
             # Set TTL so key auto-expires
             pipe.expire(full_key, self.window_seconds + 1)
             results = pipe.execute()

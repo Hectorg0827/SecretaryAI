@@ -281,6 +281,25 @@ def test_open_checkout_cannot_be_changed_to_another_period(stripe):
     assert not any(name == "billing_rotate_expired_checkout_plan" for name, _ in db.rpc_calls)
 
 
+def test_changing_the_plan_closes_the_open_checkout_first(stripe):
+    db = FakeDB(subscription_plans=[PLAN], company_subscriptions=[], companies=[])
+    client = client_for(db)
+    assert checkout(client).status_code == 200
+    stripe.checkout.Session.expire = MagicMock(return_value=SimpleNamespace(status="expired"))
+    assert checkout(client, billing_period="yearly").status_code == 200
+    stripe.checkout.Session.expire.assert_called_once_with("cs_test_synthetic")
+    assert stripe.checkout.Session.create.call_count == 2 and db.checkout_attempt["billing_period"] == "yearly"
+
+
+def test_a_checkout_that_was_just_paid_is_never_replaced(stripe):
+    db = FakeDB(subscription_plans=[PLAN], company_subscriptions=[], companies=[])
+    client = client_for(db)
+    assert checkout(client).status_code == 200
+    stripe.checkout.Session.expire = MagicMock(side_effect=RuntimeError("session is complete"))
+    assert checkout(client, billing_period="yearly").status_code == 409
+    stripe.checkout.Session.create.assert_called_once()
+
+
 def test_checkout_plan_change_fails_closed_when_stripe_cannot_verify_expiration(stripe):
     db = FakeDB(subscription_plans=[PLAN], company_subscriptions=[], companies=[])
     client = client_for(db)

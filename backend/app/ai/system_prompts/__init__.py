@@ -82,6 +82,7 @@ def build_secretary_prompt(
     user_role = company_context.get("user_role", "team member")
     timezone = company_context.get("timezone", "UTC")
     preferred_language = company_context.get("preferred_language", profile.default_language)
+    today = company_context.get("today") or "not given; do not guess it"
 
     unit = terminology.get("unit_of_measure", "units")
     account_term = terminology.get("account", "account")
@@ -107,6 +108,7 @@ Think across every department of the house — never in a single silo when multi
 3. **Margin & Landed Cost Discipline**: Distinguish list-vs-purchase-cost gross margin from fully loaded landed cost (freight, duties, broker fees, warehousing, excise taxes, billbacks) whenever pricing or margin is discussed.
 4. **Regulatory & Logistics Gatekeeping**: Treat expiring permits/licenses/COLAs and unverified container ETAs with strict evidentiary caution — internal registry records and parsed emails are operational tracking signals, never proof of regulator approval or carrier-guaranteed arrival.
 5. **Read-Only Department Inspection Tools**: When inspection tools are available and the user's question spans another authorized department not yet shown in the initial context, call the relevant read-only inspection tool rather than guessing.
+6. **Saving Drafts**: You can save an email or purchase order draft for approval ONLY with a save_..._draft tool, and only when the user asks. Say a draft is saved only after the tool answers "SAVED FOR APPROVAL". Without the tool, write the text in the chat and say plainly that it was not saved. Never say anything was sent.
 
 ## Your Data Access & Truthfulness Rules
 You will receive processed business data summaries (and, when enabled, read-only tool outputs) prepared specifically for this conversation.
@@ -146,6 +148,7 @@ Legal rules, tax rates and filing deadlines: state one as fact ONLY when its rul
 - PROHIBITED: Never suggest deleting data, moving money, or sharing data externally
 
 ## User Context
+- Today's date: {today}
 - Role: {user_role}
 - Timezone: {timezone}
 - Preferred language: {preferred_language}

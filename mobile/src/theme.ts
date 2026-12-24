@@ -45,3 +45,9 @@ export const SHADOW = {
     elevation: 3,
   },
 };
+
+/** A plain date (2026-12-24) is a local calendar day; read as UTC it shows the day before in the Americas. */
+export function localDay(value: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(value);
+}

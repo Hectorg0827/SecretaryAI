@@ -101,6 +101,13 @@ class FakeAdapter:
         return {"current_invoices": [i for i in self.invoices if current[0] <= i["date"] <= current[1]],
                 "prior_invoices": [], "items": self.items, "rep_field": "configured"}
 
+    credits: list = []
+
+    async def get_credit_memos_read_only(self, start, end):
+        if "credits" in self.fail:
+            raise ConnectionError("qb down")
+        return self.credits
+
     async def get_inventory_merged(self):
         if "inventory" in self.fail:
             raise ConnectionError("qb down")

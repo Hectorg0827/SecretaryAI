@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { api, FollowUpNote } from '../../lib/api';
 import { verifiedBriefingNotes } from '../../lib/sourceEvidence';
 import { Card, CardHeader } from '../ui/Card';
+import { isOverdue } from '../../lib/calendarDay';
 import { formatDate, tr, useT } from '../../lib/i18n';
 
 function NoteRow({
@@ -16,7 +17,7 @@ function NoteRow({
 }) {
   const { t, lang } = useT();
   const [marking, setMarking] = useState(false);
-  const overdue = note.due_date && !note.done && new Date(note.due_date) < new Date();
+  const overdue = !note.done && isOverdue(note.due_date);
 
   const markDone = async () => {
     setMarking(true);

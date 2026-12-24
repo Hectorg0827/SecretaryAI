@@ -40,7 +40,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
     <div className="bg-slate-900 text-white text-xs rounded-lg px-3 py-2 shadow-lg">
       <div className="font-medium mb-1">{label}</div>
       <div className="text-blue-300">{t('sales.tooltipRevenue', { amount: compactMoney(lang, payload[0]?.value ?? 0) })}</div>
-      <div className="text-slate-400">{t('sales.tooltipOrders', { count: payload[1]?.value ?? 0 })}</div>
+      <div className="text-slate-400">{t('sales.tooltipOrders', { count: payload[0]?.payload?.order_count ?? 0 })}</div>
     </div>
   );
 };

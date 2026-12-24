@@ -173,6 +173,13 @@ def configured_price_id(plan_id: str, billing_period: str) -> Optional[str]:
     return value
 
 
+def missing_price_settings() -> list[str]:
+    """Names of the Stripe price settings a public plan needs but does not have."""
+    return [f"STRIPE_PRICE_{plan_id.upper()}_{period.upper()}"
+            for plan_id, plan in PLANS.items() if plan.is_public
+            for period in ("monthly", "yearly") if configured_price_id(plan_id, period) is None]
+
+
 def plan_id_for_configured_price(price_id: str) -> Optional[str]:
     """Reverse lookup for webhooks: which plan does a configured price belong to?"""
     if not isinstance(price_id, str) or not price_id:
@@ -182,6 +189,21 @@ def plan_id_for_configured_price(price_id: str) -> Optional[str]:
             if configured_price_id(plan_id, period) == price_id:
                 return plan_id
     return None
+
+
+# Sold as names only: nothing in the product does these yet.
+_NOT_BUILT = frozenset({"multi_location", "api_access"})
+_SWITCHES = {"logistics_pipeline": "logistics_enabled", "purchasing": "logistics_enabled",
+             "compliance": "compliance_enabled", "computer_use": "computer_use_enabled"}
+
+
+def offered_features(plan: Plan) -> list[str]:
+    """What a plan can truthfully promise on this server today."""
+    from app.config import get_settings
+
+    settings = get_settings()
+    return [f for f in plan.features if f not in _NOT_BUILT
+            and (f not in _SWITCHES or getattr(settings, _SWITCHES[f], False) is True)]
 
 
 # ── Serialisation for the API ────────────────────────────────────────────────
@@ -199,7 +221,8 @@ def plan_payload(plan: Plan) -> dict:
         "max_skus": plan.max_skus,
         "max_locations": plan.max_locations,
         "entitlements": list(plan.features),
-        "entitlement_labels": [FEATURE_LABELS[f] for f in plan.features],
+        # Shown to buyers: only what works on this server.
+        "entitlement_labels": [FEATURE_LABELS[f] for f in offered_features(plan)],
         "is_public": plan.is_public,
         "sort_order": plan.sort_order,
     }

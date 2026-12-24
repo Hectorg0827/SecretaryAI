@@ -369,6 +369,17 @@ async def create_checkout_session(
             raise HTTPException(status_code=502, detail=_CHECKOUT_PROVIDER_FAILED) from exc
         if not changing_plan and previous_status == "open" and _https_url(reservation.get("checkout_url")):
             return {"checkout_url": reservation["checkout_url"], "session_id": previous_id}
+        if previous_status == "open":
+            # The owner changed their mind before paying. Stripe refuses to
+            # close a checkout that was just paid, so nobody can pay twice.
+            try:
+                previous_status = getattr(_stripe.checkout.Session.expire(previous_id), "status", None)
+            except Exception as exc:
+                log.error("Stripe checkout could not be closed")
+                raise HTTPException(
+                    status_code=409,
+                    detail="Your earlier checkout could not be closed. If you just paid, wait a minute and refresh this page.",
+                ) from exc
         if previous_status != "expired":
             raise HTTPException(status_code=409, detail="A checkout is already being processed. Please try again shortly.")
         rotated = _billing_rpc(db, "billing_rotate_expired_checkout_plan", {

@@ -9,7 +9,6 @@ import uuid
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
-from math import isfinite
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,7 +16,7 @@ from pydantic import BaseModel
 
 from app.connectors.errors import QuickBooksNotConnected
 from app.api.deps import get_adapter, get_db
-from app.connectors.unified_adapter import read_invoice_summaries
+from app.intelligence.net_sales import read_sales_documents
 from app.auth.rbac import get_current_user, require_permission, ROLE_PERMISSIONS
 from app.intelligence.account_health import score_account
 from app.intelligence.inventory_monitor import evaluate_inventory
@@ -31,10 +30,7 @@ from app.scheduler.dashboard_snapshot import (
     SnapshotDataInvalid,
     validate_dashboard_cached_payload,
     snapshot_freshness,
-    _invoice_amount,
-    _invoice_date,
     _row_value,
-    _billable_invoice_rows,
 )
 
 log = logging.getLogger(__name__)
@@ -198,6 +194,11 @@ async def get_dashboard_summary(
         # In-stock items not assessed because their sell rate was never measured
         "inventory_unassessed": (
             cached_payload.get("inventory_unassessed")
+            if ("view_inventory" in perms or has_view_all) else None
+        ),
+        # Products QuickBooks shows below zero; their counts need correcting.
+        "inventory_count_errors": (
+            cached_payload.get("inventory_count_errors")
             if ("view_inventory" in perms or has_view_all) else None
         ),
         # Financial figures visible to owner + manager only
@@ -512,9 +513,17 @@ async def get_sales_data(
 ):
     """Sales summary + per-day chart data for the requested period."""
     today = date.today()
+    # Two periods of exactly the same length, next to each other.
+    start = today - timedelta(days=days - 1)
+    prior_start = start - timedelta(days=days)
 
     try:
-        invoices = _billable_invoice_rows(await read_invoice_summaries(adapter, days))
+        documents = await read_sales_documents(adapter, prior_start, today)
+    except QuickBooksNotConnected:
+        raise
+    except ValueError as exc:
+        log.error("Malformed sales data")
+        raise HTTPException(status_code=503, detail="Sales source contains invalid financial data") from exc
     except Exception as exc:
         log.error("Sales data fetch failed")
         raise HTTPException(
@@ -522,71 +531,31 @@ async def get_sales_data(
             detail="Sales source unavailable; revenue and order counts not verified",
         ) from exc
 
-    daily: dict[str, dict] = defaultdict(lambda: {"revenue": 0.0, "order_count": 0})
-    account_revenue: dict[str, float] = defaultdict(float)
-    total_revenue = 0.0
-    order_count = 0
-
-    try:
-        for inv in invoices:
-            inv_date = _invoice_date(inv)
-            inv_total = _invoice_amount(inv)
-            customer_name = _row_value(inv, "customer_name", "")
-    
-            if inv_date:
-                d = str(inv_date)[:10]
-                daily[d]["revenue"] += inv_total
-                daily[d]["order_count"] += 1
-    
-            total_revenue += inv_total
-            order_count += 1
-            if customer_name:
-                account_revenue[customer_name] += inv_total
-        if not isfinite(total_revenue) or any(
-            not isfinite(value) for value in account_revenue.values()
-        ):
-            raise ValueError("Sales totals are not finite")
-    except (ValueError, TypeError, ArithmeticError) as exc:
-        log.error("Malformed current sales data")
-        raise HTTPException(
-            status_code=503,
-            detail="Sales source contains invalid financial data",
-        ) from exc
+    daily: dict[str, dict] = defaultdict(lambda: {"revenue": Decimal("0"), "order_count": 0})
+    account_revenue: dict[str, Decimal] = defaultdict(Decimal)
+    sales, prior_sales, order_count = Decimal("0"), Decimal("0"), 0
+    for document in documents:
+        if document.day < start:
+            prior_sales += document.amount
+            continue
+        entry = daily[document.day.isoformat()]
+        entry["revenue"] += document.amount
+        entry["order_count"] += document.is_order
+        sales += document.amount
+        order_count += document.is_order
+        if document.customer_name:
+            account_revenue[document.customer_name] += document.amount
+    total_revenue = float(sales)
 
     # Build chart data — fill every calendar day (empty days = 0)
     chart_data = []
-    for i in range(days - 1, -1, -1):
-        d = (today - timedelta(days=i)).isoformat()
-        chart_data.append({
-            "date":        d,
-            "revenue":     round(daily.get(d, {}).get("revenue", 0.0), 2),
-            "order_count": daily.get(d, {}).get("order_count", 0),
-        })
+    for i in range(days):
+        d = (start + timedelta(days=i)).isoformat()
+        entry = daily.get(d, {"revenue": 0, "order_count": 0})
+        chart_data.append({"date": d, "revenue": round(float(entry["revenue"]), 2),
+                           "order_count": entry["order_count"]})
 
-    # Prior-period comparison
-    vs_prior_pct = 0.0
-    try:
-        cutoff_str = (today - timedelta(days=days)).isoformat()
-        prior_invoices = _billable_invoice_rows(
-            await read_invoice_summaries(adapter, days * 2)
-        )
-        prior_total = 0.0
-        for inv in prior_invoices:
-            d = _invoice_date(inv).isoformat()
-            if d < cutoff_str:
-                prior_total += _invoice_amount(inv)
-        if not isfinite(prior_total):
-            raise ValueError("Prior sales total is not finite")
-        if prior_total > 0:
-            vs_prior_pct = round((total_revenue - prior_total) / prior_total * 100, 1)
-            if not isfinite(vs_prior_pct):
-                raise ValueError("Sales comparison is not finite")
-    except Exception as exc:
-        log.error("Prior-period sales data failed")
-        raise HTTPException(
-            status_code=503,
-            detail="Prior-period sales source unavailable; comparison not verified",
-        ) from exc
+    vs_prior_pct = round(float((sales - prior_sales) / prior_sales * 100), 1) if prior_sales > 0 else 0.0
 
     top_account = (
         max(account_revenue, key=lambda k: account_revenue[k])
@@ -608,6 +577,7 @@ async def get_sales_data(
 
 @router.get("/notes")
 async def list_notes(
+    account_name: Optional[str] = Query(None, min_length=1, max_length=300),
     user: dict = Depends(require_permission("view_own_accounts")),
     db=Depends(get_db),
 ):
@@ -622,6 +592,8 @@ async def list_notes(
         # follow-ups. Only the owning employee's records may be returned.
         if user.get("role") == "sales_rep":
             query = query.eq("user_id", user["sub"])
+        if account_name:
+            query = query.eq("account_name", account_name)
         result = query.order("created_at", desc=True).execute()
         return {"notes": result.data or []}
     except Exception as exc:

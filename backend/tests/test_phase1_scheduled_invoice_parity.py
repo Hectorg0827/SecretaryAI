@@ -26,6 +26,10 @@ class Adapter:
         ]
         self.get_orders_last_n_days = AsyncMock(
             side_effect=AssertionError("The strict item-line invoice reader must not be used"))
+        self.get_open_invoice_summaries = AsyncMock(return_value=[
+            SimpleNamespace(qb_id="OLD", customer_id="C-1", customer_name="Synthetic", status="open",
+                            date=date.today() - timedelta(days=400), balance=Decimal("900"),
+                            due_date=date.today() - timedelta(days=370))])
         self.get_inventory_merged = AsyncMock(return_value=[])
 
     async def get_invoice_summaries_last_n_days(self, days):
@@ -65,7 +69,8 @@ async def test_account_health_refresh_does_not_claim_missing_supabase_rows_are_u
 async def test_proactive_signals_use_header_only_invoice_evidence():
     adapter = Adapter()
     result = await _generate_for_company("company-1", adapter)
-    assert isinstance(result, list)
+    # An invoice unpaid for over a year is still in the feed.
+    assert [e["entity_id"] for e in result if e["event_type"] == "overdue_invoice"] == ["OLD"]
     adapter.get_orders_last_n_days.assert_not_awaited()
     assert adapter.summary_days == [90]
 
@@ -87,5 +92,5 @@ async def test_weekly_report_uses_header_only_and_verified_billable_invoices():
             period_end=today - timedelta(days=1))
     assert result["figures"]["sales_this_week"] == 100
     assert result["figures"]["invoices_this_week"] == 1
-    assert adapter.summary_days == [14]
+    assert max(adapter.summary_days) <= 14
     adapter.get_orders_last_n_days.assert_not_awaited()

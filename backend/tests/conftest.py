@@ -50,6 +50,18 @@ os.environ.setdefault("COMPLIANCE_ENABLED", "true")
 os.environ.setdefault("LOCAL_CONNECTOR_ENABLED", "true")
 
 
+# ─── Request limit ────────────────────────────────────────────────────────────
+# Thousands of test requests arrive from one address within a minute. Each test
+# gets its own allowance; the limiter's behaviour is covered in
+# tests/test_rate_limit_counts.py.
+@pytest.fixture(autouse=True)
+def _fresh_request_allowance(monkeypatch):
+    from app.middleware import rate_limit
+
+    prefix = os.urandom(6).hex()
+    monkeypatch.setattr(rate_limit, "KEY_PREFIX", f"rl-test-{prefix}")
+
+
 # ─── Paywall ──────────────────────────────────────────────────────────────────
 #
 # The paid routers in app/main.py are gated behind require_active_subscription.

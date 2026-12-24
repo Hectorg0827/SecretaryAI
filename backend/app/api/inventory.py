@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import get_adapter
 from app.auth.rbac import require_permission
-from app.intelligence.inventory_monitor import InventoryStatus, evaluate_inventory
+from app.intelligence.inventory_monitor import InventoryStatus, count_needs_checking, evaluate_inventory
 from app.intelligence.demand_forecasting import forecast_product
 
 log = logging.getLogger(__name__)
@@ -17,7 +17,7 @@ def _inventory_status(item: dict) -> InventoryStatus:
     """Keep missing velocity distinct from a measured zero and retain fractions."""
     try:
         qty = Decimal(str(item.get("total_qty")))
-        if not qty.is_finite() or qty < 0:
+        if not qty.is_finite():
             raise ValueError
         rate = None
         if item.get("weekly_sell_rate_observed") is True:
@@ -33,6 +33,13 @@ def _inventory_status(item: dict) -> InventoryStatus:
         warehouse_2_qty=0,
         weekly_sell_rate=rate if rate is not None else Decimal(0),
     )
+    if qty < 0:
+        # One wrong count must not hide every other product.
+        status.status = "unassessed"
+        status.needs_po = False
+        status.weeks_remaining = None
+        status.message = "Count needs checking: QuickBooks shows less than zero in stock."
+        return status
     if rate is None and qty > 0:
         status.status = "unassessed"
         status.needs_po = False
@@ -87,6 +94,7 @@ async def list_inventory(
             "reorder_point":  item.get("reorder_point"),
             "unit_price":     item.get("unit_price", 0),
             "purchase_cost":  item.get("purchase_cost", 0) if can_view_cost else None,
+            "count_needs_checking": count_needs_checking(item.get("total_qty")),
             "weekly_sell_rate_observed": item.get("weekly_sell_rate_observed") is True,
             "stock_status":   status.status,               # was `status`
             "weeks_remaining": float(status.weeks_remaining) if status.weeks_remaining is not None else None,

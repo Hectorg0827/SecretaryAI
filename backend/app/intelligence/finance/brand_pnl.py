@@ -122,24 +122,28 @@ def build_brand_pnl(margin_report: Mapping[str, Any], allocation_model: Any) -> 
             "driver": driver, "explanation": f"{pool['label']}: {DRIVERS[driver]}.",
         })
 
-    out_rows = []
+    out_rows, unknown = [], []
     totals = {"net_revenue": ZERO, "gross_margin": ZERO, "allocated_costs": ZERO, "brand_profit": ZERO}
     for b, r in brands.items():
         allocated = sum(allocations[b].values(), ZERO)
         profit = r["_margin"] - allocated
+        # No product of this brand has a cost in QuickBooks: the profit is
+        # unknown. Showing minus the shared costs would call it a loss.
+        known = bool(r["_costed"]) or not r["_net"]
         totals["net_revenue"] += r["_net"]
         totals["gross_margin"] += r["_margin"]
         totals["allocated_costs"] += allocated
         totals["brand_profit"] += profit
+        unknown += [] if known else [b]
         out_rows.append({
             "brand": b, "net_revenue": money(r["_net"]), "cost_of_goods": money(r["_cogs"]),
             "gross_margin": money(r["_margin"]), "gross_margin_pct": r["gross_margin_pct"],
             "cost_coverage_pct": r["cost_coverage_pct"],
             "allocations": {k: money(v) for k, v in allocations[b].items()},
             "allocated_costs": money(allocated),
-            "brand_profit": money(profit),
+            "brand_profit": money(profit) if known else None,
             "brand_profit_pct": pct(profit, r["_costed"]) if r["_costed"] else None,
-            "_profit": profit,
+            "_profit": profit if known else ZERO,
         })
     out_rows.sort(key=lambda r: (-r["_profit"], r["brand"].casefold()))
     for r in out_rows:
@@ -154,8 +158,9 @@ def build_brand_pnl(margin_report: Mapping[str, Any], allocation_model: Any) -> 
         "unallocated": unallocated,
         "rows": out_rows,
         "totals": {k: money(v) for k, v in totals.items()},
+        "brands_without_cost": sorted(unknown),
         "cost_basis": margin_report.get("cost_basis"),
-        "exceptions": list(margin_report.get("exceptions") or []),
+        "exceptions": list(margin_report.get("exceptions") or []) + (["brand_costs_missing"] if unknown else []),
         "notes": [
             "Brand profit = gross margin minus the cost pools your company entered for this period.",
             "Cost pools are your own estimates; Lion BI does not read payroll or rent.",

@@ -13,21 +13,18 @@ Log lines are constant events (tenant IDs and provider errors stay out).
 """
 import logging
 from datetime import date, datetime, timedelta, timezone
-from math import isfinite
+from decimal import Decimal
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import get_settings
-from app.connectors.unified_adapter import read_invoice_summaries
+from app.intelligence.net_sales import read_sales_documents
 from app.ai.model_router import model_for
 from app.ai.switchboard import Switchboard
 from app.scheduler.dashboard_snapshot import (
     SnapshotReadUnavailable,
     _invoice_amount,
-    _invoice_date,
-    _billable_invoice_rows,
-    _row_value,
     compute_dashboard_payload,
     store_snapshot,
 )
@@ -124,36 +121,27 @@ async def collect_weekly_figures(adapter, *, period_start: date, period_end: dat
     prior_start = period_start - timedelta(days=7)
     try:
         dashboard = await compute_dashboard_payload(adapter)
-        invoices = _billable_invoice_rows(await read_invoice_summaries(adapter, 14))
+        documents = await read_sales_documents(adapter, prior_start, period_end)
 
-        sales = {"this": 0.0, "prior": 0.0}
+        sales = {"this": Decimal("0"), "prior": Decimal("0")}
         counts = {"this": 0, "prior": 0}
-        by_customer: dict[str, float] = {}
-        for inv in invoices:
-            when = _invoice_date(inv)
-            amount = _invoice_amount(inv)
-            if period_start <= when <= period_end:
-                bucket = "this"
-                name = str(_row_value(inv, "customer_name", "") or "").strip()
-                if name:
-                    by_customer[name] = by_customer.get(name, 0.0) + amount
-            elif prior_start <= when < period_start:
-                bucket = "prior"
-            else:
-                continue
-            sales[bucket] += amount
-            counts[bucket] += 1
-        if not all(isfinite(v) for v in sales.values()):
-            raise ValueError("Weekly sales total is not finite")
+        by_customer: dict[str, Decimal] = {}
+        for document in documents:
+            bucket = "this" if document.day >= period_start else "prior"
+            if bucket == "this" and document.customer_name:
+                name = document.customer_name
+                by_customer[name] = by_customer.get(name, Decimal("0")) + document.amount
+            sales[bucket] += document.amount
+            counts[bucket] += document.is_order
 
         accounts = dashboard["accounts"]
         alerts = dashboard["inventory_alerts"]
         critical = [a for a in alerts if a.get("stock_status") in ("critical", "out_of_stock")]
         low = [a for a in alerts if a.get("stock_status") == "low"]
         figures = WeeklyFiguresV1(
-            sales_this_week=round(sales["this"], 2),
+            sales_this_week=round(float(sales["this"]), 2),
             invoices_this_week=counts["this"],
-            sales_prior_week=round(sales["prior"], 2),
+            sales_prior_week=round(float(sales["prior"]), 2),
             invoices_prior_week=counts["prior"],
             sales_30d=dashboard["sales_30d"],
             accounts_total=accounts["total"],
@@ -172,7 +160,7 @@ async def collect_weekly_figures(adapter, *, period_start: date, period_end: dat
     top_accounts = sorted(by_customer.items(), key=lambda kv: kv[1], reverse=True)[:_TOP_ACCOUNTS]
     return {
         "figures": figures,
-        "top_accounts": [(name, round(total, 2)) for name, total in top_accounts],
+        "top_accounts": [(name, round(float(total), 2)) for name, total in top_accounts],
         "critical_items": [str(a.get("product_name") or "") for a in critical[:_TOP_STOCK_ITEMS]],
         "low_items": [str(a.get("product_name") or "") for a in low[:_TOP_STOCK_ITEMS]],
     }

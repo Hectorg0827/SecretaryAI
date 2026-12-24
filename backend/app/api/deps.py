@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException
 from app.auth.rbac import get_current_user
 from app.config import get_settings
 from app.utils.encryption import decrypt, encrypt
+from app.utils.steady_db import steady
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ def get_db():
     if _db_client is None:
         from supabase import create_client
         settings = get_settings()
-        _db_client = create_client(settings.supabase_url, settings.supabase_service_role_key)
+        _db_client = steady(create_client(settings.supabase_url, settings.supabase_service_role_key))
     return _db_client
 
 

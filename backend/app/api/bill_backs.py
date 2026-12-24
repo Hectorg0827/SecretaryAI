@@ -310,17 +310,21 @@ def read_claim(claim_id: UUID, user: dict = Depends(viewer), db=Depends(get_db))
             "payments": [{"method": p["method"], "amount": _money(p["amount"]), "reference": p["reference"], "received_on": p["received_on"]} for p in paid]}
 
 
+async def _received(adapter, claim: dict) -> list[dict]:
+    try:
+        return await adapter.get_supplier_money_received(core.day(claim["sent_on"]) - timedelta(days=7))
+    except Exception:
+        log.warning("Supplier payments unavailable")
+        raise HTTPException(status_code=503, detail="QuickBooks could not be read. You can record the payment yourself") from None
+
+
 @router.get("/claims/{claim_id}/payments")
 async def find_payments(claim_id: UUID, user: dict = Depends(settler), db=Depends(get_db), adapter=Depends(get_adapter)):
     """Credits and checks in QuickBooks that look like payment of this bill back."""
     claim = _guard(lambda: service.claim(db, user["company_id"], str(claim_id)))
     if not claim.get("sent_on"):
         return {"matches": []}
-    try:
-        received = await adapter.get_supplier_money_received(core.day(claim["sent_on"]) - timedelta(days=7))
-    except Exception:
-        log.warning("Supplier payments unavailable")
-        raise HTTPException(status_code=503, detail="QuickBooks could not be read. You can record the payment yourself") from None
+    received = await _received(adapter, claim)
     return {"matches": _guard(lambda: service.suggested_payments(db, user["company_id"], claim, received))}
 
 
@@ -352,12 +356,21 @@ def supplier_reply(claim_id: UUID, body: ReplyIn, user: dict = Depends(editor), 
 
 
 @router.post("/claims/{claim_id}/payment")
-def record_payment(claim_id: UUID, body: SettleIn, user: dict = Depends(settler), db=Depends(get_db)):
+async def record_payment(claim_id: UUID, body: SettleIn, user: dict = Depends(settler), db=Depends(get_db), adapter=Depends(get_adapter)):
     if body.received_on > service.today():
         raise HTTPException(status_code=422, detail="The date cannot be in the future")
+    source_total = None
+    if body.quickbooks_id:
+        # Read the document again: its value comes from QuickBooks, never from the form.
+        claim = _guard(lambda: service.claim(db, user["company_id"], str(claim_id)))
+        received = await _received(adapter, claim) if claim.get("sent_on") else []
+        found = next((r for r in received if r["kind"] == body.method and r["id"] == body.quickbooks_id), None)
+        source_total = core.dec(found["amount"]) if found else None
+        if source_total is None:
+            raise HTTPException(status_code=409, detail="That credit or check was not found in QuickBooks. Look for payments again")
     return _guard(lambda: service.settle(
         db, user["company_id"], user["sub"], str(claim_id), method=body.method, amount=body.amount, reference=_clean(body.reference) or "",
-        received_on=body.received_on, final=body.final, source_id=body.quickbooks_id))
+        received_on=body.received_on, final=body.final, source_id=body.quickbooks_id, source_total=source_total))
 
 
 @router.post("/claims/{claim_id}/close")

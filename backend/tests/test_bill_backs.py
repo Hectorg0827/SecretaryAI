@@ -89,6 +89,10 @@ class DB:
                 raise RuntimeError("BILL_BACK_NOT_OPEN")
             if total > Decimal(c["claimed_amount"]):
                 raise RuntimeError("BILL_BACK_TOO_MUCH")
+            if args["p_source_id"]:
+                used = sum(Decimal(s["amount"]) for s in self.tables.get("bill_back_settlements", []) if s["source_id"] == args["p_source_id"])
+                if used + Decimal(args["p_amount"]) > Decimal(args["p_source_total"]):
+                    raise RuntimeError("BILL_BACK_SOURCE_USED")
             c.update(received_amount=str(total), status="paid" if total == Decimal(c["claimed_amount"]) else "short_paid" if args["p_final"] else "part_paid")
             self.tables.setdefault("bill_back_settlements", []).append({
                 "id": str(next(self.ids)), "company_id": A, "claim_id": c["id"], "method": args["p_method"], "amount": args["p_amount"],
@@ -194,9 +198,12 @@ def test_send_match_and_settle(world):
     found = world.web.get(path + "/payments").json()["matches"]
     assert {(m["id"], m["amount"], m["strong"]) for m in found} == {("VC9", "100.00", True), ("D1", "60.00", True)}
     pay = {"method": "check", "amount": "60.00", "reference": "77", "received_on": TODAY.isoformat(), "quickbooks_id": "D1"}
+    more = world.web.post(path + "/payment", json={**pay, "amount": "61.00"})
+    assert more.status_code == 409 and "that much left" in more.json()["detail"]
+    assert world.web.post(path + "/payment", json={**pay, "quickbooks_id": "made-up"}).status_code == 409
     assert world.web.post(path + "/payment", json=pay).json()["status"] == "part_paid"
     assert "D1" not in [m["id"] for m in world.web.get(path + "/payments").json()["matches"]]
-    assert world.web.post(path + "/payment", json={**pay, "amount": "40.01", "reference": "78"}).status_code == 409
+    assert world.web.post(path + "/payment", json={**pay, "amount": "40.01", "reference": "78", "quickbooks_id": None}).status_code == 409
     assert world.web.get(BASE).json()["owed"] == "40.00"
     assert world.web.post(path + "/close", json={"reason": "They took freight off"}).json()["status"] == "short_paid"
     assert world.web.post(path + "/cancel", json={"reason": "too late"}).status_code == 409
@@ -310,3 +317,12 @@ def test_quickbooks_online_reads_supplier_checks_and_credits():
     rows = asyncio.run(qb.get_vendor_deposits_read_only(date(2026, 11, 1)))
     assert [(r["source_id"], r["vendor_name"], r["total"], r["reference"]) for r in rows] == [("7-1", "Bodega", Decimal("55.1"), "901")]
     assert asked == [("Deposit", "TxnDate >= '2026-11-01'")]
+
+
+def test_no_claim_is_made_while_brand_lists_cannot_be_read(world):
+    arrange(world)
+    world.adapter.get_item_brand_hints = AsyncMock(side_effect=RuntimeError("down"))
+    refused = world.web.post(BASE + "/claims", json={"promotion_id": promo("p1")["id"]})
+    assert refused.status_code == 409 and "too low" in refused.json()["detail"] and not world.db.tables.get("bill_back_claims")
+    world.db.tables["brand_promotions"][0].update(brand=None, item_ids=["I1"])  # exact products need no brand list
+    assert world.web.post(BASE + "/claims", json={"promotion_id": promo("p1")["id"]}).status_code == 200

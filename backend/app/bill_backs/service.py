@@ -123,6 +123,9 @@ def measure(ds, arrangement: dict, promo: Optional[dict], *, start: date, end: d
     """Cases, sales and the amount due, straight from the QuickBooks invoices in ``ds``."""
     if start < ds.window_start:
         raise BillBackError("This period is older than the sales history Lion BI can read")
+    lost = {"brand_overrides_unavailable", "brand_hints_unavailable"} & set(ds.gaps)
+    if brand and lost:
+        raise BillBackError("The list of which products belong to each brand could not be read, so the amount could be too low. Try again later")
     terms = terms_for(arrangement, promo)
     lines = core.evidence(ds, start=start, end=end, item_ids=item_ids, brand=brand)
     cases, net = core.totals(lines)
@@ -180,6 +183,7 @@ def sent_values(current: dict, sent_on: date) -> dict:
 
 _SETTLE_ERRORS = {
     "BILL_BACK_TOO_MUCH": "That is more than the amount still owed",
+    "BILL_BACK_SOURCE_USED": "This credit or check does not have that much left. Part of it was already used on another bill back",
     "BILL_BACK_NOT_OPEN": "Mark this bill back as sent before recording a payment",
     "BILL_BACK_NOT_FOUND": "Bill back not found",
     "bill_back_settlements_once": "This credit or check was already recorded on this bill back",
@@ -187,11 +191,12 @@ _SETTLE_ERRORS = {
 
 
 def settle(db, company_id: str, actor: str, claim_id: str, *, method: str, amount: Decimal, reference: str, received_on: date,
-           final: bool, source_id: Optional[str] = None) -> dict:
+           final: bool, source_id: Optional[str] = None, source_total: Optional[Decimal] = None) -> dict:
     try:
         result = db.rpc("settle_bill_back_claim", {
             "p_company_id": company_id, "p_claim_id": claim_id, "p_actor": actor, "p_method": method, "p_amount": str(amount),
             "p_reference": reference, "p_received_on": received_on.isoformat(), "p_final": final, "p_source_id": source_id,
+            "p_source_total": None if source_total is None else str(source_total),
         }).execute().data
     except Exception as exc:
         for code, text in _SETTLE_ERRORS.items():

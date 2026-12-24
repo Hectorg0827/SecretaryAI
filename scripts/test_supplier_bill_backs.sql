@@ -49,4 +49,12 @@ BEGIN
      OR has_column_privilege('service_role','public.bill_back_claims','received_amount','UPDATE')
      OR has_table_privilege('service_role','public.bill_back_settlements','INSERT') THEN RAISE EXCEPTION 'claim money is writable outside its function'; END IF;
 END $c$;
+-- One $80 credit across two claims: the second can only take what is left.
+INSERT INTO bill_back_claims(id,company_id,claim_number,supplier_ref,title,period_start,period_end,settlement_method,terms,evidence,cases,claimed_amount,status,sent_on)
+ SELECT ('88888888-8888-4888-8888-88888888885'||n)::uuid,'88888888-8888-4888-8888-888888888801','BB-000000F'||n,'Bodega','P'||n,'2026-10-01','2026-10-31','credit','{}','[]',40,100,'sent','2026-11-05' FROM generate_series(1,2) n;
+SELECT pg_temp.expect_error($$SELECT settle_bill_back_claim('88888888-8888-4888-8888-888888888801','88888888-8888-4888-8888-888888888851','88888888-8888-4888-8888-888888888811','credit',100,'CM8','2026-12-01',false,'VC8',80)$$,'more than the credit');
+SELECT pg_temp.expect_error($$SELECT settle_bill_back_claim('88888888-8888-4888-8888-888888888801','88888888-8888-4888-8888-888888888851','88888888-8888-4888-8888-888888888811','credit',10,'CM8','2026-12-01',false,'VC8')$$,'credit of unknown value');
+SELECT settle_bill_back_claim('88888888-8888-4888-8888-888888888801','88888888-8888-4888-8888-888888888851','88888888-8888-4888-8888-888888888811','credit',50,'CM8','2026-12-01',false,'VC8',80);
+SELECT pg_temp.expect_error($$SELECT settle_bill_back_claim('88888888-8888-4888-8888-888888888801','88888888-8888-4888-8888-888888888852','88888888-8888-4888-8888-888888888811','credit',50,'CM8','2026-12-01',false,'VC8',80)$$,'credit used twice');
+SELECT settle_bill_back_claim('88888888-8888-4888-8888-888888888801','88888888-8888-4888-8888-888888888852','88888888-8888-4888-8888-888888888811','credit',30,'CM8','2026-12-01',false,'VC8',80);
 ROLLBACK;

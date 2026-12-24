@@ -90,13 +90,15 @@ CREATE INDEX IF NOT EXISTS idx_bill_back_settlements_source
 
 CREATE OR REPLACE FUNCTION settle_bill_back_claim(
     p_company_id UUID, p_claim_id UUID, p_actor UUID, p_method TEXT, p_amount NUMERIC,
-    p_reference TEXT, p_received_on DATE, p_final BOOLEAN, p_source_id TEXT DEFAULT NULL
+    p_reference TEXT, p_received_on DATE, p_final BOOLEAN, p_source_id TEXT DEFAULT NULL,
+    p_source_total NUMERIC DEFAULT NULL
 ) RETURNS JSONB
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
 DECLARE
     c bill_back_claims%ROWTYPE;
     due NUMERIC(14,2);
     total NUMERIC(14,2);
+    used NUMERIC(14,2);
     next_status TEXT;
 BEGIN
     IF p_final IS NULL OR p_amount IS NULL OR p_amount <> round(p_amount, 2) THEN
@@ -117,8 +119,19 @@ BEGIN
     IF total > c.claimed_amount THEN
         RAISE EXCEPTION 'BILL_BACK_TOO_MUCH' USING ERRCODE = '22003';
     END IF;
-    -- One credit can cover several claims, but never for more than it is worth;
-    -- the API checks its value. Here the same document counts once per claim.
+    -- One credit or check can cover several claims, but never for more than it
+    -- is worth. The lock makes two people using it at once wait for each other.
+    IF p_source_id IS NOT NULL THEN
+        IF p_source_total IS NULL OR p_source_total <= 0 THEN
+            RAISE EXCEPTION 'BILL_BACK_INVALID' USING ERRCODE = '22023';
+        END IF;
+        PERFORM pg_advisory_xact_lock(hashtextextended(p_company_id::TEXT || ':' || p_method || ':' || p_source_id, 0));
+        SELECT COALESCE(sum(amount), 0) INTO used FROM bill_back_settlements
+            WHERE company_id = p_company_id AND method = p_method AND source_id = p_source_id;
+        IF used + p_amount > p_source_total THEN
+            RAISE EXCEPTION 'BILL_BACK_SOURCE_USED' USING ERRCODE = '22003';
+        END IF;
+    END IF;
     INSERT INTO bill_back_settlements(company_id, claim_id, method, amount, reference, source_id, received_on, recorded_by)
         VALUES (p_company_id, p_claim_id, p_method, p_amount, btrim(p_reference), p_source_id, p_received_on, p_actor);
     next_status := CASE WHEN total >= c.claimed_amount THEN 'paid'
@@ -151,6 +164,6 @@ GRANT SELECT, INSERT ON bill_back_claims TO service_role;
 -- What was claimed and why cannot be rewritten afterwards.
 GRANT UPDATE (status, status_note, sent_on, expected_by, approved_amount, updated_at) ON bill_back_claims TO service_role;
 GRANT SELECT ON bill_back_settlements TO service_role;
-REVOKE ALL ON FUNCTION settle_bill_back_claim(UUID, UUID, UUID, TEXT, NUMERIC, TEXT, DATE, BOOLEAN, TEXT)
+REVOKE ALL ON FUNCTION settle_bill_back_claim(UUID, UUID, UUID, TEXT, NUMERIC, TEXT, DATE, BOOLEAN, TEXT, NUMERIC)
     FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION settle_bill_back_claim(UUID, UUID, UUID, TEXT, NUMERIC, TEXT, DATE, BOOLEAN, TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION settle_bill_back_claim(UUID, UUID, UUID, TEXT, NUMERIC, TEXT, DATE, BOOLEAN, TEXT, NUMERIC) TO service_role;

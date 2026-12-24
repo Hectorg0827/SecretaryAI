@@ -280,7 +280,7 @@ async def get_setup_guidance(
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid screenshot data.")
 
-    client = Switchboard(user["company_id"])
+    client = Switchboard(user["company_id"], user.get("sub"))
 
     prompt = f"""You are helping a small business owner connect QuickBooks Desktop to SecretaryAI.
 They are non-technical. Look at their screen and give them one clear, friendly instruction.

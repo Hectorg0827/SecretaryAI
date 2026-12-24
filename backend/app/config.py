@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     ai_usage_tracking_enabled: bool = True
     # Per company, per calendar month (UTC), in US dollars. 0 = no limit. A row
     # in ai_spending_limits overrides it for one company.
-    ai_monthly_limit_usd: Decimal = Decimal("200")
+    ai_monthly_limit_usd: Decimal = Decimal("175")
     # Comma-separated company ids whose owner also sees AI cost in dollars.
     # Everyone else sees only the share of the allowance used.
     ai_cost_visible_company_ids: str = ""

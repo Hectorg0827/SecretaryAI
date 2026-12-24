@@ -74,15 +74,18 @@ class _Stream:
             except Exception:
                 raw = None
             if raw is not None:
-                usage.record(company_id=self._company, task=self._task, provider=self._provider,
+                usage.record(company_id=self._company, user_id=self._messages.user_id(), task=self._task, provider=self._provider,
                              model=self._kwargs["model"], usage=usage.token_usage(raw))
 
 
 class _Messages:
-    def __init__(self, company_id: Optional[str], reuse_connection: bool):
-        self._company_id = company_id
+    def __init__(self, company_id: Optional[str], user_id: Optional[str], reuse_connection: bool):
+        self._company_id, self._user_id = company_id, user_id
         self._reuse = reuse_connection
         self._clients: dict[str, Any] = {}
+
+    def user_id(self) -> Optional[str]:
+        return self._user_id or usage.current_user()
 
     async def prepare(self, task: str, model: str) -> tuple[Optional[str], str, Any]:
         company_id = self._company_id or usage.current_company()
@@ -98,7 +101,7 @@ class _Messages:
     async def create(self, *, task: str, **kwargs: Any) -> Any:
         company_id, provider, client = await self.prepare(task, kwargs["model"])
         response = await client.messages.create(**kwargs)
-        usage.record(company_id=company_id, task=task, provider=provider, model=kwargs["model"],
+        usage.record(company_id=company_id, user_id=self.user_id(), task=task, provider=provider, model=kwargs["model"],
                      usage=usage.token_usage(getattr(response, "usage", None)))
         return response
 
@@ -109,9 +112,12 @@ class _Messages:
 class Switchboard:
     """
     company_id: who pays. Leave it out inside a ``with ai_company(...)`` block.
+    user_id: who asked, when a person did. Only used for their own meter.
     reuse_connection: keep one connection open. Only for code that always runs
     on the web server's event loop; scheduled jobs start a new loop each time.
     """
 
-    def __init__(self, company_id: Optional[str] = None, *, reuse_connection: bool = False):
-        self.messages = _Messages(str(company_id) if company_id else None, reuse_connection)
+    def __init__(self, company_id: Optional[str] = None, user_id: Optional[str] = None, *,
+                 reuse_connection: bool = False):
+        self.messages = _Messages(str(company_id) if company_id else None,
+                                  str(user_id) if user_id else None, reuse_connection)

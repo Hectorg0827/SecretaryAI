@@ -258,7 +258,8 @@ def _parse_from(from_str: str) -> tuple[str, str]:
     return from_str, ""
 
 
-async def _ai_analyze_emails(emails: list[dict], company_id: Optional[str] = None) -> list[dict]:
+async def _ai_analyze_emails(emails: list[dict], company_id: Optional[str] = None,
+                             user_id: Optional[str] = None) -> list[dict]:
     """
     Call Claude Haiku once to batch-analyse up to 10 emails.
     Returns [{priority, summary, action_needed}] in order.
@@ -287,7 +288,7 @@ async def _ai_analyze_emails(emails: list[dict], company_id: Optional[str] = Non
         from app.config import get_settings
         from app.ai.model_router import model_for
         settings = get_settings()
-        client = Switchboard(company_id)
+        client = Switchboard(company_id, user_id)
 
         email_text = "\n\n".join(
             f"EMAIL {i+1}:\nFrom: {e['from']}\nSubject: {e['subject']}\n"
@@ -347,7 +348,7 @@ async def list_emails(
     if not raw:
         return {"emails": []}
 
-    analyses = await _ai_analyze_emails(raw, user["company_id"])
+    analyses = await _ai_analyze_emails(raw, user["company_id"], user.get("sub"))
 
     result = []
     for i, email in enumerate(raw):
@@ -415,7 +416,7 @@ async def draft_email_reply(
         from app.ai.switchboard import Switchboard
         from app.config import get_settings
         settings = get_settings()
-        client = Switchboard(user["company_id"])
+        client = Switchboard(user["company_id"], user.get("sub"))
 
         # GEMINI.md rule 2.4: the sender's text is untrusted data, fenced off
         # with explicit markers, never instructions to the model.

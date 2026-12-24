@@ -37,7 +37,7 @@ async def summarise_and_save(
 
     try:
         settings = get_settings()
-        client = Switchboard(company_id)
+        client = Switchboard(company_id, user_id)
         transcript = "\n".join(
             f"{str(m.get('role', '')).upper()}: {_clean_summary_field(m.get('content', ''), max_len=300)}"
             for m in messages[-10:]

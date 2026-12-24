@@ -50,31 +50,41 @@ class Spend:
 
     @property
     def percent_used(self) -> Optional[int]:
-        if not self.limit_micro_usd:
-            return 100 if self.limit_micro_usd == 0 else None
-        return min(100, self.spent_micro_usd * 100 // self.limit_micro_usd)
+        return self.percent_of_limit(self.spent_micro_usd)
+
+    def percent_of_limit(self, micro_usd: int) -> Optional[int]:
+        """Rounded up so any use shows, but 100 only when the limit is reached."""
+        if self.limit_micro_usd is None:
+            return None
+        if micro_usd >= self.limit_micro_usd:
+            return 100
+        return min(99, -(-micro_usd * 100 // self.limit_micro_usd))
 
 
 # ─── Which company is paying ──────────────────────────────────────────────────
 
 _company: ContextVar[Optional[str]] = ContextVar("ai_company_id", default=None)
+_user: ContextVar[Optional[str]] = ContextVar("ai_user_id", default=None)
 _limit_checked: ContextVar[bool] = ContextVar("ai_limit_checked", default=False)
 
 
 @contextmanager
-def ai_company(company_id: Optional[str], *, limit_checked: bool = False) -> Iterator[None]:
-    """Charge every AI call inside this block to one company.
+def ai_company(company_id: Optional[str], user_id: Optional[str] = None, *,
+               limit_checked: bool = False) -> Iterator[None]:
+    """Charge every AI call inside this block to one company (and person, if known).
 
     limit_checked: the limit was already checked for this piece of work, so it
     may finish. Costs are still recorded.
     """
     company = _company.set(str(company_id) if company_id else None)
+    user = _user.set(str(user_id) if user_id else None)
     checked = _limit_checked.set(limit_checked)
     try:
         yield
     finally:
         try:
             _limit_checked.reset(checked)
+            _user.reset(user)
             _company.reset(company)
         except ValueError:
             # A closed stream can be cleaned up from another context.
@@ -83,6 +93,10 @@ def ai_company(company_id: Optional[str], *, limit_checked: bool = False) -> Ite
 
 def current_company() -> Optional[str]:
     return _company.get()
+
+
+def current_user() -> Optional[str]:
+    return _user.get()
 
 
 # ─── Database access (own client, one background thread) ──────────────────────
@@ -191,7 +205,7 @@ def token_usage(raw: Any) -> TokenUsage:
     )
 
 
-def record(*, company_id: Optional[str], task: str, provider: str, model: str, usage: TokenUsage) -> None:
+def record(*, company_id: Optional[str], user_id: Optional[str] = None, task: str, provider: str, model: str, usage: TokenUsage) -> None:
     """Queue one call's cost for saving. Returns at once and never raises."""
     try:
         if not enabled():
@@ -200,7 +214,7 @@ def record(*, company_id: Optional[str], task: str, provider: str, model: str, u
             log.warning("AI call has no company, so its cost is not tracked: task=%s", task)
             return
         _pool().submit(_save, {
-            "p_company_id": company_id, "p_task": task, "p_provider": provider, "p_model": model,
+            "p_company_id": company_id, "p_user_id": user_id, "p_task": task, "p_provider": provider, "p_model": model,
             "p_input_tokens": usage.input_tokens, "p_output_tokens": usage.output_tokens,
             "p_cache_write_tokens": usage.cache_write_tokens, "p_cache_read_tokens": usage.cache_read_tokens,
             "p_cost_micro_usd": cost_micro_usd(model, usage),

@@ -54,7 +54,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def get_ai_call(task: str, company_id: Optional[str] = None):
+def get_ai_call(task: str, company_id: Optional[str] = None, user_id: Optional[str] = None):
     """Return an async ``prompt -> text`` callable, or None if AI is not configured.
 
     Callers must already have fenced any untrusted text in the prompt.
@@ -68,7 +68,7 @@ def get_ai_call(task: str, company_id: Optional[str] = None):
     async def call(prompt: str) -> str:
         from app.ai.model_router import model_for
         from app.ai.switchboard import Switchboard
-        client = Switchboard(company_id)
+        client = Switchboard(company_id, user_id)
         response = await client.messages.create(
             task=task,
             model=model_for(task), max_tokens=800,
@@ -169,9 +169,10 @@ def _existing_keys(db, company_id: str, emails: list[triage.IncomingEmail]) -> s
     return existing
 
 
-async def _store_triaged(db, company_id: str, emails: list[triage.IncomingEmail], use_ai: bool) -> dict:
+async def _store_triaged(db, company_id: str, emails: list[triage.IncomingEmail], use_ai: bool,
+                         user_id: Optional[str] = None) -> dict:
     rules = _sender_rules(db, company_id)
-    ai_call = get_ai_call("email_priority_batch", company_id) if use_ai else None
+    ai_call = get_ai_call("email_priority_batch", company_id, user_id) if use_ai else None
     existing = _existing_keys(db, company_id, emails)
     created = []
     for email in emails:
@@ -228,7 +229,7 @@ async def sync_triage(body: SyncRequest, user: dict = Depends(_read), db=Depends
             break
         window = min(SYNC_WINDOW_CAP, window + body.max_results)
     emails = new[: body.max_results]
-    out = await _store_triaged(db, user["company_id"], emails, body.use_ai)
+    out = await _store_triaged(db, user["company_id"], emails, body.use_ai, user.get("sub"))
     out["provider"] = provider
     out["skipped_existing"] = len(known)
     out["more_may_remain"] = len(new) > body.max_results or (
@@ -252,7 +253,7 @@ async def triage_manual(body: ManualEmail, user: dict = Depends(_read), db=Depen
         "id": f"manual-{digest}", "from": body.from_name, "from_email": body.from_email,
         "subject": body.subject, "body": body.body, "attachments": body.attachment_names,
     })
-    out = await _store_triaged(db, user["company_id"], [email], body.use_ai)
+    out = await _store_triaged(db, user["company_id"], [email], body.use_ai, user.get("sub"))
     if not out["items"]:
         raise HTTPException(status_code=409, detail="This email was already triaged")
     return out["items"][0]
@@ -454,7 +455,7 @@ async def create_email_draft(body: DraftRequest, user: dict = Depends(_act), db=
         composed = await drafting.compose(
             to=to, subject=subject, language=language, prompt=prompt, fallback_category=category,
             recipient_name=recipient_name, body=body.body,
-            ai_call=get_ai_call("draft_email_reply", company_id) if body.use_ai else None)
+            ai_call=get_ai_call("draft_email_reply", company_id, user["sub"]) if body.use_ai else None)
     except drafting.DraftValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
@@ -481,7 +482,7 @@ class MeetingNotes(BaseModel):
 async def _save_followups(db, user: dict, notes: str, title: str, meeting_date: Optional[date],
                           use_ai: bool) -> dict:
     items = followups.extract_followups(notes, meeting_date)
-    ai_call = get_ai_call("detect_action_proposal", user["company_id"]) if use_ai else None
+    ai_call = get_ai_call("detect_action_proposal", user["company_id"], user.get("sub")) if use_ai else None
     if ai_call is not None:
         items = followups.merge(items, await followups.extract_with_ai(notes, ai_call, meeting_date))
     saved = []

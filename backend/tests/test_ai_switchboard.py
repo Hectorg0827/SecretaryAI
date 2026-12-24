@@ -106,16 +106,16 @@ async def test_call_is_passed_on_unchanged_and_its_cost_saved_to_the_right_compa
     db, client = track(FakeDb()), fake_ai()
     with patch("anthropic.AsyncAnthropic", return_value=client):
         out = await Switchboard(COMPANY).messages.create(task="chat", model=SONNET, max_tokens=5, messages=[{"role": "user"}])
-        with ai_company(OTHER):
+        with ai_company(OTHER, "u2"):
             await Switchboard().messages.create(task="classify_intent", model=SONNET, max_tokens=5, messages=[])
     assert out.content[0].text == "ok"
     assert client.messages.create.await_args_list[0].kwargs == {
         "model": SONNET, "max_tokens": 5, "messages": [{"role": "user"}]}
     rows = saved(db)
-    assert [(r["p_company_id"], r["p_task"], r["p_cost_micro_usd"]) for r in rows] == [
-        (COMPANY, "chat", 6000), (OTHER, "classify_intent", 6000)]
+    assert [(r["p_company_id"], r["p_user_id"], r["p_task"], r["p_cost_micro_usd"]) for r in rows] == [
+        (COMPANY, None, "chat", 6000), (OTHER, "u2", "classify_intent", 6000)]
     # Numbers and names only: nothing a person wrote or read.
-    assert set(rows[0]) == {"p_company_id", "p_task", "p_provider", "p_model", "p_input_tokens", "p_output_tokens",
+    assert set(rows[0]) == {"p_company_id", "p_user_id", "p_task", "p_provider", "p_model", "p_input_tokens", "p_output_tokens",
                             "p_cache_write_tokens", "p_cache_read_tokens", "p_cost_micro_usd"}
 
 
@@ -226,6 +226,41 @@ async def test_chat_says_so_instead_of_failing_when_the_allowance_is_used_up():
         response = await chat.send_message(request, user=user, adapter=MagicMock(), db=MagicMock())
         body = "".join([part if isinstance(part, str) else part.decode() async for part in response.body_iterator])
     assert "allowance for this month is used up" in body and '"done": true' in body
+
+
+@pytest.mark.parametrize("spent,percent", [(0, 0), (1, 1), (50, 50), (999, 99), (1000, 100), (5000, 100)])
+def test_percent_shows_any_use_but_says_full_only_when_full(spent, percent):
+    scaled = usage.Spend(spent, 100 if spent <= 100 else 1000)
+    assert scaled.percent_used == percent
+
+
+def test_default_limit_is_175_dollars():
+    from app.config import Settings
+    assert Settings.model_fields["ai_monthly_limit_usd"].default == Decimal("175")
+
+
+@pytest.mark.asyncio
+async def test_everyone_sees_a_meter_with_their_own_share_and_no_amounts(track):
+    from app.api.settings import get_ai_meter
+
+    track(FakeDb())
+    db = MagicMock()
+    db.rpc.return_value.execute.return_value.data = {"spent_micro_usd": 50_000_000, "monthly_limit_usd": None}
+    mine = db.table.return_value.select.return_value.eq.return_value.eq.return_value.eq
+    mine.return_value.execute.return_value.data = [{"cost_micro_usd": 9_000_000}]
+    out = await get_ai_meter(user={"company_id": COMPANY, "sub": "u1", "role": "viewer"}, db=db)
+    mine.assert_called_once_with("user_id", "u1")
+    assert out.pop("resets_on").endswith("-01")
+    assert out == {"percent_used": 25, "your_percent": 5, "limit_reached": False}
+
+
+def test_limited_roles_can_load_the_meter():
+    from app.middleware.department_role_boundary import DEPARTMENT_ROLES, department_endpoint_allowed
+    from app.middleware.finance_role_boundary import FINANCE_EMPLOYEE_ROLES, finance_endpoint_allowed
+
+    path = "/api/settings/ai-meter"
+    assert all(department_endpoint_allowed(r, "GET", path) for r in DEPARTMENT_ROLES)
+    assert all(finance_endpoint_allowed(r, "GET", path) for r in FINANCE_EMPLOYEE_ROLES)
 
 
 def usage_db():

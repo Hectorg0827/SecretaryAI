@@ -728,7 +728,7 @@ async def send_message(
         focus = f"Regarding the {ui_context.workspace} item named {ui_context.entity_label}: "
     industry_config = _industry_config(db, company_id)
     try:
-        with ai_company(company_id):
+        with ai_company(company_id, user_id):
             intent = await classify_intent(focus + request.message, company_config=industry_config)
     except AISpendingLimitReached:
         return StreamingResponse(_limit_reached_events(request.conversation_id, resolve_user_language(db, user)),
@@ -850,7 +850,7 @@ async def send_message(
     async def generate():
         # The limit was checked when this question arrived; an answer that has
         # started is always finished and saved.
-        with ai_company(company_id, limit_checked=True), veteran_tool_scope(tool_runtime):
+        with ai_company(company_id, user_id, limit_checked=True), veteran_tool_scope(tool_runtime):
             async for chunk in stream_chat(
                 request.message, history, data_summary, company_context, industry_config,
             ):

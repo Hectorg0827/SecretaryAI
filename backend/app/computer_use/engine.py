@@ -14,8 +14,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-import anthropic
-
+from app.ai.switchboard import Switchboard
 from app.config import get_settings
 from app.computer_use.safety import ComputerUseSafety
 
@@ -54,7 +53,7 @@ class ComputerUseEngine:
     """
 
     def __init__(self, company_config: dict, db=None):
-        self.client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        self.client = Switchboard(company_config.get("id"))
         self.company_config = company_config
         self.safety = ComputerUseSafety(company_config)
         self._db = db
@@ -123,6 +122,7 @@ class ComputerUseEngine:
                 break
 
             response = await self.client.messages.create(
+                task="computer_use",
                 model=settings.claude_model,
                 max_tokens=4096,
                 tools=tools,

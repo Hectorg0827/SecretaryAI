@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings
 from pydantic import model_validator
+from decimal import Decimal
 from functools import lru_cache
 from urllib.parse import urlsplit
 import re
@@ -66,6 +67,14 @@ class Settings(BaseSettings):
     # claude-haiku-4-5-20251001 via model_router.py and is not overridable here
     # (prevents accidental cost blowout from operator misconfiguration).
     claude_model: str = "claude-sonnet-4-6"
+    # AI cost tracking and the monthly spending limit (app/ai/usage.py).
+    ai_usage_tracking_enabled: bool = True
+    # Per company, per calendar month (UTC), in US dollars. 0 = no limit. A row
+    # in ai_spending_limits overrides it for one company.
+    ai_monthly_limit_usd: Decimal = Decimal("175")
+    # Comma-separated company ids whose owner also sees AI cost in dollars.
+    # Everyone else sees only the share of the allowance used.
+    ai_cost_visible_company_ids: str = ""
 
     # Conductor (QB Desktop)
     conductor_api_key: str = ""

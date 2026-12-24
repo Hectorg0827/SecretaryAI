@@ -186,7 +186,7 @@ async def test_briefing_email_failure_logs_class_name_without_traceback(monkeypa
     sender = MagicMock()
     sender.send.side_effect = RuntimeError(PROVIDER_CANARY)
     caplog.set_level(logging.DEBUG)
-    with patch.object(module.anthropic, "AsyncAnthropic", return_value=fake_ai()), \
+    with patch("anthropic.AsyncAnthropic", return_value=fake_ai()), \
          patch.object(module, "SendGridAPIClient", return_value=sender), \
          patch("app.api.deps.get_db", return_value=MagicMock()):
         await module.generate_morning_briefing(
@@ -208,7 +208,7 @@ async def test_briefing_storage_failure_logs_class_name_only(monkeypatch, caplog
     db = MagicMock()
     db.table.return_value.insert.return_value.execute.side_effect = RuntimeError(PROVIDER_CANARY)
     caplog.set_level(logging.DEBUG)
-    with patch.object(module.anthropic, "AsyncAnthropic", return_value=fake_ai()), \
+    with patch("anthropic.AsyncAnthropic", return_value=fake_ai()), \
          patch("app.api.deps.get_db", return_value=db):
         text = await module.generate_morning_briefing(
             company_id="company-1", company_name="Synthetic Co",

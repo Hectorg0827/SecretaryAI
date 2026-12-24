@@ -30,14 +30,14 @@ async def summarise_and_save(
     """Generate a rolling summary of a completed conversation and persist it."""
     if len(messages) < 4:
         return  # Too short to be worth summarising
-    import anthropic
     import json
     from app.config import get_settings
     from app.ai.model_router import model_for
+    from app.ai.switchboard import Switchboard
 
     try:
         settings = get_settings()
-        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        client = Switchboard(company_id, user_id)
         transcript = "\n".join(
             f"{str(m.get('role', '')).upper()}: {_clean_summary_field(m.get('content', ''), max_len=300)}"
             for m in messages[-10:]
@@ -54,6 +54,7 @@ async def summarise_and_save(
             'Reply as JSON: {"summary": "...", "account_names": ["..."]}'
         )
         resp = await client.messages.create(
+            task="conversation_summary",
             model=model_for("classify_intent"),
             max_tokens=256,
             messages=[{"role": "user", "content": prompt}],

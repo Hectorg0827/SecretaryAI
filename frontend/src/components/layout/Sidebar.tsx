@@ -1,4 +1,5 @@
 import { version } from '../../../package.json';
+import { AiMeter } from './AiMeter';
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import clsx from 'clsx';
@@ -212,6 +213,8 @@ export function Sidebar({
             <div className="text-[10px] text-slate-300 capitalize">{t(ROLE_LABELS[role])}</div>
           </div>
         </div>
+
+        <AiMeter />
 
         {/* Agent status */}
         <div className={clsx(

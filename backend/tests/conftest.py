@@ -35,6 +35,9 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 # explicitly in tests/test_paywall.py, which builds Settings with a cleared
 # environment so both branches are exercised.
 os.environ.setdefault("DEBUG", "true")
+# No test may save AI costs to a real database; tests/test_ai_switchboard.py turns
+# tracking on against a fake one.
+os.environ.setdefault("AI_USAGE_TRACKING_ENABLED", "false")
 # Logistics and Compliance default to off in v1 (see app/config.py and
 # tests/test_v1_module_switches.py, which tests the clean default environment
 # directly). Enable them here so the domain, RBAC, and validation suites for

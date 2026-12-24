@@ -201,7 +201,7 @@ class TestMorningBriefing:
         mock_response.content = [MagicMock(text="Good morning! Here's your briefing.")]
 
         with (
-            patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic") as mock_anthropic,
+            patch("anthropic.AsyncAnthropic") as mock_anthropic,
             patch("app.scheduler.morning_briefing.SendGridAPIClient") as mock_sg,
             patch("app.api.deps.get_db", return_value=mock_db),
             patch("app.scheduler.morning_briefing.settings") as mock_settings,
@@ -237,7 +237,7 @@ class TestMorningBriefing:
         mock_response.content = [MagicMock(text="Morning briefing text")]
 
         with (
-            patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic") as mock_anthropic,
+            patch("anthropic.AsyncAnthropic") as mock_anthropic,
             patch("app.scheduler.morning_briefing.SendGridAPIClient"),
             patch("app.api.deps.get_db", return_value=mock_db),
             patch("app.scheduler.morning_briefing.settings") as mock_settings,
@@ -266,7 +266,7 @@ class TestMorningBriefing:
         mock_response.content = [MagicMock(text="Briefing text")]
 
         with (
-            patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic") as mock_anthropic,
+            patch("anthropic.AsyncAnthropic") as mock_anthropic,
             patch("app.scheduler.morning_briefing.SendGridAPIClient") as mock_sg,
             patch("app.api.deps.get_db", return_value=mock_db),
             patch("app.scheduler.morning_briefing.settings") as mock_settings,

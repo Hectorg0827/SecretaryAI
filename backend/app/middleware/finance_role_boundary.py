@@ -40,6 +40,7 @@ FINANCE_ALLOWED_ENDPOINTS = frozenset({
 # Every endpoint still re-checks the live role, permission and company.
 _TEAM_PATTERNS: tuple[tuple[str, str], ...] = (
     ("GET", r"/api/settings/modules"),  # which menus are switched on; no data
+    ("GET", r"/api/settings/ai-meter"),  # share of the AI allowance used; no amounts
     ("GET", r"/api/billing/entitlements"),  # what the plan includes; no invoices
     ("GET|POST|PATCH", r"/api/workspace/[A-Za-z0-9_/\-]+"),
     ("GET|POST|PATCH", r"/api/team-link/[A-Za-z0-9_/\-]+"),

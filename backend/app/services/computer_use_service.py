@@ -287,6 +287,7 @@ class ComputerUseService:
         Enforces a hard timeout; stores screenshot_ref for audit trail.
         """
         import asyncio
+        from app.ai.usage import ai_company
         from app.computer_use.engine import ComputerUseEngine
 
         job_id = job["id"]
@@ -308,10 +309,11 @@ class ComputerUseService:
         engine = ComputerUseEngine(company_config=company_config, db=self._db)
 
         try:
-            result = await asyncio.wait_for(
-                engine.extract_data(app_name=app_name, task=task),
-                timeout=CU_JOB_TIMEOUT_SECONDS,
-            )
+            with ai_company(job.get("company_id")):
+                result = await asyncio.wait_for(
+                    engine.extract_data(app_name=app_name, task=task),
+                    timeout=CU_JOB_TIMEOUT_SECONDS,
+                )
             screenshot_ref = result.pop("_screenshot_ref", None)
             self.complete_job(job_id, result, screenshot_ref=screenshot_ref)
         except asyncio.TimeoutError:

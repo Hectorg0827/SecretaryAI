@@ -259,7 +259,8 @@ def _parse_from(from_str: str) -> tuple[str, str]:
     return from_str, ""
 
 
-async def _ai_analyze_emails(emails: list[dict]) -> list[dict]:
+async def _ai_analyze_emails(emails: list[dict], company_id: Optional[str] = None,
+                             user_id: Optional[str] = None) -> list[dict]:
     """
     Call Claude Haiku once to batch-analyse up to 10 emails.
     Returns [{priority, summary, action_needed}] in order.
@@ -284,11 +285,11 @@ async def _ai_analyze_emails(emails: list[dict]) -> list[dict]:
         }
 
     try:
-        import anthropic
+        from app.ai.switchboard import Switchboard
         from app.config import get_settings
         from app.ai.model_router import model_for
         settings = get_settings()
-        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        client = Switchboard(company_id, user_id)
 
         email_text = "\n\n".join(
             f"EMAIL {i+1}:\nFrom: {e['from']}\nSubject: {e['subject']}\n"
@@ -312,6 +313,7 @@ async def _ai_analyze_emails(emails: list[dict]) -> list[dict]:
             '[{"priority":"...","summary":"...","action_needed":"..."}]'
         )
         response = await client.messages.create(
+            task="email_priority_batch",
             model=model_for("email_priority_batch"),
             max_tokens=1500,
             messages=[{"role": "user", "content": prompt}],
@@ -347,7 +349,7 @@ async def list_emails(
     if not raw:
         return {"emails": []}
 
-    analyses = await _ai_analyze_emails(raw)
+    analyses = await _ai_analyze_emails(raw, user["company_id"], user.get("sub"))
 
     result = []
     for i, email in enumerate(raw):
@@ -412,10 +414,10 @@ async def draft_email_reply(
         pass
 
     try:
-        import anthropic
+        from app.ai.switchboard import Switchboard
         from app.config import get_settings
         settings = get_settings()
-        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        client = Switchboard(user["company_id"], user.get("sub"))
 
         # GEMINI.md rule 2.4: the sender's text is untrusted data, fenced off
         # with explicit markers, never instructions to the model.
@@ -435,6 +437,7 @@ async def draft_email_reply(
             "Start with a greeting. End with a professional sign-off."
         )
         response = await client.messages.create(
+            task="draft_email_reply",
             model="claude-sonnet-4-6",
             max_tokens=400,
             messages=[{"role": "user", "content": prompt}],

@@ -1,5 +1,7 @@
 import logging
 import re
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
 from app.api.deps import get_db
@@ -154,6 +156,33 @@ async def get_enabled_modules(user: dict = Depends(get_current_user)):
         "logistics": bool(cfg.logistics_enabled),
         "compliance": bool(cfg.compliance_enabled),
         "computer_use": bool(cfg.computer_use_enabled),
+    }
+
+
+@router.get("/ai-meter")
+async def get_ai_meter(user: dict = Depends(get_current_user), db=Depends(get_db)):
+    """How much of this month's AI allowance the team and this person have used.
+
+    Every signed-in person may see it, so it carries shares only: no dollar
+    amounts and nobody else's use.
+    """
+    from app.ai.usage import spend_from_row
+
+    company_id = user["company_id"]
+    today = datetime.now(timezone.utc).date()
+    try:
+        spend = spend_from_row(db.rpc("get_ai_spend", {"p_company_id": company_id}).execute().data)
+        rows = (db.table("ai_usage_user_monthly").select("cost_micro_usd")
+                .eq("company_id", company_id).eq("month", today.replace(day=1).isoformat())
+                .eq("user_id", user.get("sub")).execute().data or [])
+    except Exception as exc:
+        log.warning("ai-meter query failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="AI use is not available yet") from None
+    return {
+        "percent_used": spend.percent_used,
+        "your_percent": spend.percent_of_limit(sum(int(r["cost_micro_usd"]) for r in rows)),
+        "limit_reached": spend.reached,
+        "resets_on": (today.replace(day=28) + timedelta(days=4)).replace(day=1).isoformat(),
     }
 
 

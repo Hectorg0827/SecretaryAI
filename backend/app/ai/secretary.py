@@ -7,10 +7,9 @@ uses the right terminology, and understands the right compliance context for eac
 """
 from typing import Any, AsyncGenerator, Optional
 
-import anthropic
-
 from app.config import get_settings
 from app.ai.model_router import model_for
+from app.ai.switchboard import Switchboard
 from app.ai.system_prompts import (
     build_secretary_prompt,
     build_intent_classifier_prompt,
@@ -20,7 +19,7 @@ from app.ai.system_prompts import (
 from app.ai.veteran_intelligence import get_active_tool_runtime
 
 settings = get_settings()
-_client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+_client = Switchboard(reuse_connection=True)
 
 MAX_TOOL_ROUNDS = 3
 CHAT_MAX_TOKENS = 4096
@@ -81,6 +80,7 @@ async def classify_intent(message: str, company_config: Optional[dict] = None) -
     valid_slugs = set(module.get_intent_categories().keys()) | {"collections_priority"}
     prompt = build_intent_classifier_prompt(message, module)
     response = await _client.messages.create(
+        task="classify_intent",
         model=model_for("classify_intent"),
         max_tokens=20,
         messages=[{"role": "user", "content": prompt}],
@@ -145,7 +145,7 @@ async def chat(
                 # Last turn: answer with what was found instead of asking for more.
                 create_kwargs["tool_choice"] = {"type": "none"}
 
-        response = await _client.messages.create(**create_kwargs)
+        response = await _client.messages.create(task="chat", **create_kwargs)
         round_texts = [
             block.text
             for block in (getattr(response, "content", None) or [])
@@ -239,7 +239,7 @@ async def stream_chat(
 
         round_emitted = False
         final_message = None
-        async with _client.messages.stream(**stream_kwargs) as stream:
+        async with _client.messages.stream(task="chat", **stream_kwargs) as stream:
             async for text in stream.text_stream:
                 if emitted_prior_round_text and not round_emitted and text:
                     yield "\n\n"

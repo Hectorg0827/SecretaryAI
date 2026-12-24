@@ -69,8 +69,14 @@ async def test_both_sources_observed_count_only_and_never_leak_identity_or_money
     assert "25" not in str(result)
     assert qb._query.await_count == 2
     assert all(call.args[0].startswith("SELECT * FROM ") for call in qb._query.await_args_list)
-    briefing = build_owner_briefing(company_id="tenant-a", role="manager",
+    with patch("app.api.briefing.get_settings") as settings:
+        settings.return_value.intuit_environment = "sandbox"
+        briefing = build_owner_briefing(company_id="tenant-a", role="manager",
+                                        snapshot=_snapshot(result), now=OBSERVED)
+        settings.return_value.intuit_environment = "production"
+        live = build_owner_briefing(company_id="tenant-a", role="manager",
                                     snapshot=_snapshot(result), now=OBSERVED)
+    assert "sandbox" not in str(live["sections"])
     assert briefing["source_coverage"] == "dashboard_snapshot_plus_finance_docs"
     assert BriefingTodayResponseV1.model_validate(briefing).complete_digest is False
     assert len([e for e in briefing["sections"]["scoreboard"] if "QBO sandbox headers" in e["title"]]) == 2

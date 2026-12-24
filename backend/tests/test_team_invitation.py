@@ -358,6 +358,7 @@ def test_lionbi_lola_resend_invitation_is_branded_and_mocked(monkeypatch):
     import httpx
 
     settings = SimpleNamespace(
+        secretaryai_deployment_env="staging",
         secretaryai_invite_delivery_enabled=True,
         secretaryai_invite_email_recipient=EMAIL,
         resend_api_key="test-only-resend-key",

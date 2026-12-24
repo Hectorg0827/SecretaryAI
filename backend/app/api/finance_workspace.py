@@ -1,4 +1,4 @@
-"""Lola's strictly scoped, cached finance workspace (read-only staging gate).
+"""Lola's strictly scoped, cached finance workspace (read-only).
 
 No connector calls, individual customers/vendors, financial totals, or action
 execution. A finance employee cannot ask this endpoint for another department.
@@ -22,6 +22,7 @@ from app.scheduler.finance_comparison import FinanceReportInvalid, validate_fina
 from app.scheduler.finance_document_coverage import (
     FinanceDocumentCoverageInvalid, validate_finance_document_coverage,
 )
+from app.utils.deployment import deployed_environment, quickbooks_label
 
 router = APIRouter()
 Scope = Literal["ar", "ap", "ledger", "pricing"]
@@ -109,12 +110,12 @@ def build_finance_workspace(*, role: str, snapshot: dict, now: datetime | None =
                     "status": "observed", "headers_examined": source["headers_examined"],
                     "open_count": source["open_count"], "overdue_count": source["overdue_count"],
                     "due_date_missing_count": source["due_date_missing_count"],
-                    "note": "QuickBooks sandbox document counts only; balances not reconciled",
+                    "note": f"{quickbooks_label(get_settings())} document counts only; balances not reconciled",
                 }
             else:
                 sections[kind] = {
                     "status": "unavailable" if source is not None else "not_assessed",
-                    "note": "Sandbox document source has not produced trustworthy counts",
+                    "note": f"{quickbooks_label(get_settings())} has not produced trustworthy document counts yet",
                 }
 
     if "ledger" in scopes:
@@ -151,7 +152,7 @@ async def get_finance_workspace(
     db=Depends(get_db),
 ):
     response.headers["Cache-Control"] = "private, no-store"
-    if get_settings().secretaryai_deployment_env.strip().lower() != "staging":
+    if not deployed_environment(get_settings()):
         raise HTTPException(status_code=404, detail="Not found")
     role = _current_role(db, user)
     try:

@@ -212,11 +212,18 @@ def test_refresh_bootstrap_not_blocked_by_stale_authorization_header(setup):
     assert result.status_code == 200
 
 
-def test_nonstaging_is_untouched(setup, monkeypatch):
+def test_production_also_ends_changed_sessions_at_once(setup, monkeypatch):
     client, db, _ = setup
     monkeypatch.setattr(gate6c, "get_settings", lambda: SimpleNamespace(secretaryai_deployment_env="production"))
+    assert _get(client, _token()).status_code == 200
     db.users["u1"]["role"] = "ar_specialist"
-    # Staging-only change: production's existing middleware is unchanged.
+    assert _get(client, _token()).status_code == 403
+
+
+def test_undeployed_environment_is_untouched(setup, monkeypatch):
+    client, db, _ = setup
+    monkeypatch.setattr(gate6c, "get_settings", lambda: SimpleNamespace(secretaryai_deployment_env=""))
+    db.users["u1"]["role"] = "ar_specialist"
     assert _get(client, _token()).status_code == 200
 
 

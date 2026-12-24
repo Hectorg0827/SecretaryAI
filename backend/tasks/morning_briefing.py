@@ -1,7 +1,11 @@
-"""Morning briefing task — sends daily summary to all active companies."""
+"""Morning briefing — a weekday summary at 6 AM in each company's own time zone."""
 import asyncio
 import logging
 from datetime import datetime, timezone
+from app.config import get_settings
+from app.scheduler.briefing_schedule import briefing_due_date
+from app.scheduler.finance_document_coverage import read_finance_document_coverage
+from app.utils.deployment import collects_live_document_counts
 from celery_app import app
 from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for
 from app.scheduler.morning_briefing import generate_morning_briefing
@@ -17,6 +21,49 @@ from app.intelligence.alert_relevance import load_company_weights
 from app.scheduler.alert_routing import held_alerts_for_briefing, held_alerts_to_text
 
 log = logging.getLogger(__name__)
+_CLAIM_SECONDS = 36 * 60 * 60
+
+
+def _redis():
+    import redis
+    return redis.from_url(get_settings().redis_url, decode_responses=True)
+
+
+@app.task(name="tasks.morning_briefing.dispatch_due_briefings")
+@locked_task("morning_briefing_dispatch", ttl_seconds=600)
+def dispatch_due_briefings() -> dict:
+    """Runs every 15 minutes; queues each company once when its 6 AM arrives."""
+    now = datetime.now(timezone.utc)
+    cache = _redis()
+    queued = 0
+    for company in get_active_companies(get_supabase()):
+        due = briefing_due_date(company, now)
+        if due is None:
+            continue
+        claim = f"morning_briefing_queued:{company['id']}:{due.isoformat()}"
+        claimed = False
+        try:
+            claimed = bool(cache.set(claim, "1", nx=True, ex=_CLAIM_SECONDS))
+            if not claimed:
+                continue
+            send_morning_briefing_all.apply_async(
+                kwargs={"company_id": company["id"]}, expires=3 * 60 * 60)
+            queued += 1
+        except Exception as exc:
+            log.error("Morning briefing not queued for %s: %s", company["id"], type(exc).__name__)
+            if claimed:
+                try:
+                    cache.delete(claim)  # let the next run try again
+                except Exception:
+                    log.warning("Morning briefing claim not released")
+    return {"queued": queued}
+
+
+async def _dashboard_payload(adapter, company: dict) -> dict:
+    payload = await compute_dashboard_payload(adapter)
+    if collects_live_document_counts(get_settings(), company):
+        payload["finance_document_coverage"] = await read_finance_document_coverage(adapter)
+    return payload
 
 
 @app.task(name="tasks.morning_briefing.send_morning_briefing_all", bind=True, max_retries=2)
@@ -42,7 +89,7 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             adapter.set_db(db)
 
             # Compute dashboard KPIs (expensive QB calls happen here, once per company)
-            dashboard_payload = asyncio.run(compute_dashboard_payload(adapter))
+            dashboard_payload = asyncio.run(_dashboard_payload(adapter, company))
 
             # Persist as the shared dashboard snapshot — all employees read this
             store_snapshot(db, company["id"], "dashboard_summary", dashboard_payload)
@@ -87,13 +134,15 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             except Exception:
                 log.warning("Briefing pricing section skipped")
 
+            # Switched off in Settings: still written in the app, never emailed.
+            email_on = company.get("morning_briefing_enabled") is not False
             asyncio.run(
                 generate_morning_briefing(
                     company_id=company["id"],
                     company_name=company["name"],
                     preferred_language=company.get("preferred_language", "English"),
                     data_summary=data_summary,
-                    recipient_email=company.get("alert_email", ""),
+                    recipient_email=(company.get("alert_email") or "") if email_on else "",
                 )
             )
             # Only after the briefing was produced: remember what it reported.

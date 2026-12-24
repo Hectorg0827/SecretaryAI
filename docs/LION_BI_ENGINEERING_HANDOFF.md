@@ -94,6 +94,15 @@
 - Financial consent is decided by the server at approval: if the frozen subject/body matches the watchdog's `contains_financial_data` (amounts **or** words such as invoice, past due, balance due) and goes to a non-team address, `/approve` answers 422 `financial_consent_required` and the draft stays pending; the dashboard card and email inbox ask, then retry with `financial_disclosure_approved`. Emails already frozen without consent still fail at the worker (`financial_not_approved`) and cannot be re-approved; the owner re-drafts them.
 - Paused companies (`automation_controls.paused`) are left out of `list_due_outbound_emails`, and the worker looks further (bounded) past any emails it must leave waiting, so one paused company cannot block others; their emails send after resume. The migration now needs `20261221120000` applied first.
 
+## 4d. Production unlocks and local-time briefing (2026-12-24; code only until merged)
+
+- Password reset, team invitations and management, Outlook connection, and the finance workspace were staging-only. They now also run where `SECRETARYAI_DEPLOYMENT_ENV=production`; rules live in `app/utils/deployment.py`. Staging keeps its fixed hosts and one-mailbox rule; any other environment still gets 404.
+- Account emails in production need `SECRETARYAI_INVITE_DELIVERY_ENABLED=true` on `api`; Outlook needs the three `MS_*` variables (`docs/DEPLOY_CHECKLIST.md`).
+- `ActiveSessionBoundaryMiddleware` now runs in production: removing someone, changing a role or changing a password ends old sessions at once. It costs one `users` lookup per signed-in request and answers 503 if that lookup fails.
+- Production refreshes store read-only invoice/bill counts for QuickBooks Online companies, which the finance workspace shows. The profit-and-loss comparison and AR payment preview stay sandbox-only.
+- Morning briefing: beat runs `tasks.morning_briefing.dispatch_due_briefings` every 15 minutes and queues each company once per local weekday from 6 AM (`companies.timezone`), with catch-up until 9 AM. `morning_briefing_enabled=false` stops the email only; the dashboard snapshot and in-app briefing continue. Snapshots are not refreshed at weekends, so the finance page can report "unavailable" then.
+- Live production email, Outlook consent and real QuickBooks counts: **NOT RUN**.
+
 ## 5. Immediate Next Actions (Phase 2)
 
 1. **Merge the Phase 2 Prep PR (`phase2/production-deploy-checklist` → `claude/secretaryai-tech-spec-lqBZj`):**

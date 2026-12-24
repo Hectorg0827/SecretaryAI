@@ -183,7 +183,7 @@ Production runs **five** services inside one new Railway project: **Redis**, **S
        celery -A celery_app worker --loglevel=info --concurrency=2
        ```
      - **Do not** generate a public domain for `worker`.
-6. **[You]** **Service 4 — Scheduler (`beat`)** *(do not skip — this triggers the 7 AM morning briefing)*:
+6. **[You]** **Service 4 — Scheduler (`beat`)** *(do not skip — this triggers the morning briefing, weekdays at 6 AM in each company's own time zone)*:
    - Click **+ Create → GitHub Repo → `Hectorg0827/SecretaryAI`** a third time.
    - Click the card → **Settings**:
      - Rename the service to **`beat`**.
@@ -257,7 +257,7 @@ Use port `5432` (Supabase's session pooler), not `6543`: this connection uses pr
 #### Web addresses & version 1 module switches
 | Variable | Exact value to enter | Why |
 |---|---|---|
-| `FRONTEND_URL` | `https://app.<your-domain>` | Used after QuickBooks OAuth finishes |
+| `FRONTEND_URL` | `https://app.<your-domain>` | Used after QuickBooks OAuth finishes, and for the links in password reset and team invitation emails. Enter only the address, with nothing after the domain |
 | `CORS_ORIGINS` | `https://app.<your-domain>,tauri://localhost,http://tauri.localhost` | Allows only your website and the desktop app to call the API. `tauri://localhost` is the Mac app and `http://tauri.localhost` is the Windows app; without them the desktop app can't sign in |
 | `LOGISTICS_ENABLED` | `false` | Switched off in v1 (`docs/ACTION_PLAN_TO_LAUNCH.md` Step 0A.1 / 1.6) |
 | `COMPLIANCE_ENABLED` | `false` | Switched off in v1 pending legal sign-off |
@@ -270,6 +270,22 @@ Use port `5432` (Supabase's session pooler), not `6543`: this connection uses pr
 |---|---|
 | `SENDGRID_API_KEY` | Your SendGrid API key (`SG....`) |
 | `FROM_EMAIL` | Your verified sender email in SendGrid (for example `briefings@<your-domain>`) |
+
+#### Password reset and team invitation emails
+| Variable | Exact value to enter |
+|---|---|
+| `SECRETARYAI_INVITE_DELIVERY_ENABLED` | `true` |
+
+Set it on **`api`**. It uses the same email key and sender as above. Until it is `true`, "Forgot password" says reset emails are not switched on yet, and invitations are refused. Each company can send 20 invitations a day. `SECRETARYAI_INVITE_EMAIL_RECIPIENT` is for staging only; leave it out here.
+
+#### Microsoft Outlook (optional)
+| Variable | Exact value to enter |
+|---|---|
+| `MS_CLIENT_ID` | Microsoft Entra → App registrations → your app → Application (client) ID |
+| `MS_CLIENT_SECRET` | Same app → Certificates & secrets → the secret **Value** |
+| `MS_REDIRECT_URI` | `https://api.<your-domain>/auth/outlook/callback` *(must match the Entra app character-for-character)* |
+
+Set all three together on **`api`** and **`worker`**: the server refuses to start with only some of them.
 
 #### QuickBooks Online Production (Launch Check 6)
 | Variable | Exact value to enter |

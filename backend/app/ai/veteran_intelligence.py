@@ -665,6 +665,7 @@ class VeteranToolRuntime:
         self._customers_cache: Optional[list] = None
         self._invoices_365_cache: Optional[list] = None
         self._inventory_cache: Optional[list] = None
+        self._drafts_saved = 0
 
     @property
     def role(self) -> str:
@@ -724,18 +725,22 @@ class VeteranToolRuntime:
         from app.ai import bill_back_tools
 
         allowed.extend(bill_back_tools.authorized(role, self.db))
+        from app.ai import draft_tools
+
+        allowed.extend(draft_tools.authorized(role, self.db))
         return allowed
 
     def tool_schemas(self) -> list[dict[str, Any]]:
         from app.ai.brand_portfolio_tools import TOOL_SCHEMAS as brand_schemas
         from app.ai.bill_back_tools import TOOL_SCHEMAS as bill_back_schemas
+        from app.ai.draft_tools import TOOL_SCHEMAS as draft_schemas
         from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS
         from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS
         from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
 
         schemas = {
             **_ALL_TOOL_SCHEMAS, **FINANCE_TOOL_SCHEMAS, **PRICING_TOOL_SCHEMAS, **brand_schemas,
-            **_LEADERSHIP_SCHEMAS, **bill_back_schemas,
+            **_LEADERSHIP_SCHEMAS, **bill_back_schemas, **draft_schemas,
         }
         return [schemas[name] for name in self.authorized_tool_names()]
 
@@ -771,6 +776,17 @@ class VeteranToolRuntime:
 
         if tool_name in bill_back_tools.TOOL_SCHEMAS:
             return bill_back_tools.execute(params, user=self.user, db=self.db)
+        from app.ai import draft_tools
+
+        if tool_name in draft_tools.TOOL_SCHEMAS:
+            self._drafts_saved += 1
+            if self._drafts_saved > draft_tools.MAX_DRAFTS_PER_ANSWER:
+                return "[NOT SAVED] Only a few drafts can be saved per answer. Ask the user to continue in the next message."
+            try:
+                return await draft_tools.execute(tool_name, params, user=self.user, db=self.db, inventory=self._get_inventory)
+            except Exception as exc:
+                log.warning("Draft tool unavailable: %s", type(exc).__name__)
+                return "[NOT SAVED] The draft could not be saved. Say so; do not claim it exists."
         try:
             if tool_name == "inspect_account_deep_dive":
                 return await self._tool_account_deep_dive(str(params.get("account_query") or "overview"))
@@ -844,7 +860,7 @@ class VeteranToolRuntime:
                 )
 
         accounts = []
-        for customer in customers[:100]:
+        for customer in customers:
             try:
                 snap = _account_snapshot(customer, by_customer.get(_field(customer, "qb_id"), []))
                 accounts.append(

@@ -315,7 +315,7 @@ def test_issue_reply_is_draft_and_wait(env):
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "pending_approval" and r.json()["sent"] is False
     drafts = db.tables["drafts"]
-    assert drafts[0]["action_type"] == "draft_customer_email" and drafts[0]["status"] == "pending"
+    assert drafts[0]["action_type"] == "email_reply" and drafts[0]["status"] == "pending"
     other = {**body, "account_ref": "c2"}
     assert client.post("/api/sales-ops/service/issues", json=other, headers=auth("sales_rep")).status_code == 403
 

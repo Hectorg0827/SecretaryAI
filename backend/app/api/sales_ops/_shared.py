@@ -175,7 +175,7 @@ async def enqueue_customer_draft(db, user: dict, *, to: str, subject: str, body:
     payload = {"to": to, "subject": subject, "body": body, "context": context,
                "requested_by": user.get("sub")}
     try:
-        return await ActionEngine(db).process("draft_customer_email", payload,
+        return await ActionEngine(db).process("email_reply", payload,
                                               user["company_id"], str(user.get("sub") or ""))
     except Exception as exc:
         log.warning("Sales-ops draft enqueue failed")

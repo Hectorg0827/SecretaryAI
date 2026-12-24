@@ -46,6 +46,8 @@ class ActionEngine:
 
         # ── DRAFT AND WAIT — AI prepares, human must approve ──────────────────
         "draft_customer_email": "draft_and_wait",
+        "email_reply": "draft_and_wait",
+        "purchase_order": "draft_and_wait",
         "draft_purchase_order": "draft_and_wait",
         "draft_rep_assignment": "draft_and_wait",
         "draft_collection_reminder": "draft_and_wait",

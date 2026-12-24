@@ -22,10 +22,15 @@ from ._shared import load_sales_lines, perms, rows
 log = logging.getLogger(__name__)
 
 _OWN = re.compile(
-    r"\b(my|mine)\b[^.?!]{0,40}\b(accounts?|customers?|orders?|territory|scorecard|sales|stores?)\b", re.I)
+    r"\b(my|mine)\b[^.?!]{0,40}\b(accounts?|customers?|orders?|territory|scorecard|sales|stores?)\b"
+    r"|\bmis?\b[^.?!]{0,40}\b(cuentas?|clientes?|pedidos?|[oó]rdenes|orden|territorio|zona|ventas?|tiendas?"
+    r"|resultados|comisi[oó]n|comisiones)\b", re.I)
 _ORDER = re.compile(
     r"\bwhere(?:'s|\s+is|\s+are)\s+(?:my|the|our|this|that)\s+orders?\b|\border\s+status\b|\bwismo\b"
-    r"|\bwhen\s+will\b[^.?!]{0,60}\b(?:deliver(?:ed|y)?|arrive)\b", re.I)
+    r"|\bwhen\s+will\b[^.?!]{0,60}\b(?:deliver(?:ed|y)?|arrive)\b"
+    r"|\bd[oó]nde\s+est[aá]n?\s+(?:mis?|el|los|la|las|nuestros?|nuestras?|est[ea]|es[ea])\s+(?:pedidos?|orden|[oó]rdenes)\b"
+    r"|\bestado\s+(?:del?|de\s+(?:mi|la|los|mis))\s+(?:pedidos?|orden|[oó]rdenes)\b"
+    r"|\bcu[aá]ndo\b[^.?!]{0,60}\b(?:llegan?|llegar[aá]n?|entregan?|entregar[aá]n?)\b", re.I)
 
 
 def is_own_scope_question(message: str) -> bool:

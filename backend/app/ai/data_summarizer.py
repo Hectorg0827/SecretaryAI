@@ -303,6 +303,11 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
                 return f"{base}\n\n{vet_text}"
         return base
 
+    if data.get("quickbooks_not_connected"):
+        return ("QuickBooks is not connected yet, so there are no customers, sales or stock to read. If the user asks for "
+                "business figures, say so and explain that the owner can connect it in Settings, under Integrations. "
+                "Never invent figures. Greetings and general questions can be answered normally.")
+
     if intent == "account_status":
         ambiguous = data.get("ambiguous_accounts")
         if ambiguous:

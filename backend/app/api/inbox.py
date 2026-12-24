@@ -80,7 +80,7 @@ async def get_inbox_feed(
         try:
             res = (
                 db.table("drafts")
-                .select("id, action_type, content, created_at")
+                .select("id, action_type, content, created_at, expires_at")
                 .eq("company_id", company_id)
                 .eq("status", "pending")
                 .order("created_at", desc=True)
@@ -88,13 +88,15 @@ async def get_inbox_feed(
                 .execute()
             )
             for d in res.data or []:
+                if is_expired(d):
+                    continue
                 atype   = d.get("action_type", "")
                 content = d.get("content") or {}
                 if "email" in atype:
                     title    = f"Email draft — {content.get('to', 'unknown recipient')}"
                     subtitle = content.get("subject", "No subject")
                 elif "purchase_order" in atype:
-                    vendor   = content.get("vendor_name", "Unknown vendor")
+                    vendor   = content.get("vendor_name") or content.get("product_name") or "Unknown vendor"
                     total    = content.get("total_amount", 0)
                     title    = f"PO draft — {vendor}"
                     subtitle = f"${total:,.2f} awaiting approval" if total else "Review required"

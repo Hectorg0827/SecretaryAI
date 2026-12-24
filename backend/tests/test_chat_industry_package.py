@@ -85,7 +85,7 @@ async def test_chat_passes_the_token_companys_package_to_lola():
     # Only named, non-secret columns are read (the package, once, and the
     # reply language): never "*" or a token column, so no tokens reach the AI layer.
     assert db.company_selects.count("industry_module") == 1
-    assert set(db.company_selects) <= {"industry_module", "preferred_language"}
+    assert set(db.company_selects) <= {"industry_module", "preferred_language", "id,name,timezone"}
     assert '"done": true' in body
 
 

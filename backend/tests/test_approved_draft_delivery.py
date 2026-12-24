@@ -41,6 +41,9 @@ class _Query:
         self.op, self.payload = "insert", row
         return self
 
+    def upsert(self, row, **_):
+        return self.insert(row)
+
     def update(self, row):
         self.op, self.payload = "update", row
         return self
@@ -248,12 +251,13 @@ def add_draft(db, action_type, company_id=CO_A, content=None):
     return draft_id
 
 
-async def approve(db, ledger, draft_id, *, company_id=CO_A, sub=OWNER_A, body=None):
+async def approve(db, ledger, draft_id, *, company_id=CO_A, sub=OWNER_A, body=None, confirm=True):
+    body = (body or actions.ApprovalRequest()).model_copy(update={"recipient_approved": confirm})
     with patch.object(actions, "_execution_policy_effect", new=AsyncMock(return_value="allow")), \
          patch.object(actions.PostgresDurableGateway, "from_environment", return_value=ledger), \
          patch.object(actions, "write_audit_event"):
         return await actions.approve_draft(
-            draft_id, body or actions.ApprovalRequest(),
+            draft_id, body,
             user={"company_id": company_id, "sub": sub}, db=db, adapter=MagicMock())
 
 
@@ -717,3 +721,37 @@ def test_migration_is_additive_tenant_scoped_and_least_privilege():
     assert "TO secretary_executor;" in code
     assert "FROM PUBLIC, anon, authenticated, service_role;" in code
     assert code.count("SECURITY DEFINER") == code.count("SET search_path=pg_catalog,public,pg_temp") - 1
+
+
+@pytest.mark.asyncio
+async def test_first_email_to_an_address_is_confirmed_once_then_remembered():
+    from app.safety.outbound_watchdog import load_allowlist
+
+    db, mailbox = FakeDB(), Mailbox()
+    ledger = FakeLedger(db)
+    first = add_draft(db, "email_reply")
+    with pytest.raises(HTTPException) as error:
+        await approve(db, ledger, first, confirm=False)
+    assert error.value.status_code == 422
+    assert error.value.detail["code"] == "recipient_confirmation_required"
+    assert error.value.detail["recipient"] == "buyer@customer.test"
+    assert not db.tables.get("outbound_recipient_allowlist") and not ledger.executions
+
+    await approve(db, ledger, first)
+    assert load_allowlist(db, CO_A).addresses == {"buyer@customer.test"}
+    # The real allowlist, not a stand-in, now lets the email out.
+    second = add_draft(db, "email_reply")
+    await approve(db, ledger, second, confirm=False)
+    assert len(db.tables["outbound_recipient_allowlist"]) == 1
+    # Another company still has to confirm for itself.
+    assert load_allowlist(db, "someone-else").addresses == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_a_draft_past_its_date_cannot_be_approved():
+    db = FakeDB()
+    draft_id = add_draft(db, "draft_collection_reminder")
+    db.tables["drafts"][-1]["expires_at"] = "2026-01-01T00:00:00+00:00"
+    with pytest.raises(HTTPException) as error:
+        await approve(db, FakeLedger(db), draft_id)
+    assert error.value.status_code == 409 and "too old" in error.value.detail

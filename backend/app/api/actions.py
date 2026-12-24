@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import get_db, get_adapter
 from app.auth.rbac import get_current_user, require_permission
-from app.actions.approval_queue import ApprovalQueue
+from app.actions.approval_queue import ApprovalQueue, is_expired
 from app.actions.outbound_email import (
     SENDABLE_ACTION_TYPES, compose_purchase_order_email, missing_send_fields,
     recipient_of, refresh_purchase_order_email, valid_address,
@@ -186,6 +186,9 @@ class ApprovalRequest(BaseModel):
     # The approver explicitly agreed to share the money amounts shown in this
     # message with its outside recipient (outbound watchdog rule W5).
     financial_disclosure_approved: bool = False
+    # The approver confirmed this outside address. It is then remembered, so the
+    # outbound watchdog (rule W4) lets this and later approved emails through.
+    recipient_approved: bool = False
 
 
 class RejectionRequest(BaseModel):
@@ -235,6 +238,36 @@ def _needs_financial_consent(db, company_id: str, content: dict) -> bool:
     return recipient not in internal
 
 
+def _is_new_outside_recipient(db, company_id: str, recipient: str) -> bool:
+    """True when the outbound watchdog would refuse this address as unknown."""
+    from app.safety.outbound_watchdog import _domain_allowed, load_allowlist
+
+    address = recipient.strip().lower()
+    try:
+        allow = load_allowlist(db, company_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="The list of approved recipients could not be read; nothing was sent",
+        ) from exc
+    return not (address in allow.internal_addresses or address in allow.addresses
+                or _domain_allowed(address.rsplit("@", 1)[-1], allow.domains))
+
+
+def _remember_recipient(db, user: dict, recipient: str) -> None:
+    address = recipient.strip().lower()
+    try:
+        db.table("outbound_recipient_allowlist").upsert({
+            "company_id": user["company_id"], "kind": "email", "value": address,
+            "note": "Confirmed by a person when approving an email", "created_by": user["sub"],
+        }, on_conflict="company_id,kind,value", ignore_duplicates=True).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The recipient could not be saved; nothing was sent") from exc
+    write_audit_event(
+        db, company_id=user["company_id"], event_type="outbound_recipient_approved", actor_id=user["sub"],
+        approved_by=user["sub"], action_class="outbound_recipient", metadata={"recipient": address},
+    )
+
+
 @router.post("/approve/{draft_id}")
 async def approve_draft(
     draft_id: str,
@@ -267,6 +300,11 @@ async def approve_draft(
     # approval must NOT re-send the email / re-dispatch the PO.
     if draft.get("status") != "pending":
         return {"draft_id": draft_id, "status": draft.get("status"), "already_processed": True}
+    if is_expired(draft):
+        raise HTTPException(
+            status_code=409,
+            detail="This draft is too old to send because its details may have changed. Create a new one; nothing was sent",
+        )
 
     # Policy gate: enforce the tenant PolicyEngine BEFORE approving/executing, so
     # a human approval can't push an action past a hard ceiling (e.g. an amount
@@ -320,6 +358,17 @@ async def approve_draft(
                         "past-due balance). Confirm you want to share them with this recipient, then "
                         "approve again; nothing was sent."),
         })
+
+    new_recipient = _is_new_outside_recipient(db, user["company_id"], recipient_of(final))
+    if new_recipient and not body.recipient_approved:
+        raise HTTPException(status_code=422, detail={
+            "code": "recipient_confirmation_required",
+            "recipient": recipient_of(final),
+            "message": ("Lion BI has not emailed this address for you before. Check that it is right, "
+                        "then approve again; nothing was sent."),
+        })
+    if new_recipient:
+        _remember_recipient(db, user, recipient_of(final))
 
     # One PostgreSQL transaction approves, freezes the exact email and queues
     # it; never approve via PostgREST and enqueue afterward.
@@ -490,7 +539,8 @@ async def draft_purchase_order(
         "item_id":      body.item_id,
         "product_name": body.product_name,
         "qty":          body.qty,
-        "notes":        body.notes or f"Auto-drafted PO for low stock: {body.product_name}",
+        # Only what a person wrote: the supplier reads these notes.
+        "notes":        body.notes or "",
     }
     if company_name:
         content["company_name"] = company_name

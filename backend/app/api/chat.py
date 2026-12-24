@@ -20,11 +20,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app.i18n import personal_language, resolve_user_language
+from app.i18n import personal_language, resolve_user_language, t
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user, require_permission
 from app.ai.secretary import classify_intent, stream_chat, chat as ai_chat, detect_action_in_response
 from app.ai.data_summarizer import build_query_context
+from app.ai.usage import AISpendingLimitReached, ai_company
 from app.memory.account_memory import load_account_memory, extract_and_save_memory
 from app.memory.conversation_summary import load_recent_summaries, summarise_and_save
 
@@ -660,6 +661,17 @@ def _company_knowledge_context(db, company_id: str, role: str, question: str) ->
 
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
+def _limit_reached_events(conversation_id: str | None, language: str):
+    """Tell the person plainly that the AI allowance is used up.
+
+    Nothing is saved, so a brand-new conversation gets no id: handing one out
+    would make the next message fail as "Conversation not found".
+    """
+    ref = {"conversation_id": conversation_id} if conversation_id else {}
+    yield f"data: {json.dumps({'text': t('ai.limit_reached', language), **ref})}\n\n"
+    yield f"data: {json.dumps({'done': True, **ref})}\n\n"
+
+
 @router.post("/message")
 async def send_message(
     request: ChatRequest,
@@ -715,7 +727,12 @@ async def send_message(
     if ui_context and ui_context.entity_label:
         focus = f"Regarding the {ui_context.workspace} item named {ui_context.entity_label}: "
     industry_config = _industry_config(db, company_id)
-    intent = await classify_intent(focus + request.message, company_config=industry_config)
+    try:
+        with ai_company(company_id, user_id):
+            intent = await classify_intent(focus + request.message, company_config=industry_config)
+    except AISpendingLimitReached:
+        return StreamingResponse(_limit_reached_events(request.conversation_id, resolve_user_language(db, user)),
+                                 media_type="text/event-stream")
     log.debug("Intent classified: %s for message: %.60s", intent, request.message)
 
     # 3. Authorize the data scope BEFORE retrieving records. Sales reps have
@@ -831,7 +848,9 @@ async def send_message(
     team_link_offer = team_link_chat_suggestion(db, user, request.message)
 
     async def generate():
-        with veteran_tool_scope(tool_runtime):
+        # The limit was checked when this question arrived; an answer that has
+        # started is always finished and saved.
+        with ai_company(company_id, user_id, limit_checked=True), veteran_tool_scope(tool_runtime):
             async for chunk in stream_chat(
                 request.message, history, data_summary, company_context, industry_config,
             ):

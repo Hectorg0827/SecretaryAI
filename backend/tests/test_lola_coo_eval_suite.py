@@ -485,7 +485,7 @@ def _eval_briefing_prompt(inventory_alerts, *, tenant_id, now, history=None,
 
     fake_client = MagicMock()
     fake_client.messages.create = fake_create
-    with patch.object(mb.anthropic, "AsyncAnthropic", return_value=fake_client), \
+    with patch("anthropic.AsyncAnthropic", return_value=fake_client), \
          patch.object(mb, "SendGridAPIClient") as sendgrid, \
          patch("app.api.deps.get_db", side_effect=RuntimeError("offline eval")):
         asyncio.run(mb.generate_morning_briefing(

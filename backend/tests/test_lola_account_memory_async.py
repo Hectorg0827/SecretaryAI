@@ -16,7 +16,7 @@ async def test_memory_extraction_schedules_instead_of_running_a_nested_event_loo
     ))
     with (
         patch("anthropic.AsyncAnthropic", return_value=client),
-        patch("app.ai.model_router.model_for", return_value="test-model"),
+        patch("app.ai.model_router.model_for", return_value="claude-test-model"),
         patch("asyncio.run", side_effect=AssertionError("Nested asyncio.run is prohibited")),
     ):
         extract_and_save_memory(MagicMock(), "company-a", "Synthetic account", "No durable new facts.")

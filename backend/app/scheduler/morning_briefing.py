@@ -6,13 +6,13 @@ import logging
 import os
 from datetime import datetime, timezone
 
-import anthropic
 import httpx
 from sendgrid import SendGridAPIClient
 from sendgrid.helpers.mail import Mail
 
 from app.config import get_settings
 from app.ai.model_router import model_for
+from app.ai.switchboard import Switchboard
 from app.ai.system_prompts import MORNING_BRIEFING_PROMPT
 from app.i18n import ENGLISH, SPANISH, normalize_language, t
 
@@ -41,7 +41,7 @@ async def generate_morning_briefing(
     recipient_email: str,
 ) -> str:
     """Generate and deliver the daily morning briefing."""
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+    client = Switchboard(company_id)
     language = normalize_language(preferred_language) or ENGLISH
 
     prompt = MORNING_BRIEFING_PROMPT.format(
@@ -51,6 +51,7 @@ async def generate_morning_briefing(
     )
 
     response = await client.messages.create(
+        task="morning_briefing",
         model=model_for("morning_briefing"),
         max_tokens=512,
         messages=[{"role": "user", "content": prompt}],

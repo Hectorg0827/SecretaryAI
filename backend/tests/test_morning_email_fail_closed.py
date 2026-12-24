@@ -33,7 +33,7 @@ async def test_staging_must_never_send_and_has_no_sent_timestamp(monkeypatch, mo
     monkeypatch.setattr(module.settings, "sendgrid_api_key", "fake-test-key")
     db = MagicMock()
     with (
-        patch.object(module.anthropic, "AsyncAnthropic", return_value=_setup_mocked_generation()),
+        patch("anthropic.AsyncAnthropic", return_value=_setup_mocked_generation()),
         patch.object(module, "SendGridAPIClient") as sender,
         patch("app.api.deps.get_db", return_value=db),
     ):
@@ -63,7 +63,7 @@ async def test_production_requires_provider_acceptance(monkeypatch, http_status,
     sender = MagicMock()
     sender.send.return_value.status_code = http_status
     with (
-        patch.object(module.anthropic, "AsyncAnthropic", return_value=_setup_mocked_generation()),
+        patch("anthropic.AsyncAnthropic", return_value=_setup_mocked_generation()),
         patch.object(module, "SendGridAPIClient", return_value=sender),
         patch("app.api.deps.get_db", return_value=db),
     ):
@@ -89,7 +89,7 @@ async def test_staging_never_sends_via_resend(monkeypatch):
     monkeypatch.setattr(module.settings, "sendgrid_api_key", "")
     db = MagicMock()
     with (
-        patch.object(module.anthropic, "AsyncAnthropic", return_value=_setup_mocked_generation()),
+        patch("anthropic.AsyncAnthropic", return_value=_setup_mocked_generation()),
         patch.object(module.httpx, "AsyncClient") as client_cls,
         patch("app.api.deps.get_db", return_value=db),
     ):
@@ -138,7 +138,7 @@ async def test_production_resend_requires_provider_acceptance(
 
     db = MagicMock()
     with (
-        patch.object(module.anthropic, "AsyncAnthropic", return_value=_setup_mocked_generation()),
+        patch("anthropic.AsyncAnthropic", return_value=_setup_mocked_generation()),
         patch.object(module.httpx, "AsyncClient", return_value=mock_cm),
         patch.object(module, "SendGridAPIClient") as sg_cls,
         patch("app.api.deps.get_db", return_value=db),

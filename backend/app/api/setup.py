@@ -11,11 +11,11 @@ import logging
 import uuid
 from typing import Optional
 
-import anthropic
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.ai.switchboard import Switchboard
 from app.api.deps import get_db
 from app.auth.rbac import require_permission
 from app.config import get_settings
@@ -280,7 +280,7 @@ async def get_setup_guidance(
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid screenshot data.")
 
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+    client = Switchboard(user["company_id"], user.get("sub"))
 
     prompt = f"""You are helping a small business owner connect QuickBooks Desktop to SecretaryAI.
 They are non-technical. Look at their screen and give them one clear, friendly instruction.
@@ -308,6 +308,7 @@ Respond ONLY with valid JSON, no markdown."""
 
     try:
         response = await client.messages.create(
+            task="setup_guidance",
             model="claude-haiku-4-5-20251001",  # Fast + cheap for vision guidance
             max_tokens=300,
             messages=[

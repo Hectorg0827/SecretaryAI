@@ -7,6 +7,23 @@
 
 ---
 
+## AI switchboard and cost tracking (2026-12-24)
+
+- `app/ai/switchboard.py` is the only module that calls an AI model; a test
+  enforces it. Models are unchanged. A second provider is one entry in
+  `_PROVIDERS` (not built yet: there is **no backup AI today**).
+- `app/ai/usage.py` records each call's exact cost and enforces
+  `AI_MONTHLY_LIMIT_USD` (default 175 per company, UTC month; a row in
+  `ai_spending_limits` overrides it). Morning briefing and weekly report are
+  never blocked. If the database cannot be read, AI keeps working.
+- Everyone sees a meter in the sidebar (`GET /api/settings/ai-meter`): the
+  team's share used and their own. To sell more use later, raise the company's
+  row in `ai_spending_limits`.
+- Owners see detail at `/admin`; dollars only for `AI_COST_VISIBLE_COMPANY_IDS`.
+- Migration `20261224120000_ai_usage.sql` is **not applied anywhere**. Until it
+  is, Lola works but nothing is tracked and no limit applies.
+- Whisper speech-to-text is not covered.
+
 ## Roles, pricing, bill backs and setup (2026-12-24)
 
 Four independent pull requests against the default branch, in suggested order.

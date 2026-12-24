@@ -322,7 +322,7 @@ pub(crate) fn validate_cloud_url(raw: &str, allow_local: bool) -> Result<String,
 /// The backend address for this build: baked in at build time (`VITE_API_URL`,
 /// the same value the UI uses), else `SECRETARY_API_URL`, else localhost in a
 /// debug build.
-fn helper_cloud_url() -> Result<String, String> {
+pub(crate) fn helper_cloud_url() -> Result<String, String> {
     let raw = option_env!("VITE_API_URL")
         .filter(|s| !s.is_empty())
         .map(str::to_string)

@@ -233,7 +233,7 @@ function EvidenceRow({ claim, role, currentUser }: { claim: EvidenceClaim; role:
       busy={scan.busy} onConfirm={confirmScan} onCancel={scan.cancel}>
       <p>The stored file for <strong>{claim.evidence_key}</strong> is checked by your company’s own virus scanner.</p>
       <p>The result (no virus found, or virus found) is saved permanently and cannot be changed. The file is not
-        opened, shared or sent outside SecretaryAI, and nothing is approved for payment or written to QuickBooks.</p>
+        opened, shared or sent outside Lion BI, and nothing is approved for payment or written to QuickBooks.</p>
     </ConfirmPanel>}
     {canReview && !review.confirming && <button type="button" className={BUTTON_PRIMARY} onClick={review.open}>Mark as reviewed</button>}
     {review.confirming && <ConfirmPanel title="Record your review of this document?" confirmLabel="Mark as reviewed"

@@ -16,7 +16,9 @@ import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import CaptureIndicator from './components/CaptureIndicator';
 import { API_URL } from './config';
-import { loadToken, authFetch } from './auth';
+import { clearToken, loadToken, authFetch } from './auth';
+import { clearOfflineCopies } from './offline';
+import { clearPendingLanguage } from './i18n/sync';
 
 type AppState = 'loading' | 'login' | 'setup' | 'app';
 
@@ -38,7 +40,8 @@ export function App() {
       }
       if (res.ok) {
         const data = await res.json();
-        setState(data.connected ? 'app' : 'setup');
+        // has_books: QuickBooks Online is connected, or Desktop is only closed now.
+        setState(data.connected || data.has_books === true ? 'app' : 'setup');
       } else {
         // Backend reachable but errored — let the user into setup rather than a blank screen.
         setState('setup');
@@ -59,18 +62,25 @@ export function App() {
     route();
   }, [route]);
 
+  const signOut = useCallback(async () => {
+    await clearToken();
+    await clearOfflineCopies();
+    clearPendingLanguage();
+    setState('login');
+  }, []);
+
   let content: React.ReactNode;
   if (state === 'loading') {
     content = (
       <div style={loadingStyles.container}>
-        <div style={loadingStyles.logo}>SecretaryAI</div>
+        <div style={loadingStyles.logo}>Lion BI</div>
         <div style={loadingStyles.spinner} />
       </div>
     );
   } else if (state === 'login') {
     content = <Login onSuccess={route} />;
   } else if (state === 'setup') {
-    content = <Setup onComplete={() => setState('app')} />;
+    content = <Setup onComplete={() => setState('app')} onSkip={() => setState('app')} onSignOut={signOut} />;
   } else {
     content = <Dashboard onSignOut={() => setState('login')} />;
   }

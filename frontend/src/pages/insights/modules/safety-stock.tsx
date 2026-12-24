@@ -292,7 +292,7 @@ export default function SafetyStockInsight() {
           </div>
           <p className="text-xs text-slate-500">
             Based on the last 90 days of sales and how long your past purchase orders took to arrive.
-            “On order” counts purchase orders recorded in SecretaryAI.
+            “On order” counts purchase orders recorded in Lion BI.
             {data.summary.rows_skipped > 0 && ` ${data.summary.rows_skipped} unreadable records were skipped.`}
           </p>
           <ItemsTable items={data.items} />

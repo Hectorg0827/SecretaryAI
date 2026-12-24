@@ -3,7 +3,7 @@ QB Desktop onboarding — agentic setup flow.
 
 Endpoints:
   POST /api/setup/qb-desktop/start    — create Conductor EndUser, return authFlowUrl
-  GET  /api/setup/qb-desktop/status   — poll connection health
+  GET  /api/setup/qb-desktop/status   — ask QuickBooks to answer; switch the company on when it does
   POST /api/setup/qb-desktop/guidance — screenshot → Claude vision → plain-English help text
 """
 import base64
@@ -42,12 +42,12 @@ async def _conductor_post(path: str, body: dict) -> dict:
         return r.json()
 
 
-async def _conductor_get(path: str, params: Optional[dict] = None) -> dict:
+async def _conductor_get(path: str, params: Optional[dict] = None, *, end_user_id: Optional[str] = None) -> dict:
     async with httpx.AsyncClient(timeout=30) as client:
         r = await client.get(
             f"{CONDUCTOR_BASE}{path}",
             params=params or {},
-            headers=_conductor_headers(),
+            headers={**_conductor_headers(), **({"Conductor-End-User-Id": end_user_id} if end_user_id else {})},
         )
         r.raise_for_status()
         return r.json()
@@ -77,6 +77,38 @@ async def conductor_end_user_belongs_to(end_user_id: str, company_id: str) -> bo
     return isinstance(data, dict) and str(data.get("sourceId") or "") == str(company_id)
 
 
+async def quickbooks_desktop_answers(end_user_id: str) -> bool:
+    """True only when the company's own QuickBooks answered just now."""
+    try:
+        data = await _conductor_get("/quickbooks-desktop/health-check", end_user_id=end_user_id)
+    except httpx.HTTPError as exc:
+        log.info("QuickBooks Desktop did not answer (%s)", type(exc).__name__)
+        return False
+    return isinstance(data, dict) and data.get("status") == "ok"
+
+
+async def _find_end_user(company_id: str) -> Optional[str]:
+    """The end-user Conductor already has for this company, if any."""
+    data = await _conductor_get("/end-users")
+    rows = data.get("data") if isinstance(data, dict) else None
+    return next((str(row["id"]) for row in rows or [] if isinstance(row, dict)
+                 and row.get("id") and str(row.get("sourceId") or "") == str(company_id)), None)
+
+
+def desktop_connected(row: dict) -> bool:
+    """The one rule for "QuickBooks Desktop is connected".
+
+    A saved id only means that setup was started.
+    """
+    return (row.get("qb_type") == "desktop" and row.get("qb_connection_status") == "connected"
+            and bool(row.get("conductor_end_user_id")))
+
+
+def online_connected(row: dict) -> bool:
+    return (row.get("qb_type") == "online" and row.get("qb_connection_status") == "connected"
+            and bool(row.get("qbo_realm_id")))
+
+
 # ── Request / response models ──────────────────────────────────────────────────
 
 class StartSetupResponse(BaseModel):
@@ -89,6 +121,9 @@ class StatusResponse(BaseModel):
     connected: bool
     status: str  # "connected" | "pending" | "error"
     message: str
+    # The company already has books to show: QuickBooks Online is connected, or
+    # QuickBooks Desktop was connected before and is only closed right now.
+    has_books: bool = False
 
 
 class GuidanceRequest(BaseModel):
@@ -103,6 +138,21 @@ class GuidanceResponse(BaseModel):
 
 
 # ── Endpoints ──────────────────────────────────────────────────────────────────
+
+def _company_row(db, company_id: str) -> dict:
+    try:
+        found = (
+            db.table("companies")
+            .select("name,alert_email,qb_type,qb_connection_status,qbo_realm_id,conductor_end_user_id")
+            .eq("id", company_id)
+            .single()
+            .execute()
+        )
+    except Exception as exc:
+        log.error("QuickBooks setup could not read the company (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Could not read your company settings. Please try again.") from None
+    return found.data if isinstance(found.data, dict) else {}
+
 
 @router.post("/qb-desktop/start", response_model=StartSetupResponse)
 async def start_qb_desktop_setup(
@@ -126,19 +176,20 @@ async def start_qb_desktop_setup(
             status_code=503,
             detail="Conductor API key not configured. Add CONDUCTOR_API_KEY to your environment.",
         )
+    if not settings.conductor_publishable_key:
+        raise HTTPException(
+            status_code=503,
+            detail="QuickBooks Desktop setup is not finished on this server. Add CONDUCTOR_PUBLISHABLE_KEY.",
+        )
 
     # Check if we already have a Conductor end_user_id stored
-    try:
-        row = (
-            db.table("companies")
-            .select("conductor_end_user_id")
-            .eq("id", company_id)
-            .single()
-            .execute()
+    row = _company_row(db, company_id)
+    if online_connected(row):
+        raise HTTPException(
+            status_code=409,
+            detail="QuickBooks Online is connected. Disconnect it in Settings first, then connect QuickBooks Desktop.",
         )
-        existing_end_user_id: Optional[str] = (row.data or {}).get("conductor_end_user_id")
-    except Exception:
-        existing_end_user_id = None
+    existing_end_user_id: Optional[str] = row.get("conductor_end_user_id")
 
     # A stored ID is only reused if Conductor confirms it is this company's.
     if existing_end_user_id and not await conductor_end_user_belongs_to(existing_end_user_id, company_id):
@@ -151,22 +202,25 @@ async def start_qb_desktop_setup(
         log.info("Reusing existing Conductor EndUser %s for company %s", end_user_id, company_id)
     else:
         try:
-            end_user_data = await _conductor_post(
-                "/end-users",
-                {
-                    "sourceId": company_id,
-                    "email": user.get("email", f"company-{company_id}@secretaryai.com"),
-                    "companyName": user.get("company_name", "SecretaryAI Customer"),
-                },
-            )
-            end_user_id = end_user_data["id"]
+            # Reconnecting after a disconnect: Conductor still knows the company.
+            end_user_id = await _find_end_user(company_id)
+            if not end_user_id:
+                end_user_data = await _conductor_post(
+                    "/end-users",
+                    {
+                        "sourceId": company_id,
+                        "email": user.get("email") or row.get("alert_email") or f"company-{company_id}@lionbi.app",
+                        "companyName": row.get("name") or "Lion BI customer",
+                    },
+                )
+                end_user_id = end_user_data["id"]
             # Persist so we don't create duplicates on retry
             db.table("companies").update(
                 {"conductor_end_user_id": end_user_id}
             ).eq("id", company_id).execute()
             log.info("Created Conductor EndUser %s for company %s", end_user_id, company_id)
-        except httpx.HTTPStatusError as exc:
-            log.error("Conductor EndUser creation failed: %s", exc.response.text)
+        except httpx.HTTPError as exc:
+            log.error("Conductor EndUser creation failed (%s)", type(exc).__name__)
             raise HTTPException(
                 status_code=502, detail="Failed to create QuickBooks connection. Check Conductor API key."
             )
@@ -174,13 +228,13 @@ async def start_qb_desktop_setup(
     # Create an auth session — this gives us the authFlowUrl
     try:
         session_data = await _conductor_post(
-            f"/end-users/{end_user_id}/auth-sessions",
-            {"integrationSlug": "quickbooks-desktop"},
+            "/auth-sessions",
+            {"publishableKey": settings.conductor_publishable_key, "endUserId": end_user_id},
         )
         auth_flow_url = session_data["authFlowUrl"]
-        connection_id = session_data.get("connectionId", "")
-    except httpx.HTTPStatusError as exc:
-        log.error("Conductor auth session creation failed: %s", exc.response.text)
+        connection_id = str(session_data.get("id") or "")
+    except httpx.HTTPError as exc:
+        log.error("Conductor auth session creation failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Failed to start QuickBooks auth flow.")
 
     return StartSetupResponse(
@@ -201,62 +255,45 @@ async def get_qb_desktop_status(
     complete the authorization step in QuickBooks.
     """
     company_id = user["company_id"]
-
+    row = _company_row(db, company_id)
+    if online_connected(row):
+        return StatusResponse(
+            connected=False, status="pending", has_books=True,
+            message="This company uses QuickBooks Online, so QuickBooks Desktop is not needed.",
+        )
     if not settings.conductor_api_key:
         return StatusResponse(connected=False, status="error", message="Conductor not configured.")
 
-    try:
-        row = (
-            db.table("companies")
-            .select("conductor_end_user_id")
-            .eq("id", company_id)
-            .single()
-            .execute()
-        )
-        end_user_id: Optional[str] = (row.data or {}).get("conductor_end_user_id")
-    except Exception:
-        end_user_id = None
-
+    end_user_id: Optional[str] = row.get("conductor_end_user_id")
     if not end_user_id:
         return StatusResponse(
             connected=False,
             status="pending",
-            message="Setup not started. Open the SecretaryAI desktop app to connect QuickBooks.",
+            message="Setup not started. Open the Lion BI desktop app to connect QuickBooks.",
         )
 
-    # Ask Conductor for integration connections for this end-user
-    try:
-        data = await _conductor_get(f"/end-users/{end_user_id}/integration-connections")
-        connections = data.get("data", [])
-        qbd_conn = next(
-            (c for c in connections if c.get("integrationSlug") == "quickbooks-desktop"),
-            None,
-        )
-        if qbd_conn and qbd_conn.get("status") == "active":
-            return StatusResponse(
-                connected=True,
-                status="connected",
-                message="QuickBooks Desktop is connected and syncing.",
-            )
-        elif qbd_conn:
-            return StatusResponse(
-                connected=False,
-                status="pending",
-                message="QuickBooks is set up but waiting for the first sync.",
-            )
-        else:
-            return StatusResponse(
-                connected=False,
-                status="pending",
-                message="Waiting for QuickBooks authorization...",
-            )
-    except httpx.HTTPStatusError as exc:
-        log.warning("Conductor status check failed: %s", exc.response.text)
+    was_desktop = row.get("qb_type") == "desktop"
+    if await quickbooks_desktop_answers(end_user_id):
+        if not desktop_connected(row):
+            # The first real answer from QuickBooks is what switches the company on.
+            try:
+                saved = db.table("companies").update({
+                    "qb_type": "desktop", "qb_connection_status": "connected",
+                }).eq("id", company_id).eq("conductor_end_user_id", end_user_id).execute()
+            except Exception as exc:
+                log.error("QuickBooks Desktop could not be switched on (%s)", type(exc).__name__)
+                raise HTTPException(status_code=503, detail="Could not save the connection. Please try again.") from None
+            if not saved.data:
+                raise HTTPException(status_code=409, detail="The connection changed. Please start setup again.")
         return StatusResponse(
-            connected=False,
-            status="error",
-            message="Could not reach QuickBooks. Check that it is open and the Web Connector is running.",
+            connected=True, status="connected", has_books=True,
+            message="QuickBooks Desktop is connected.",
         )
+    return StatusResponse(
+        connected=False, status="pending", has_books=was_desktop,
+        message=("QuickBooks is not answering. Check that QuickBooks and the Web Connector are open."
+                 if was_desktop else "Waiting for QuickBooks authorization..."),
+    )
 
 
 @router.post("/qb-desktop/guidance", response_model=GuidanceResponse)

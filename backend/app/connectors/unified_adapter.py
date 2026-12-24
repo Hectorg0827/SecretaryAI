@@ -51,7 +51,7 @@ class UnifiedDataAdapter:
 
         # QB connector — Desktop or Online
         qb_type = cfg.get("qb_type")
-        if qb_type == "desktop":
+        if qb_type == "desktop" and cfg.get("conductor_end_user_id"):
             self._qb = QBDesktopAdapter(
                 api_key=cfg["conductor_api_key"],
                 end_user_id=cfg["conductor_end_user_id"],

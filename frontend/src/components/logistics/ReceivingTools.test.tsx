@@ -32,7 +32,7 @@ describe('stock check against QuickBooks', () => {
     await type(field(container, 'SKU'), 'CASE-1');
     await click(button(container, 'Check stock'));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('QuickBooks inventory unavailable');
-    expect(container.textContent).not.toContain('SecretaryAI total');
+    expect(container.textContent).not.toContain('Lion BI total');
   });
 
   it('is hidden from roles the server rejects', async () => {

@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import type { LolaContext } from './lolaContext';
 /**
- * API client for the SecretaryAI backend.
+ * API client for the Lion BI backend.
  * All requests are authenticated via JWT Bearer token.
  */
 

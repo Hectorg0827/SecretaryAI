@@ -13,7 +13,7 @@ import {
 const APP_URL =
   (typeof window !== 'undefined' && (window as any).__SECRETARY_APP_URL__) ||
   (import.meta.env.VITE_APP_URL as string | undefined) ||
-  'https://app.secretaryai.com';
+  'https://lionbi.app';
 
 type State = 'loading' | 'ready' | 'error';
 
@@ -121,7 +121,7 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   return (
     <div style={s.page}>
       <header style={s.header}>
-        <span style={s.logo}>SecretaryAI</span>
+        <span style={s.logo}>Lion BI</span>
         <div style={{ display: 'flex', gap: 10 }}>
           <LanguageToggle signedIn onSaveResult={(saved) => setLangSaveFailed(!saved)} />
           <button style={s.ghost} onClick={() => open(APP_URL)}>{t('dash.openApp')}</button>

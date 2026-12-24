@@ -1018,4 +1018,4 @@ def _app_base_url() -> str:
         return settings.frontend_url.rstrip("/")
     if settings.debug:
         return "http://localhost:5173"
-    return "https://app.secretaryai.com"
+    return "https://lionbi.app"

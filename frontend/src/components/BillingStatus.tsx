@@ -85,7 +85,7 @@ function featureList(value: unknown): string[] {
 
 /** The server's own plain-language reason, or a plain fallback when it never answered. */
 function failureMessage(reason: unknown, fallback: string): string {
-  if (reason instanceof TypeError) return 'SecretaryAI could not be reached. Check your internet connection and try again.';
+  if (reason instanceof TypeError) return 'Lion BI could not be reached. Check your internet connection and try again.';
   return reason instanceof Error && reason.message ? reason.message : fallback;
 }
 
@@ -196,7 +196,7 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
           </fieldset>
           <p className="text-xs text-slate-600">
             You will enter your card and confirm the payment on Stripe’s secure page. Nothing is charged until you
-            finish there, and SecretaryAI never sees your card number.
+            finish there, and Lion BI never sees your card number.
           </p>
           <button type="button" onClick={startCheckout} disabled={busy} className={BUTTON_PRIMARY}>
             {busy ? 'Opening Stripe…' : <>Continue to secure payment <ExternalLink className="w-3 h-3" aria-hidden="true" /></>}
@@ -320,7 +320,7 @@ export function BillingStatus({ returnStatus = null, redirect = navigateTo }: {
     <section aria-label="Billing status" className="space-y-4 py-4">
       <div className="rounded-lg bg-blue-50 border border-blue-200 p-4 text-sm text-blue-900">
         <ShieldCheck className="inline-block h-4 w-4 mr-1" aria-hidden="true" />
-        Payments are taken by Stripe on its own secure page. SecretaryAI never sees your card number.
+        Payments are taken by Stripe on its own secure page. Lion BI never sees your card number.
       </div>
       {returnStatus && RETURN_NOTICES[returnStatus] && (
         <p role="status" className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-3">
@@ -360,7 +360,7 @@ export function BillingStatus({ returnStatus = null, redirect = navigateTo }: {
         </dl>
       )}
       <p className="text-xs text-slate-500">
-        Status above is SecretaryAI’s record. It changes only after Stripe confirms a payment or change.
+        Status above is Lion BI’s record. It changes only after Stripe confirms a payment or change.
       </p>
       {!loading && !error && <PlanEntitlements stillBilled={stillBilled} canManageBilling={canManageBilling} />}
       {showPortal && <ManageSubscription redirect={redirect} />}

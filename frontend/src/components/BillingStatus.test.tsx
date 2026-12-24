@@ -91,7 +91,7 @@ describe('billing checkout', () => {
       { [CHECKOUT]: new TypeError('Failed to fetch') });
     await click(radio(container, 'Starter'));
     await click(button(container, 'Continue to secure payment'));
-    expect(alertText(container)).toContain('SecretaryAI could not be reached');
+    expect(alertText(container)).toContain('Lion BI could not be reached');
     expect(alertText(container)).not.toContain('Failed to fetch');
     expect(redirect).not.toHaveBeenCalled();
   });

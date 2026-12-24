@@ -62,13 +62,7 @@ async fn run_sync(app: &AppHandle) -> Result<SyncStatus> {
     );
 
     // 1. Get auth token and API URL from credential / env store
-    let api_url = std::env::var("SECRETARY_API_URL").unwrap_or_else(|_| {
-        if cfg!(debug_assertions) {
-            "http://localhost:8000".to_string()
-        } else {
-            "https://api.secretaryai.com".to_string()
-        }
-    });
+    let api_url = crate::connector::helper_cloud_url().map_err(|e| anyhow::anyhow!(e))?;
 
     let token =
         crate::credentials::get_credential("secretary-auth".to_string(), "token".to_string())
@@ -107,6 +101,22 @@ async fn run_sync(app: &AppHandle) -> Result<SyncStatus> {
     }
 
     let payload: serde_json::Value = response.json().await.unwrap_or_default();
+    // "skipped" means QuickBooks Desktop is not connected: say so, and never
+    // record it as a finished sync.
+    if payload["status"].as_str() == Some("skipped") {
+        let message = payload["message"]
+            .as_str()
+            .unwrap_or("QuickBooks Desktop not connected")
+            .to_string();
+        log::info!("Sync skipped: {}", message);
+        let status = SyncStatus {
+            last_sync_at: None,
+            status: "idle".to_string(),
+            message: Some(message),
+        };
+        let _ = app.emit("sync-completed", status.clone());
+        return Ok(status);
+    }
     let summary = payload["message"]
         .as_str()
         .unwrap_or("Sync complete")

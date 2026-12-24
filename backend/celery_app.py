@@ -6,6 +6,7 @@ Combined:      celery -A celery_app worker --beat -l info -S celery.beat.Persist
 """
 from celery import Celery
 from celery.schedules import crontab
+from kombu import Queue
 
 from app.config import get_settings
 from app.utils.log_safety import configure_safe_transport_logging
@@ -57,6 +58,11 @@ app.conf.update(
     task_acks_late=True,           # Only ack after task completes (safer)
     worker_prefetch_multiplier=1,  # Don't prefetch — tasks can be slow
     result_expires=3600,
+    # A worker started without --queues reads every queue listed here. Without
+    # this list it read only "celery", so refreshes asked for by QuickBooks sat
+    # in "dashboard_refresh" and no worker ever picked them up.
+    task_default_queue="celery",
+    task_queues=[Queue("celery"), Queue("dashboard_refresh")],
 )
 
 # ─── Beat schedule ─────────────────────────────────────────────────────────────

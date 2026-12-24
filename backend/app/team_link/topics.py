@@ -53,7 +53,7 @@ TOPICS: dict[str, Topic] = {
     ),
     "compliance": Topic(
         key="compliance", label="registrations and licenses",
-        holder_roles=_LEADERSHIP,
+        holder_roles=_LEADERSHIP | {"compliance"},
         tool="inspect_compliance_readiness",
         keywords=("registration", "registered", "cola", "license", "licence", "permit",
                   "ttb", "label approval", "compliance"),
@@ -95,7 +95,8 @@ TOPICS: dict[str, Topic] = {
     "general": Topic(
         key="general", label="general question",
         holder_roles=_LEADERSHIP | {"back_office", "sales_rep", "finance_controller",
-                                    "ar_specialist", "ap_specialist", "pricing_billbacks"},
+                                    "ar_specialist", "ap_specialist", "pricing_billbacks",
+                                    "warehouse", "compliance", "accounting"},
     ),
 }
 
@@ -109,6 +110,9 @@ ROLE_LABELS = {
     "ap_specialist": "accounts payable",
     "pricing_billbacks": "pricing",
     "viewer": "viewer",
+    "warehouse": "warehouse",
+    "compliance": "compliance",
+    "accounting": "accounting",
 }
 
 # Who Lola suggests first for each topic. Owners come last so the busiest
@@ -117,7 +121,7 @@ ROLE_PRIORITY = {
     "inventory": ("back_office", "manager", "owner", "sales_rep"),
     "logistics": ("back_office", "manager", "owner"),
     "landed_cost": ("back_office", "manager", "owner"),
-    "compliance": ("manager", "owner"),
+    "compliance": ("compliance", "manager", "owner"),
     "receivables": ("ar_specialist", "finance_controller", "manager", "owner"),
     "pricing": ("pricing_billbacks", "manager", "owner"),
     "margins": ("pricing_billbacks", "manager", "owner"),

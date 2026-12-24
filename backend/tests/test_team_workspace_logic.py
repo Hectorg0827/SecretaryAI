@@ -142,7 +142,8 @@ def test_role_homes_scopes():
     assert role_home.home_config("warehouse")["data_scope"] == "inbound_receipts"
     assert role_home.home_config("compliance")["data_scope"] == "compliance_calendar"
     assert role_home.home_config("accounting")["data_scope"] == "ar_ap_counts"
-    assert role_home.home_config("ar_specialist") is None
+    assert role_home.home_config("ar_specialist")["data_scope"] == "own_tasks"
+    assert role_home.home_config("viewer") is None
     assert role_home.home_config("hacker") is None
     assert "inbound_receipts" in role_home.lola_scope_note("warehouse")
 

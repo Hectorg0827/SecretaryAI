@@ -14,6 +14,7 @@ import { WarehousePreviews } from '../components/logistics/WarehousePreviews';
 import { ReturnPreview } from '../components/logistics/ReturnPreview';
 import { LogisticsTools } from '../components/logistics/LogisticsTools';
 import { PlanGate } from '../components/PlanUpgrade';
+import { useAuth } from '../hooks/useAuth';
 
 // ── Tab definitions ───────────────────────────────────────────────────────────
 
@@ -44,7 +45,10 @@ export function Logistics() {
 }
 
 function LogisticsWorkspace() {
-  const [activeTab, setActiveTab] = useState<TabId>('reorder');
+  const { role } = useAuth();
+  // Warehouse staff only get the tools the server lets them use.
+  const tabs = role === 'warehouse' ? TABS.filter((tab) => tab.id === 'warehouse') : TABS;
+  const [activeTab, setActiveTab] = useState<TabId>(role === 'warehouse' ? 'warehouse' : 'reorder');
 
   // Products to reorder, as last loaded by the Reorder Queue tab (null = not known).
   const [reorderCount, setReorderCount] = useState<number | null>(null);
@@ -77,7 +81,7 @@ function LogisticsWorkspace() {
 
         {/* Tabs */}
         <div className="flex gap-1 mt-4 overflow-x-auto pb-1">
-          {TABS.map(({ id, label, icon: Icon }) => {
+          {tabs.map(({ id, label, icon: Icon }) => {
             const badge = id === 'reorder' ? reorderCount ?? 0 : 0;
 
             return (

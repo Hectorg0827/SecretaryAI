@@ -34,8 +34,8 @@ from app.intelligence.wholesale_distribution.logistics.lot_traceability import (
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-READ = require_permission("manage_inventory")
-WRITE = require_permission("manage_inventory")
+READ = require_permission("manage_compliance")
+WRITE = require_permission("manage_compliance")
 APPROVE = require_permission("approve_actions")
 
 T_RULES = "compliance_rulebook_rules"

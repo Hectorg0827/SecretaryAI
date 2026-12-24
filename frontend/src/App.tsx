@@ -126,9 +126,9 @@ function AppShell() {
           <Route path="/" element={<RoleHome />} />
           <Route path="/dashboard" element={<Dashboard />} />
           {/* Team workspace: every staff role; the API re-checks role and company. */}
-          <Route path="/tasks" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><Tasks /></RoleGuard>} />
-          <Route path="/knowledge" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><Knowledge /></RoleGuard>} />
-          <Route path="/onboarding" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting']}><OnboardingPage /></RoleGuard>} />
+          <Route path="/tasks" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}><Tasks /></RoleGuard>} />
+          <Route path="/knowledge" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}><Knowledge /></RoleGuard>} />
+          <Route path="/onboarding" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}><OnboardingPage /></RoleGuard>} />
           <Route path="/finance" element={
             <RoleGuard roles={['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting']}>
               <FinanceWorkspace />
@@ -214,7 +214,7 @@ function AppShell() {
               // Back office runs purchasing and receiving; approvals stay owner/manager
               // inside the page and on the server.
               <ModuleGuard module="logistics">
-                <RoleGuard roles={['owner', 'manager', 'back_office']}>
+                <RoleGuard roles={['owner', 'manager', 'back_office', 'warehouse']}>
                   <Logistics />
                 </RoleGuard>
               </ModuleGuard>
@@ -224,7 +224,7 @@ function AppShell() {
             path="/compliance"
             element={
               <ModuleGuard module="compliance">
-                <RoleGuard roles={['owner', 'manager']}>
+                <RoleGuard roles={['owner', 'manager', 'compliance']}>
                   <Compliance />
                 </RoleGuard>
               </ModuleGuard>

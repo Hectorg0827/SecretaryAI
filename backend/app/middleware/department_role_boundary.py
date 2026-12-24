@@ -26,9 +26,13 @@ _COMMON: tuple[tuple[str, str], ...] = (
     ("POST", r"/auth/logout"),
     ("POST", r"/auth/change-password"),
     ("GET", r"/api/settings/modules"),  # which menus are switched on; no data
+    ("GET", r"/api/billing/entitlements"),  # what the plan includes; no invoices
     ("GET", r"/api/workspace/.*"),
     ("POST", r"/api/workspace/.*"),
     ("PATCH", r"/api/workspace/.*"),
+    ("GET", r"/api/team-link/.+"),
+    ("POST", r"/api/team-link/.+"),
+    ("PATCH", r"/api/team-link/.+"),
 )
 
 _BY_ROLE: dict[str, tuple[tuple[str, str], ...]] = {
@@ -39,7 +43,15 @@ _BY_ROLE: dict[str, tuple[tuple[str, str], ...]] = {
         # Read-only warehouse previews, mounted under the logistics router.
         ("POST", r"/api/logistics/warehouse/(pick-plan|cycle-count|capacity|claim-preview)"),
     ),
-    "compliance": (),
+    # Compliance staff keep the records. The module switch, plan and each
+    # endpoint's permission are still checked behind this list.
+    "compliance": (
+        ("GET", r"/api/compliance/.+"),
+        ("POST", r"/api/compliance/.+"),
+        ("PUT", r"/api/compliance/.+"),
+        ("GET", r"/api/insights/(rate-changes|fob-pricing)(/.+)?"),
+        ("POST", r"/api/insights/(rate-changes|fob-pricing)(/.+)?"),
+    ),
     "accounting": (
         ("GET", r"/api/finance/workspace"),
     ),

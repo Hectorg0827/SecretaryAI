@@ -40,6 +40,8 @@ _COMPANY_INVITE_LIMITER = RedisRateLimiter(
     max_calls=20, window_seconds=24 * 60 * 60, prefix="rl:team-invite-company")
 _ROLE_LABELS = {
     "manager": "Manager",
+    "sales_rep": "Sales Representative",
+    "back_office": "Back Office",
     "finance_controller": "Finance Controller",
     "ar_specialist": "Accounts Receivable Specialist",
     "ap_specialist": "Accounts Payable Specialist",
@@ -50,11 +52,11 @@ _ROLE_LABELS = {
 }
 InvitableRole = Literal[
     "manager", "finance_controller", "ar_specialist", "ap_specialist", "pricing_billbacks",
-    "warehouse", "compliance", "accounting",
+    "warehouse", "compliance", "accounting", "sales_rep", "back_office",
 ]
-# Department staff roles: least-privilege sets in app/auth/rbac.py plus the
-# DepartmentRoleBoundary endpoint allowlist. Not finance roles.
-_STAFF_ROLES = frozenset({"warehouse", "compliance", "accounting"})
+# Staff roles: least-privilege sets in app/auth/rbac.py. Warehouse, compliance
+# and accounting are also limited by DepartmentRoleBoundary. Not finance roles.
+_STAFF_ROLES = frozenset({"warehouse", "compliance", "accounting", "sales_rep", "back_office"})
 
 
 def _require_role_gate_audit(db, company_id: str, stage: str, actor: str, role: str) -> None:

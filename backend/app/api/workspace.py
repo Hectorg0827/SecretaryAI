@@ -86,8 +86,8 @@ def _write(query, what: str) -> list[dict]:
 
 
 def _can_use_workspace(role: str | None) -> bool:
-    """Viewers and finance-only staff cannot open tasks or checklists, so
-    work must never be assigned to them."""
+    """Viewers cannot open tasks or checklists, so work must never be
+    assigned to them."""
     return "use_team_workspace" in ROLE_PERMISSIONS.get(role or "", set())
 
 

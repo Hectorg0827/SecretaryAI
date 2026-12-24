@@ -58,17 +58,24 @@ class Spend:
 # ─── Which company is paying ──────────────────────────────────────────────────
 
 _company: ContextVar[Optional[str]] = ContextVar("ai_company_id", default=None)
+_limit_checked: ContextVar[bool] = ContextVar("ai_limit_checked", default=False)
 
 
 @contextmanager
-def ai_company(company_id: Optional[str]) -> Iterator[None]:
-    """Charge every AI call inside this block to one company."""
-    token = _company.set(str(company_id) if company_id else None)
+def ai_company(company_id: Optional[str], *, limit_checked: bool = False) -> Iterator[None]:
+    """Charge every AI call inside this block to one company.
+
+    limit_checked: the limit was already checked for this piece of work, so it
+    may finish. Costs are still recorded.
+    """
+    company = _company.set(str(company_id) if company_id else None)
+    checked = _limit_checked.set(limit_checked)
     try:
         yield
     finally:
         try:
-            _company.reset(token)
+            _limit_checked.reset(checked)
+            _company.reset(company)
         except ValueError:
             # A closed stream can be cleaned up from another context.
             pass
@@ -142,7 +149,7 @@ def _read_spend(company_id: str) -> Spend:
 
 async def check_limit(company_id: Optional[str]) -> None:
     """Raise AISpendingLimitReached when the month's allowance is used up."""
-    if not company_id or not enabled():
+    if not company_id or _limit_checked.get() or not enabled():
         return
     cached = _spend_cache.get(company_id)
     if cached and time.monotonic() - cached[0] < SPEND_CACHE_SECONDS:

@@ -848,19 +848,14 @@ async def send_message(
     team_link_offer = team_link_chat_suggestion(db, user, request.message)
 
     async def generate():
-        with ai_company(company_id), veteran_tool_scope(tool_runtime):
-            try:
-                async for chunk in stream_chat(
-                    request.message, history, data_summary, company_context, industry_config,
-                ):
-                    full_response.append(chunk)
-                    yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"
-            except AISpendingLimitReached:
-                # Another question used up the allowance while this one was
-                # being prepared. Say so instead of breaking the chat.
-                for event in _limit_reached_events(request.conversation_id, company_context["preferred_language"]):
-                    yield event
-                return
+        # The limit was checked when this question arrived; an answer that has
+        # started is always finished and saved.
+        with ai_company(company_id, limit_checked=True), veteran_tool_scope(tool_runtime):
+            async for chunk in stream_chat(
+                request.message, history, data_summary, company_context, industry_config,
+            ):
+                full_response.append(chunk)
+                yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"
 
         # 6. Persist conversation turn
         assistant_text = "".join(full_response)

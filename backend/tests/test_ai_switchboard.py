@@ -180,6 +180,17 @@ async def test_limit_stops_only_the_company_that_reached_it(track):
 
 
 @pytest.mark.asyncio
+async def test_an_answer_that_has_started_is_finished_and_still_recorded(track):
+    db = track(FakeDb({COMPANY: {"spent_micro_usd": 1, "monthly_limit_usd": "0"}}))
+    with patch("anthropic.AsyncAnthropic", return_value=fake_ai()):
+        with ai_company(COMPANY, limit_checked=True):
+            await Switchboard().messages.create(task="chat", model=SONNET, messages=[])
+        with ai_company(COMPANY), pytest.raises(AISpendingLimitReached):
+            await Switchboard().messages.create(task="chat", model=SONNET, messages=[])
+    assert len(saved(db)) == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("own,default,spent,blocked", [
     ("5.00", "200", 5_000_000, True), ("5.00", "200", 4_999_999, False),
     ("500.00", "200", 300_000_000, False), (None, "0", 999_000_000, False), ("0", "200", 0, True),

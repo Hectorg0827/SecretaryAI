@@ -51,6 +51,7 @@ const ALL_NAV_ITEMS = [
   { to: '/custom-features', label: 'Custom Features', labelKey: 'nav.customFeatures', icon: 'work', exact: true, roles: ['owner', 'manager'], badge: null },
   { to: '/audit-log',  label: 'Audit Log', labelKey: 'nav.auditLog',  icon: 'audit',    exact: false, roles: ['owner', 'manager'],                            badge: null        },
   { to: '/admin',      label: 'Diagnostics', labelKey: 'nav.diagnostics', icon: 'diagnostics',  exact: false, roles: ['owner', 'manager'],                            badge: null        },
+  { to: '/company-setup', label: 'Company Setup', labelKey: 'nav.companySetup', icon: 'settings', exact: true, roles: ['owner', 'manager'], badge: null },
   { to: '/settings',  label: 'Settings', labelKey: 'nav.settings',  icon: 'settings',      exact: false, roles: ['owner', 'manager'],                            badge: null        },
   { to: '/account-security', label: 'My Password', labelKey: 'nav.myPassword', icon: 'security', exact: true, roles: ['owner', 'manager', 'sales_rep', 'back_office', 'viewer', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'warehouse', 'compliance', 'accounting'], badge: null },
 ] as const;

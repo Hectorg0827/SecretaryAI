@@ -18,6 +18,7 @@ export function Knowledge() {
   const [error, setError] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [draft, setDraft] = useState({ title: '', body: '', category: 'process', visible_roles: [] as string[] });
+  const [editing, setEditing] = useState<string | null>(null);
   const [templates, setTemplates] = useState<OfficeTemplate[]>([]);
   const [chosen, setChosen] = useState<OfficeTemplate | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -50,11 +51,27 @@ export function Knowledge() {
     event.preventDefault();
     setError('');
     try {
-      await workspace.addDoc(draft);
-      setDraft({ title: '', body: '', category: 'process', visible_roles: [] });
+      if (editing) await workspace.updateDoc(editing, draft); else await workspace.addDoc(draft);
+      startOver();
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the document.');
+    }
+  };
+
+  const startOver = () => { setEditing(null); setDraft({ title: '', body: '', category: 'process', visible_roles: [] }); };
+  const change = (doc: KnowledgeDoc) => {
+    setEditing(doc.id);
+    setDraft({ title: doc.title, body: doc.body, category: doc.category, visible_roles: doc.visible_roles ?? [] });
+    document.getElementById('kb-form')?.scrollIntoView?.({ block: 'start' });
+  };
+  const hide = async (doc: KnowledgeDoc) => {
+    try {
+      await workspace.updateDoc(doc.id, { archived: true });
+      if (editing === doc.id) startOver();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove the document.');
     }
   };
 
@@ -101,14 +118,20 @@ export function Knowledge() {
                 {doc.title} <span className="text-xs text-slate-300">({doc.category.replace('_', ' ')})</span>
               </button>
               {open === doc.id && <p className="mt-2 whitespace-pre-line text-sm">{doc.body}</p>}
+              {open === doc.id && canEdit && (
+                <div className="mt-2 flex gap-3 text-xs">
+                  <button type="button" className="underline" onClick={() => change(doc)}>Change</button>
+                  <button type="button" className="underline" onClick={() => void hide(doc)}>Remove from the list</button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
       </section>
 
       {canEdit && (
-        <form onSubmit={save} aria-label="Add a document" className="space-y-2 rounded-xl border border-slate-600 p-4">
-          <h2 className="font-medium">Add a process document or rule</h2>
+        <form id="kb-form" onSubmit={save} aria-label={editing ? 'Change a document' : 'Add a document'} className="space-y-2 rounded-xl border border-slate-600 p-4">
+          <h2 className="font-medium">{editing ? 'Change this document' : 'Add a process document or rule'}</h2>
           <label className="block text-sm">Title
             <input value={draft.title} maxLength={200} onChange={(e) => setDraft({ ...draft, title: e.target.value })}
               className="w-full rounded-lg border px-3 py-1.5 text-slate-900" />
@@ -135,8 +158,9 @@ export function Knowledge() {
           </fieldset>
           <button type="submit" disabled={!draft.title.trim() || !draft.body.trim()}
             className="rounded-lg bg-amber-300 px-4 py-1.5 text-sm font-medium text-slate-900 disabled:opacity-50">
-            Save document
+            {editing ? 'Save changes' : 'Save document'}
           </button>
+          {editing && <button type="button" className="ml-3 text-sm underline" onClick={startOver}>Cancel</button>}
         </form>
       )}
 

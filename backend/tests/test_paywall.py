@@ -168,7 +168,7 @@ def _gated_prefixes() -> set[str]:
 PAID = [
     "/api/chat", "/api/dashboard", "/api/briefing", "/api/finance", "/api/accounts", "/api/inventory", "/api/google-sheets",
     "/api/actions", "/api/agent", "/api/notifications", "/api/inbox",
-    "/api/workflows", "/api/feed", "/api/computer-use", "/api/logistics",
+    "/api/company-setup", "/api/workflows", "/api/feed", "/api/computer-use", "/api/logistics",
     "/api/feature-builder", "/api/company-connections", "/api/compliance", "/api/insights", "/api/alerts", "/api/workspace", "/api/leadership", "/api/team-link", "/api/sales-ops", "/api/communications",
 ]
 

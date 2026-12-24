@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { CollectionsPanel } from './CollectionsPanel';
 
 /** Read-only finance planning: AP, 13-week cash, margins and brand P&L.
  *  Amounts arrive as exact decimal strings and are shown as-is (no float math). */
 
-type Tab = 'ap' | 'cash' | 'margins' | 'brand';
+type Tab = 'collections' | 'ap' | 'cash' | 'margins' | 'brand';
 type Json = Record<string, unknown>;
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'ap', label: 'Bills to pay' },
+  { id: 'collections', label: 'Money to collect' },
   { id: 'cash', label: 'Cash forecast' },
   { id: 'margins', label: 'Margins' },
   { id: 'brand', label: 'Brand P&L' },
@@ -60,6 +62,7 @@ export function FinancePlanning() {
     let active = true;
     setData(null);
     setError(false);
+    if (tab === 'collections') return undefined; // that view reads its own data
     api.get<Json>(pathFor(tab, currency, dimension))
       .then((r) => { if (active) setData(r); })
       .catch(() => { if (active) setError(true); });
@@ -91,7 +94,8 @@ export function FinancePlanning() {
       {error && <div role="alert" className="rounded-xl border border-[#916a37] bg-[#3a2a24] p-4 text-[#fce7c2]">
         This finance view is unavailable or not part of your role. No zero balances are implied.
       </div>}
-      {!error && !data && <p role="status">Reading your QuickBooks…</p>}
+      {tab === 'collections' && <CollectionsPanel currency={currency} />}
+      {!error && !data && tab !== 'collections' && <p role="status">Reading your QuickBooks…</p>}
       {unavailable && <p role="status" className={card}>
         Confirm your QuickBooks currency (type it above, or ask the owner to set it in Finance settings) to see amounts.
       </p>}

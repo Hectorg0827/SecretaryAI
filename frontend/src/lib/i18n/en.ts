@@ -38,6 +38,7 @@ export const en = {
   'nav.connectors': 'Connectors',
   'nav.auditLog': 'Audit Log',
   'nav.diagnostics': 'Diagnostics',
+  'nav.companySetup': 'Company Setup',
   'nav.settings': 'Settings',
   'nav.myPassword': 'My Password',
   'nav.tasks': 'My Tasks',

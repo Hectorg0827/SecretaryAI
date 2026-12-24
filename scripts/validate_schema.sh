@@ -226,6 +226,13 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090100_compliance
 psql -v ON_ERROR_STOP=1 -f scripts/test_compliance_department.sql
 echo '✓ Unverified seeds, verified-evidence rules, tenant isolation and append-only history passed.'
 
+echo '── validating supplier bill backs (arrangements, claims, settlements)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221140000_brand_portfolio_intelligence.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_brand_portfolio_intelligence.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224110000_supplier_bill_backs.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_supplier_bill_backs.sql
+echo '✓ Claim money, status, tenant isolation and grants passed.'
+
 echo '── validating email triage, attachment extraction and follow-up tables'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221100000_email_communications.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_email_communications.sql

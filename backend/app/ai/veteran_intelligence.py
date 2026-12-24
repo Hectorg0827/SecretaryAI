@@ -721,17 +721,21 @@ class VeteranToolRuntime:
         from app.ai import brand_portfolio_tools
 
         allowed.extend(brand_portfolio_tools.authorized(role, self.adapter, self.db))
+        from app.ai import bill_back_tools
+
+        allowed.extend(bill_back_tools.authorized(role, self.db))
         return allowed
 
     def tool_schemas(self) -> list[dict[str, Any]]:
         from app.ai.brand_portfolio_tools import TOOL_SCHEMAS as brand_schemas
+        from app.ai.bill_back_tools import TOOL_SCHEMAS as bill_back_schemas
         from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS
         from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS
         from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
 
         schemas = {
             **_ALL_TOOL_SCHEMAS, **FINANCE_TOOL_SCHEMAS, **PRICING_TOOL_SCHEMAS, **brand_schemas,
-            **_LEADERSHIP_SCHEMAS,
+            **_LEADERSHIP_SCHEMAS, **bill_back_schemas,
         }
         return [schemas[name] for name in self.authorized_tool_names()]
 
@@ -763,6 +767,10 @@ class VeteranToolRuntime:
             return await brand_portfolio_tools.execute(
                 tool_name, params, user=self.user, adapter=self.adapter, db=self.db,
             )
+        from app.ai import bill_back_tools
+
+        if tool_name in bill_back_tools.TOOL_SCHEMAS:
+            return bill_back_tools.execute(params, user=self.user, db=self.db)
         try:
             if tool_name == "inspect_account_deep_dive":
                 return await self._tool_account_deep_dive(str(params.get("account_query") or "overview"))

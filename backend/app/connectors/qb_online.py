@@ -460,6 +460,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             line_items=line_items,
             sales_rep=_invoice_sales_rep(raw),
             currency=_source_currency(raw),
+            number=str(raw.get("DocNumber") or "") or None,
         )
 
     def _normalize_invoice_summary(self, raw: dict) -> Invoice:
@@ -763,8 +764,34 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 "vendor_name": vendor_name,
                 "total": optional_decimal_field(item.get("TotalAmt"), "QBO VendorCredit TotalAmt"),
                 "balance": optional_decimal_field(item.get("Balance"), "QBO VendorCredit Balance"),
+                "reference": str(item.get("DocNumber") or ""), "txn_date": item.get("TxnDate"),
+                "memo": str(item.get("PrivateNote") or "")[:500],
                 "currency": self._currency(item),
             })
+        return result
+
+    async def get_vendor_names_read_only(self) -> list[str]:
+        """Active supplier names."""
+        raw = await self._query_all("Vendor", "Active = True", record_limit=20000)
+        return [name for item in raw if (name := str(item.get("DisplayName") or "").strip())]
+
+    async def get_vendor_deposits_read_only(self, date_from: date) -> list[dict]:
+        """Money received from suppliers: deposit lines whose payer is a vendor."""
+        raw = await self._query_all("Deposit", f"TxnDate >= '{date_from.isoformat()}'", record_limit=20000)
+        result = []
+        for item in raw:
+            for index, line in enumerate(item.get("Line") or []):
+                detail = line.get("DepositLineDetail") if isinstance(line, dict) else None
+                entity = detail.get("Entity") if isinstance(detail, dict) else None
+                if not isinstance(entity, dict) or str(entity.get("type") or "").upper() != "VENDOR":
+                    continue
+                result.append({
+                    "source_id": f"{item['Id']}-{line.get('Id') or index}", "vendor_name": str(entity.get("name") or ""),
+                    "total": decimal_field(line.get("Amount"), "QBO Deposit line Amount", signed=True),
+                    "reference": str(detail.get("CheckNum") or item.get("DocNumber") or ""), "txn_date": item.get("TxnDate"),
+                    "memo": str(line.get("Description") or item.get("PrivateNote") or "")[:500],
+                    "currency": self._currency(item),
+                })
         return result
 
     async def get_bank_balances_read_only(self) -> list[dict]:

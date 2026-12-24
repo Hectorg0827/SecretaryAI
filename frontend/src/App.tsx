@@ -29,6 +29,7 @@ import { Tasks } from './pages/Tasks';
 import { Knowledge } from './pages/Knowledge';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { FinancePlanning } from './pages/FinancePlanning';
+import { BillBacks } from './pages/BillBacks';
 import { CustomFeatures } from './pages/CustomFeatures';
 import { TeamLink } from './pages/TeamLink';
 import { SalesDesk } from './pages/SalesDesk';
@@ -141,6 +142,7 @@ function AppShell() {
               <FinancePlanning />
             </RoleGuard>
           } />
+          <Route path="/bill-backs" element={<RoleGuard roles={['owner', 'manager', 'pricing_billbacks', 'finance_controller', 'ap_specialist']}><BillBacks /></RoleGuard>} />
           <Route
             path="/email"
             element={

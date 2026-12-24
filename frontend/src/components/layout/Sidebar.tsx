@@ -41,6 +41,7 @@ const ALL_NAV_ITEMS = [
   { to: '/finance',   label: 'Finance Workspace', labelKey: 'nav.finance', icon: 'finance', exact: true, roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting'], badge: null },
   // Rep account assignment is not yet server-verified; fail closed until the
   // domain owner provides a scoped account read contract.
+  { to: '/bill-backs', label: 'Bill Backs', labelKey: 'nav.billBacks', icon: 'finance', exact: true, roles: ['owner', 'manager', 'pricing_billbacks', 'finance_controller', 'ap_specialist'], badge: null },
   { to: '/accounts',  label: 'Accounts', labelKey: 'nav.accounts',  icon: 'accounts',         exact: false, roles: ['owner', 'manager', 'back_office'], badge: null        },
   { to: '/sales-desk', label: 'Sales Desk', labelKey: 'nav.salesDesk', icon: 'accounts',      exact: false, roles: ['owner', 'manager', 'sales_rep', 'back_office'], badge: null        },
   { to: '/pricing', label: 'Pricing Desk', labelKey: 'nav.pricingDesk', icon: 'finance', exact: true, roles: ['owner', 'manager', 'pricing_billbacks', 'compliance', 'finance_controller'], badge: null },

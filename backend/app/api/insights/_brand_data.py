@@ -43,6 +43,7 @@ class Fact:
     cases: Decimal        # signed: credit lines are negative
     net_sales: Decimal    # signed
     state: str
+    invoice_number: str = ""  # the number printed on the invoice, when QuickBooks has one
 
 
 @dataclass(frozen=True)
@@ -268,7 +269,8 @@ async def load_brand_dataset(adapter, db, company_id: str, *, days: int,
             if quantity is None or amount is None:
                 skipped += 1
                 continue
-            facts.append(Fact(source_id, day, customer, item_id, brand_of[item_id], quantity, amount, state))
+            facts.append(Fact(source_id, day, customer, item_id, brand_of[item_id], quantity, amount, state,
+                              _clean_text(row_value(invoice, "number"), 40)))
 
     return BrandDataset(
         company_id=company_id, today=today, window_start=window_start, read_at=read_at,

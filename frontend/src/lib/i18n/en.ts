@@ -30,6 +30,7 @@ export const en = {
   'nav.work': 'Work',
   'nav.dashboard': 'Detailed Dashboard',
   'nav.finance': 'Finance Workspace',
+  'nav.billBacks': 'Bill Backs',
   'nav.accounts': 'Accounts',
   'nav.pricingDesk': 'Pricing Desk',
   'nav.rateChanges': 'Rate Changes',

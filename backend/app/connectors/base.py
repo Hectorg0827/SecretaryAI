@@ -39,6 +39,8 @@ class Invoice:
     # the source reports one. None means "not reported" (home currency
     # assumed); it never means the amount was converted.
     currency: Optional[str] = None
+    # The number printed on the document; the ids above are internal.
+    number: Optional[str] = None
 
 
 @dataclass

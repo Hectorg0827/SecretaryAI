@@ -889,7 +889,7 @@ class VeteranToolRuntime:
         customers, invoices_365 = await self._get_customers_and_invoices_365()
         billable, by_customer = _validated_account_rows(customers, invoices_365)
         snapshots = []
-        for c in customers[:100]:
+        for c in customers:
             try:
                 snapshots.append(_account_snapshot(c, by_customer.get(_field(c, "qb_id"), [])))
             except (ValueError, TypeError, ArithmeticError):
@@ -1144,7 +1144,7 @@ async def enrich_cross_department_context(
             billable, by_customer = _validated_account_rows(customers, invoices)
             full_snapshots: list[dict[str, Any]] = []
             overview_rows: list[dict[str, Any]] = []
-            for customer in customers[:100]:
+            for customer in customers:
                 try:
                     snap = _account_snapshot(customer, by_customer.get(_field(customer, "qb_id"), []))
                     full_snapshots.append(snap)

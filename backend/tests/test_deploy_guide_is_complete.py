@@ -1,9 +1,11 @@
 """The owner's deploy guide must match what the app really needs."""
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.api.deps import get_db
 from app.services.entitlements import PLANS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,7 +20,12 @@ def test_every_newer_database_file_is_listed():
 def test_the_payment_address_in_the_guide_exists():
     assert "/api/billing/webhook" in GUIDE and "<your-domain>/webhooks/stripe" not in GUIDE
     # An unsigned call is refused by the real endpoint; a wrong address is a 404.
-    assert TestClient(app).post("/api/billing/webhook", content=b"{}").status_code != 404
+    app.dependency_overrides[get_db] = MagicMock
+    try:
+        answer = TestClient(app, raise_server_exceptions=False).post("/api/billing/webhook", content=b"{}")
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+    assert answer.status_code != 404
 
 
 def test_every_price_and_email_switch_is_explained():

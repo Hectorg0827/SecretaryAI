@@ -120,7 +120,7 @@ async def test_general_business_chat_surfaces_real_billed_invoice_metrics():
     assert data["sales_summary"]["gross_billed_amount"] == 0
     assert data["sales_summary"]["order_count"] == 0
     summary = build_query_context("general_question", data)
-    assert "gross billed invoices" in summary
+    assert "same figure as the dashboard" in summary
     assert "NOT recognized revenue" in summary
     assert "Slowing: 1" in summary
     assert adapter.full_reader_called is False

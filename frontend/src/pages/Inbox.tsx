@@ -69,6 +69,16 @@ function subtitleOf(item: InboxItem): string {
   return item.subtitle;
 }
 
+function titleOf(item: InboxItem): string {
+  if (currentLang() !== 'es' || item.type !== 'approval') return item.title;
+  const content = (item.payload.content ?? {}) as Record<string, unknown>;
+  const kind = String(item.payload.action_type ?? '');
+  const about = kind.includes('purchase_order') ? content.vendor_name || content.product_name : content.customer_name || recipientOf(content);
+  const label = kind.includes('purchase_order') ? 'Borrador de orden' : kind === 'draft_collection_reminder' ? 'Recordatorio de pago'
+    : kind.includes('email') ? 'Borrador de correo' : 'Borrador';
+  return about ? `${label} — ${String(about)}` : label;
+}
+
 /** What a draft will send, in plain words. Internal fields are not shown. */
 function draftLines(content: Record<string, unknown>): [string, string][] {
   const rows: [string, unknown][] = [
@@ -110,7 +120,7 @@ function FeedRow({ item, selected, onClick }: { item: InboxItem; selected: boole
             <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${PRIORITY_DOT[item.priority]}`} />
           )}
           <span className={`text-sm truncate ${!item.is_read ? 'font-semibold text-slate-900' : 'font-medium text-slate-600'}`}>
-            {item.title}
+            {titleOf(item)}
           </span>
         </div>
         <p className="text-xs text-slate-500 truncate">{subtitleOf(item)}</p>
@@ -227,7 +237,7 @@ function DetailPanel({ item }: { item: InboxItem }) {
             <Icon className={`w-4.5 h-4.5 ${cfg.color}`} />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-slate-900 leading-tight">{item.title}</h2>
+            <h2 className="text-base font-semibold text-slate-900 leading-tight">{titleOf(item)}</h2>
             <p className="text-sm text-slate-500 mt-0.5">{subtitleOf(item)}</p>
             <p className="text-xs text-slate-400 mt-1">{relativeTime(item.timestamp)}</p>
           </div>

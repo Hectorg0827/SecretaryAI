@@ -173,6 +173,13 @@ def configured_price_id(plan_id: str, billing_period: str) -> Optional[str]:
     return value
 
 
+def missing_price_settings() -> list[str]:
+    """Names of the Stripe price settings a public plan needs but does not have."""
+    return [f"STRIPE_PRICE_{plan_id.upper()}_{period.upper()}"
+            for plan_id, plan in PLANS.items() if plan.is_public
+            for period in ("monthly", "yearly") if configured_price_id(plan_id, period) is None]
+
+
 def plan_id_for_configured_price(price_id: str) -> Optional[str]:
     """Reverse lookup for webhooks: which plan does a configured price belong to?"""
     if not isinstance(price_id, str) or not price_id:

@@ -338,13 +338,18 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
         sales = data.get("sales_summary")
         if sales:
             parts.append(
+                f"Sales from {sales['period_start']} to {sales['period_end']}: "
+                f"${_format_money(sales['net_sales'])} across {sales['net_order_count']} orders. This is the same "
+                "figure as the dashboard: invoices plus sales receipts, minus credits and refunds, before sales tax. "
+                "Source: QuickBooks. NOT recognized revenue; a SKU/product breakdown is unavailable with this data."
+                if sales.get("net_sales") is not None else
                 f"Verified gross billed invoices ({sales['period_start']} to {sales['period_end']}): "
                 f"${_format_money(sales['gross_billed_amount'])} across {sales['order_count']} billable invoices. "
                 "Source: QuickBooks invoice headers. This is gross billed amount, NOT recognized revenue; "
                 "SKU/product sales breakdown is unavailable with header-only data."
             )
             if sales.get("top_accounts"):
-                parts.append("Top billed accounts in this period: " +
+                parts.append("Top accounts in this period: " +
                     "; ".join(f"{a['name']}: ${_format_money(a['revenue'])} ({a['order_count']} invoices)"
                               for a in sales["top_accounts"]))
         if data.get("receivables_aging"):

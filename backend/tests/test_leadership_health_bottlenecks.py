@@ -124,6 +124,12 @@ async def test_monthly_portfolio_report_built_and_stored():
     assert h.read_portfolio_report(db, CO)["month"] == "December 2026"
 
 
+async def test_the_report_made_on_the_first_is_named_after_the_month_that_ended():
+    first = datetime(2027, 1, 1, 12, tzinfo=timezone.utc)
+    report = await h.build_portfolio_report(seeded(), None, {"id": CO, "name": "Lion"}, now=first)
+    assert report["month"] == "December 2026" and "December 2026" in report["email_subject"]
+
+
 def test_weekly_report_includes_goal_progress_and_survives_outage():
     from tasks.weekly_report import _with_goal_progress
 

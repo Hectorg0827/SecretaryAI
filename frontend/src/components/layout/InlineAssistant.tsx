@@ -35,7 +35,7 @@ export function InlineAssistant({ context, onClose, className = '' }: Props) {
   const label = context?.label ?? workspace;
 
   return (
-    <div className={`px-3 py-3 ${className}`}>
+    <div className={`py-3 pl-3 pr-28 ${className}`} /* room for the floating Lola button */>
       <button type="button"
         className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#53607b] bg-[#202c45] px-3 py-3 text-left text-[#f1daab] transition hover:border-[#e2c18d] hover:bg-[#293852] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ebca91]"
         onClick={() => { openPanel(target); onClose?.(); }}

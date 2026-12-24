@@ -460,6 +460,24 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     "source": "QuickBooks invoice headers",
                     "product_breakdown_available": False,
                 }
+                # The dashboard's figure, so Lola and the dashboard always agree.
+                try:
+                    from app.intelligence.net_sales import read_sales_documents
+                    documents = await read_sales_documents(adapter, period_start, today)
+                    customers_total: dict[str, list] = {}
+                    for document in documents:
+                        entry = customers_total.setdefault(document.customer_name or "No customer name", [Decimal("0"), 0])
+                        entry[0] += document.amount
+                        entry[1] += document.is_order
+                    best = sorted(customers_total.items(), key=lambda row: row[1][0], reverse=True)[:5]
+                    data["sales_summary"].update(
+                        net_sales=float(sum((d.amount for d in documents), Decimal("0"))),
+                        net_order_count=sum(1 for d in documents if d.is_order),
+                        top_accounts=[{"name": name, "revenue": float(total), "order_count": orders}
+                                      for name, (total, orders) in best],
+                    )
+                except Exception as exc:
+                    log.warning("Net sales unavailable for Lola; giving invoices only (%s)", type(exc).__name__)
                 diag_inventory: list[dict] = []
                 if intent == "general_question":
                     try:

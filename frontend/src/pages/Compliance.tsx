@@ -18,6 +18,7 @@ import { ShipmentChecker }         from '../components/compliance/ShipmentChecke
 import { LicenseRegistry }         from '../components/compliance/LicenseRegistry';
 import { ComplianceStatusBadge }   from '../components/compliance/ComplianceStatusBadge';
 import { ComplianceSetupWizard }   from '../components/compliance/ComplianceSetupWizard';
+import { useAuth } from '../hooks/useAuth';
 import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
 import { RecallsPanel } from '../components/compliance/RecallsPanel';
 import { ComplianceDepartmentPanel } from '../components/compliance/ComplianceDepartmentPanel';
@@ -84,6 +85,9 @@ function StatCard({ label, value, accent }: { label: string; value: number | str
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export function Compliance() {
+  const { role } = useAuth();
+  // This tab reads pricing sources, which compliance staff may not open.
+  const tabs = role === 'compliance' ? TABS.filter((tab) => tab.id !== 'price-posting') : TABS;
   const [activeTab, setActiveTab] = useState<TabId>('status');
 
   // Data state
@@ -261,7 +265,7 @@ export function Compliance() {
 
         {/* Tabs */}
         <div className="lionbi-compliance__tabs flex gap-1 mt-4 overflow-x-auto pb-1">
-          {TABS.map(({ id, label, icon }) => {
+          {tabs.map(({ id, label, icon }) => {
             const badge = tabBadge(id);
             return (
               <button

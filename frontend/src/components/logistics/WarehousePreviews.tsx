@@ -87,7 +87,7 @@ const PREVIEWS: PreviewConfig[] = [
     id: 'pick-plan',
     title: 'Pick plan',
     description: 'Suggests which bins to pick an order from, using the earliest expiry first and then the shortest walk.',
-    roles: ORDER_VIEW_ROLES,
+    roles: [...ORDER_VIEW_ROLES, 'warehouse'],
     headerFields: [{ key: 'order_reference', label: 'Order reference', max: 150 }],
     groups: [
       { key: 'lines', label: 'Order lines', columns: [
@@ -125,7 +125,7 @@ const PREVIEWS: PreviewConfig[] = [
     id: 'cycle-count',
     title: 'Cycle count check',
     description: 'Compares your counted cases with what was expected and lists the bins to recount.',
-    roles: ORDER_VIEW_ROLES,
+    roles: [...ORDER_VIEW_ROLES, 'warehouse'],
     headerFields: [{ key: 'count_reference', label: 'Count sheet reference', max: 150 }],
     groups: [
       { key: 'lines', label: 'Count lines', columns: [
@@ -152,7 +152,7 @@ const PREVIEWS: PreviewConfig[] = [
     id: 'capacity',
     title: 'Warehouse space',
     description: 'Estimates how full the warehouse is and which busy bins are far to walk to.',
-    roles: INVENTORY_VIEW_ROLES,
+    roles: [...INVENTORY_VIEW_ROLES, 'warehouse'],
     headerFields: [],
     groups: [
       { key: 'bins', label: 'Bins', columns: [
@@ -186,7 +186,7 @@ const PREVIEWS: PreviewConfig[] = [
     id: 'claim-preview',
     title: 'Supplier claim draft',
     description: 'Works out shortages, overages and damage on a delivery to support a supplier claim.',
-    roles: ORDER_VIEW_ROLES,
+    roles: [...ORDER_VIEW_ROLES, 'warehouse'],
     headerFields: [
       { key: 'po_number', label: 'Purchase order number', max: 100 },
       { key: 'receipt_reference', label: 'Receipt reference', max: 150 },

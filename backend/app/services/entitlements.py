@@ -208,6 +208,7 @@ def offered_features(plan: Plan) -> list[str]:
 
 # ── Serialisation for the API ────────────────────────────────────────────────
 def plan_payload(plan: Plan) -> dict:
+    offered = offered_features(plan)
     return {
         "id": plan.id,
         "name": plan.name,
@@ -221,8 +222,10 @@ def plan_payload(plan: Plan) -> dict:
         "max_skus": plan.max_skus,
         "max_locations": plan.max_locations,
         "entitlements": list(plan.features),
-        # Shown to buyers: only what works on this server.
-        "entitlement_labels": [FEATURE_LABELS[f] for f in offered_features(plan)],
+        # Shown to buyers: only what works on this server. These two lists go
+        # together, name by name; "entitlements" above can be longer.
+        "offered_entitlements": offered,
+        "entitlement_labels": [FEATURE_LABELS[f] for f in offered],
         "is_public": plan.is_public,
         "sort_order": plan.sort_order,
     }

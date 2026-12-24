@@ -224,7 +224,7 @@ function PlanEntitlements({ stillBilled, canManageBilling }: { stillBilled: bool
       <h2 className="font-semibold text-slate-800">{tl(`Included in your ${data.plan.name ?? data.plan.id} plan`, `Incluido en su plan ${data.plan.name ?? data.plan.id}`)}</h2>
       {included.length > 0 && <p className="text-slate-700">{included.join(' · ')}</p>}
       {data.upgrades.map((plan) => {
-        const extra = (plan.entitlements ?? [])
+        const extra = (plan.offered_entitlements ?? plan.entitlements ?? [])
           .map((key, index) => (have.has(key) ? null : plan.entitlement_labels?.[index]))
           .filter((label): label is string => typeof label === 'string');
         const price = monthlyPriceText(plan);

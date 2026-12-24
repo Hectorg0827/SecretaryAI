@@ -118,4 +118,26 @@ describe('Settings billing plan features', () => {
     expect(container.querySelector('[aria-label="Upgrade to Enterprise"]')?.textContent).toContain('API access');
     expect(container.textContent).toContain('use Manage subscription below');
   });
+
+  it('names the right extras when some features are switched off on the server', async () => {
+    setRole('owner');
+    mockApi({
+      [SUBSCRIPTION]: { subscription: null, plan: { id: 'professional', name: 'Professional' } },
+      [PLANS]: { plans: [] },
+      [ENTITLEMENTS]: {
+        billing_enabled: true, plan_id: 'professional', plan: PRO, entitlements: ['dashboard', 'logistics_pipeline', 'finance'],
+        upgrades: [{
+          id: 'enterprise', name: 'Enterprise',
+          entitlements: ['dashboard', 'logistics_pipeline', 'finance', 'support'],
+          // Logistics is switched off, so it is not offered.
+          offered_entitlements: ['dashboard', 'finance', 'support'],
+          entitlement_labels: ['Dashboard', 'Finance workspace', 'Dedicated support'],
+        }],
+      },
+    });
+    const container = await render(<BillingStatus redirect={() => {}} />);
+    const card = container.querySelector('[aria-label="Upgrade to Enterprise"]');
+    expect(card?.textContent).toContain('Adds: Dedicated support');
+    expect(card?.textContent).not.toContain('Finance workspace');
+  });
 });

@@ -40,6 +40,7 @@ app = Celery(
         "tasks.team_link_sweep",
         "tasks.vessel_tracking",
         "tasks.pricing_health",
+        "tasks.pricing_desk",
         "tasks.cash_alerts",
         "tasks.approved_email_delivery",
     ],
@@ -174,6 +175,16 @@ app.conf.beat_schedule = {
     "pricing-health-monthly": {
         "task": "tasks.pricing_health.monthly_report_all",
         "schedule": crontab(day_of_month=1, hour=5, minute=10),
+    },
+    # Monthly law, tax, tariff and fee review — 1st of the month, 7:15 AM UTC
+    "pricing-desk-monthly-review": {
+        "task": "tasks.pricing_desk.monthly_review_all",
+        "schedule": crontab(day_of_month=1, hour=7, minute=15),
+    },
+    # Late rate-change steps, price postings and QuickBooks sync — daily 12:10 PM UTC
+    "pricing-desk-follow-up": {
+        "task": "tasks.pricing_desk.follow_up_all",
+        "schedule": crontab(hour=12, minute=10),
     },
     # Low-cash warning from QuickBooks bank balances — daily 8:25 AM UTC.
     # Only companies that set a minimum cash amount; at most once a day each.

@@ -213,14 +213,15 @@ class QBOnlineAdapter(QuickBooksAdapter):
             "Content-Type": "application/json",
         }
 
-    async def _post(self, entity: str, payload: dict) -> dict:
-        """POST (create) a QBO entity."""
+    async def _post(self, entity: str, payload: dict, *, request_id: Optional[str] = None) -> dict:
+        """POST (create) a QBO entity. ``request_id`` makes a retry idempotent."""
         url = f"{self._base_url}/{self._realm_id}/{entity}"
+        params = {"minorversion": "70", **({"requestid": request_id} if request_id else {})}
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.post(
                 url,
                 json=payload,
-                params={"minorversion": "70"},
+                params=params,
                 headers=self._headers(),
             )
             if response.status_code == 401:
@@ -228,7 +229,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 response = await client.post(
                     url,
                     json=payload,
-                    params={"minorversion": "70"},
+                    params=params,
                     headers=self._headers(),
                 )
             response.raise_for_status()
@@ -876,6 +877,65 @@ class QBOnlineAdapter(QuickBooksAdapter):
             return True
         except Exception:
             return False
+
+    # ------------------------------------------------------------------
+    # Product sync (pricing desk)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _product(raw: dict) -> dict:
+        return {
+            "id": str(raw["Id"]), "name": " ".join(str(raw.get("Name") or "").split()),
+            "sku": " ".join(str(raw.get("Sku") or "").split()),
+            "price": optional_decimal_field(raw.get("UnitPrice"), "QBO Item UnitPrice"),
+            "cost": optional_decimal_field(raw.get("PurchaseCost"), "QBO Item PurchaseCost"),
+            "brand": item_brand_hint(raw), "active": raw.get("Active") is not False,
+        }
+
+    async def get_product_items(self) -> list[dict]:
+        raw = await self._query_all("Item", record_limit=20000)
+        return [self._product(i) for i in raw if i.get("Type") in ("Inventory", "NonInventory")]
+
+    async def create_product_item(self, values: dict, *, idempotency_key: str) -> dict:
+        """Create a product set up like the company's existing ones.
+
+        The accounts are copied from a current product, never guessed. The
+        request id makes QuickBooks return the first result on a retry.
+        """
+        from app.pricing_desk.quickbooks_sync import ProductSyncError
+
+        existing = [i for i in await self._query_all("Item", record_limit=20000)
+                    if i.get("Type") == "Inventory" and i.get("Active") is not False
+                    and all(isinstance(i.get(k), dict) and i[k].get("value") for k in
+                            ("IncomeAccountRef", "ExpenseAccountRef", "AssetAccountRef"))]
+        if not existing:
+            raise ProductSyncError("Create your first product in QuickBooks, so Lion BI can copy its accounts")
+        accounts = [tuple(i[k]["value"] for k in ("IncomeAccountRef", "ExpenseAccountRef", "AssetAccountRef")) for i in existing]
+        usual = max(set(accounts), key=accounts.count)
+        payload = {
+            "Name": values["name"], "Type": "Inventory", "TrackQtyOnHand": True, "QtyOnHand": 0,
+            "InvStartDate": date.today().isoformat(),
+            "IncomeAccountRef": {"value": usual[0]}, "ExpenseAccountRef": {"value": usual[1]}, "AssetAccountRef": {"value": usual[2]},
+        }
+        if values.get("sku"):
+            payload["Sku"] = values["sku"]
+        if values.get("price") is not None:
+            payload["UnitPrice"] = float(values["price"])
+        data = await self._post("item", payload, request_id=idempotency_key)
+        return self._product(data["Item"])
+
+    async def update_product_item(self, item_id: str, values: dict) -> dict:
+        """Change only name, code or price; every other field is sent back as read."""
+        if not item_id.isdigit():
+            raise ValueError("QBO Item ID must be numeric")
+        current = (await self._get_entity("item", item_id))["Item"]
+        for key, name in (("name", "Name"), ("sku", "Sku")):
+            if values.get(key) is not None:
+                current[name] = values[key]
+        if values.get("price") is not None:
+            current["UnitPrice"] = float(values["price"])
+        data = await self._post("item", current)
+        return self._product(data["Item"])
 
     # ------------------------------------------------------------------
     # Write-back methods

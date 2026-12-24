@@ -29,6 +29,8 @@ export const es: Record<TranslationKey, string> = {
   'nav.dashboard': 'Tablero detallado',
   'nav.finance': 'Finanzas',
   'nav.accounts': 'Clientes',
+  'nav.pricingDesk': 'Mesa de precios',
+  'nav.rateChanges': 'Cambios de tasas',
   'nav.inventory': 'Existencias',
   'nav.insights': 'Análisis',
   'nav.logistics': 'Logística',

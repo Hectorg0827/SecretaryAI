@@ -406,6 +406,10 @@ app.include_router(team_router.router,          prefix="/api/team",           ta
 # Safety controls are deliberately NOT paywalled: an owner must always be able
 # to stop automation, even with a lapsed subscription.
 from app.api import safety as safety_router
+from app.api import pricing_desk as pricing_desk_router
+from app.api import rate_changes as rate_changes_router
+app.include_router(pricing_desk_router.router,  prefix="/api/pricing-desk",   tags=["pricing-desk"],  dependencies=_PAID)
+app.include_router(rate_changes_router.router,  prefix="/api/rate-changes",   tags=["rate-changes"],  dependencies=_PAID)
 app.include_router(safety_router.router,        prefix="/api/safety",         tags=["safety"])
 from app.api import feature_builder as feature_builder_router
 app.include_router(feature_builder_router.router, prefix="/api/feature-builder", tags=["feature-builder"], dependencies=_PAID)

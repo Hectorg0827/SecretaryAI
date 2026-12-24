@@ -250,6 +250,11 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120400_atomic_kil
 psql -v ON_ERROR_STOP=1 -f scripts/test_atomic_kill_switch_change.sql
 echo '✓ Kill-switch state changes and their audit rows commit atomically.'
 
+echo '── validating pricing autopilot (product cards, rate changes, price approval, published checks)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224100000_pricing_autopilot.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_pricing_autopilot.sql
+echo '✓ Two-person price approval, history, tenant isolation and grants passed.'
+
 # Applied last: it reads automation_controls (20261221120000) at run time.
 echo '── applying approved-draft email delivery (20261222200000) and re-checking ledger guards'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222200000_approved_draft_email_delivery.sql

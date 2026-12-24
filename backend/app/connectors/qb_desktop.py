@@ -374,6 +374,65 @@ class QBDesktopAdapter(QuickBooksAdapter):
             return False
 
     # ------------------------------------------------------------------
+    # Product sync (pricing desk)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _product(raw: dict) -> dict:
+        return {
+            "id": str(raw["id"]), "name": " ".join(str(raw.get("name") or "").split()),
+            "sku": " ".join(str(raw.get("sku") or "").split()),
+            "price": optional_decimal_field(raw.get("salesPrice"), "Conductor salesPrice"),
+            "cost": optional_decimal_field(raw.get("purchaseCost"), "Conductor purchaseCost"),
+            "brand": None, "active": raw.get("isActive") is not False,
+        }
+
+    async def get_product_items(self) -> list[dict]:
+        return [self._product(i) for i in await self._paginate("/quickbooks-desktop/inventory-items")]
+
+    @staticmethod
+    def _check_lengths(values: dict) -> None:
+        from app.pricing_desk.quickbooks_sync import ProductSyncError
+
+        if len(values.get("name") or "") > 31 or len(values.get("sku") or "") > 31:
+            raise ProductSyncError("QuickBooks Desktop allows 31 characters. Shorten the product name or code")
+
+    async def create_product_item(self, values: dict, *, idempotency_key: str) -> dict:
+        """Create a product with the accounts the company already uses.
+
+        QuickBooks Desktop refuses a second product with the same name, so a
+        retry cannot create a duplicate.
+        """
+        from app.pricing_desk.quickbooks_sync import ProductSyncError
+
+        self._check_lengths(values)
+        keys = ("incomeAccount", "cogsAccount", "assetAccount")
+        accounts = []
+        for item in await self._paginate("/quickbooks-desktop/inventory-items"):
+            ids = tuple(str(item[k]["id"]) if isinstance(item.get(k), dict) and item[k].get("id") else "" for k in keys)
+            if all(ids):
+                accounts.append(ids)
+        if not accounts:
+            raise ProductSyncError("Create your first product in QuickBooks, so Lion BI can copy its accounts")
+        usual = max(set(accounts), key=accounts.count)
+        payload = {"name": values["name"], "incomeAccountId": usual[0], "cogsAccountId": usual[1], "assetAccountId": usual[2],
+                   "externalId": idempotency_key}
+        if values.get("sku"):
+            payload["sku"] = values["sku"]
+        if values.get("price") is not None:
+            payload["salesPrice"] = str(values["price"])
+        return self._product(await self._post("/quickbooks-desktop/inventory-items", payload))
+
+    async def update_product_item(self, item_id: str, values: dict) -> dict:
+        self._check_lengths(values)
+        current = await self._get(f"/quickbooks-desktop/inventory-items/{item_id}")
+        payload = {"revisionNumber": current["revisionNumber"]}
+        for key, name in (("name", "name"), ("sku", "sku"), ("price", "salesPrice")):
+            if values.get(key) is not None:
+                payload[name] = str(values[key])
+        return self._product(await self._post(f"/quickbooks-desktop/inventory-items/{item_id}", payload))
+
+    # ------------------------------------------------------------------
     # Write-back methods
     # ------------------------------------------------------------------
 

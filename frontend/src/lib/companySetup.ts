@@ -32,7 +32,7 @@ export const companySetup = {
   saveProducts: (products: StockProduct[]) => api.post<{ saved: number }>(`${base}/products`, { products }),
   channels: () => api.get<{ channels: Record<string, Channel> }>(`${base}/customer-channels`),
   setChannel: (customer_id: string, channel: Channel | null) => api.put('/api/insights/brand-strategy/channels', { customer_id, channel }),
-  customers: () => api.get<{ accounts: Customer[]; total: number }>('/api/accounts?limit=500'),
+  customers: () => api.get<{ customers: Customer[] }>(`${base}/customers`),
   licenses: (id: string) => api.get<{ licenses: License[] }>(`/api/sales-ops/orders/customer-licenses/${encodeURIComponent(id)}`),
   saveLicense: (account_ref: string, l: License) => api.post<License>('/api/sales-ops/orders/customer-licenses', {
     account_ref, state_code: l.state_code, license_number: l.license_number, license_type: l.license_type, expiration_date: l.expiration_date || null, status: l.status }),

@@ -55,9 +55,12 @@ def world():
 
     async def inventory():
         return [item("1", "RUM", "Rum"), item("2", "", "No code"), item("3", "WINE", "Wine"), item("4", "wine", "Copy")]
+
+    async def customers():
+        return [{"qb_id": str(i), "name": f"Bar {i:03}", "state": "NY", "balance": 9} for i in range(450)]
     app = FastAPI()
     app.include_router(api.router, prefix="/s")
-    app.dependency_overrides.update({get_db: lambda: db, get_adapter: lambda: SimpleNamespace(get_inventory=inventory),
+    app.dependency_overrides.update({get_db: lambda: db, get_adapter: lambda: SimpleNamespace(get_inventory=inventory, get_all_customers=customers),
                                      get_current_user: lambda: {"sub": who["role"], "company_id": A, "role": who["role"]}})
     return SimpleNamespace(db=db, who=who, web=TestClient(app))
 
@@ -88,6 +91,11 @@ def test_quickbooks_preview_saves_nothing(world):
     seen = world.web.get("/s/products/quickbooks").json()
     assert [p["sku"] for p in seen["products"]] == ["WINE"] and seen["left_out"] == 2
     assert len(world.db.tables["stock_skus"]) == 1
+
+
+def test_every_customer_is_listed_without_money(world):
+    rows = world.web.get("/s/customers").json()["customers"]
+    assert len(rows) == 450 and rows[0] == {"id": "0", "name": "Bar 000", "state": "NY"}
 
 
 @pytest.mark.parametrize("role,code", [("manager", 200), ("sales_rep", 403), ("warehouse", 403)])

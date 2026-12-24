@@ -24,7 +24,7 @@ export function PricesTab() {
     companySetup.rates().then((r) => { setStates(r.states); setSizes(r.sku_profiles); }).catch((e) => setError(errorText(e)));
     companySetup.specials().then((r) => setSpecials(r.items)).catch((e) => setError(errorText(e)));
   }, []);
-  useEffect(() => { load(); companySetup.customers().then((r) => setCustomers(r.accounts)).catch(() => setCustomers([])); }, [load]);
+  useEffect(() => { load(); companySetup.customers().then((r) => setCustomers(r.customers)).catch(() => setCustomers([])); }, [load]);
   const run = (call: Promise<unknown>, m: string, after: () => void) => { setError(null); call.then(() => { setMessage(m); after(); load(); }).catch((e) => { setError(errorText(e)); setMessage(null); }); };
   const saveState = (e: FormEvent) => { e.preventDefault(); if (!s) return; if (isNew && states?.some((x) => x.state_code === s.state_code)) { setError(`${s.state_code} is already in the list. Press Change next to it.`); return; } run(companySetup.saveState(Object.fromEntries([...RATES.map(([k]) => [k, text(s[k])]), ['state_code', s.state_code], ['source_note', s.source_note ?? '']]) as unknown as StateRates), `${s.state_code} saved.`, () => setS(null)); };
   return (

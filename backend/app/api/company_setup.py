@@ -153,6 +153,22 @@ def save_products(body: ProductsIn, user: dict = Depends(leader), db=Depends(get
     return {"saved": len(saved)}
 
 
+@router.get("/customers")
+async def customers(user: dict = Depends(leader), adapter=Depends(get_adapter)):
+    """Every QuickBooks customer, by name. Names and states only."""
+    try:
+        found = await adapter.get_all_customers()
+    except Exception:
+        log.warning("QuickBooks customers unavailable")
+        raise HTTPException(status_code=503, detail="QuickBooks customers could not be read") from None
+    out = []
+    for row in found:
+        get = row.get if isinstance(row, dict) else lambda k, r=row: getattr(r, k, None)
+        if get("qb_id") or get("id"):
+            out.append({"id": str(get("qb_id") or get("id")), "name": str(get("name") or ""), "state": get("state") or None})
+    return {"customers": sorted(out, key=lambda c: c["name"].casefold())}
+
+
 @router.get("/customer-channels")
 def customer_channels(user: dict = Depends(leader), db=Depends(get_db)):
     rows = _read(db, "customer_channel_assignments", "company_id,customer_id,channel", user["company_id"], "customer_id")

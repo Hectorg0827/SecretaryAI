@@ -27,7 +27,6 @@ function Licenses({ customer, onError }: { customer: Customer; onError: (e: unkn
 
 export function CustomersTab() {
   const [customers, setCustomers] = useState<Customer[] | null>(null);
-  const [total, setTotal] = useState(0);
   const [channels, setChannels] = useState<Record<string, Channel>>({});
   const [filter, setFilter] = useState('');
   const [missing, setMissing] = useState(false);
@@ -36,7 +35,7 @@ export function CustomersTab() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
-    companySetup.customers().then((r) => { setCustomers(r.accounts); setTotal(r.total); }).catch((e) => setError(errorText(e)));
+    companySetup.customers().then((r) => setCustomers(r.customers)).catch((e) => setError(errorText(e)));
     companySetup.channels().then((r) => setChannels(r.channels)).catch((e) => setError(errorText(e)));
   }, []);
   const set = async (ids: string[], channel: Channel | null) => {
@@ -65,7 +64,6 @@ export function CustomersTab() {
           {picked.size > 0 && <Field label={`Set ${picked.size} selected to`}>{choose('', (c) => { if (c) void set([...picked], c); }, 'Set selected customers')}</Field>}
         </div>
         {!customers && !error && <p role="status" className="text-sm text-slate-500">Reading customers from QuickBooks…</p>}
-        {customers && total > customers.length && <p className="text-xs text-amber-400">Showing the first {customers.length} of {total} customers.</p>}
         {rows.length > 0 && (
           <Grid head={[' ', 'Customer', 'State', 'Kind', '']}>{rows.slice(0, 200).map((c) => (
             <Fragment key={c.id}>

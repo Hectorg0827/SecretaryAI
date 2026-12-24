@@ -32,8 +32,8 @@ import { FinancePlanning } from './pages/FinancePlanning';
 import { CustomFeatures } from './pages/CustomFeatures';
 import { TeamLink } from './pages/TeamLink';
 import { SalesDesk } from './pages/SalesDesk';
-import { CompanySetup } from './pages/CompanySetup';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
+import { CompanySetup } from './pages/CompanySetup';
 import { useT } from './lib/i18n';
 import { syncLanguageWithServer } from './lib/i18n/sync';
 

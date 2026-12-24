@@ -44,7 +44,7 @@ describe('Company Setup', () => {
   });
 
   it('sets one kind for many customers and says how many were saved if it stops', async () => {
-    vi.spyOn(companySetup, 'customers').mockResolvedValue({ accounts: [{ id: '1', name: 'Bar Uno', state: 'NY' }, { id: '2', name: 'Bar Dos', state: 'NY' }], total: 2 });
+    vi.spyOn(companySetup, 'customers').mockResolvedValue({ customers: [{ id: '1', name: 'Bar Uno', state: 'NY' }, { id: '2', name: 'Bar Dos', state: 'NY' }] });
     vi.spyOn(companySetup, 'channels').mockResolvedValue({ channels: {} });
     const set = vi.spyOn(companySetup, 'setChannel').mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('Try again'));
     await mount(<CustomersTab />);
@@ -58,7 +58,7 @@ describe('Company Setup', () => {
     const ny = { state_code: 'NY', importer_margin_pct: 25 as unknown as string, state_excise_per_case: null, wholesaler_markup_pct: null, retailer_markup_pct: null, sales_tax_pct: null, source_note: 'x' };
     vi.spyOn(companySetup, 'rates').mockResolvedValue({ states: [ny], sku_profiles: [] });
     vi.spyOn(companySetup, 'specials').mockResolvedValue({ items: [], can_edit: true });
-    vi.spyOn(companySetup, 'customers').mockResolvedValue({ accounts: [], total: 0 });
+    vi.spyOn(companySetup, 'customers').mockResolvedValue({ customers: [] });
     const save = vi.spyOn(companySetup, 'saveState').mockResolvedValue({});
     await mount(<PricesTab />);
     const submit = async () => { await act(async () => { Simulate.submit(button('Save state').closest('form')!); }); await flush(); };

@@ -15,6 +15,8 @@ export type PlanSummary = {
   max_users?: number | null;
   max_locations?: number | null;
   entitlements?: string[];
+  /** The features behind entitlement_labels, in the same order. */
+  offered_entitlements?: string[];
   entitlement_labels?: string[];
 };
 

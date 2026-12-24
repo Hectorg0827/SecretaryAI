@@ -136,6 +136,17 @@ def test_plans_only_promise_what_this_server_does():
     assert not {"Multi-location", "API access", "Full logistics pipeline", "Compliance and price posting"} & set(labels)
 
 
+@pytest.mark.parametrize("on", [False, True])
+def test_each_feature_name_belongs_to_its_feature(on):
+    switches = SimpleNamespace(logistics_enabled=on, compliance_enabled=on, computer_use_enabled=on)
+    with patch("app.config.get_settings", return_value=switches):
+        for plan in entitlements.PLANS.values():
+            payload = entitlements.plan_payload(plan)
+            assert payload["entitlement_labels"] == [
+                entitlements.FEATURE_LABELS[f] for f in payload["offered_entitlements"]]
+            assert set(payload["offered_entitlements"]) <= set(payload["entitlements"])
+
+
 def test_companies_that_stopped_paying_get_no_background_work():
     def check(user, db):
         if user["company_id"] == "ended":

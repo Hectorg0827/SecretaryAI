@@ -17,6 +17,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "view_inventory", "view_orders", "view_customers", "view_own_accounts",
         "view_dashboard", "manage_inventory", "view_finance_workspace", "view_pricing",
         "use_team_workspace", "manage_team_tasks", "manage_knowledge",
+        "manage_compliance",
     },
     "manager": {
         "view_all", "approve_actions", "trigger_actions", "view_financials",
@@ -24,6 +25,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "view_customers", "view_own_accounts", "view_dashboard", "manage_inventory",
         "view_finance_workspace", "view_pricing",
         "use_team_workspace", "manage_team_tasks", "manage_knowledge",
+        "manage_compliance",
     },
     "sales_rep": {
         "view_own_accounts", "view_inventory", "use_team_workspace",
@@ -37,17 +39,19 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     },
     # Deliberately no view_all, view_financials, action or connector rights.
     # These identities must not inherit the broad back_office permissions.
-    "finance_controller": {"view_finance_workspace"},
-    "ar_specialist": {"view_finance_workspace"},
-    "ap_specialist": {"view_finance_workspace"},
-    "pricing_billbacks": {"view_finance_workspace", "view_pricing"},
+    # The team workspace (own tasks, company documents) holds no finance data.
+    "finance_controller": {"view_finance_workspace", "use_team_workspace"},
+    "ar_specialist": {"view_finance_workspace", "use_team_workspace"},
+    "ap_specialist": {"view_finance_workspace", "use_team_workspace"},
+    "pricing_billbacks": {"view_finance_workspace", "view_pricing", "use_team_workspace"},
     # Department staff roles (2026-12-21). Each is least-privilege and is also
     # confined to an explicit endpoint allowlist by DepartmentRoleBoundary
     # middleware, so a legacy route that only authenticates cannot leak data.
     # warehouse: receipts, inbound purchase orders, stock and pick/count tools.
     "warehouse": {"view_inventory", "view_orders", "use_team_workspace"},
-    # compliance: the compliance calendar snapshot, tasks and company docs.
-    "compliance": {"view_compliance_calendar", "use_team_workspace"},
+    # compliance: the Compliance page, its records, tasks and company docs.
+    # Confirming a legal rule still needs approve_actions (owner/manager).
+    "compliance": {"view_compliance_calendar", "manage_compliance", "use_team_workspace"},
     # accounting: AR/AP document counts only (finance scopes ar + ap).
     "accounting": {"view_finance_workspace", "use_team_workspace"},
 }

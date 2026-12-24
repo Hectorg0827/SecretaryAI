@@ -52,7 +52,7 @@ _HOMES = {
         "greeting": "Licences, permits and registrations coming due.",
         "sections": ("my_tasks", "compliance_calendar", "knowledge"),
         "data_scope": "compliance_calendar",
-        "links": ("/tasks", "/knowledge"),
+        "links": ("/compliance", "/tasks", "/knowledge"),
     },
     "accounting": {
         "title": "Receivables & payables",
@@ -60,6 +60,34 @@ _HOMES = {
         "sections": ("my_tasks", "ar_ap", "knowledge"),
         "data_scope": "ar_ap_counts",
         "links": ("/finance", "/tasks", "/knowledge"),
+    },
+    "finance_controller": {
+        "title": "Finance desk",
+        "greeting": "Your tasks and the finance figures you oversee.",
+        "sections": ("my_tasks", "knowledge"),
+        "data_scope": "own_tasks",
+        "links": ("/finance", "/tasks", "/knowledge"),
+    },
+    "ar_specialist": {
+        "title": "Receivables desk",
+        "greeting": "Your tasks and what customers owe.",
+        "sections": ("my_tasks", "knowledge"),
+        "data_scope": "own_tasks",
+        "links": ("/finance", "/tasks", "/knowledge"),
+    },
+    "ap_specialist": {
+        "title": "Payables desk",
+        "greeting": "Your tasks and the bills coming due.",
+        "sections": ("my_tasks", "knowledge"),
+        "data_scope": "own_tasks",
+        "links": ("/finance", "/tasks", "/knowledge"),
+    },
+    "pricing_billbacks": {
+        "title": "Pricing desk",
+        "greeting": "Your tasks, price checks and supplier claims.",
+        "sections": ("my_tasks", "knowledge"),
+        "data_scope": "own_tasks",
+        "links": ("/insights", "/finance", "/tasks", "/knowledge"),
     },
 }
 ROLE_HOMES = MappingProxyType({k: MappingProxyType(v) for k, v in _HOMES.items()})

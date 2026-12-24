@@ -20,7 +20,8 @@ ADMIN_PERMS = {"view_all", "manage_users", "manage_billing", "approve_actions",
 
 def test_department_roles_have_exact_least_privilege_sets():
     assert ROLE_PERMISSIONS["warehouse"] == {"view_inventory", "view_orders", "use_team_workspace"}
-    assert ROLE_PERMISSIONS["compliance"] == {"view_compliance_calendar", "use_team_workspace"}
+    assert ROLE_PERMISSIONS["compliance"] == {
+        "view_compliance_calendar", "manage_compliance", "use_team_workspace"}
     assert ROLE_PERMISSIONS["accounting"] == {"view_finance_workspace", "use_team_workspace"}
     for role in DEPARTMENT_ROLES:
         assert not ROLE_PERMISSIONS[role] & ADMIN_PERMS
@@ -39,8 +40,9 @@ def test_only_owner_and_manager_manage_tasks_and_knowledge():
 
 
 def test_finance_roles_unchanged():
-    assert ROLE_PERMISSIONS["finance_controller"] == {"view_finance_workspace"}
-    assert ROLE_PERMISSIONS["pricing_billbacks"] == {"view_finance_workspace", "view_pricing"}
+    assert ROLE_PERMISSIONS["finance_controller"] == {"view_finance_workspace", "use_team_workspace"}
+    assert ROLE_PERMISSIONS["pricing_billbacks"] == {
+        "view_finance_workspace", "view_pricing", "use_team_workspace"}
 
 
 @pytest.mark.parametrize("role,method,path,allowed", [
@@ -57,7 +59,12 @@ def test_finance_roles_unchanged():
     ("compliance", "GET", "/api/workspace/home", True),
     ("compliance", "GET", "/api/settings/modules", True),
     ("compliance", "GET", "/api/settings/company", False),
-    ("compliance", "GET", "/api/compliance/licenses", False),
+    ("compliance", "GET", "/api/compliance/licenses", True),
+    ("compliance", "POST", "/api/compliance/licenses", True),
+    ("compliance", "DELETE", "/api/compliance/licenses/x", False),
+    ("compliance", "GET", "/api/compliance/../admin", False),
+    ("warehouse", "GET", "/api/compliance/licenses", False),
+    ("warehouse", "GET", "/api/team-link/feed", True),
     ("compliance", "POST", "/api/chat/message", False),
     ("accounting", "GET", "/api/finance/workspace", True),
     ("accounting", "GET", "/api/finance/ar-payment-preview", False),
@@ -115,9 +122,9 @@ def test_migration_is_additive_and_preserves_finance_roles_conditionally():
 def test_invite_flow_accepts_new_roles_only():
     from pydantic import ValidationError
     from app.api import team
-    for role in ("warehouse", "compliance", "accounting"):
+    for role in ("warehouse", "compliance", "accounting", "sales_rep", "back_office"):
         assert team.InviteTeamRequest(email="a@b.co", full_name="Ana Test", role=role).role == role
-    for role in ("owner", "back_office", "viewer"):
+    for role in ("owner", "viewer"):
         with pytest.raises(ValidationError):
             team.InviteTeamRequest(email="a@b.co", full_name="Ana Test", role=role)
 

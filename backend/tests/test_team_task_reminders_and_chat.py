@@ -113,9 +113,11 @@ def test_chat_knowledge_context_is_role_and_tenant_scoped():
     block = chat._company_knowledge_context(db, "A", "sales_rep", "how do we do a state registration?")
     assert "[doc:d1]" in block and "d2" not in block and "d3" not in block
     assert "<<<COMPANY_DOCUMENT_DATA>>>" in block and "assigned_accounts" in block
-    # Roles without the team workspace (finance-only, viewer) get nothing.
+    # Roles without the team workspace get nothing.
     assert chat._company_knowledge_context(db, "A", "viewer", "registration") == ""
-    assert chat._company_knowledge_context(db, "A", "ar_specialist", "registration") == ""
+    # Finance staff read company documents, never ones limited to other roles.
+    finance = chat._company_knowledge_context(db, "A", "ar_specialist", "registration")
+    assert "[doc:d1]" in finance and "d2" not in finance and "d3" not in finance
 
 
 def test_chat_knowledge_context_fails_quietly():

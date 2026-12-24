@@ -316,12 +316,12 @@ def test_people_list_is_manager_only_and_tenant_scoped(env):
 
 
 def test_work_is_never_assigned_to_people_who_cannot_open_it(env):
-    """Viewers and finance-only staff cannot use /api/workspace, so they are
+    """Viewers cannot use /api/workspace, so they are
     neither offered as assignees nor accepted by any assignment write."""
     client, db = env
     people = {p["id"] for p in client.get("/api/workspace/people", headers=h(MANAGER)).json()["people"]}
-    assert VIEWER not in people and AR_SPEC not in people and WH in people
-    for target in (VIEWER, AR_SPEC):
+    assert VIEWER not in people and AR_SPEC in people and WH in people
+    for target in (VIEWER,):
         assert client.post("/api/workspace/tasks", headers=h(MANAGER),
                            json={"title": "x", "assigned_to": target}).status_code == 422
         assert client.post("/api/workspace/tasks/from-alert", headers=h(MANAGER), json={
@@ -335,4 +335,4 @@ def test_work_is_never_assigned_to_people_who_cannot_open_it(env):
         "items": [{"key": "a", "title": "A", "kind": "onboarding", "due_offset_days": 1}]})
     assert client.post("/api/workspace/onboarding/assignments", headers=h(MANAGER),
                        json={"user_id": VIEWER, "start_date": "2026-12-01"}).status_code == 422
-    assert all(t["assigned_to"] not in (VIEWER, AR_SPEC) for t in db.tables["team_tasks"])
+    assert all(t["assigned_to"] not in (VIEWER,) for t in db.tables["team_tasks"])

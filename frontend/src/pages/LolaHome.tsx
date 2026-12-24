@@ -54,9 +54,9 @@ const workspaces = [
   { label: 'home.ws.finance', to: '/finance', roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting'] },
   { label: 'home.ws.accounts', to: '/accounts', roles: ['owner', 'manager', 'back_office'] },
   { label: 'home.ws.inventory', to: '/inventory', roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse'] },
-  { label: 'home.ws.logistics', to: '/logistics', roles: ['owner', 'manager', 'back_office'], module: 'logistics' },
-  { label: 'home.ws.compliance', to: '/compliance', roles: ['owner', 'manager'], module: 'compliance' },
-  { label: 'home.ws.insights', to: '/insights', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
+  { label: 'home.ws.logistics', to: '/logistics', roles: ['owner', 'manager', 'back_office', 'warehouse'], module: 'logistics' },
+  { label: 'home.ws.compliance', to: '/compliance', roles: ['owner', 'manager', 'compliance'], module: 'compliance' },
+  { label: 'home.ws.insights', to: '/insights', roles: ['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks'] },
 ] as const satisfies readonly { label: TranslationKey; to: string; roles: readonly string[]; module?: string }[];
 
 export function LolaHome() {

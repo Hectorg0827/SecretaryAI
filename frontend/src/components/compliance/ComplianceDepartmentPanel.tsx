@@ -267,7 +267,7 @@ export function ComplianceDepartmentPanel() {
       </div>
       {view === 'rulebook' && <RulebookView canVerify={hasPermission('approve_actions')} />}
       {view === 'calendar' && <CalendarView />}
-      {view === 'journey' && <JourneyView canEdit={hasPermission('manage_inventory')} />}
+      {view === 'journey' && <JourneyView canEdit={hasPermission('manage_compliance')} />}
       {view === 'excise' && <ExciseView />}
     </div>
   );

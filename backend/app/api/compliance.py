@@ -429,7 +429,7 @@ class AddCOLARequest(BaseModel):
 
 @router.get("/status")
 async def get_compliance_status(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Overall compliance health for the company dashboard."""
@@ -439,7 +439,7 @@ async def get_compliance_status(
 
 @router.get("/describe")
 async def describe_compliance_module(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Return the module's capabilities and current config."""
@@ -453,7 +453,7 @@ async def describe_compliance_module(
 @router.get("/alerts")
 async def get_compliance_alerts(
     days: int = Query(default=90, ge=1, le=730),
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Return expiration alerts for the next `days` days."""
@@ -470,7 +470,7 @@ async def get_compliance_alerts(
 @router.get("/deadlines")
 async def get_compliance_deadlines(
     days: int = Query(default=30, ge=1, le=365),
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Return upcoming filing/reporting deadlines."""
@@ -484,7 +484,7 @@ async def get_compliance_deadlines(
 
 @router.get("/digest")
 async def get_daily_digest(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Generate and return the daily compliance digest."""
@@ -499,7 +499,7 @@ async def get_daily_digest(
 @router.post("/check-shipment")
 async def check_shipment(
     request: CheckShipmentRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """
@@ -534,7 +534,7 @@ async def check_shipment(
 @router.post("/check-shipment-batch")
 async def check_shipment_batch(
     shipments: List[CheckShipmentRequest],
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """
@@ -562,7 +562,7 @@ async def check_shipment_batch(
 
 @router.get("/states")
 async def list_states(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """List all 51 states/DC from the compliance matrix."""
@@ -574,7 +574,7 @@ async def list_states(
 @router.get("/states/{state_code}")
 async def get_state_rules(
     state_code: str,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Return the full compliance rules row for a specific state."""
@@ -591,7 +591,7 @@ async def get_state_rules(
 @router.get("/fee-estimate")
 async def get_fee_estimate(
     states: str = Query(default="", description="Comma-separated state codes, e.g. NY,CA,TX"),
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """
@@ -610,7 +610,7 @@ async def get_fee_estimate(
 @router.get("/distributor-risk/{state_code}")
 async def get_distributor_risk(
     state_code: str,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Return franchise law risk summary for a state before appointing a distributor."""
@@ -623,7 +623,7 @@ async def get_distributor_risk(
 
 @router.get("/products")
 async def list_products(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """List all products in the compliance registry."""
@@ -638,7 +638,7 @@ async def list_products(
 @router.post("/products")
 async def add_product(
     request: AddProductRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Add a product to the compliance registry and persist to DB."""
@@ -684,7 +684,7 @@ async def add_product(
 
 @router.get("/licenses")
 async def list_licenses(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """List all state licenses in the compliance registry."""
@@ -699,7 +699,7 @@ async def list_licenses(
 @router.post("/licenses")
 async def add_license(
     request: AddStateLicenseRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Add a state license and persist to DB."""
@@ -745,7 +745,7 @@ async def add_license(
 
 @router.get("/brand-registrations")
 async def list_brand_registrations(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """List all brand registrations in the compliance registry."""
@@ -760,7 +760,7 @@ async def list_brand_registrations(
 @router.post("/brand-registrations")
 async def add_brand_registration(
     request: AddBrandRegistrationRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Add a brand registration and persist to DB."""
@@ -802,7 +802,7 @@ async def add_brand_registration(
 
 @router.get("/federal-permits")
 async def list_federal_permits(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """List all federal permits in the compliance registry."""
@@ -817,7 +817,7 @@ async def list_federal_permits(
 @router.post("/federal-permits")
 async def add_federal_permit(
     request: AddFederalPermitRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Add a federal permit and persist to DB."""
@@ -855,7 +855,7 @@ async def add_federal_permit(
 
 @router.get("/distributors")
 async def list_distributors(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """List all distributor relationships in the compliance registry."""
@@ -870,7 +870,7 @@ async def list_distributors(
 @router.post("/distributors")
 async def add_distributor(
     request: AddDistributorRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Add a distributor relationship and persist to DB."""
@@ -918,7 +918,7 @@ async def add_distributor(
 
 @router.get("/colas")
 async def list_colas(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """List all COLA records in the compliance registry."""
@@ -933,7 +933,7 @@ async def list_colas(
 @router.post("/colas")
 async def add_cola(
     request: AddCOLARequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """Add a COLA record and persist to DB."""
@@ -976,7 +976,7 @@ async def add_cola(
 @router.delete("/products/{product_id}")
 async def delete_product(
     product_id: str,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     company_id = user["company_id"]
@@ -987,7 +987,7 @@ async def delete_product(
 @router.delete("/licenses/{license_id}")
 async def delete_license(
     license_id: str,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     company_id = user["company_id"]
@@ -998,7 +998,7 @@ async def delete_license(
 @router.delete("/brand-registrations/{reg_id}")
 async def delete_brand_registration(
     reg_id: str,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     company_id = user["company_id"]
@@ -1009,7 +1009,7 @@ async def delete_brand_registration(
 @router.delete("/federal-permits/{permit_id}")
 async def delete_federal_permit(
     permit_id: str,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     company_id = user["company_id"]
@@ -1020,7 +1020,7 @@ async def delete_federal_permit(
 @router.delete("/distributors/{distributor_id}")
 async def delete_distributor(
     distributor_id: str,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     company_id = user["company_id"]
@@ -1031,7 +1031,7 @@ async def delete_distributor(
 @router.delete("/colas/{cola_id}")
 async def delete_cola(
     cola_id: str,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     company_id = user["company_id"]
@@ -1046,7 +1046,7 @@ async def delete_cola(
 async def update_product(
     product_id: str,
     request: AddProductRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     require_existing_record(db, "compliance_products", product_id, user["company_id"])
@@ -1058,7 +1058,7 @@ async def update_product(
 async def update_license(
     license_id: str,
     request: AddStateLicenseRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     require_existing_record(db, "compliance_licenses", license_id, user["company_id"])
@@ -1070,7 +1070,7 @@ async def update_license(
 async def update_brand_registration(
     reg_id: str,
     request: AddBrandRegistrationRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     require_existing_record(db, "compliance_brand_registrations", reg_id, user["company_id"])
@@ -1082,7 +1082,7 @@ async def update_brand_registration(
 async def update_federal_permit(
     permit_id: str,
     request: AddFederalPermitRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     require_existing_record(db, "compliance_federal_permits", permit_id, user["company_id"])
@@ -1094,7 +1094,7 @@ async def update_federal_permit(
 async def update_distributor(
     distributor_id: str,
     request: AddDistributorRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     require_existing_record(db, "compliance_distributors", distributor_id, user["company_id"])
@@ -1106,7 +1106,7 @@ async def update_distributor(
 async def update_cola(
     cola_id: str,
     request: AddCOLARequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     require_existing_record(db, "compliance_colas", cola_id, user["company_id"])
@@ -1118,7 +1118,7 @@ async def update_cola(
 
 @router.get("/setup-status")
 async def get_setup_status(
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """
@@ -1177,7 +1177,7 @@ class ImportRowsRequest(BaseModel):
 @router.post("/import")
 async def import_rows(
     request: ImportRowsRequest,
-    user: dict = Depends(require_permission("manage_inventory")),
+    user: dict = Depends(require_permission("manage_compliance")),
     db=Depends(get_db),
 ):
     """

@@ -23,6 +23,7 @@ export const ROLE_PERMISSIONS: Record<Role, Set<string>> = {
     'view_inventory', 'view_orders', 'view_customers', 'view_own_accounts',
     'view_dashboard', 'manage_inventory', 'view_finance_workspace', 'view_pricing',
     'use_team_workspace', 'manage_team_tasks', 'manage_knowledge',
+    'manage_compliance',
   ]),
   manager: new Set([
     'view_all', 'approve_actions', 'trigger_actions', 'view_financials',
@@ -30,6 +31,7 @@ export const ROLE_PERMISSIONS: Record<Role, Set<string>> = {
     'view_inventory', 'view_orders', 'view_customers', 'view_own_accounts',
     'view_dashboard', 'manage_inventory', 'view_finance_workspace', 'view_pricing',
     'use_team_workspace', 'manage_team_tasks', 'manage_knowledge',
+    'manage_compliance',
   ]),
   sales_rep: new Set([
     'view_own_accounts', 'view_inventory', 'use_team_workspace',
@@ -41,12 +43,12 @@ export const ROLE_PERMISSIONS: Record<Role, Set<string>> = {
   viewer: new Set([
     'view_dashboard',
   ]),
-  finance_controller: new Set(['view_finance_workspace']),
-  ar_specialist: new Set(['view_finance_workspace']),
-  ap_specialist: new Set(['view_finance_workspace']),
-  pricing_billbacks: new Set(['view_finance_workspace', 'view_pricing']),
+  finance_controller: new Set(['view_finance_workspace', 'use_team_workspace']),
+  ar_specialist: new Set(['view_finance_workspace', 'use_team_workspace']),
+  ap_specialist: new Set(['view_finance_workspace', 'use_team_workspace']),
+  pricing_billbacks: new Set(['view_finance_workspace', 'view_pricing', 'use_team_workspace']),
   warehouse: new Set(['view_inventory', 'view_orders', 'use_team_workspace']),
-  compliance: new Set(['view_compliance_calendar', 'use_team_workspace']),
+  compliance: new Set(['view_compliance_calendar', 'manage_compliance', 'use_team_workspace']),
   accounting: new Set(['view_finance_workspace', 'use_team_workspace']),
 };
 

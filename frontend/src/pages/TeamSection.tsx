@@ -4,12 +4,14 @@ import { api } from '../lib/api';
 type Member = { id: string; full_name: string | null; email: string; role: string; is_active: boolean };
 const INVITE_ROLES = [
   ['manager', 'Manager'],
+  ['sales_rep', 'Sales Rep (own accounts, orders, stock)'],
+  ['back_office', 'Back Office (accounts, orders, purchasing)'],
   ['finance_controller', 'Finance Controller (AR, AP, ledger)'],
   ['ar_specialist', 'Accounts Receivable (AR only)'],
   ['ap_specialist', 'Accounts Payable (AP only)'],
   ['pricing_billbacks', 'Pricing & Billbacks (pricing only)'],
   ['warehouse', 'Warehouse (receiving, inbound, stock)'],
-  ['compliance', 'Compliance (compliance calendar)'],
+  ['compliance', 'Compliance (licenses, filings, rules)'],
   ['accounting', 'Accounting (AR and AP counts)'],
 ] as const;
 type InviteRole = (typeof INVITE_ROLES)[number][0];

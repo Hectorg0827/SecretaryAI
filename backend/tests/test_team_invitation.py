@@ -234,7 +234,7 @@ def test_invalid_invitation_role_and_password_rejected():
     with pytest.raises(ValidationError):
         team.AcceptInviteRequest(token="a" * 44, password="weak")
     with pytest.raises(ValidationError):
-        team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="back_office")
+        team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="viewer")
     with pytest.raises(ValidationError):
         team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="ar_specialist", company_id="other")
     with pytest.raises(ValidationError):
@@ -272,7 +272,7 @@ async def test_finance_role_invitation_activates_only_server_bound_tenant_and_sc
     assert db.users[-1]["role"] == role
     assert db.users[-1]["is_active"] is True
     assert finance_scopes_for_role(role) == authorized_scopes
-    expected_permissions = {"view_finance_workspace"}
+    expected_permissions = {"view_finance_workspace", "use_team_workspace"}
     if role == "pricing_billbacks":
         expected_permissions.add("view_pricing")  # narrowly scoped read; no view_financials
     assert ROLE_PERMISSIONS[role] == expected_permissions

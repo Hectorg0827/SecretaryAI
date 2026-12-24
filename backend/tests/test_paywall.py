@@ -166,6 +166,7 @@ def _gated_prefixes() -> set[str]:
 
 # Everything a customer pays for.
 PAID = [
+    "/api/company-setup",
     "/api/chat", "/api/dashboard", "/api/briefing", "/api/finance", "/api/accounts", "/api/inventory", "/api/google-sheets",
     "/api/actions", "/api/agent", "/api/notifications", "/api/inbox",
     "/api/workflows", "/api/feed", "/api/computer-use", "/api/logistics",

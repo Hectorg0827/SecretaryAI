@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
-import { workspace, type ChecklistProgress, type KnowledgeDoc } from '../lib/workspace';
+import { workspace, type ChecklistProgress, type KnowledgeDoc, type Person } from '../lib/workspace';
 
 /** New-hire checklist, company rules in one place, and team progress for managers. */
 export function OnboardingPage() {
@@ -9,6 +9,9 @@ export function OnboardingPage() {
   const [mine, setMine] = useState<ChecklistProgress[]>([]);
   const [rules, setRules] = useState<KnowledgeDoc[]>([]);
   const [team, setTeam] = useState<ChecklistProgress[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [hire, setHire] = useState({ user_id: '', start_date: '' });
+  const [saved, setSaved] = useState('');
   const [error, setError] = useState('');
 
   const load = async () => {
@@ -19,7 +22,10 @@ export function OnboardingPage() {
     } catch {
       setError('Could not load your checklist.');
     }
-    if (isManager) workspace.teamOnboarding().then((r) => setTeam(r.checklists)).catch(() => setTeam([]));
+    if (isManager) {
+      workspace.teamOnboarding().then((r) => setTeam(r.checklists)).catch(() => setTeam([]));
+      workspace.people().then((r) => setPeople(r.people)).catch(() => setPeople([]));
+    }
   };
   useEffect(() => { void load(); }, [isManager]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -29,6 +35,20 @@ export function OnboardingPage() {
       await load();
     } catch {
       setError('Could not mark that step done.');
+    }
+  };
+
+  const nameOf = (id: string) => people.find((p) => p.id === id)?.full_name ?? 'Team member';
+  const assign = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(''); setSaved('');
+    try {
+      await workspace.assignOnboarding(hire.user_id, hire.start_date);
+      setSaved(`${nameOf(hire.user_id)} has a checklist now.`);
+      setHire({ user_id: '', start_date: '' });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not give the checklist.');
     }
   };
 
@@ -67,11 +87,24 @@ export function OnboardingPage() {
       {isManager && (
         <section aria-label="Team onboarding">
           <h2 className="font-medium">New hires</h2>
+          <form onSubmit={assign} aria-label="Give a checklist" className="mt-2 flex flex-wrap items-end gap-2 text-sm">
+            <label>New hire<br />
+              <select required value={hire.user_id} onChange={(e) => setHire({ ...hire, user_id: e.target.value })} className="rounded-lg border px-3 py-1.5 text-slate-900">
+                <option value="">Choose</option>
+                {people.map((p) => <option key={p.id} value={p.id}>{p.full_name} ({p.role.replace(/_/g, ' ')})</option>)}
+              </select>
+            </label>
+            <label>First day<br />
+              <input required type="date" value={hire.start_date} onChange={(e) => setHire({ ...hire, start_date: e.target.value })} className="rounded-lg border px-3 py-1.5 text-slate-900" />
+            </label>
+            <button type="submit" className="rounded-lg bg-amber-300 px-4 py-1.5 font-medium text-slate-900">Give the checklist for their job</button>
+          </form>
+          {saved && <p role="status" className="text-sm text-emerald-300">{saved}</p>}
           {team.length === 0 && <p className="text-sm text-slate-300">No checklists assigned.</p>}
           <ul className="text-sm space-y-1 mt-2">
             {team.map((list) => (
               <li key={list.assignment_id}>
-                Started {list.start_date}: {list.completed}/{list.total} done{list.overdue ? `, ${list.overdue} overdue` : ''}
+                {nameOf(list.user_id)}, started {list.start_date}: {list.completed}/{list.total} done{list.overdue ? `, ${list.overdue} overdue` : ''}
               </li>
             ))}
           </ul>

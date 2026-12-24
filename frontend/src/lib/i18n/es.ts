@@ -39,6 +39,7 @@ export const es: Record<TranslationKey, string> = {
   'nav.connectors': 'Conectores',
   'nav.auditLog': 'Bitácora de auditoría',
   'nav.diagnostics': 'Diagnóstico',
+  'nav.companySetup': 'Datos de la empresa',
   'nav.settings': 'Configuración',
   'nav.myPassword': 'Mi contraseña',
   'nav.tasks': 'Mis tareas',

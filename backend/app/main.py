@@ -402,6 +402,8 @@ app.include_router(docs_router.router,         prefix="/api/docs",           tag
 from app.api import admin as admin_router
 app.include_router(admin_router.router,        prefix="/api/admin",          tags=["admin"])
 from app.api import team as team_router
+from app.api import company_setup as company_setup_router
+app.include_router(company_setup_router.router, prefix="/api/company-setup", tags=["company-setup"], dependencies=_PAID)
 app.include_router(team_router.router,          prefix="/api/team",           tags=["team"])
 # Safety controls are deliberately NOT paywalled: an owner must always be able
 # to stop automation, even with a lapsed subscription.

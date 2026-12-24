@@ -98,6 +98,8 @@ export const salesOps = {
   plan: (date: string) => api.get<{ plans: DeliveryPlan[]; geocoder_enabled: boolean }>(`${base}/delivery/plan?${q({ date })}`),
   savePlan: (date: string, zone: string) => api.post<{ orders_scheduled: number }>(`${base}/delivery/plan/${date}/save`, { zone }),
   returnsAnalytics: () => api.get<ReturnsAnalytics>(`${base}/service/returns/analytics`),
+  logReturn: (body: { return_ref: string; account_ref: string; account_name: string; sku: string; lot_code: string; cases: string; credit_amount: string | null; reason: string; return_date: string }) =>
+    api.post<{ reason_code: string }>(`${base}/service/returns`, body),
   whereIsMyOrder: (text: string) => api.get<{ found: boolean; answer: string }>(`${base}/service/where-is-my-order?${q({ q: text })}`),
   raiseIssue: (body: unknown) => api.post<{ status: string; draft: { subject: string; body: string } }>(`${base}/service/issues`, body),
   dormant: () => api.get<{ dormant: DormantAccount[] }>(`${base}/accounts/dormant`),

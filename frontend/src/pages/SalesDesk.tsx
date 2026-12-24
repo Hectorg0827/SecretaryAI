@@ -482,6 +482,30 @@ function DeliveryTab() {
 
 // ── Customer service ─────────────────────────────────────────────────────────
 
+const NEW_RETURN = { return_ref: '', account_ref: '', account_name: '', sku: '', lot_code: '', cases: '', credit_amount: '', reason: '', return_date: '' };
+
+/** Records a return so patterns show up. It does not move stock or give credit. */
+function LogReturn({ onSaved, onError }: { onSaved: () => void; onError: (m: string) => void }) {
+  const [r, setR] = useState(NEW_RETURN);
+  const [message, setMessage] = useState<string | null>(null);
+  const field = (key: keyof typeof NEW_RETURN, label: string, required = false, type = 'text') => (
+    <label className="text-xs text-slate-600">{label}<br /><input required={required} type={type} className={input} value={r[key]} onChange={(e) => setR({ ...r, [key]: e.target.value })} /></label>
+  );
+  return (
+    <Panel title="Log a return">
+      <form className="flex flex-wrap items-end gap-2 text-sm" onSubmit={(e) => {
+        e.preventDefault(); setMessage(null);
+        salesOps.logReturn({ ...r, credit_amount: r.credit_amount || null }).then(() => { setR(NEW_RETURN); setMessage('Return saved. Stock and customer credit were not changed.'); onSaved(); }).catch((err) => onError(errText(err)));
+      }}>
+        {field('return_ref', 'Return number', true)}{field('account_ref', 'Account id', true)}{field('account_name', 'Customer')}{field('sku', 'Product code (SKU)', true)}
+        {field('cases', 'Cases', true)}{field('return_date', 'Date', true, 'date')}{field('lot_code', 'Lot')}{field('credit_amount', 'Credit given ($)')}{field('reason', 'Why')}
+        <button className={btn} type="submit">Save return</button>
+      </form>
+      {message && <p role="status" className="mt-2 text-sm text-emerald-700">{message}</p>}
+    </Panel>
+  );
+}
+
 function ServiceTab({ desk }: { desk: boolean }) {
   const [analytics, setAnalytics] = useState<ReturnsAnalytics | null>(null);
   const [question, setQuestion] = useState('');
@@ -518,6 +542,7 @@ function ServiceTab({ desk }: { desk: boolean }) {
         </form>
         {message && <p className="mt-2 text-sm text-emerald-700">{message}</p>}
       </Panel>
+      {desk && <LogReturn onSaved={() => salesOps.returnsAnalytics().then(setAnalytics).catch((e) => setError(errText(e)))} onError={setError} />}
       {desk && analytics && (
         <Panel title="Returns analytics">
           {analytics.flags.length > 0 && (

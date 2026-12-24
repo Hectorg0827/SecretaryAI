@@ -36,6 +36,7 @@ import { SalesDesk } from './pages/SalesDesk';
 import { PricingDesk } from './pages/PricingDesk';
 import { RateChanges } from './pages/RateChanges';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
+import { CompanySetup } from './pages/CompanySetup';
 import { useT } from './lib/i18n';
 import { syncLanguageWithServer } from './lib/i18n/sync';
 
@@ -213,6 +214,7 @@ function AppShell() {
               </RoleGuard>
             }
           />
+          <Route path="/company-setup" element={<RoleGuard roles={['owner', 'manager']}><CompanySetup /></RoleGuard>} />
           <Route path="/account-security" element={<ChangePassword />} />
           <Route
             path="/logistics"

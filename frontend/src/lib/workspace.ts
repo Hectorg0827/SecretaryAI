@@ -48,6 +48,10 @@ export const workspace = {
   knowledge: () => api.get<{ documents: KnowledgeDoc[]; can_edit: boolean }>(`${base}/knowledge`),
   addDoc: (body: { title: string; body: string; category: string; visible_roles: string[] }) =>
     api.post<KnowledgeDoc>(`${base}/knowledge`, body),
+  updateDoc: (id: string, body: { title?: string; body?: string; category?: string; visible_roles?: string[]; archived?: boolean }) =>
+    api.patch<KnowledgeDoc>(`${base}/knowledge/${id}`, body),
+  assignOnboarding: (user_id: string, start_date: string) =>
+    api.post<{ id: string }>(`${base}/onboarding/assignments`, { user_id, start_date }),
   ask: (question: string) => api.post<KnowledgeAnswer>(`${base}/lola/ask`, { question }),
   myOnboarding: () =>
     api.get<{ checklists: ChecklistProgress[]; company_rules: KnowledgeDoc[] }>(`${base}/onboarding/me`),

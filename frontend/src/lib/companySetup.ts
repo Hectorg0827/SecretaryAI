@@ -37,8 +37,12 @@ export const companySetup = {
   saveLicense: (account_ref: string, l: License) => api.post<License>('/api/sales-ops/orders/customer-licenses', {
     account_ref, state_code: l.state_code, license_number: l.license_number, license_type: l.license_type, expiration_date: l.expiration_date || null, status: l.status }),
   rates: () => api.get<{ states: StateRates[]; sku_profiles: CaseSize[] }>('/api/insights/landed-price-builder/state-inputs'),
-  saveState: ({ state_code, ...body }: StateRates) => api.put(`/api/insights/landed-price-builder/state-inputs/${state_code}`, body),
-  saveCaseSize: ({ sku, ...body }: CaseSize) => api.put(`/api/insights/landed-price-builder/sku-profiles/${encodeURIComponent(sku)}`, body),
+  saveState: (s: StateRates) => api.put(`/api/insights/landed-price-builder/state-inputs/${s.state_code}`, {
+    importer_margin_pct: s.importer_margin_pct, state_excise_per_case: s.state_excise_per_case, wholesaler_markup_pct: s.wholesaler_markup_pct,
+    retailer_markup_pct: s.retailer_markup_pct, sales_tax_pct: s.sales_tax_pct, source_note: s.source_note }),
+  // Only the fields the server accepts; a saved row also carries its date.
+  saveCaseSize: (c: CaseSize) => api.put(`/api/insights/landed-price-builder/sku-profiles/${encodeURIComponent(c.sku)}`, {
+    bottles_per_case: c.bottles_per_case, bottle_size_ml: c.bottle_size_ml, annual_volume_cases: c.annual_volume_cases }),
   specials: () => api.get<{ items: SpecialPrice[]; can_edit: boolean }>('/api/insights/pricing-integrity/special-prices'),
   addSpecial: (body: { customer_ref: string; customer_name: string; sku: string; special_price_per_case: string; starts_on: string; ends_on: string | null; reason: string }) => api.post('/api/insights/pricing-integrity/special-prices', body),
   endSpecial: (id: string) => api.post(`/api/insights/pricing-integrity/special-prices/${id}/end`, {}),

@@ -70,6 +70,12 @@ describe('Company Setup', () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ state_code: 'NY', importer_margin_pct: '25', sales_tax_pct: null }));
   });
 
+  it('sends only the case-size details the server accepts', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({});
+    await companySetup.saveCaseSize({ sku: 'A/1', bottles_per_case: 12, bottle_size_ml: 750, annual_volume_cases: null, updated_at: 'x' } as never);
+    expect(put).toHaveBeenCalledWith('/api/insights/landed-price-builder/sku-profiles/A%2F1', { bottles_per_case: 12, bottle_size_ml: 750, annual_volume_cases: null });
+  });
+
   it('understands an address or a whole company in the email rules', async () => {
     vi.spyOn(companySetup, 'senderRules').mockResolvedValue({ rules: [] });
     const add = vi.spyOn(companySetup, 'addSenderRule').mockResolvedValue({});

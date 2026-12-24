@@ -46,6 +46,16 @@ class Query:
         return SimpleNamespace(data=[dict(r) for r in found][self.span[0]:self.span[1]])
 
 
+def _adapter(inventory, customers):
+    """Only methods the real adapter has, so a wrong name fails here too."""
+    from unittest.mock import create_autospec
+
+    from app.connectors.unified_adapter import UnifiedDataAdapter
+    adapter = create_autospec(UnifiedDataAdapter, instance=True)
+    adapter.get_inventory_qb.side_effect, adapter.get_all_customers.side_effect = inventory, customers
+    return adapter
+
+
 @pytest.fixture
 def world():
     db = SimpleNamespace(down=False, tables={"users": [{"id": r, "company_id": A, "role": r, "is_active": True} for r in ("owner", "manager", "sales_rep", "warehouse")]})
@@ -60,7 +70,7 @@ def world():
         return [{"qb_id": str(i), "name": f"Bar {i:03}", "state": "NY", "balance": 9} for i in range(450)]
     app = FastAPI()
     app.include_router(api.router, prefix="/s")
-    app.dependency_overrides.update({get_db: lambda: db, get_adapter: lambda: SimpleNamespace(get_inventory=inventory, get_all_customers=customers),
+    app.dependency_overrides.update({get_db: lambda: db, get_adapter: lambda: _adapter(inventory, customers),
                                      get_current_user: lambda: {"sub": who["role"], "company_id": A, "role": who["role"]}})
     return SimpleNamespace(db=db, who=who, web=TestClient(app))
 

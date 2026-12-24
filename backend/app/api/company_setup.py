@@ -117,7 +117,7 @@ async def products_from_quickbooks(user: dict = Depends(leader), db=Depends(get_
     known = _read(db, "stock_skus", "company_id,sku,qb_item_id", user["company_id"], "sku")
     skus, linked = {p["sku"].casefold() for p in known}, {str(p["qb_item_id"]) for p in known if p.get("qb_item_id")}
     try:
-        items = await adapter.get_inventory()
+        items = await adapter.get_inventory_qb()
     except Exception:
         log.warning("QuickBooks products unavailable")
         raise HTTPException(status_code=503, detail="QuickBooks could not be read") from None

@@ -115,11 +115,13 @@ async def test_invalid_invoice_money_cannot_become_zero_or_billings(bad_total):
 
 @pytest.mark.asyncio
 async def test_missing_customer_balance_is_not_zero():
-    with pytest.raises(ValueError, match="current_balance"):
-        await list_accounts(
-            limit=50, user={"role": "owner"},
-            adapter=_adapter(customers=[_customer(balance=None)]),
-        )
+    result = await list_accounts(
+        limit=50, user={"role": "owner"},
+        adapter=_adapter(customers=[_customer(balance=None)]),
+    )
+    account = result["accounts"][0]
+    assert account["current_balance"] is None and account["health_status"] == "unknown"
+    assert account["health_data_quality"] == "balance_not_reported"
 
 
 @pytest.mark.asyncio

@@ -137,6 +137,7 @@ async def compute_dashboard_payload(adapter) -> dict:
     health_counts: Counter = Counter()
     inventory_alerts: list[dict] = []
     inventory_unassessed = 0
+    inventory_count_errors = 0
     sales_30d = 0.0
 
     # ── Account health ────────────────────────────────────────────────────
@@ -216,8 +217,14 @@ async def compute_dashboard_payload(adapter) -> dict:
             if authoritative_qty is None:
                 raise ValueError("Inventory missing authoritative total_qty")
             qty = Decimal(str(authoritative_qty))
-            if not qty.is_finite() or qty < 0:
-                raise ValueError("Inventory quantity must be finite and nonnegative")
+            if not qty.is_finite():
+                raise ValueError("Inventory quantity must be finite")
+            if qty < 0:
+                # A wrong count on one product is flagged, never guessed at,
+                # and never hides the rest of the dashboard.
+                inventory_count_errors += 1
+                inventory_unassessed += 1
+                continue
             # UnifiedDataAdapter may supply 0.0 as an API-compatibility
             # placeholder even if the inventory sync never observed velocity.
             # A missing measurement is NOT a measured zero: an outage of the
@@ -294,6 +301,8 @@ async def compute_dashboard_payload(adapter) -> dict:
         # In-stock items whose sell rate was never measured: not assessed,
         # so absent from alerts, but never silently treated as healthy.
         "inventory_unassessed": inventory_unassessed,
+        # Products QuickBooks shows below zero (also counted as unassessed).
+        "inventory_count_errors": inventory_count_errors,
         "sales_30d":        round(sales_30d, 2),
     }
 

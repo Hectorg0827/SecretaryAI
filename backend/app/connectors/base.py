@@ -13,7 +13,7 @@ class Customer:
     email: Optional[str]
     phone: Optional[str]
     state: Optional[str]
-    balance: Decimal
+    balance: Optional[Decimal]  # None: QuickBooks did not report one
     # Lifetime/period sales are not part of a QuickBooks customer record.
     # None means "not observed"; compute sales from invoices instead. Never
     # fill this from a balance field (money owed is not money sold).

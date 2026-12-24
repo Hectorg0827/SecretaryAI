@@ -372,15 +372,15 @@ class QBOnlineAdapter(QuickBooksAdapter):
     # ------------------------------------------------------------------
 
     def _normalize_customer(self, raw: dict) -> Customer:
-        billing = raw.get("BillAddr", {})
+        billing = raw.get("BillAddr") or {}
         return Customer(
             id=raw["Id"],
             qb_id=raw["Id"],
             name=raw.get("DisplayName", ""),
-            email=raw.get("PrimaryEmailAddr", {}).get("Address"),
-            phone=raw.get("PrimaryPhone", {}).get("FreeFormNumber"),
+            email=(raw.get("PrimaryEmailAddr") or {}).get("Address"),
+            phone=(raw.get("PrimaryPhone") or {}).get("FreeFormNumber"),
             state=billing.get("CountrySubDivisionCode"),
-            balance=Decimal(str(raw.get("Balance", 0))),
+            balance=Decimal(str(raw.get("Balance") or 0)),
             # BalanceWithJobs is the open balance including sub-customers,
             # not sales. QBO customer records carry no sales total.
             total_sales=None,
@@ -417,9 +417,19 @@ class QBOnlineAdapter(QuickBooksAdapter):
         seen_line_ids: set[str] = set()
         non_sales_types = {
             "TaxLineDetail", "DiscountLineDetail", "SubTotalLineDetail",
-            "DescriptionOnly", "GroupLineDetail",
+            "DescriptionOnly",
         }
+        # A bundle holds its products in lines of its own.
+        sold: list[dict] = []
         for line in raw_lines:
+            if line.get("DetailType") != "GroupLineDetail":
+                sold.append(line)
+                continue
+            inside = (line.get("GroupLineDetail") or {}).get("Line") or []
+            if not isinstance(inside, list) or any(not isinstance(x, dict) for x in inside):
+                raise ValueError("QBO invoice bundle lines are invalid")
+            sold.extend(inside)
+        for line in sold:
             kind = line.get("DetailType")
             if kind in non_sales_types:
                 # Invoice total includes tax/discount/subtotal adjustments;
@@ -438,12 +448,17 @@ class QBOnlineAdapter(QuickBooksAdapter):
             item_ref = detail.get("ItemRef")
             if not isinstance(item_ref, dict) or not isinstance(item_ref.get("value"), str) or not item_ref["value"].strip():
                 raise ValueError("QBO invoice line missing ItemRef.value")
+            if item_ref["value"] == "SHIPPING_ITEM_ID":
+                # Freight charged on the invoice: in the total, not a product.
+                decimal_field(line.get("Amount"), "QBO invoice shipping Amount", signed=True)
+                continue
             line_items.append({
                 "line_id": line_id,
                 "item_id": item_ref["value"],
                 "name": item_ref.get("name") or "",
                 "description": line.get("Description") or "",
-                "quantity": decimal_field(detail.get("Qty"), "QBO invoice line Qty", signed=True),
+                # A line billed as a flat amount has no quantity: unknown, not zero.
+                "quantity": optional_decimal_field(detail.get("Qty"), "QBO invoice line Qty"),
                 "unit_price": optional_decimal_field(detail.get("UnitPrice"), "QBO invoice line UnitPrice"),
                 "amount": decimal_field(line.get("Amount"), "QBO invoice line Amount", signed=True),
             })
@@ -514,8 +529,8 @@ class QBOnlineAdapter(QuickBooksAdapter):
             name=raw.get("Name", ""),
             sku=raw.get("Sku"),
             quantity_on_hand=quantity_on_hand,
-            unit_price=Decimal(str(raw.get("UnitPrice", 0))),
-            purchase_cost=Decimal(str(raw.get("PurchaseCost", 0))),
+            unit_price=Decimal(str(raw.get("UnitPrice") or 0)),
+            purchase_cost=Decimal(str(raw.get("PurchaseCost") or 0)),
             reorder_point=Decimal(str(raw["ReorderPoint"])) if raw.get("ReorderPoint") is not None else None,
         )
 

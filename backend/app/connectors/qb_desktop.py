@@ -61,16 +61,6 @@ class QBDesktopAdapter(QuickBooksAdapter):
             response.raise_for_status()
             return response.json()
 
-    async def _patch(self, path: str, payload: dict) -> dict:
-        async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.patch(
-                f"{self.BASE_URL}{path}",
-                headers={**self._headers, "Content-Type": "application/json"},
-                json=payload,
-            )
-            response.raise_for_status()
-            return response.json()
-
     async def _paginate(self, path: str, params: Optional[dict] = None) -> list[dict]:
         """Fetch all pages from a Conductor endpoint."""
         results: list[dict] = []
@@ -123,51 +113,96 @@ class QBDesktopAdapter(QuickBooksAdapter):
             name=raw.get("name", ""),
             email=raw.get("email"),
             phone=raw.get("phone"),
-            state=raw.get("billingAddress", {}).get("state"),
-            balance=Decimal(str(raw.get("balance", 0))),
+            state=(raw.get("billingAddress") or {}).get("state"),
+            # A blank balance is unknown, not $0.
+            balance=optional_decimal_field(raw.get("balance"), "Conductor customer balance"),
             # totalBalance is the open balance including sub-customers
             # (jobs), not sales. Conductor customers carry no sales total.
             total_sales=None,
         )
 
+    @staticmethod
+    def _sold_lines(raw: dict) -> list[dict]:
+        """Every line on the invoice that can carry a sale, bundles included."""
+        lines, groups = raw.get("lines"), raw.get("lineGroups") or []
+        if not isinstance(lines, list) or not isinstance(groups, list):
+            raise ValueError("Conductor invoice line items are missing or invalid")
+        for group in groups:
+            inside = group.get("lines") if isinstance(group, dict) else None
+            if not isinstance(inside, list):
+                raise ValueError("Conductor invoice line items are missing or invalid")
+            lines = [*lines, *inside]
+        return lines
+
+    @staticmethod
+    def _drop_subtotals(lines: list[dict], subtotal: Decimal) -> list[dict]:
+        """Leave out QuickBooks "Subtotal" lines, which repeat the lines above them.
+
+        They have an item and an amount but no quantity or rate. They are only
+        dropped when keeping them would make the lines exceed the invoice.
+        """
+        if sum((line["amount"] for line in lines), Decimal("0")) == subtotal:
+            return lines
+        kept, running, since = [], Decimal("0"), 0
+        for line in lines:
+            if since and line["quantity"] is None and not line["has_rate"] and line["amount"] == running:
+                running, since = Decimal("0"), 0
+                continue
+            kept.append(line)
+            running, since = running + line["amount"], since + 1
+        return kept
+
     def _normalize_invoice(self, raw: dict) -> Invoice:
-        for field in ("id", "transactionDate", "totalAmount", "balanceRemaining"):
+        for field in ("id", "transactionDate", "subtotal", "balanceRemaining"):
             if raw.get(field) is None or raw.get(field) == "":
                 raise ValueError(f"Conductor invoice missing {field}")
-        total = decimal_field(raw["totalAmount"], "Conductor totalAmount")
+        subtotal = decimal_field(raw["subtotal"], "Conductor subtotal")
+        # No sales tax on the invoice is reported as a blank.
+        total = subtotal + (optional_decimal_field(raw.get("salesTaxTotal"), "Conductor salesTaxTotal") or Decimal("0"))
         balance = decimal_field(raw["balanceRemaining"], "Conductor balanceRemaining")
         invoice_balance(total, balance, "Conductor balanceRemaining")
 
-        raw_lines = require_invoice_lines(raw.get("lineItems"), total, "Conductor")
+        raw_lines = require_invoice_lines(self._sold_lines(raw), total, "Conductor")
         line_items: list[dict] = []
         seen_line_ids: set[str] = set()
         for line in raw_lines:
             line_id = unique_line_id(line, seen_line_ids, "Conductor", key="id")
-            item_id = line.get("itemId")
-            item = line.get("item")
-            if item_id is None and isinstance(item, dict):
-                item_id = item.get("id")
-            if not isinstance(item_id, str) or not item_id.strip():
+            item_id, name = self._ref(line, "item")
+            amount = optional_decimal_field(line.get("amount"), "Conductor invoice line amount")
+            if not item_id and not amount:
+                continue  # a note or a blank row, not a sale
+            if not item_id:
                 raise ValueError("Conductor invoice line missing item identity")
+            if amount is None:
+                continue  # an item listed without a price sold nothing
             line_items.append({
                 "line_id": line_id,
                 "item_id": item_id,
-                "name": line.get("name") or (item.get("name") if isinstance(item, dict) else "") or "",
+                "name": name,
                 "description": line.get("description") or "",
-                "quantity": decimal_field(line.get("quantity"), "Conductor invoice line quantity", signed=True),
-                "unit_price": optional_decimal_field(line.get("unitPrice"), "Conductor invoice line unitPrice"),
-                "amount": decimal_field(line.get("amount"), "Conductor invoice line amount", signed=True),
+                # A line billed as a flat amount has no quantity: unknown, not zero.
+                "quantity": optional_decimal_field(line.get("quantity"), "Conductor invoice line quantity"),
+                "unit_price": optional_decimal_field(line.get("rate"), "Conductor invoice line rate"),
+                "amount": amount,
+                "has_rate": line.get("rate") not in (None, "") or line.get("ratePercent") not in (None, ""),
             })
+        if total != 0 and not line_items:
+            raise ValueError("Conductor positive invoice has no observed line items")
+        line_items = self._drop_subtotals(line_items, subtotal)
+        for line in line_items:
+            del line["has_rate"]
+        customer_id, customer_name = self._ref(raw, "customer")
+        voided = total == 0 and str(raw.get("memo") or "").lstrip().casefold().startswith("void")
         return Invoice(
             id=raw["id"],
             qb_id=raw["id"],
-            customer_id=raw.get("customer", {}).get("id", ""),
-            customer_name=raw.get("customer", {}).get("name", ""),
+            customer_id=customer_id,
+            customer_name=customer_name,
             date=date.fromisoformat(raw["transactionDate"]),
             due_date=date.fromisoformat(raw["dueDate"]) if raw.get("dueDate") else None,
             total=total,
             balance=balance,
-            status="open" if balance > 0 else "paid",
+            status="void" if voided else "open" if balance > 0 else "paid",
             line_items=line_items,
             currency=self._currency(raw),
             number=str(raw.get("refNumber") or "") or None,
@@ -186,24 +221,25 @@ class QBDesktopAdapter(QuickBooksAdapter):
             id=raw["id"],
             qb_id=raw["id"],
             name=raw.get("name", ""),
-            sku=raw.get("salesDescription"),
+            sku=raw.get("sku") or raw.get("salesDescription"),
             quantity_on_hand=quantity_on_hand,
-            unit_price=Decimal(str(raw.get("salesPrice", 0))),
-            purchase_cost=Decimal(str(raw.get("purchaseCost", 0))),
+            unit_price=Decimal(str(raw.get("salesPrice") or 0)),
+            purchase_cost=Decimal(str(raw.get("purchaseCost") or 0)),
             reorder_point=Decimal(str(raw["reorderPoint"])) if raw.get("reorderPoint") is not None else None,
         )
 
     def _normalize_purchase_order(self, raw: dict) -> PurchaseOrder:
+        vendor_id, vendor_name = self._ref(raw, "vendor")
         return PurchaseOrder(
             id=raw["id"],
             qb_id=raw["id"],
-            vendor_id=raw.get("vendor", {}).get("id", ""),
-            vendor_name=raw.get("vendor", {}).get("name", ""),
+            vendor_id=vendor_id,
+            vendor_name=vendor_name,
             date=date.fromisoformat(raw["transactionDate"]) if raw.get("transactionDate") else date.today(),
             expected_date=date.fromisoformat(raw["expectedDate"]) if raw.get("expectedDate") else None,
-            total=Decimal(str(raw.get("totalAmount", 0))),
-            status=raw.get("status", "open"),
-            line_items=raw.get("lineItems", []),
+            total=Decimal(str(raw.get("totalAmount") or 0)),
+            status="closed" if raw.get("isFullyReceived") or raw.get("isManuallyClosed") else "open",
+            line_items=raw.get("lines") or [],
         )
 
     async def get_customers(self) -> list[Customer]:
@@ -218,7 +254,8 @@ class QBDesktopAdapter(QuickBooksAdapter):
                 "transactionDateTo": date_to.isoformat(),
             },
         )
-        return [self._normalize_invoice(i) for i in raw]
+        # Pending invoices are not posted in QuickBooks yet, so they are not sales.
+        return [self._normalize_invoice(i) for i in raw if i.get("isPending") is not True]
 
     async def get_inventory(self) -> list[InventoryItem]:
         raw = await self._paginate("/quickbooks-desktop/inventory-items")
@@ -245,13 +282,29 @@ class QBDesktopAdapter(QuickBooksAdapter):
         value = ref.get("id") if isinstance(ref, dict) else None
         return value if isinstance(value, str) and len(value) == 3 else None
 
+    @staticmethod
+    def _open_bill_balance(item: dict, total: Decimal) -> Decimal:
+        """What is still owed. ``amountDue`` is the full bill, before payments.
+
+        QuickBooks can leave ``openAmount`` out, or report the vendor's whole
+        balance in it. Then the payments and credits on the bill are used.
+        """
+        remaining = optional_decimal_field(item.get("openAmount"), "Conductor bill openAmount")
+        if remaining is not None and 0 <= remaining <= total:
+            return remaining
+        paid = sum((abs(optional_decimal_field(t.get("amount"), "Conductor bill payment") or Decimal("0"))
+                    for t in item.get("linkedTransactions") or [] if isinstance(t, dict)
+                    and t.get("transactionType") in ("bill_payment_check", "bill_payment_credit_card", "vendor_credit")),
+                   Decimal("0"))
+        return max(total - paid, Decimal("0"))
+
     async def get_open_bills_read_only(self) -> list[dict]:
-        raw = await self._paginate("/quickbooks-desktop/bills", {"paymentStatus": "not_paid"})
+        raw = await self._paginate("/quickbooks-desktop/bills",
+                                   {"paymentStatus": "not_paid", "includeLinkedTransactions": "true"})
         result = []
         for item in raw:
-            balance = decimal_field(item.get("amountDue"), "Conductor bill amountDue")
-            total = optional_decimal_field(item.get("totalAmount"), "Conductor bill totalAmount") or balance
-            invoice_balance(total, balance, "Conductor bill amountDue")
+            total = decimal_field(item.get("amountDue"), "Conductor bill amountDue")
+            balance = self._open_bill_balance(item, total)
             if balance <= 0:
                 continue
             vendor_id, vendor_name = self._ref(item, "vendor")
@@ -275,10 +328,10 @@ class QBDesktopAdapter(QuickBooksAdapter):
         result = []
         for item in raw:
             vendor_id, vendor_name = self._ref(item, "vendor")
-            remaining = item.get("openAmount", item.get("creditRemaining"))
+            remaining = item.get("openAmount")
             result.append({
                 "source_credit_id": str(item["id"]), "vendor_id": vendor_id, "vendor_name": vendor_name,
-                "total": optional_decimal_field(item.get("totalAmount"), "Conductor vendor credit total"),
+                "total": optional_decimal_field(item.get("creditAmount"), "Conductor vendor credit total"),
                 "balance": optional_decimal_field(remaining, "Conductor vendor credit remaining"),
                 "reference": str(item.get("refNumber") or ""), "txn_date": item.get("transactionDate"),
                 "memo": str(item.get("memo") or "")[:500],
@@ -298,7 +351,7 @@ class QBDesktopAdapter(QuickBooksAdapter):
                 continue
             result.append({
                 "id": str(item["id"]), "name": item.get("fullName") or item.get("name") or "",
-                "balance": decimal_field(item.get("currentBalance", item.get("balance")),
+                "balance": decimal_field(item.get("balance"),
                                          "Conductor account balance", signed=True),
                 "currency": self._currency(item),
             })
@@ -325,11 +378,12 @@ class QBDesktopAdapter(QuickBooksAdapter):
         for item in raw:
             customer_id, customer_name = self._ref(item, "customer")
             lines = []
-            for line in item.get("lines") or item.get("lineItems") or []:
+            for line in [*(item.get("lines") or []),
+                         *(x for g in item.get("lineGroups") or [] for x in g.get("lines") or [])]:
                 if not isinstance(line, dict) or line.get("amount") in (None, ""):
                     continue
                 lines.append({
-                    "item_id": str((line.get("item") or {}).get("id") or line.get("itemId") or ""),
+                    "item_id": str((line.get("item") or {}).get("id") or ""),
                     "quantity": optional_decimal_field(line.get("quantity"), "Conductor credit memo qty") or Decimal("0"),
                     "amount": decimal_field(line.get("amount"), "Conductor credit memo amount", signed=True),
                 })
@@ -348,14 +402,14 @@ class QBDesktopAdapter(QuickBooksAdapter):
             cost = optional_decimal_field(item.get("purchaseCost"), "Conductor purchaseCost")
             result[str(item["id"])] = {
                 "name": " ".join(str(item.get("name") or "").split())[:120],
-                "sku": " ".join(str(item.get("salesDescription") or "").split())[:60],
+                "sku": " ".join(str(item.get("sku") or item.get("salesDescription") or "").split())[:60],
                 "brand": None,
                 "unit_cost": cost if cost else None,
             }
         return result
 
     async def get_open_purchase_orders_read_only(self) -> list[dict]:
-        raw = await self._paginate("/quickbooks-desktop/purchase-orders")
+        raw = await self._paginate("/quickbooks-desktop/purchase-orders", {"includeLinkedTransactions": "true"})
         result = []
         for item in raw:
             if item.get("isFullyReceived") or item.get("isManuallyClosed"):
@@ -373,9 +427,13 @@ class QBDesktopAdapter(QuickBooksAdapter):
             })
         return result
 
+    async def health_check(self) -> None:
+        """Ask QuickBooks itself to answer. Raises when it cannot be reached."""
+        await self._get("/quickbooks-desktop/health-check")
+
     async def test_connection(self) -> bool:
         try:
-            await self._get("/quickbooks-desktop/customers", {"limit": 1})
+            await self.health_check()
             return True
         except Exception:
             return False
@@ -455,15 +513,15 @@ class QBDesktopAdapter(QuickBooksAdapter):
             {
                 "itemId": item["item_id"],
                 "description": item.get("description", ""),
-                "quantity": str(item.get("quantity", 1)),
-                "unitCost": str(item.get("unit_cost", 0)),
+                "quantity": float(item.get("quantity", 1)),
+                "rate": str(item.get("unit_cost", 0)),
             }
             for item in line_items
         ]
 
         payload: dict = {
             "vendorId": vendor_id,
-            "lineItems": conductor_lines,
+            "lines": conductor_lines,
             "transactionDate": date.today().isoformat(),
         }
         if ship_date:
@@ -480,18 +538,16 @@ class QBDesktopAdapter(QuickBooksAdapter):
         status: str,
     ) -> Invoice:
         """
-        Update invoice status via Conductor.
-        Supported: "void" (sets isPaid=false, balance=total via void flag).
+        Update invoice status via Conductor. Supported: "void".
         """
-        if status == "void":
-            payload = {"isVoided": True}
-        else:
+        if status != "void":
             raise ValueError(
                 f"QBD only supports status='void' via update_invoice_status. "
                 f"To mark as paid use create_payment(). Got: {status!r}"
             )
 
-        raw = await self._patch(f"/quickbooks-desktop/invoices/{invoice_id}", payload)
+        await self._post(f"/quickbooks-desktop/invoices/{invoice_id}/void", {})
+        raw = await self._get(f"/quickbooks-desktop/invoices/{invoice_id}")
         return self._normalize_invoice(raw)
 
     async def create_payment(
@@ -506,22 +562,25 @@ class QBDesktopAdapter(QuickBooksAdapter):
         payload: dict = {
             "customerId": customer_id,
             "totalAmount": str(amount),
-            "paymentMethod": payment_method,
             "transactionDate": date.today().isoformat(),
+            # QuickBooks Desktop wants its own payment-method id, so the method
+            # is written in the memo instead.
+            "memo": " - ".join(x for x in (memo, f"Paid by {payment_method}") if x),
         }
         if invoice_id:
-            payload["appliedToTransactions"] = [
-                {"transactionId": invoice_id, "appliedAmount": str(amount)}
+            payload["applyToTransactions"] = [
+                {"transactionId": invoice_id, "paymentAmount": str(amount)}
             ]
-        if memo:
-            payload["memo"] = memo
+        else:
+            payload["isAutoApply"] = False
 
-        raw = await self._post("/quickbooks-desktop/payments", payload)
+        raw = await self._post("/quickbooks-desktop/receive-payments", payload)
+        raw_customer_id, raw_customer_name = self._ref(raw, "customer")
         return Payment(
             id=raw["id"],
             qb_id=raw["id"],
-            customer_id=raw.get("customer", {}).get("id", customer_id),
-            customer_name=raw.get("customer", {}).get("name", ""),
+            customer_id=raw_customer_id or customer_id,
+            customer_name=raw_customer_name,
             date=date.fromisoformat(raw["transactionDate"]) if raw.get("transactionDate") else date.today(),
             amount=Decimal(str(raw.get("totalAmount", amount))),
             invoice_id=invoice_id,

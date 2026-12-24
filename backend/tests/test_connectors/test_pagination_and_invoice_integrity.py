@@ -124,11 +124,11 @@ async def test_desktop_empty_page_with_has_more_does_not_spin_forever():
     qb._get.assert_awaited_once()
 
 
-@pytest.mark.parametrize("missing", ["transactionDate", "totalAmount", "balanceRemaining"])
+@pytest.mark.parametrize("missing", ["transactionDate", "subtotal", "balanceRemaining"])
 def test_desktop_missing_required_invoice_value_cannot_be_imputed(missing):
     qb = _desktop()
     raw = {"id": "invoice-1", "transactionDate": "2026-10-01",
-           "totalAmount": "100.00", "balanceRemaining": "100.00"}
+           "subtotal": "100.00", "balanceRemaining": "100.00"}
     del raw[missing]
     with pytest.raises(ValueError, match=missing):
         qb._normalize_invoice(raw)
@@ -138,9 +138,9 @@ def test_desktop_genuine_zero_invoice_balance_is_preserved():
     qb = _desktop()
     invoice = qb._normalize_invoice({
         "id": "invoice-1", "transactionDate": "2026-10-01",
-        "totalAmount": "100.00", "balanceRemaining": "0.00",
-        "lineItems": [{"id": "line-1", "itemId": "item-1", "quantity": "2",
-                       "amount": "100.00", "unitPrice": "50.00"}],
+        "subtotal": "100.00", "balanceRemaining": "0.00",
+        "lines": [{"id": "line-1", "item": {"id": "item-1"}, "quantity": 2,
+                   "amount": "100.00", "rate": "50.00"}],
     })
     assert invoice.date == date(2026, 10, 1)
     assert invoice.balance == Decimal("0.00")
@@ -153,7 +153,7 @@ def test_desktop_invalid_invoice_balance_is_rejected(malformed):
     with pytest.raises(ValueError, match="balanceRemaining"):
         qb._normalize_invoice({
             "id": "invoice-1", "transactionDate": "2026-10-01",
-            "totalAmount": "100.00", "balanceRemaining": malformed,
+            "subtotal": "100.00", "balanceRemaining": malformed,
         })
 
 

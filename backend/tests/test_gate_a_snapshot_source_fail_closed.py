@@ -232,7 +232,7 @@ async def test_inventory_uses_authoritative_quantity_not_qb_plus_warehouse():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bad_qty", [None, -5, "nan", "inf"])
+@pytest.mark.parametrize("bad_qty", [None, "nan", "inf"])
 async def test_inventory_without_valid_authoritative_qty_is_not_false_all_clear(bad_qty):
     adapter = CompleteReader()
     adapter.inventory = [{
@@ -244,6 +244,18 @@ async def test_inventory_without_valid_authoritative_qty_is_not_false_all_clear(
     with pytest.raises(SnapshotSourceUnavailable) as info:
         await compute_dashboard_payload(adapter)
     assert info.value.source == "inventory"
+
+
+@pytest.mark.asyncio
+async def test_one_negative_count_is_flagged_and_the_rest_still_shows():
+    adapter = CompleteReader()
+    adapter.inventory = [
+        {"qb_id": "BAD", "product_name": "Below zero", "total_qty": -5, "weekly_sell_rate": 10, "weekly_sell_rate_observed": True},
+        {"qb_id": "LOW", "product_name": "Rioja", "total_qty": 5, "weekly_sell_rate": 10, "weekly_sell_rate_observed": True},
+    ]
+    payload = await compute_dashboard_payload(adapter)
+    assert [a["item_id"] for a in payload["inventory_alerts"]] == ["LOW"]
+    assert (payload["inventory_count_errors"], payload["inventory_unassessed"]) == (1, 1)
 
 
 @pytest.mark.asyncio

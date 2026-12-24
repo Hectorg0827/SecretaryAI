@@ -70,6 +70,8 @@ async def run_overnight_scan(company_id: str, adapter) -> dict:
             results["alerts_detected"] += 1
 
     for item in inventory:
+        if item.quantity_on_hand < 0:
+            continue  # below zero: the count is wrong, so no stock alert
         weekly_rate = _estimate_sell_rate(item.qb_id, invoices)
         status = evaluate_inventory(
             item_id=item.id,
@@ -102,5 +104,5 @@ def _estimate_sell_rate(qb_item_id: str, invoices) -> float:
             continue
         for line in inv.line_items:
             if str(line.get("item_id", "")) == qb_item_id:
-                total_qty += float(line.get("quantity", 0))
+                total_qty += float(line.get("quantity") or 0)
     return round(total_qty / 13, 2)  # 90 days is approximately 13 weeks

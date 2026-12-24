@@ -54,6 +54,14 @@ def _load_thresholds(industry_module=None) -> tuple[Decimal, Decimal, str]:
     return critical, low, unit
 
 
+def count_needs_checking(quantity) -> bool:
+    """QuickBooks shows less than zero in stock: the count itself is wrong."""
+    try:
+        return Decimal(str(quantity)) < 0
+    except (ArithmeticError, TypeError, ValueError):
+        return False
+
+
 def evaluate_inventory(
     item_id: str,
     product_name: str,

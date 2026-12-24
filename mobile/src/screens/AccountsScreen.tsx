@@ -41,7 +41,7 @@ function AccountCard({ account, onPress }: { account: Account; onPress: () => vo
       <View style={styles.statsRow}>
         <View style={styles.stat}>
           <Text style={styles.statLabel}>Balance</Text>
-          <Text style={styles.statValue}>${account.current_balance.toLocaleString()}</Text>
+          <Text style={styles.statValue}>{account.current_balance == null ? '—' : `$${account.current_balance.toLocaleString()}`}</Text>
         </View>
         <View style={styles.stat}>
           <Text style={styles.statLabel}>Avg Order</Text>

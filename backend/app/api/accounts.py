@@ -123,8 +123,11 @@ def _to_account_dict(customer, orders: list[dict], last_order_str: str | None) -
     cid = _field(customer, "qb_id", "")
     name = _field(customer, "name", "")
 
-    balance = _finite_amount(_field(customer, "balance"), field="current_balance", signed=True)
-    if orders and balance >= 0:
+    # QuickBooks Desktop can leave a balance blank. Unknown is not $0.
+    raw_balance = _field(customer, "balance")
+    balance = (None if raw_balance is None
+               else _finite_amount(raw_balance, field="current_balance", signed=True))
+    if orders and balance is not None and balance >= 0:
         health = score_account(
             account_id=cid,
             account_name=name,
@@ -153,11 +156,12 @@ def _to_account_dict(customer, orders: list[dict], last_order_str: str | None) -
         "health_status":   health_status,
         "health_score":    health_score,
         "health_data_quality": (
+            "balance_not_reported" if balance is None else
             "credit_balance_unscored" if balance < 0 else "partial_365_day_window"
         ),
         "history_window_days": 365,
         "last_order_date": last_order_str,
-        "current_balance": _response_money(balance, field="current_balance"),
+        "current_balance": None if balance is None else _response_money(balance, field="current_balance"),
         "avg_order_value": avg_order_value,
         "avg_order_value_observed": bool(orders),
         "assigned_rep":    None,           # not available from QB yet

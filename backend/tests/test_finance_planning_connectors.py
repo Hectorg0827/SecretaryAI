@@ -111,10 +111,13 @@ def test_qbd_finance_reads():
         "/quickbooks-desktop/bills": [
             {"id": "b1", "amountDue": "40.00", "vendor": {"id": "V", "fullName": "Ocean Freight"},
              "dueDate": "2026-12-30", "expenseLines": [{"account": {"fullName": "Freight In"}}]},
-            {"id": "b2", "amountDue": "0"}],
+            {"id": "b2", "amountDue": "0"},
+            {"id": "b3", "amountDue": "10000.00", "openAmount": "4000.00"},
+            {"id": "b4", "amountDue": "10000.00", "openAmount": "25000.00", "linkedTransactions": [
+                {"id": "x", "transactionType": "bill_payment_check", "amount": "-6000.00"}]}],
         "/quickbooks-desktop/vendor-credits": [{"id": "c", "openAmount": "3.00", "vendor": {"id": "V"}}],
         "/quickbooks-desktop/accounts": [{"id": "a", "fullName": "Bank", "accountType": "bank",
-                                          "currentBalance": "1000.00"}],
+                                          "balance": "1000.00"}],
         "/quickbooks-desktop/receive-payments": [{"id": "p", "customer": {"id": "C"},
                                                   "transactionDate": "2026-12-01",
                                                   "appliedToTransactions": [{"transactionId": "I1"}]}],
@@ -125,7 +128,9 @@ def test_qbd_finance_reads():
                                                 {"id": "po2", "totalAmount": "9", "isFullyReceived": True}],
     })
     bills = run(adapter.get_open_bills_read_only())
-    assert [b["source_bill_id"] for b in bills] == ["b1"] and bills[0]["line_accounts"] == ["Freight In"]
+    assert [b["source_bill_id"] for b in bills] == ["b1", "b3", "b4"] and bills[0]["line_accounts"] == ["Freight In"]
+    # $10,000 bills with $6,000 paid: $4,000 is owed, however QuickBooks reports it.
+    assert [(b["total"], b["balance"]) for b in bills[1:]] == [(Decimal("10000.00"), Decimal("4000.00"))] * 2
     assert run(adapter.get_vendor_credits_read_only())[0]["balance"] == Decimal("3.00")
     assert run(adapter.get_bank_balances_read_only())[0]["balance"] == Decimal("1000.00")
     assert run(adapter.get_customer_payments_read_only(date(2026, 1, 1), date(2026, 12, 21)))[0]["invoice_ids"] == ["I1"]

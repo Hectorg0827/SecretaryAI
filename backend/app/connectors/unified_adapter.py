@@ -665,6 +665,8 @@ class UnifiedDataAdapter:
                 "sku": item.sku,
                 "qb_qty": float(item.quantity_on_hand),
                 "warehouse_qty": 0,
+                # QuickBooks can report less than zero in stock (sold before it
+                # was received). The number is kept, but no conclusion is drawn.
                 "total_qty": float(item.quantity_on_hand),
                 "reorder_point": float(item.reorder_point) if item.reorder_point else None,
                 "unit_price": float(item.unit_price),

@@ -106,7 +106,7 @@ export default function AccountDetailScreen({ route, navigation }: Props) {
           <View style={styles.statsGrid}>
             <View style={styles.statCell}>
               <Text style={styles.statLabel}>Balance</Text>
-              <Text style={styles.statValue}>${detail.current_balance.toLocaleString()}</Text>
+              <Text style={styles.statValue}>{detail.current_balance == null ? '—' : `$${detail.current_balance.toLocaleString()}`}</Text>
             </View>
             <View style={styles.statCell}>
               <Text style={styles.statLabel}>Avg Order</Text>

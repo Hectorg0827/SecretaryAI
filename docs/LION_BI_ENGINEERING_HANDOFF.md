@@ -20,10 +20,15 @@ and schema checks as one tree.
 | `claude/supplier-bill-backs` | `/bill-backs`: supplier arrangements (credit or check), claims, settlements | `20261224110000_supplier_bill_backs.sql` |
 | `claude/company-setup` | `/company-setup` and the screens missing for existing routes | none |
 
-- No migration has been applied to staging or production. Each needs the
-  owner's approval, before the matching code is deployed.
+- Both migrations were applied to staging (`xerktvdgjvjozvckjyfp`) on
+  2026-12-24 with the owner's approval and checked there. Production does not
+  have them and needs its own approval, before the matching code is deployed.
+- **Merging deploys production.** The production Railway services follow the
+  default branch without waiting for checks. Staging does not: it still runs
+  the older branch `claude/charming-pasteur-lcflqm`.
 - `quickbooks_product_sync_enabled` is off. Test on a QuickBooks sandbox first.
-- The finance roles are still allowed only in the staging database.
+- The production database already allows the finance and department roles
+  (read-only check, 2026-12-24); the owner approved their use there.
 - NOT TESTED against live systems: QuickBooks writes and deposit reads, the
   government pages read by the monthly review, and phone/email alerts.
 - After `claude/company-setup` merges, remove the "Planned in the setup and

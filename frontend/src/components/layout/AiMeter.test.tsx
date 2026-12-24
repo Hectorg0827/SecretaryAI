@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../../lib/api', () => ({ api: { get: mocks.get } }));
 
 import { useLanguageStore } from '../../lib/i18n';
+import { useChatStore } from '../../stores/chatStore';
 import { AI_METER_PATH, AiMeter } from './AiMeter';
 
 const meter = (overrides = {}) => ({
@@ -49,6 +50,23 @@ describe('AI meter', () => {
     useLanguageStore.getState().setLang('es');
     mocks.get.mockResolvedValue(meter({ percent_used: 100, limit_reached: true }));
     expect((await render()).querySelector('[role="alert"]')?.textContent).toContain('Agotada');
+  });
+
+  it('updates by itself right after Lola answers', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.get.mockResolvedValue(meter({ percent_used: 0 }));
+      const node = await render();
+      await act(async () => useChatStore.setState({ isStreaming: true }));
+      await act(async () => useChatStore.setState({ isStreaming: false }));
+      mocks.get.mockResolvedValue(meter({ percent_used: 1 }));
+      expect(node.textContent).toContain('0% used');
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(node.textContent).toContain('1% used');
+    } finally {
+      useChatStore.setState({ isStreaming: false });
+      vi.useRealTimers();
+    }
   });
 
   it('stays hidden with no limit or no answer', async () => {

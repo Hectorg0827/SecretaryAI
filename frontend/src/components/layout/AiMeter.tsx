@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
+import { useChatStore } from '../../stores/chatStore';
 
 export interface AiMeterState {
   percent_used: number | null;
@@ -11,6 +12,8 @@ export interface AiMeterState {
 
 export const AI_METER_PATH = '/api/settings/ai-meter';
 const REFRESH_MS = 120_000;
+// The server saves a cost just after the answer ends.
+const AFTER_ANSWER_MS = 2_000;
 
 /** Everyone's meter: how much of the month's AI allowance the team has used,
  * and how much of that was this person. Hidden when there is no limit or the
@@ -18,6 +21,7 @@ const REFRESH_MS = 120_000;
 export function AiMeter() {
   const { t, lang } = useT();
   const [state, setState] = useState<AiMeterState | null>(null);
+  const answering = useChatStore((store) => store.isStreaming);
 
   useEffect(() => {
     let alive = true;
@@ -25,9 +29,10 @@ export function AiMeter() {
       .then((value) => { if (alive) setState(value); })
       .catch(() => null);
     void load();
+    const soon = answering ? undefined : setTimeout(() => { void load(); }, AFTER_ANSWER_MS);
     const timer = setInterval(() => { void load(); }, REFRESH_MS);
-    return () => { alive = false; clearInterval(timer); };
-  }, []);
+    return () => { alive = false; clearTimeout(soon); clearInterval(timer); };
+  }, [answering]);
 
   if (typeof state?.percent_used !== 'number') return null;
   const used = state.percent_used;

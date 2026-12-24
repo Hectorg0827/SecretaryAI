@@ -6,10 +6,14 @@ by the scheduled approved-email worker (claim, finish, retry). Requires a
 execute only the secretary_internal functions. Never use a browser Supabase key.
 """
 import json
+import logging
 import os
 from typing import Any
 
 import asyncpg
+
+
+log = logging.getLogger(__name__)
 
 
 class ExecutionDatabaseUnavailable(RuntimeError):
@@ -106,6 +110,9 @@ class PostgresDurableGateway:
             raise
         except Exception as exc:
             # Do not include exception text; it may contain DSN/user information.
+            # The error's type alone says what to fix: InvalidPasswordError (password),
+            # gaierror (host name), ClientConfigurationError or ValueError (address format).
+            log.error("Execution database request failed (%s)", type(exc).__name__)
             raise ExecutionDatabaseUnavailable("Execution database request failed") from exc
         finally:
             if conn is not None:

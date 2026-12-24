@@ -41,6 +41,7 @@ app = Celery(
         "tasks.vessel_tracking",
         "tasks.pricing_health",
         "tasks.cash_alerts",
+        "tasks.bill_backs",
         "tasks.approved_email_delivery",
     ],
 )
@@ -193,5 +194,10 @@ app.conf.beat_schedule = {
     "pricing-cost-creep": {
         "task": "tasks.pricing_health.cost_creep_all",
         "schedule": crontab(hour=5, minute=40),
+    },
+    # Bill-back deadlines, late suppliers and missing arrangements — daily 12:40 PM UTC
+    "bill-backs-daily": {
+        "task": "tasks.bill_backs.daily_all",
+        "schedule": crontab(hour=12, minute=40),
     },
 }

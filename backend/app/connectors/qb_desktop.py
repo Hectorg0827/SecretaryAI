@@ -170,6 +170,7 @@ class QBDesktopAdapter(QuickBooksAdapter):
             status="open" if balance > 0 else "paid",
             line_items=line_items,
             currency=self._currency(raw),
+            number=str(raw.get("refNumber") or "") or None,
         )
 
     def _normalize_inventory_item(self, raw: dict) -> InventoryItem:
@@ -279,9 +280,15 @@ class QBDesktopAdapter(QuickBooksAdapter):
                 "source_credit_id": str(item["id"]), "vendor_id": vendor_id, "vendor_name": vendor_name,
                 "total": optional_decimal_field(item.get("totalAmount"), "Conductor vendor credit total"),
                 "balance": optional_decimal_field(remaining, "Conductor vendor credit remaining"),
+                "reference": str(item.get("refNumber") or ""), "txn_date": item.get("transactionDate"),
+                "memo": str(item.get("memo") or "")[:500],
                 "currency": self._currency(item),
             })
         return result
+
+    async def get_vendor_names_read_only(self) -> list[str]:
+        raw = await self._paginate("/quickbooks-desktop/vendors", {"status": "active"})
+        return [name for item in raw if (name := str(item.get("name") or "").strip())]
 
     async def get_bank_balances_read_only(self) -> list[dict]:
         raw = await self._paginate("/quickbooks-desktop/accounts", {"accountType": "bank"})

@@ -28,6 +28,7 @@ export const es: Record<TranslationKey, string> = {
   'nav.work': 'Tareas',
   'nav.dashboard': 'Tablero detallado',
   'nav.finance': 'Finanzas',
+  'nav.billBacks': 'Reembolsos de suplidores',
   'nav.accounts': 'Clientes',
   'nav.inventory': 'Existencias',
   'nav.insights': 'Análisis',

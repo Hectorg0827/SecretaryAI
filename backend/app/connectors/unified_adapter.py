@@ -491,6 +491,30 @@ class UnifiedDataAdapter:
             raise QuickBooksNotConnected()
         return await self._qb.get_invoices(date_from, date_to)
 
+    async def get_supplier_names(self) -> list[str]:
+        """Active QuickBooks supplier names (read-only)."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.get_vendor_names_read_only()
+
+    async def get_supplier_money_received(self, date_from: date) -> list[dict]:
+        """Supplier credits, plus supplier checks deposited in QuickBooks Online.
+
+        QuickBooks Desktop deposits are not readable here, so a check there is
+        recorded by a person.
+        """
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        start = date_from.isoformat()
+        rows = [{"kind": "credit", "id": c["source_credit_id"], "supplier": c["vendor_name"], "amount": c["total"],
+                 "date": c.get("txn_date"), "reference": c.get("reference") or "", "memo": c.get("memo") or ""}
+                for c in await self._qb.get_vendor_credits_read_only() if str(c.get("txn_date") or "") >= start]
+        if hasattr(self._qb, "get_vendor_deposits_read_only"):
+            rows += [{"kind": "check", "id": d["source_id"], "supplier": d["vendor_name"], "amount": d["total"],
+                      "date": d["txn_date"], "reference": d["reference"], "memo": d["memo"]}
+                     for d in await self._qb.get_vendor_deposits_read_only(date_from)]
+        return rows
+
     async def get_purchase_orders(self) -> list[PurchaseOrder]:
         if not self._qb:
             raise QuickBooksNotConnected()

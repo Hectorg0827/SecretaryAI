@@ -408,6 +408,8 @@ app.include_router(team_router.router,          prefix="/api/team",           ta
 from app.api import safety as safety_router
 app.include_router(safety_router.router,        prefix="/api/safety",         tags=["safety"])
 from app.api import feature_builder as feature_builder_router
+from app.api import bill_backs as bill_backs_router
+app.include_router(bill_backs_router.router,    prefix="/api/bill-backs",     tags=["bill-backs"],    dependencies=_PAID)
 app.include_router(feature_builder_router.router, prefix="/api/feature-builder", tags=["feature-builder"], dependencies=_PAID)
 from app.api import workspace as workspace_router
 app.include_router(workspace_router.router,     prefix="/api/workspace",      tags=["workspace"], dependencies=_PAID)

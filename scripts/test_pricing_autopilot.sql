@@ -40,6 +40,18 @@ BEGIN
     RAISE EXCEPTION 'approved price history is wrong';
   END IF;
 END $c$;
+-- A price approved afterwards for an earlier month leaves the later one in place.
+INSERT INTO price_change_proposals(id,company_id,sku,package_label,market_code,channel,current_price,current_cost,new_cost,cost_lines,proposed_price,effective_from,proposed_by)
+VALUES ('77777777-7777-4777-8777-777777777743','77777777-7777-4777-8777-777777777701','RUM','12x750ml','NY','retail',105,63,64,'[{"component":"product","amount":"64"}]',106,'2027-03-01','77777777-7777-4777-8777-777777777711');
+SELECT approve_price_change('77777777-7777-4777-8777-777777777701','77777777-7777-4777-8777-777777777743','77777777-7777-4777-8777-777777777712',106);
+DO $c$
+BEGIN
+  IF (SELECT status FROM pricing_price_book WHERE sku='RUM' AND list_price_per_case=107) <> 'approved'
+     OR (SELECT effective_to FROM pricing_price_book WHERE sku='RUM' AND list_price_per_case=106) <> DATE '2027-03-31'
+     OR (SELECT effective_to FROM pricing_price_book WHERE sku='RUM' AND list_price_per_case=105) <> DATE '2027-02-28' THEN
+    RAISE EXCEPTION 'a later approved price was lost or overlaps';
+  END IF;
+END $c$;
 DO $g$
 DECLARE t text;
 BEGIN

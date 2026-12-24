@@ -168,7 +168,8 @@ CREATE TABLE IF NOT EXISTS price_change_proposals (
     CHECK (posting_state <> 'to_post' OR posting_due_on IS NOT NULL)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_price_proposal_open
-    ON price_change_proposals(company_id, sku, package_label, market_code, channel, customer_ref)
+    ON price_change_proposals(company_id, sku, package_label, market_code, channel, customer_ref, effective_from,
+                              coalesce(rate_change_id, '00000000-0000-0000-0000-000000000000'::uuid))
     WHERE status = 'proposed';
 CREATE INDEX IF NOT EXISTS idx_price_proposals_company
     ON price_change_proposals(company_id, status, created_at DESC);
@@ -233,6 +234,7 @@ DECLARE
     v_snapshot UUID;
     v_book UUID;
     v_revision INTEGER;
+    v_ends DATE;
     v_line JSONB;
 BEGIN
     IF p_price IS NULL OR p_price::TEXT = 'NaN' OR p_price <= 0 OR p_price <> round(p_price, 6) THEN
@@ -279,13 +281,18 @@ BEGIN
        AND market_code = v_prop.market_code AND channel = v_prop.channel
        AND customer_ref = v_prop.customer_ref AND effective_from = v_prop.effective_from;
 
-    -- Prices that would overlap the new one end the day before it starts;
-    -- one that never started is retired.
+    -- The price before it ends the day before; another that starts the same day
+    -- is retired; an approved price that starts later stays.
     UPDATE pricing_price_book SET status = 'retired'
      WHERE company_id = p_company_id AND sku = v_prop.sku AND package_label = v_prop.package_label
        AND market_code = v_prop.market_code AND channel = v_prop.channel
        AND customer_ref = v_prop.customer_ref AND status = 'approved'
-       AND effective_from >= v_prop.effective_from;
+       AND effective_from = v_prop.effective_from;
+    SELECT min(effective_from) - 1 INTO v_ends FROM pricing_price_book
+     WHERE company_id = p_company_id AND sku = v_prop.sku AND package_label = v_prop.package_label
+       AND market_code = v_prop.market_code AND channel = v_prop.channel
+       AND customer_ref = v_prop.customer_ref AND status = 'approved'
+       AND effective_from > v_prop.effective_from;
     UPDATE pricing_price_book SET effective_to = v_prop.effective_from - 1
      WHERE company_id = p_company_id AND sku = v_prop.sku AND package_label = v_prop.package_label
        AND market_code = v_prop.market_code AND channel = v_prop.channel
@@ -294,10 +301,10 @@ BEGIN
        AND (effective_to IS NULL OR effective_to >= v_prop.effective_from);
 
     INSERT INTO pricing_price_book(company_id, sku, package_label, market_code, channel, customer_ref, currency,
-                                   list_price_per_case, effective_from, revision, status, cost_snapshot_id,
+                                   list_price_per_case, effective_from, effective_to, revision, status, cost_snapshot_id,
                                    evidence_ref, created_by, approved_by, approved_at)
     VALUES (p_company_id, v_prop.sku, v_prop.package_label, v_prop.market_code, v_prop.channel,
-            v_prop.customer_ref, 'USD', p_price, v_prop.effective_from, v_revision, 'approved', v_snapshot,
+            v_prop.customer_ref, 'USD', p_price, v_prop.effective_from, v_ends, v_revision, 'approved', v_snapshot,
             'price-proposal:' || v_prop.id::TEXT, v_prop.proposed_by, p_actor, now())
     RETURNING id INTO v_book;
 

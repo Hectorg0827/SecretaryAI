@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user
 from app.main import app
-from app.pricing_desk import quickbooks_sync, review, workflow
+from app.pricing_desk import quickbooks_sync, review, store, workflow
 from pricing_desk_fakedb import DeskDB
 
 CO, OTHER = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
@@ -279,7 +279,7 @@ def test_monthly_review_finds_a_changed_duty_and_never_hides_an_unread_page(desk
             return "application/json", '[{"htsno":"2204.21.50","general":"150¢/liter"}]'.encode()
         if "federalregister.gov/api" in url:
             return "application/json", b'{"results":[{"title":"New <b>duty</b>","html_url":"https://www.federalregister.gov/d/1","publication_date":"2026-12-20"},{"title":"x","html_url":"https://evil.example/x"}]}'
-        if "nj.gov" in url:
+        if url.startswith("https://www.nj.gov/"):
             return page("Beer $0.12 Wine $0.95 Liquor $5.50")
         raise review.PageUnreadable("it is a PDF")
 
@@ -347,3 +347,74 @@ def test_daily_follow_up_checks_quickbooks_prices(desk, monkeypatch):
     assert out["prices"]["different"] == 1  # approved 170, QuickBooks still 150
     assert len(desk.feed("published_price_mismatch")) == 1
     assert follow_up_company(desk.db, {"id": CO, "qb_connection_status": "disconnected"}, None)["reminded"] == 0
+
+
+def _day(days):
+    return workflow.today() + timedelta(days=days)
+
+
+def _change(desk, value, days, key=DR_TARIFF, confirm=True):
+    made = desk("compliance", "POST", RATES, 201, json={"rate_key": key, "new_value": value, "effective_on": _day(days).isoformat(), "source_url": "https://ustr.gov/n"})
+    if confirm:
+        desk("owner", "POST", f"{RATES}/{made['id']}/confirm", json={"checked_official_link": True})
+    return made["id"]
+
+
+def _open(desk, change_id):
+    return [p for p in desk.db.rows("price_change_proposals") if p["rate_change_id"] == change_id and p["status"] == "proposed"]
+
+
+def test_a_second_change_never_loses_the_first_ones_price(desk):
+    desk.add_rum()
+    desk.confirm_all_rates()
+    first = _change(desk, "17.5", 40)
+    second = _change(desk, "0.2", 40, key=next(r["key"] for r in desk("owner", "GET", f"{DESK}/rates")["rates"] if r["rule_key"] == "fee.hmf"), confirm=False)
+    assert len(_open(desk, first)) == 1 and len(_open(desk, second)) == 1
+    desk("owner", "POST", f"{RATES}/{second}/dismiss", json={"reason": "It was withdrawn"})
+    assert len(_open(desk, first)) == 1 and not _open(desk, second)
+
+
+def test_the_newest_confirmed_price_absorbs_one_that_starts_the_same_day(desk):
+    desk.add_rum()
+    desk.confirm_all_rates()
+    first = _change(desk, "17.5", 40)
+    second = _change(desk, "0.2", 40, key=next(r["key"] for r in desk("owner", "GET", f"{DESK}/rates")["rates"] if r["rule_key"] == "fee.hmf"))
+    assert not _open(desk, first) and len(_open(desk, second)) == 1
+    # It covers both rates: $3.00 of tariff and 0.075% of $60 in harbor fee.
+    row = _open(desk, second)[0]
+    assert D(row["new_cost"]) - D(row["current_cost"]) == D("3.045")
+    step = next(s for s in desk.db.rows("regulatory_department_steps") if s["rate_change_id"] == first and s["step_key"] == "approve_prices")
+    assert step["status"] == "done"
+
+
+def test_a_price_already_approved_for_later_is_not_brought_forward(desk):
+    _approved_rum(desk)
+    later = desk("pricing_billbacks", "POST", f"{DESK}/proposals", 201, json={"sku": "RUM", "market_code": "NY", "price": "190.00", "wanted_from": _day(200).isoformat()})
+    desk("owner", "POST", f"{DESK}/proposals/{later['id']}/approve", json={})
+    change = _change(desk, "17.5", 60)
+    prices = sorted(_open(desk, change), key=lambda p: p["effective_from"])
+    assert [str(D(p["current_price"])) for p in prices] == ["170.00", "190.00"]
+    assert prices[0]["effective_from"] < later["effective_from"] == prices[1]["effective_from"]
+    desk("pricing_billbacks", "POST", f"{DESK}/proposals/{prices[0]['id']}/approve", json={})
+    kept = next(b for b in desk.db.rows("pricing_price_book") if D(b["list_price_per_case"]) == 190)
+    new = next(b for b in desk.db.rows("pricing_price_book") if b["effective_from"] == prices[0]["effective_from"] and b["status"] == "approved")
+    assert kept["status"] == "approved" and new["effective_to"] < kept["effective_from"]
+
+
+@pytest.mark.parametrize("order", [((40, "17.5"), (100, "20")), ((100, "20"), (40, "17.5"))])
+def test_two_future_rates_each_apply_on_their_own_dates(desk, order):
+    desk.add_rum()
+    desk.confirm_all_rates()
+    for days, value in order:
+        _change(desk, value, days)
+    rows = [r for r in desk.db.rows("compliance_rulebook_rules") if r["rule_key"] == "tariff.additional.do"]
+    assert len({r["version"] for r in rows}) == 3
+    rules = store.read_rules(desk.db, CO)
+    find = store.resolver(rules, CO)
+    card = store.read_cards(desk.db, CO)[0]
+    from app.intelligence.pricing.fob import calculate_landed
+    for days, how in ((0, "12.5% of FOB"), (50, "17.5% of FOB"), (120, "20% of FOB")):
+        cost = calculate_landed(card, find, state="NY", on_date=_day(days), defaults=store.read_settings(desk.db, CO))
+        assert cost["complete"] and next(l["how"] for l in cost["lines"] if l["component"] == "tariff") == how
+    assert workflow.retire_replaced_rates(desk.db, CO, on=_day(50)) == 1
+    assert workflow.retire_replaced_rates(desk.db, CO, on=_day(120)) >= 1

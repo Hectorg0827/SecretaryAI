@@ -46,7 +46,11 @@ NOTICE_SEARCHES = (
 
 
 class PageUnreadable(RuntimeError):
-    pass
+    """``message`` is our own wording, safe to show."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
 
 
 def official(url: str) -> bool:
@@ -132,7 +136,7 @@ def check_rate(rule: Rule, previous: Optional[dict], fetch: Fetch) -> dict:
             return {**out, "result": "same" if found == rule.value_decimal else "changed", "found_value": f"{found.normalize():f}"}
         text = page_text(kind, body)
     except PageUnreadable as exc:
-        return {**out, "result": "check_by_hand", "why": str(exc)}
+        return {**out, "result": "check_by_hand", "why": exc.message}
     except Exception:
         return {**out, "result": "check_by_hand", "why": "the page could not be opened"}
     digest = hashlib.sha256(text.encode()).hexdigest()

@@ -6,7 +6,7 @@ import { btn, btnLight, cell, Grid, input, Notice, row, Tag } from './ui';
 const LABEL: Record<string, string> = {
   sku: 'Code', name: 'Name', brand: 'Brand', supplier_ref: 'Supplier', tax_class: 'Type', abv_pct: 'Alcohol %', bottle_ml: 'Bottle size',
   bottles_per_case: 'Bottles per case', origin_country: 'Country', fob_per_case: 'FOB per case', freight_per_case: 'Freight', sell_price_per_case: 'Price',
-  unit_cost: 'Cost', fob_per_bottle: 'FOB per bottle', price_per_bottle: 'Price per bottle',
+  unit_cost: 'Cost', fob_per_bottle: 'FOB per bottle', price_per_bottle: 'Price per bottle', unit_price: 'Unit price',
 };
 const SHOWN = ['tax_class', 'abv_pct', 'bottle_ml', 'bottles_per_case', 'origin_country', 'fob_per_case', 'sell_price_per_case'] as const;
 const PAGE = 50;

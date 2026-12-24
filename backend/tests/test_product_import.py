@@ -78,3 +78,13 @@ def test_duplicates_empty_rows_and_bad_files():
         imp.read_table(b"\xd0\xcf\x11\xe0", "old.xls")
     with pytest.raises(imp.ImportFileError):
         imp.read_table(b"PK\x03\x04broken", "x.xlsx")
+
+
+def test_bottle_price_becomes_a_case_price_and_a_unit_price_is_only_a_guess():
+    from app.intelligence.pricing.product_import import card_from_row
+    card, guessed = card_from_row({"sku": "A", "name": "Vino", "price_per_bottle": "10", "bottles_per_case": "12"})
+    assert card["sell_price_per_case"] == "120" and "bottle price" in guessed["sell_price_per_case"]
+    card, guessed = card_from_row({"sku": "A", "name": "Vino", "unit_price": "95", "bottles_per_case": "12"})
+    assert card["sell_price_per_case"] == "95" and "check" in guessed["sell_price_per_case"]
+    card, guessed = card_from_row({"sku": "A", "name": "Vino", "price_per_bottle": "10", "sell_price_per_case": "110", "bottles_per_case": "12"})
+    assert card["sell_price_per_case"] == "110" and "sell_price_per_case" not in guessed

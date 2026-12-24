@@ -7,7 +7,7 @@ looks complete.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
 from app.intelligence.compliance.department import rulebook
@@ -64,6 +64,12 @@ def same_rate(a: Rule, b: Rule) -> bool:
         b.rule_key, b.jurisdiction_code, b.product_category, b.direction, abv_band(b.value_json))
 
 
+def replaces(a: Rule, b: Rule) -> bool:
+    """``a`` takes over from ``b``: it starts later, or on the same day and was confirmed later."""
+    order = lambda r: (r.effective_from or date.min, r.version)  # noqa: E731
+    return same_rate(a, b) and order(a) > order(b)
+
+
 def read_rules(db, company_id: str, *, close_replaced: bool = True) -> list[Rule]:
     """The company's own rate rules. Shared seeds carry no confirmed value.
 
@@ -75,7 +81,7 @@ def read_rules(db, company_id: str, *, close_replaced: bool = True) -> list[Rule
     if close_replaced:
         live = [r for r in rules if r.status == "verified"]
         for rule in live:
-            starts = [r.effective_from for r in live if r.version > rule.version and r.effective_from and same_rate(r, rule)]
+            starts = [r.effective_from for r in live if r.effective_from and replaces(r, rule)]
             if starts:
                 end = min(starts) - timedelta(days=1)
                 rule.effective_to = min(rule.effective_to, end) if rule.effective_to else end

@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 T_CHANGES, T_STEPS, T_PROPOSALS = "regulatory_rate_changes", "regulatory_department_steps", "price_change_proposals"
 T_RULES = "compliance_rulebook_rules"
 CENT = Decimal("0.01")
+REPLACED = "Replaced by a newer calculation"
 OPEN_CHANGE = ("needs_confirmation", "confirmed")
 
 
@@ -43,9 +44,14 @@ def today() -> date:
 _band = store.abv_band
 
 
+def _same_key(rule: Rule, wanted: Rule, value_json: dict) -> bool:
+    return (rule.rule_key, rule.jurisdiction_code, rule.product_category, _band(rule.value_json)) == (
+        wanted.rule_key, wanted.jurisdiction_code, wanted.product_category, _band(value_json))
+
+
 def live_rule(rules: list[Rule], rule_key: str, jurisdiction: str, category: str, value_json: dict) -> Optional[Rule]:
-    found = [r for r in rules if r.rule_key == rule_key and r.jurisdiction_code == jurisdiction
-             and r.product_category == category and r.status == "verified" and _band(r.value_json) == _band(value_json)]
+    wanted = Rule(id="", rule_key=rule_key, rule_kind="", jurisdiction_code=jurisdiction, product_category=category, title="")
+    found = [r for r in rules if r.status == "verified" and _same_key(r, wanted, value_json)]
     now = datetime.now(timezone.utc)
     # The rate in force today wins over one that starts later.
     return max(found, key=lambda r: (is_usable_as_fact(r, now=now), r.version), default=None)
@@ -72,7 +78,7 @@ def _save_rule(db, company_id: str, actor: str, rules: list[Rule], *, base: Rule
     old = live_rule(rules, base.rule_key, base.jurisdiction_code, base.product_category, value_json)
     row = store.verified_rule_row(
         base, company_id=company_id, actor=actor, source_url=source_url, value=value, unit=unit, value_json=value_json,
-        effective_from=effective_from, note=note, version=(old.version + 1 if old else 1), supersedes=old.id if old else None)
+        effective_from=effective_from, note=note, version=1 + max((r.version for r in rules if _same_key(r, base, value_json)), default=0), supersedes=old.id if old else None)
     saved = store.write(db.table(T_RULES).insert(row), "Rate")[0]
     start = date.fromisoformat(effective_from[:10]) if effective_from else None
     # A confirmed rate can never be edited, only retired. One replaced by a
@@ -124,22 +130,30 @@ def pack_label(card: dict) -> str:
     return f"{card['bottles_per_case']}x{size}"
 
 
-def _targets(card: dict, book: list[dict], settings: dict, on: date) -> list[dict]:
-    """Where this product has a price today; else its one QuickBooks price."""
-    current: dict[tuple, dict] = {}
+def _targets(card: dict, book: list[dict], settings: dict, start_in) -> list[dict]:
+    """Each price a change starting on ``start_in(market)`` has to look at.
+
+    That is the price in force on that day, plus every approved price that
+    starts later. A product without an approved price uses its one QuickBooks price.
+    """
+    rows: dict[tuple, list[dict]] = {}
     for row in book:
-        if row["sku"] != card["sku"] or (row.get("effective_to") and str(row["effective_to"]) < on.isoformat()):
-            continue
-        key = (row["package_label"], row["market_code"], row["channel"], row.get("customer_ref") or "")
-        if key not in current or str(row["effective_from"]) > str(current[key]["effective_from"]):
-            current[key] = row
-    if current:
-        return [{"package_label": k[0], "market_code": k[1], "channel": k[2], "customer_ref": k[3], "book_id": row["id"],
-                 "price": to_decimal(row["list_price_per_case"])} for k, row in sorted(current.items())]
+        if row["sku"] == card["sku"]:
+            rows.setdefault((row["package_label"], row["market_code"], row["channel"], row.get("customer_ref") or ""), []).append(row)
+    out = []
+    for key, prices in sorted(rows.items()):
+        start = start_in(key[1]).isoformat()
+        on = [p for p in prices if str(p["effective_from"])[:10] <= start and (not p.get("effective_to") or str(p["effective_to"])[:10] >= start)]
+        later = sorted((p for p in prices if str(p["effective_from"])[:10] > start), key=lambda p: str(p["effective_from"]))
+        for row in ([max(on, key=lambda p: str(p["effective_from"]))] if on else []) + later:
+            out.append({"package_label": key[0], "market_code": key[1], "channel": key[2], "customer_ref": key[3], "book_id": row["id"],
+                        "price": to_decimal(row["list_price_per_case"]), "since": date.fromisoformat(str(row["effective_from"])[:10])})
+    if out:
+        return out
     price = to_decimal(card.get("sell_price_per_case"))
     market = (settings.get("posting_states") or ["NY"])[0]
     return [{"package_label": pack_label(card), "market_code": market, "channel": "retail", "customer_ref": "",
-             "book_id": None, "price": price}] if price else []
+             "book_id": None, "price": price, "since": today()}] if price else []
 
 
 def _state(market: str) -> Optional[str]:
@@ -148,28 +162,37 @@ def _state(market: str) -> Optional[str]:
 
 
 def affected_products(cards: list[dict], book: list[dict], settings: dict, rules: list[Rule], change: dict) -> dict:
-    """Recalculate every product before and after the change."""
+    """Recalculate every product with and without the change, on the day each price would start."""
     now = datetime.now(timezone.utc)
     day = date.fromisoformat(str(change["effective_on"])[:10])
     before = store.resolver(rules, str(change["company_id"]), now=now)
     after = store.resolver(_with_change(rules, change, now=now), str(change["company_id"]), now=now)
+
+    def schedule(market: str, wanted: date) -> tuple[date, Optional[date]]:
+        return plan(_state(market) or "", wanted=wanted, today=today(), posting_states=settings["posting_states"],
+                    ny_type=settings["ny_posting_type"])
+
     affected, incomplete, no_price = [], [], []
     for card in cards:
-        for target in _targets(card, book, settings, today()) or [None]:
+        for target in _targets(card, book, settings, lambda market: schedule(market, day)[0]) or [None]:
             state = _state(target["market_code"]) if target else (settings.get("posting_states") or ["NY"])[0]
-            old = calculate_landed(card, before, state=state, on_date=today(), defaults=settings)
-            new = calculate_landed(card, after, state=state, on_date=day, defaults=settings)
+            on = max(day, target["since"], today()) if target else max(day, today())
+            new = calculate_landed(card, after, state=state, on_date=on, defaults=settings)
+            without = calculate_landed(card, before, state=state, on_date=on, defaults=settings)
             if not new["complete"]:
                 incomplete.append(card["sku"])
                 continue
-            if old["complete"] and old["total_per_case"] == new["total_per_case"]:
+            if without["complete"] and without["total_per_case"] == new["total_per_case"]:
                 continue
-            if not old["complete"] and not any(line.get("rule_id") == "pending" for line in new["lines"]):
+            if not without["complete"] and not any(line.get("rule_id") == "pending" for line in new["lines"]):
                 continue
             if target is None:
                 no_price.append(card["sku"])
                 continue
-            affected.append({"card": card, "target": target, "old": old, "new": new, "state": state})
+            # The margin to keep is the one that price was made with.
+            old = calculate_landed(card, before, state=state, on_date=max(target["since"], today()), defaults=settings)
+            starts, due = schedule(target["market_code"], max(day, target["since"]))
+            affected.append({"card": card, "target": target, "old": old, "new": new, "state": state, "starts": starts, "due": due})
     return {"affected": affected, "incomplete": sorted(set(incomplete)), "no_price": sorted(set(no_price))}
 
 
@@ -210,12 +233,27 @@ def _shown(value: Any, unit: str) -> str:
     return f"{text}%" if unit == "percent_of_value" else f"${text}"
 
 
+def _replace_same_start(db, company_id: str, sku: str, target: dict, starts: date) -> set[str]:
+    """Two prices cannot start on the same day. The newest confirmed one already includes the other's rate.
+
+    Prices with another start date stay. An unconfirmed change replaces nothing.
+    """
+    rows = (db.table(T_PROPOSALS).update({"status": "rejected", "reason": REPLACED, "decided_at": store.now_iso(), "updated_at": store.now_iso()})
+            .eq("company_id", company_id).eq("sku", sku).eq("package_label", target["package_label"])
+            .eq("market_code", target["market_code"]).eq("channel", target["channel"]).eq("customer_ref", target["customer_ref"])
+            .eq("effective_from", starts.isoformat()).eq("status", "proposed").execute().data) or []
+    return {str(r["rate_change_id"]) for r in rows if r.get("rate_change_id")}
+
+
 def prepare_proposals(db, company_id: str, change: dict, *, actor: Optional[str], rules: Optional[list[Rule]] = None) -> dict:
     rules = rules if rules is not None else store.read_rules(db, company_id)
     settings = store.read_settings(db, company_id)
     found = affected_products(store.read_cards(db, company_id), store.read_book(db, company_id), settings, rules, change)
     margin = to_decimal(settings.get("target_margin_pct"))
-    made, dates, skipped = 0, [], []
+    made, dates, skipped, displaced = 0, [], [], set()
+    # This change's own earlier calculation is out of date now.
+    (db.table(T_PROPOSALS).update({"status": "rejected", "reason": REPLACED, "decided_at": store.now_iso(), "updated_at": store.now_iso()})
+     .eq("company_id", company_id).eq("rate_change_id", change["id"]).eq("status", "proposed").execute())
     for item in found["affected"]:
         card, target = item["card"], item["target"]
         old_cost = to_decimal(item["old"]["total_per_case"])
@@ -224,14 +262,9 @@ def prepare_proposals(db, company_id: str, change: dict, *, actor: Optional[str]
         if not options["recommended"]:
             skipped.append(card["sku"])
             continue
-        starts, due = plan(item["state"] or "", wanted=date.fromisoformat(str(change["effective_on"])[:10]), today=today(),
-                           posting_states=settings["posting_states"], ny_type=settings["ny_posting_type"])
-        # One open proposal per price: a newer calculation replaces the older one.
-        (db.table(T_PROPOSALS).update({"status": "rejected", "reason": "Replaced by a newer calculation",
-                                       "decided_at": store.now_iso(), "updated_at": store.now_iso()})
-         .eq("company_id", company_id).eq("sku", card["sku"]).eq("package_label", target["package_label"])
-         .eq("market_code", target["market_code"]).eq("channel", target["channel"])
-         .eq("customer_ref", target["customer_ref"]).eq("status", "proposed").execute())
+        starts, due = item["starts"], item["due"]
+        if actor:
+            displaced |= _replace_same_start(db, company_id, card["sku"], target, starts)
         store.write(db.table(T_PROPOSALS).insert({
             "company_id": company_id, "rate_change_id": change["id"], "sku": card["sku"], "package_label": target["package_label"],
             "market_code": target["market_code"], "channel": target["channel"], "customer_ref": target["customer_ref"],
@@ -243,6 +276,10 @@ def prepare_proposals(db, company_id: str, change: dict, *, actor: Optional[str]
             "posting_state": "not_required", "posting_due_on": due.isoformat() if due else None}), "Price proposal")
         made += 1
         dates.append(due or starts)
+    for other in displaced - {str(change["id"])}:
+        # Its price is now part of this one, so its pricing step is finished.
+        if _change(db, company_id, other)["status"] == "confirmed":
+            _after_price_decision(db, company_id, other, actor)
     return {"summary": {"proposed": made, "products_incomplete": found["incomplete"], "products_without_price": found["no_price"],
                         "products_without_method": sorted(set(skipped))}, "first_deadline": min(dates, default=None)}
 
@@ -476,7 +513,7 @@ def propose_price(db, company_id: str, actor: str, *, sku: str, market: str, cha
     cost = calculate_landed(card, resolver, state=state, on_date=starts, defaults=settings)
     if not cost["complete"]:
         raise WorkflowError("The cost cannot be calculated yet. Fill in the missing details or confirm the missing rates first")
-    current = next((t for t in _targets(card, store.read_book(db, company_id), settings, today())
+    current = next((t for t in _targets(card, store.read_book(db, company_id), settings, lambda _: starts)
                     if t["market_code"] == market and t["channel"] == channel and not t["customer_ref"]), None)
     new_cost = Decimal(cost["total_per_case"])
     options = price_options(old_cost=None, new_cost=new_cost, old_price=current["price"] if current else None,
@@ -512,8 +549,7 @@ def retire_replaced_rates(db, company_id: str, *, on: Optional[date] = None) -> 
     rules = [r for r in store.read_rules(db, company_id, close_replaced=False) if r.status == "verified"]
     retired = 0
     for rule in rules:
-        newer = [r for r in rules if store.same_rate(r, rule) and r.version > rule.version
-                 and (r.effective_from is None or r.effective_from <= on)]
+        newer = [r for r in rules if store.replaces(r, rule) and (r.effective_from is None or r.effective_from <= on)]
         if newer:
             db.table(T_RULES).update({"status": "retired"}).eq("company_id", company_id).eq("id", rule.id).execute()
             retired += 1

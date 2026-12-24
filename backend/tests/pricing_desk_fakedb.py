@@ -124,12 +124,14 @@ class DeskDB:
             from datetime import date, timedelta
             for row in self.rows("pricing_price_book"):
                 if all(row[k] == proposal[k] for k in keys) and row["status"] == "approved":
-                    if row["effective_from"] >= proposal["effective_from"]:
+                    if row["effective_from"] == proposal["effective_from"]:
                         row["status"] = "retired"
-                    else:
+                    elif row["effective_from"] < proposal["effective_from"]:
                         row["effective_to"] = (date.fromisoformat(proposal["effective_from"]) - timedelta(days=1)).isoformat()
+            later = [r["effective_from"] for r in self.rows("pricing_price_book") if all(r[k] == proposal[k] for k in keys) and r["status"] == "approved"
+                     and r["effective_from"] > proposal["effective_from"]]
             book = {"id": self.next_id(), "company_id": args["p_company_id"], **{k: proposal[k] for k in keys}, "currency": "USD", "revision": 1,
-                    "list_price_per_case": args["p_price"], "effective_from": proposal["effective_from"], "effective_to": None, "status": "approved"}
+                    "list_price_per_case": args["p_price"], "effective_from": proposal["effective_from"], "effective_to": (date.fromisoformat(min(later)) - timedelta(days=1)).isoformat() if later else None, "status": "approved"}
             self.tables.setdefault("pricing_price_book", []).append(book)
             proposal.update(status="approved", approved_price=args["p_price"], decided_by=args["p_actor"], new_book_id=book["id"])
             return SimpleNamespace(data={"price_book_id": book["id"], "cost_snapshot_id": "s", "price": args["p_price"]})

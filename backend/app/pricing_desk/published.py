@@ -80,7 +80,7 @@ def compare(expected: list[dict], rows: list[dict]) -> dict:
         used.add(index)
         row = rows[index]
         found, pack = number(row.get("sell_price_per_case")), item.get("bottles_per_case")
-        bottle = number(row.get("price_per_bottle"))
+        bottle = number(row.get("price_per_bottle") or row.get("unit_price"))
         if found is None and bottle is not None and pack:
             found = bottle * int(pack)
         base.update(published_name=str(row.get("name") or row.get("sku") or "")[:200], certain=certain)

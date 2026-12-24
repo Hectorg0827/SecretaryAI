@@ -53,8 +53,9 @@ ALIASES: dict[str, tuple[str, ...]] = {
                        "cost per bottle"),
     "unit_cost": ("cost", "purchase cost", "costo", "unit cost"),
     "freight_per_case": ("freight", "freight per case", "freight case", "flete", "flete por caja", "shipping"),
-    "price_per_bottle": ("bottle price", "price per bottle", "btl price", "price btl", "unit price", "precio por botella",
+    "price_per_bottle": ("bottle price", "price per bottle", "btl price", "price btl", "precio por botella",
                          "precio botella"),
+    "unit_price": ("unit price", "precio unitario"),
     "sell_price_per_case": ("price", "case price", "price per case", "sales price", "sales price rate", "wholesale price",
                             "frontline", "list price", "precio", "precio por caja", "precio caja", "precio de venta"),
 }
@@ -306,6 +307,12 @@ def card_from_row(row: Mapping[str, Any]) -> tuple[dict, dict[str, str]]:
     for field in ("freight_per_case", "sell_price_per_case"):
         amount = number(row.get(field))
         card[field] = _text(amount) if amount is not None and (amount > 0 or field == "freight_per_case" and amount == 0) else None
+    if card["sell_price_per_case"] is None:
+        bottle, unit = number(row.get("price_per_bottle")), number(row.get("unit_price"))
+        if bottle and bottle > 0 and card["bottles_per_case"]:
+            card["sell_price_per_case"], guessed["sell_price_per_case"] = _text(bottle * card["bottles_per_case"]), "bottle price x bottles per case"
+        elif unit and unit > 0:
+            card["sell_price_per_case"], guessed["sell_price_per_case"] = _text(unit), "unit price column; check that it is per case"
     return card, guessed
 
 

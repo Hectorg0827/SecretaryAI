@@ -243,7 +243,7 @@ async def sync(db, adapter, company_id: str, actor: Optional[str], *, on: date) 
             sent += 1
         except Exception as exc:
             log.warning("QuickBooks product write failed (%s)", type(exc).__name__)
-            note = str(exc) if isinstance(exc, ProductSyncError) else "QuickBooks did not accept this product. Try again, or check it there"
+            note = exc.message if isinstance(exc, ProductSyncError) else "QuickBooks did not accept this product. Try again, or check it there"
             failed.append({"sku": row["sku"], "why": note})
             store.update_card(db, company_id, row["sku"], {"qb_sync_state": "failed", "qb_sync_note": note[:300]})
     store.audit(db, company_id, "quickbooks_product_sync", actor, {**plan.counts(), "sent": sent, "failed": len(failed)})
@@ -253,6 +253,10 @@ async def sync(db, adapter, company_id: str, actor: Optional[str], *, on: date) 
 
 class ProductSyncError(RuntimeError):
     """A QuickBooks refusal with a message that is safe to show."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
 
 
 def settle_conflict(db, company_id: str, sku: str, keep: str, item: Mapping[str, Any]) -> None:

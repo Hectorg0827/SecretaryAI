@@ -7,6 +7,28 @@
 
 ---
 
+## Roles, pricing, bill backs and setup (2026-12-24)
+
+Four independent pull requests against the default branch, in suggested order.
+They were also merged together locally and passed the full backend, frontend
+and schema checks as one tree.
+
+| Branch | What it adds | Migration |
+| --- | --- | --- |
+| `claude/job-role-access` | Each job role reaches its own pages; `test_feature_reachability.py` fails when a new route has no screen | none |
+| `claude/fob-pricing-autopilot` | `/pricing`, `/rate-changes`: landed cost from FOB, monthly rate review, two-person price approval, posting and published-price checks, QuickBooks product sync | `20261224100000_pricing_autopilot.sql` |
+| `claude/supplier-bill-backs` | `/bill-backs`: supplier arrangements (credit or check), claims, settlements | `20261224110000_supplier_bill_backs.sql` |
+| `claude/company-setup` | `/company-setup` and the screens missing for existing routes | none |
+
+- No migration has been applied to staging or production. Each needs the
+  owner's approval, before the matching code is deployed.
+- `quickbooks_product_sync_enabled` is off. Test on a QuickBooks sandbox first.
+- The finance roles are still allowed only in the staging database.
+- NOT TESTED against live systems: QuickBooks writes and deposit reads, the
+  government pages read by the monthly review, and phone/email alerts.
+- After `claude/company-setup` merges, remove the "Planned in the setup and
+  missing-buttons change" entries from `feature_reachability_known_gaps.json`.
+
 ## 1. Current Architecture & Live Environment Provenance
 
 ### Application & Service Topology

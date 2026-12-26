@@ -52,9 +52,10 @@ and schema checks as one tree.
 | `claude/supplier-bill-backs` | `/bill-backs`: supplier arrangements (credit or check), claims, settlements | `20261224110000_supplier_bill_backs.sql` |
 | `claude/company-setup` | `/company-setup` and the screens missing for existing routes | none |
 
-- Both migrations were applied to staging (`xerktvdgjvjozvckjyfp`) on
-  2026-12-24 with the owner's approval and checked there. Production does not
-  have them and needs its own approval, before the matching code is deployed.
+- LIVE: #303 to #306 merged and deployed to production on 2026-12-24
+  (`82b6016`). Both migrations were applied, with the owner's approval, to
+  staging (`xerktvdgjvjozvckjyfp`) and production (`fbozcejrrfgnufstadli`),
+  and the two were compared and match.
 - **Merging deploys production.** The production Railway services follow the
   default branch without waiting for checks. Staging does not: it still runs
   the older branch `claude/charming-pasteur-lcflqm`.

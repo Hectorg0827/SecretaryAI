@@ -14,6 +14,8 @@ import logging
 from datetime import date
 from typing import Any, Mapping, Optional
 
+from app.connectors.errors import NOT_CONNECTED_FOR_LOLA, quickbooks_is_missing
+
 log = logging.getLogger(__name__)
 
 ROLES = frozenset({"owner", "manager"})
@@ -237,7 +239,11 @@ async def execute(tool: str, tool_input: Optional[Mapping[str, Any]], *, user: d
         if exc.status_code == 422:
             return f"[NEEDS INPUT] {exc.detail}"
         log.warning("Brand portfolio tool source unavailable")
-    except Exception:
+        if quickbooks_is_missing(exc):
+            return NOT_CONNECTED_FOR_LOLA
+    except Exception as exc:
         log.warning("Brand portfolio tool failed")
+        if quickbooks_is_missing(exc):
+            return NOT_CONNECTED_FOR_LOLA
     return (f"[SOURCE UNAVAILABLE] Verified records for '{tool}' could not be retrieved. "
             "Say the source is temporarily unavailable and do not invent figures.")

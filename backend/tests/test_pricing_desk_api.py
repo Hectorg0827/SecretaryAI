@@ -162,13 +162,18 @@ def test_tariff_increase_from_alert_to_verified_posting(desk):
     assert workflow.retire_replaced_rates(desk.db, CO, on=workflow.today() + timedelta(days=41)) == 1
 
 
-def test_late_steps_are_chased_once_a_day_and_raised_once(desk):
+@pytest.mark.parametrize("day,reminded,escalated", [
+    (date(2026, 12, 20), 2, 1),  # source check and rate confirmation
+    (date(2026, 12, 28), 3, 2),  # the price deadline is close, so approving prices is late too
+])
+def test_late_steps_are_chased_once_a_day_and_raised_once(desk, monkeypatch, day, reminded, escalated):
+    monkeypatch.setattr(workflow, "today", lambda: day)
     desk.add_rum()
     desk.confirm_all_rates()
     desk("compliance", "POST", RATES, 201, json={"rate_key": DR_TARIFF, "new_value": "17.5", "effective_on": workflow.today().isoformat(), "source_url": "https://ustr.gov/n"})
     later = workflow.today() + timedelta(days=4)
     first = workflow.chase(desk.db, CO, on=later)
-    assert first["reminded"] == 2 and first["escalated"] == 1  # source check and rate confirmation
+    assert (first["reminded"], first["escalated"]) == (reminded, escalated)
     assert workflow.chase(desk.db, CO, on=later)["reminded"] == 0
     assert workflow.chase(desk.db, CO, on=later + timedelta(days=1))["escalated"] == 0
 

@@ -1,7 +1,7 @@
 """
 Veteran Cross-Department COO Intelligence & Read-Only Department Tools.
 
-Equips Lola with a 35-year wholesale importer & three-tier distribution
+Equips Lola with a wholesale importer & three-tier distribution
 executive's cross-department diagnostic synthesis and read-only drilldown
 tools across:
   1. CEO / Strategy, Revenue Concentration & NBWA Industry Benchmarks
@@ -25,6 +25,8 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Iterator, Mapping, Optional, Sequence
+
+from app.connectors.errors import NOT_CONNECTED_FOR_LOLA, quickbooks_is_missing
 
 log = logging.getLogger(__name__)
 
@@ -825,6 +827,8 @@ class VeteranToolRuntime:
                 )
         except Exception as exc:
             log.warning("Veteran tool '%s' unavailable: %s", tool_name, type(exc).__name__)
+            if quickbooks_is_missing(exc):
+                return NOT_CONNECTED_FOR_LOLA
             return (
                 f"[SOURCE UNAVAILABLE] Verified records for '{tool_name}' could not be retrieved. "
                 "State clearly that the source is temporarily unavailable and do not invent figures."

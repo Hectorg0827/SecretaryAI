@@ -142,7 +142,7 @@ def test_veteran_system_prompt_includes_all_departments_benchmarks_and_role_lens
     )
 
     for expected in (
-        "35-year industry veteran Chief Operating Officer (COO)",
+        "AI Chief Operating Officer (COO) advisor from Lion BI",
         "Cash-to-cash cycle",
         "disputed invoice holdbacks",
         "6–12 week",

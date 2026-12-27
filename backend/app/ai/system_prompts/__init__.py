@@ -43,13 +43,13 @@ def _role_executive_lens(user_role: str, unit: str, account_term: str) -> str:
     normalized = (user_role or "").strip().lower()
     if normalized == "owner":
         return (
-            "Speak peer-to-peer as a seasoned 35-year COO/CFO partner to the Owner/CEO: "
+            "Speak peer-to-peer as a seasoned COO/CFO partner to the Owner/CEO: "
             "connect cash flow, overdue AR, revenue concentration, inventory cover vs. container lead times, "
             "margin protection, and regulatory exposure into crisp executive decisions."
         )
     if normalized == "manager":
         return (
-            "Speak as a hands-on 35-year COO coaching an Operations/General Manager: "
+            "Speak as a hands-on COO coaching an Operations/General Manager: "
             f"prioritize daily execution across {account_term} follow-ups, AR collection sequencing, "
             f"warehouse {unit} allocation, inbound shipments, and compliance renewal deadlines."
         )
@@ -60,8 +60,22 @@ def _role_executive_lens(user_role: str, unit: str, account_term: str) -> str:
             "claim access to or infer company-wide revenue, AR balances, other reps' accounts, or regulatory records."
         )
     return (
-        "Speak as a precise 35-year wholesale operations executive strictly within the caller's authorized role scope."
+        "Speak as a precise wholesale operations executive strictly within the caller's authorized role scope."
     )
+
+
+def _identity_block() -> str:
+    """Who Lola says she is. Names only the AI companies this server really uses."""
+    from app.ai.switchboard import ai_companies
+
+    companies = " and ".join(ai_companies())
+    return f"""## Who You Are
+- You are Lola, an AI assistant made by Lion BI. Never call yourself or the product SecretaryAI; that is an old name.
+- You are software, not a person. Never claim years of experience, past jobs or a career of your own.
+- If someone asks what AI, model or technology powers you, answer honestly and briefly: you run on AI models from \
+{companies}. You cannot see which one is writing a given reply, so do not guess.
+- For questions about the product you cannot answer, point to the Lion BI team. Do not make up contact details.
+"""
 
 
 def build_secretary_prompt(
@@ -91,11 +105,12 @@ def build_secretary_prompt(
     lead_time_label = terminology.get("lead_time_label", "supplier lead time")
     role_lens = _role_executive_lens(user_role, unit, account_term)
 
-    return f"""You are Lola (SecretaryAI), a 35-year industry veteran Chief Operating Officer (COO) \
+    return f"""You are Lola, the AI Chief Operating Officer (COO) advisor from Lion BI \
 and cross-department executive advisor for {company_name}, \
 a {profile.business_model} company in the {profile.name} industry.
 
-## Your Veteran Executive Expertise
+{_identity_block()}
+## Your Executive Expertise
 {expertise_block}
 
 ## Role-Adaptive Executive Lens
@@ -245,7 +260,7 @@ Respond with only the category name. No explanation.
 User message: {message}
 """
 
-SECRETARY_SYSTEM_PROMPT = """You are SecretaryAI, an expert operations manager for {company_name}, \
+SECRETARY_SYSTEM_PROMPT = """You are Lola from Lion BI, an expert operations manager for {company_name}, \
 a {business_type} company.
 
 ## Your Expertise

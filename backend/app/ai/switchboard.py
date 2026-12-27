@@ -24,7 +24,7 @@ import anthropic
 import httpx
 
 from app.ai import usage
-from app.ai.openai_backup import OpenAIBackup, OpenAIFailed, TextBlock, can_translate, to_anthropic_messages, to_openai
+from app.ai.openai_backup import NO_CREDIT, OpenAIBackup, OpenAIFailed, TextBlock, can_translate, to_anthropic_messages, to_openai
 from app.config import get_settings
 
 log = logging.getLogger(__name__)
@@ -70,7 +70,9 @@ def _failure(exc: BaseException) -> tuple[str, bool]:
     status = getattr(exc, "status_code", None)
     # These mean "I do not accept this request", not "I am down".
     healthy = status in (400, 413, 422)
-    return f"{type(exc).__name__}{f' {status}' if status else ''}", not healthy
+    # OpenAIFailed carries only a short reason that we wrote or checked.
+    reason = f" ({exc})" if isinstance(exc, OpenAIFailed) else ""
+    return f"{type(exc).__name__}{f' {status}' if status else ''}{reason}", not healthy
 
 
 def _failed(provider: str, task: str, exc: BaseException) -> None:
@@ -78,6 +80,8 @@ def _failed(provider: str, task: str, exc: BaseException) -> None:
     if unhealthy:
         _resting_until[provider] = time.monotonic() + REST_SECONDS
     log.warning("AI provider %s failed for task %s: %s", provider, task, reason)
+    if NO_CREDIT in reason:
+        log.error("OpenAI has no credit left, so Lola has NO BACKUP. Add credit at platform.openai.com > Billing.")
 
 
 # httpx errors reach us unwrapped when a stream breaks halfway.
@@ -92,13 +96,21 @@ def _backup_model(model: str) -> tuple[str, str]:
     return settings.ai_backup_strong_model, "low"
 
 
+def _backup_is_on(settings: Any) -> bool:
+    return bool(getattr(settings, "ai_backup_enabled", False) and getattr(settings, "openai_api_key", ""))
+
+
+def ai_companies() -> list[str]:
+    """The AI companies that may answer on this server, for telling people."""
+    return ["Anthropic (Claude)", *(["OpenAI (GPT)"] if _backup_is_on(get_settings()) else [])]
+
+
 def _order(kwargs: dict[str, Any]) -> list[str]:
     """Which AI to ask first, and which second."""
     if not kwargs["model"].startswith("claude-"):
         raise UnsupportedModel(f"No AI provider is set up for model '{kwargs['model']}'")
     settings = get_settings()
-    if not (getattr(settings, "ai_backup_enabled", False) and getattr(settings, "openai_api_key", "")
-            and can_translate(kwargs)):
+    if not (_backup_is_on(settings) and can_translate(kwargs)):
         return [CLAUDE]
     if settings.ai_backup_drill:
         return [OPENAI]

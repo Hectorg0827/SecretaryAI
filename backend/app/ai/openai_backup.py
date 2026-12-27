@@ -15,6 +15,7 @@ Docs: https://developers.openai.com/api/docs/models/gpt-6.2-sol
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Optional
@@ -26,6 +27,7 @@ URL = "https://api.openai.com/v1/responses"
 # limit. Without extra room a short limit can return an empty answer.
 THINKING_ROOM_TOKENS = 4000
 MIN_OUTPUT_TOKENS = 16
+NO_CREDIT = "insufficient_quota"
 
 
 class OpenAIFailed(Exception):
@@ -176,6 +178,17 @@ def from_openai(data: dict[str, Any]) -> SimpleNamespace:
     )
 
 
+def _error_code(data: Any) -> str:
+    """OpenAI's short error code. Never its message, which can repeat the question."""
+    error = data.get("error") if isinstance(data, dict) else None
+    for source in (error, data):
+        for name in ("code", "type"):
+            value = source.get(name) if isinstance(source, dict) else None
+            if isinstance(value, str) and value != "error" and re.fullmatch(r"[a-z0-9_]{1,60}", value):
+                return value
+    return "no code given"
+
+
 class OpenAIBackup:
     def __init__(self, api_key: str, transport: Optional[httpx.AsyncBaseTransport] = None):
         self._http = lambda: httpx.AsyncClient(
@@ -184,15 +197,19 @@ class OpenAIBackup:
         )
 
     @staticmethod
-    def _check(response: httpx.Response) -> None:
+    async def _check(response: httpx.Response) -> None:
         if response.status_code != 200:
-            raise OpenAIFailed(f"HTTP {response.status_code}", response.status_code)
+            try:
+                code = _error_code(json.loads(await response.aread()))
+            except ValueError:
+                code = "no code given"
+            raise OpenAIFailed(code, response.status_code)
 
     async def create(self, body: dict[str, Any]) -> SimpleNamespace:
         try:
             async with self._http() as http:
                 response = await http.post(URL, json=body)
-                self._check(response)
+                await self._check(response)
                 return from_openai(response.json())
         except (httpx.HTTPError, ValueError) as exc:
             raise OpenAIFailed(type(exc).__name__) from None
@@ -201,7 +218,7 @@ class OpenAIBackup:
         """Yield text as it arrives, then the finished message as the last item."""
         try:
             async with self._http() as http, http.stream("POST", URL, json={**body, "stream": True}) as response:
-                self._check(response)
+                await self._check(response)
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -216,7 +233,7 @@ class OpenAIBackup:
                         yield from_openai(event["response"])
                         return
                     elif kind in ("response.failed", "error"):
-                        raise OpenAIFailed("the answer stopped")
+                        raise OpenAIFailed(f"the answer stopped: {_error_code(event.get('response') or event)}")
         except (httpx.HTTPError, ValueError) as exc:
             raise OpenAIFailed(type(exc).__name__) from None
         raise OpenAIFailed("the answer ended early")

@@ -168,6 +168,8 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     # OpenAI also answers for Lola when Claude fails (app/ai/switchboard.py).
     ai_backup_enabled: bool = True
+    # Claude's discount for instructions that repeat between questions.
+    ai_prompt_cache_enabled: bool = True
     ai_backup_small_model: str = "gpt-6-luna"
     ai_backup_strong_model: str = "gpt-6.2-sol"
     # Practice run: send everything the backup can do to OpenAI. Leave off.

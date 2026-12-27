@@ -10,7 +10,7 @@ How SecretaryAI collects, stores, moves, and deletes data. Pairs with
 | Identity / auth | email, password hash (bcrypt), 2FA secret, JWTs | Supabase (`users`), Redis (revocation, OAuth state) | High |
 | Accounting | invoices, balances, customers, vendors | QuickBooks (source), Supabase cache, desktop local cache | High |
 | Inventory / pricing | items, quantities, prices | Supabase, desktop cache | Medium |
-| Email | Gmail content, drafts, priority triage | processed transiently; drafts in Supabase | High |
+| Email | Gmail content, drafts, priority triage | processed transiently; drafts in Supabase; AI summaries in Redis, **encrypted**, 14 days | High |
 | Integration tokens | QBO/Google/Conductor tokens | Supabase, **encrypted at rest** (`utils/encryption`) | Critical |
 | AI | prompts, model responses, computer-use screenshots | transient; screenshots not retained by default | High |
 | Telemetry | errors, traces | Sentry — **scrubbed** of headers/cookies/body/PII | Medium |
@@ -38,6 +38,7 @@ minimum needed per feature.
 ## Retention & deletion
 - Sessions: JWT ≤ `access_token_expire_minutes`; revocations auto-expire in Redis.
 - OAuth state: 10-min TTL.
+- AI email summaries (inbox): encrypted in Redis, deleted automatically after 14 days.
 - Screenshots: not retained unless a feature requires it (then encrypted +
   time-bounded); redaction fail-closed option available.
 - **Account deletion / data export:** on request, purge `users`, company rows,

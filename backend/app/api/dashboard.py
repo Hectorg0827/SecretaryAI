@@ -262,12 +262,31 @@ def _parse_from(from_str: str) -> tuple[str, str]:
 async def _ai_analyze_emails(emails: list[dict], company_id: Optional[str] = None,
                              user_id: Optional[str] = None) -> list[dict]:
     """
-    Call Claude Haiku once to batch-analyse up to 10 emails.
-    Returns [{priority, summary, action_needed}] in order.
-    Falls back to heuristic if Claude is unavailable.
+    Returns [{priority, summary, action_needed}] for every email, in order.
+
+    An email the AI has already read is answered from memory. Up to 10 new ones
+    are read in one call. Falls back to simple word rules when the AI is
+    unavailable; those answers are never remembered.
     """
     if not emails:
         return []
+    from app.communications import analysis_cache
+
+    known = await analysis_cache.load(company_id, emails)
+    new = [i for i, analysis in enumerate(known) if analysis is None][:10]
+    if new:
+        fresh = await _ai_read_emails([emails[i] for i in new], company_id, user_id)
+        for i, analysis in zip(new, fresh):
+            known[i] = analysis
+    # More than 10 new emails: the rest wait for the next time the inbox opens.
+    return [analysis or {"priority": "medium", "summary": email.get("snippet", "")[:120],
+                         "action_needed": "Review email"}
+            for analysis, email in zip(known, emails)]
+
+
+async def _ai_read_emails(emails: list[dict], company_id: Optional[str], user_id: Optional[str]) -> list[dict]:
+    """Ask the AI about up to 10 emails in one call, and remember the answers."""
+    from app.communications import analysis_cache
 
     def _heuristic(e: dict) -> dict:
         subj = e.get("subject", "").lower()
@@ -322,10 +341,16 @@ async def _ai_analyze_emails(emails: list[dict], company_id: Optional[str] = Non
         # Strip markdown fences if present
         if "```" in text:
             text = re.split(r"```(?:json)?", text)[1]
-        return json.loads(text.strip())
-    except Exception as exc:
+        answers = json.loads(text.strip())
+        checked = [analysis_cache.valid(a) for a in answers] if isinstance(answers, list) else []
+        if len(checked) != len(emails) or None in checked:
+            # A missing or extra answer would put a summary on the wrong email.
+            raise ValueError("unusable email analysis")
+    except Exception:
         log.warning("Email AI analysis failed; using heuristics")
         return [_heuristic(e) for e in emails]
+    await analysis_cache.save(company_id, emails, checked)
+    return checked
 
 
 # ── /emails ────────────────────────────────────────────────────────────────────

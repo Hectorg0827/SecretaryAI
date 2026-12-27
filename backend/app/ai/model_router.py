@@ -34,6 +34,7 @@ _TASK_MAP: dict[str, str] = {
     "stream_chat":            SONNET,  # streaming interactive chat
     "weekly_report":          SONNET,  # leadership report with trend analysis
     "draft_email_reply":      SONNET,  # tone-aware customer email drafts
+    "call_review":            SONNET,  # call transcript → summary, tasks, thank-you email
     "demand_forecast":        SONNET,  # multi-variable inventory projections
     "anomaly_analysis":       SONNET,  # explain detected anomalies
 }

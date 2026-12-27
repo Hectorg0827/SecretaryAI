@@ -265,6 +265,8 @@ echo '✓ Two-person price approval, history, tenant isolation and grants passed
 echo '── validating AI cost tracking and spending limits'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224120000_ai_usage.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_ai_usage.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261228100000_google_meet_connections.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_google_meet_connections.sql
 echo '✓ AI costs add up per company and month, are server-only and cannot be rewritten.'
 
 # Applied last: it reads automation_controls (20261221120000) at run time.

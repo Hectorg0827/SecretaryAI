@@ -110,6 +110,9 @@ export const communications = {
   /** A new email Lola writes from a short instruction. It waits for approval. */
   draftNew: (email: { to: string; subject: string; purpose: string; language: 'en' | 'es' }) =>
     api.post<EmailDraftResult>(`${BASE}/drafts`, email),
+  /** An email that is already written. It waits for approval like any other. */
+  draftWritten: (email: { to: string; subject: string; body: string; language: 'en' | 'es' }) =>
+    api.post<EmailDraftResult>(`${BASE}/drafts`, { ...email, use_ai: false }),
   meetingNotes: (notes: string, title: string) =>
     api.post<{ created: number; items: Followup[] }>(`${BASE}/meeting-notes`, { notes, title }),
   followups: () => api.get<{ items: Followup[] }>(`${BASE}/followups`),

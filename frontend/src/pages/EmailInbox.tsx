@@ -7,6 +7,7 @@ import {
   type AttachmentExtraction, type EmailCategory, type EmailDraftResult, type FieldSource,
   type Followup, type TriagedEmail,
 } from '../lib/communicationsApi';
+import { MeetCalls } from '../components/communications/MeetCalls';
 
 const TABS: Array<EmailCategory | 'all'> = [
   'all', 'order', 'customer_problem', 'shipping_broker', 'compliance', 'supplier_update',
@@ -342,7 +343,8 @@ function MeetingNotesPanel() {
   }
 
   return (
-    <div className="space-y-3 p-4" data-testid="meeting-notes">
+    <div className="space-y-3 overflow-y-auto p-4" data-testid="meeting-notes">
+      <MeetCalls onTasksSaved={load} renderDraft={(draft, onDone) => <DraftEditor draft={draft} onDone={onDone} />} />
       <input aria-label="Meeting title" className="w-full rounded border px-2 py-1 text-sm" placeholder="Meeting name"
         value={title} onChange={(e) => setTitle(e.target.value)} />
       <textarea aria-label="Meeting notes" className="h-40 w-full rounded border px-2 py-1 text-sm"
@@ -371,7 +373,9 @@ function MeetingNotesPanel() {
 }
 
 export default function EmailInbox() {
-  const [view, setView] = useState<'email' | 'notes'>('email');
+  const [view, setView] = useState<'email' | 'notes'>(
+    // Google sends people back here after they connect Google Meet.
+    () => (new URLSearchParams(window.location.search).has('meet') ? 'notes' : 'email'));
   const [tab, setTab] = useState<EmailCategory | 'all'>('all');
   const [items, setItems] = useState<TriagedEmail[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});

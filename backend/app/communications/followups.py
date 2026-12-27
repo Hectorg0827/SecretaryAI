@@ -139,7 +139,7 @@ def build_ai_prompt(notes: str) -> str:
     return (
         "You extract follow-up tasks from meeting notes for a small beverage distributor.\n"
         f"{DATA_ONLY_PREAMBLE}\n\n"
-        f"{fence('NOTES', notes[:MAX_NOTES_CHARS])}\n\n"
+        f"{fence('NOTES', notes, MAX_NOTES_CHARS)}\n\n"
         "Return ONLY a JSON array. Each item: {\"quote\": exact text copied from the notes, "
         "\"title\": short task, \"owner\": name or null}. Only include real follow-ups. "
         "Do not invent tasks, owners or dates."
@@ -155,9 +155,15 @@ async def extract_with_ai(notes: str, ai_call: AICall, meeting_date: Optional[da
         data = json.loads(match.group(0)) if match else []
     except Exception:
         return []
+    return checked_items(data, notes[:MAX_NOTES_CHARS], meeting_date)
+
+
+def checked_items(data: object, notes: str, meeting_date: date, *,
+                  owner_may_be_speaker: bool = False) -> list[FollowUp]:
+    """Keep only the AI's tasks whose quoted words are really in the notes."""
     if not isinstance(data, list):
         return []
-    lines = notes[:MAX_NOTES_CHARS].splitlines()
+    lines = notes.splitlines()
     out: list[FollowUp] = []
     for item in data[:MAX_ITEMS]:
         if not isinstance(item, dict):
@@ -171,8 +177,11 @@ async def extract_with_ai(notes: str, ai_call: AICall, meeting_date: Optional[da
             continue   # not in the notes → would be fabricated
         owner = item.get("owner")
         owner = str(owner).strip()[:120] if owner else None
-        if owner and owner.lower() not in quote.lower():
-            owner = None   # an owner must be named in the quoted text
+        # An owner must be named in the quoted text; in a transcript ("Ana: I'll
+        # send it") the speaker at the start of the line counts too.
+        named_in = lines[number - 1] if owner_may_be_speaker else quote
+        if owner and owner.lower() not in named_in.lower():
+            owner = None
         out.append(FollowUp(title=title, owner_name=owner, due_date=_due(quote, meeting_date),
                             line_number=number, source_text=lines[number - 1].strip()[:500], method="ai"))
     return out

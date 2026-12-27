@@ -147,7 +147,7 @@ class _Messages:
             try:
                 if provider == CLAUDE:
                     model = kwargs["model"]
-                    call = self.claude().messages.create(**_for_claude(kwargs))
+                    call = self.claude().messages.create(**_for_claude(kwargs, task))
                 else:
                     model, effort = _backup_model(kwargs["model"])
                     call = OpenAIBackup(get_settings().openai_api_key).create(to_openai(kwargs, model, effort))
@@ -167,8 +167,24 @@ class _Messages:
         return _Stream(self, task, kwargs)
 
 
-def _for_claude(kwargs: dict[str, Any]) -> dict[str, Any]:
-    return {**kwargs, "messages": to_anthropic_messages(kwargs["messages"])} if "messages" in kwargs else kwargs
+# Work that sends the same long instructions again and again. Claude keeps them
+# for 5 minutes: the first question pays 25% more for them, later ones 90% less.
+REPEATED_INSTRUCTIONS = frozenset({"chat"})
+_KEEP = {"cache_control": {"type": "ephemeral"}}
+
+
+def _for_claude(kwargs: dict[str, Any], task: str) -> dict[str, Any]:
+    out = dict(kwargs)
+    if "messages" in out:
+        out["messages"] = to_anthropic_messages(out["messages"])
+    if task in REPEATED_INSTRUCTIONS and getattr(get_settings(), "ai_prompt_cache_enabled", False) is True:
+        # Tools are marked separately: they stay the same when the company, role
+        # or date in the instructions changes. OpenAI does all this by itself.
+        if out.get("tools"):
+            out["tools"] = [*out["tools"][:-1], {**out["tools"][-1], **_KEEP}]
+        if isinstance(out.get("system"), str) and out["system"]:
+            out["system"] = [{"type": "text", "text": out["system"], **_KEEP}]
+    return out
 
 
 class _Stream:
@@ -237,7 +253,7 @@ class _Stream:
     async def _from_claude(self, kwargs: dict[str, Any]) -> AsyncIterator[str]:
         stream = None
         try:
-            async with self._messages.claude().messages.stream(**_for_claude(kwargs)) as stream:
+            async with self._messages.claude().messages.stream(**_for_claude(kwargs, self._task)) as stream:
                 async for text in stream.text_stream:
                     yield text
                 final = getattr(stream, "get_final_message", None)

@@ -119,6 +119,8 @@ def to_openai(kwargs: dict[str, Any], model: str, effort: str) -> dict[str, Any]
     if kwargs.get("tools"):
         body["tools"] = [{"type": "function", "name": tool["name"], "description": tool.get("description", ""),
                           "parameters": tool["input_schema"], "strict": False} for tool in kwargs["tools"]]
+        if (kwargs.get("tool_choice") or {}).get("type") == "none":
+            body["tool_choice"] = "none"  # last turn: answer with what was found
     return body
 
 

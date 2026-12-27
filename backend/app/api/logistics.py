@@ -79,7 +79,7 @@ def _get_logistics_module(user: dict, db) -> LogisticsModule:
     except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(status_code=503, detail="Company configuration unavailable") from exc
 
-    return LogisticsModule(company_id=company_id, config=config)
+    return LogisticsModule(company_id=company_id, config=config, company_name=str(company.get("name") or ""))
 
 
 # ─── Request / Response Models ────────────────────────────────────────────────

@@ -37,12 +37,15 @@ class POGenerator:
         default_payment_terms: str = "Net 30",
         po_prefix: str = "PO",
         lead_time_buffer_days: int = 5,
+        company_name: str = "",
     ):
+        """``company_name`` signs letters to suppliers: they come from the buyer, not from Lion BI."""
         self.company_id = company_id
         self.ship_to_address = ship_to_address
         self.default_payment_terms = default_payment_terms
         self.po_prefix = po_prefix
         self.lead_time_buffer_days = lead_time_buffer_days
+        self.company_name = company_name.strip()
 
     # ── Public API ───────────────────────────────────────────────────────────
 
@@ -245,11 +248,11 @@ class POGenerator:
     def render_po_email_body(self, po: PurchaseOrder) -> str:
         """Render a plain-text email body for the PO in the supplier's language."""
         if po.language == "es":
-            return self._render_email_es(po)
-        return self._render_email_en(po)
+            return self._render_email_es(po, self.company_name)
+        return self._render_email_en(po, self.company_name)
 
     @staticmethod
-    def _render_email_en(po: PurchaseOrder) -> str:
+    def _render_email_en(po: PurchaseOrder, company_name: str = "") -> str:
         lines = [
             f"Dear {po.supplier_name},",
             "",
@@ -273,11 +276,11 @@ class POGenerator:
         ]
         if po.special_instructions:
             lines += ["", f"Special Instructions: {po.special_instructions}"]
-        lines += ["", "Thank you for your continued partnership.", "", "SecretaryAI Logistics"]
+        lines += ["", "Thank you for your continued partnership.", *(["", company_name] if company_name else [])]
         return "\n".join(lines)
 
     @staticmethod
-    def _render_email_es(po: PurchaseOrder) -> str:
+    def _render_email_es(po: PurchaseOrder, company_name: str = "") -> str:
         lines = [
             f"Estimado equipo de {po.supplier_name},",
             "",
@@ -301,5 +304,5 @@ class POGenerator:
         ]
         if po.special_instructions:
             lines += ["", f"Instrucciones especiales: {po.special_instructions}"]
-        lines += ["", "Gracias por su continua colaboración.", "", "SecretaryAI Logistics"]
+        lines += ["", "Gracias por su continua colaboración.", *(["", company_name] if company_name else [])]
         return "\n".join(lines)

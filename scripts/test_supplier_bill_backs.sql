@@ -66,8 +66,8 @@ DECLARE
   assignment uuid;
   evidence jsonb := '{"claim_number":"BB-000000F1","supplier":"Bodega","amount":"50.00","reference":"CM9","quickbooks_id":"VC9","received_on":"2026-12-02","method":"credit"}';
 BEGIN
-  INSERT INTO lola_assignments(company_id,created_by,title,kind,source_id,mode,checked_at,finding)
-  VALUES (co,actor,'Test','claim','88888888-8888-4888-8888-888888888851','draft',now(),
+  INSERT INTO lola_assignments(company_id,created_by,title,kind,source_id,mode,cadence_hours,checked_at,finding)
+  VALUES (co,actor,'Test','claim','88888888-8888-4888-8888-888888888851','draft',24,now(),
           jsonb_build_object('match',evidence)) RETURNING id INTO assignment;
   PERFORM pg_temp.expect_error(format('SELECT confirm_lola_claim(%L,%L,%L,0,%L)',co,other_actor,assignment,evidence),'wrong tenant');
   PERFORM pg_temp.expect_error(format('SELECT confirm_lola_claim(%L,%L,%L,1,%L)',co,actor,assignment,evidence),'old revision');

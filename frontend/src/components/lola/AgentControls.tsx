@@ -55,7 +55,7 @@ export function PersonalDefaults({ onCadence }: { onCadence: (hours: number) => 
 }
 
 type Step = { specialist: string; threshold: number; when: string; after?: number };
-type Evidence = { specialist: string; status: string; count?: number; examples?: string[]; at?: string };
+type Evidence = { specialist: string; status: string; count?: number; change?: number; examples?: string[]; at?: string };
 export type Context = { plan?: { steps: Step[] }; results?: Evidence[] };
 export type Findings = { evidence?: Evidence[]; match?: { method: string; amount: string; supplier: string; reference: string;
   claim_number: string; received_on: string; quickbooks_id: string } };
@@ -84,7 +84,9 @@ export function PlanReview({ context, finding, approve, busy }: {
         const result = evidence?.[i];
         return <li key={step.specialist}>{labels[step.specialist]} ≥ {step.threshold}
           {step.after && <span> · {t('Step','Paso')} {step.after} · {labels[step.when]}</span>}
-          {result && <div className="break-words font-medium">{labels[result.status]} {result.count} {result.examples?.join(' · ')}</div>}
+          {result && <div className="break-words font-medium">{labels[result.status]} {result.count}
+            {result.change != null && <span> ({result.change > 0 ? '+' : ''}{result.change} {t('since last check','desde la última revisión')})</span>}
+            {' '}{result.examples?.join(' · ')}</div>}
         </li>;
       })}</ol>
     </div>}

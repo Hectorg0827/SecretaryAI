@@ -185,10 +185,18 @@ async def investigate(db, cid, row, adapter, at, paused):
         if not saved:
             return 0
         row = saved[0]
+    last = {item["specialist"]: item for item in row.get("finding", {}).get("evidence", [])}
+    for item in prior:
+        old = last.get(item["specialist"], {})
+        if "count" in item and "count" in old:
+            item["change"] = item["count"] - old["count"]
     incomplete = any(r["status"] in ("blocked", "unavailable") for r in prior)
     risks = [r["specialist"] for r in prior if r["status"] == "risk"]
     finding = dict(code="unavailable" if incomplete else "exceptions" if risks else "below_threshold",
-                   attention=incomplete or bool(risks), evidence=prior)
+                   attention=incomplete or bool(risks), evidence=prior,
+                   step={"sales": "recover", "inventory": "restock", "collections": "collect",
+                         "claims": "supplier", "goals": "review_goals"}[risks[0]]
+                   if risks else ("retry" if incomplete else "monitor"))
     changes = store.checkpoint(row, finding, at)
     changes["source_context"] = {"plan": context["plan"]}
     return int(bool(store.update(db, cid, row, changes, dict(action="checked", code=finding["code"]), at)))

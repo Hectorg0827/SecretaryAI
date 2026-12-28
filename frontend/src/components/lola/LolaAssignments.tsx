@@ -29,6 +29,8 @@ export function LolaAssignments() {
   const [refresh, setRefresh] = useState(0);
   const [archive, setArchive] = useState(false);
   const labels: Record<string, string> = {
+    restock: t('Review stock coverage and open purchase orders.', 'Revise existencias y órdenes de compra pendientes.'),
+    review_goals: t('Review goal progress and unresolved blockers.', 'Revise el progreso y los obstáculos pendientes.'),
     investigation: t('Investigation','Investigación'), exceptions: t('Threshold reached','Umbral alcanzado'),
     below_threshold: t('Below thresholds','Por debajo de los umbrales'), delegated: t('Step checked','Paso revisado'),
     settled: t('Settlement approved','Pago aprobado'), approval: t('Approval needed','Requiere aprobación'),

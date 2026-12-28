@@ -15,7 +15,7 @@ TODAY = date(2026, 6, 30)
 
 def inv(inv_id, customer, day, lines, status="paid"):
     return Invoice(id=inv_id, qb_id=inv_id, customer_id=customer, customer_name=customer,
-                   date=day, due_date=None, total=Decimal("0"), balance=Decimal("0"),
+                   date=day, due_date=None, total=sum((x["amount"] for x in lines), Decimal("0")), balance=Decimal("0"),
                    status=status, line_items=lines)
 
 
@@ -124,7 +124,8 @@ async def test_progress_for_goals_reads_once_and_marks_outage():
 
         async def get_sales_report_inputs(self, *, current, prior):
             Adapter.calls += 1
-            return {"current_invoices": [inv("1", "C1", date(2026, 2, 1), [line("A", 1, 10)])],
+            return {"current_receipts": [], "current_credits": [], 
+                    "current_invoices": [inv("1", "C1", date(2026, 2, 1), [line("A", 1, 10)])],
                     "items": ITEMS}
 
         async def get_all_customers(self):
@@ -162,7 +163,8 @@ async def test_goal_window_older_than_read_limit_is_not_understated():
 
         async def get_sales_report_inputs(self, *, current, prior):
             Adapter.seen = current
-            return {"current_invoices": [inv("1", "C1", date(2025, 2, 1), [line("A", 1, 10)])], "items": ITEMS}
+            return {"current_receipts": [], "current_credits": [], 
+                    "current_invoices": [inv("1", "C1", date(2025, 2, 1), [line("A", 1, 10)])], "items": ITEMS}
 
         async def get_all_customers(self):
             return []
@@ -175,3 +177,18 @@ async def test_goal_window_older_than_read_limit_is_not_understated():
     assert by_id["old"]["state"] == "unavailable" and "percent_complete" not in by_id["old"]
     assert "2024-01-01" in by_id["old"]["explanation"]
     assert by_id["new"]["actual"] == "10.00"
+
+
+def test_a_company_goal_is_net_of_credits_and_a_brand_goal_of_its_own_returns():
+    from app.intelligence.net_sales import detailed_sales
+
+    invoice = inv("1", "C1", date(2026, 2, 1), [line("A", 10, 100), line("B", 5, 50)])
+    invoice.total = Decimal("140")  # a 10.00 discount on the whole invoice
+    sales = detailed_sales([invoice], [], [
+        {"id": "9", "txn_date": "2026-01-15", "customer_id": "C1", "total": "20", "line_items": [line("A", 2, 20)]}])
+    company = g.compute_goal_progress(goal(brands=[], states=[]), inputs(sales), today=TODAY)
+    assert (company["actual"], company["cases"]) == ("120.00", "13")
+    assert company["quality"]["invoices_used"] == 1
+    assert company["first_sale_date"] == "2026-02-01"  # the credit is not a first sale
+    brand = g.compute_goal_progress(goal(), inputs(sales), today=TODAY)
+    assert (brand["actual"], brand["cases"]) == ("80.00", "8")

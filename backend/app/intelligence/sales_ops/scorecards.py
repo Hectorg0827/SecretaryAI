@@ -43,6 +43,8 @@ def account_status_changes(
     """account_id -> "new" | "reactivated" | "returning" for accounts buying in period."""
     by_account: dict[str, list[date]] = defaultdict(list)
     for line in lines:
+        if not line.is_order:
+            continue  # a credit is not a purchase
         by_account[line.account_id].append(line.day)
     result: dict[str, str] = {}
     for account, days in by_account.items():
@@ -79,7 +81,8 @@ def rep_scorecards(
         if line.cost is not None:
             rep["cost_revenue"] += line.revenue
             rep["margin"] += line.revenue - line.cost
-        rep["accounts"].add(line.account_id)
+        if line.is_order:
+            rep["accounts"].add(line.account_id)
         rep["territories"][line.territory or "unknown"] += line.revenue
         rep["states"][line.state or "unknown"] += line.revenue
 
@@ -106,7 +109,9 @@ def rep_scorecards(
         "period": {"start": start.isoformat(), "end": end.isoformat()},
         "scorecards": cards,
         "basis": {
-            "revenue": "Invoiced product lines on non-void invoices, before discounts and credit memos.",
+            "revenue": (
+                "Invoices and sales receipts, minus credit memos, refunds and discounts, before sales tax."
+            ),
             "new_accounts": (
                 "First order in the lookback window falls in this period"
                 + (f" (lookback starts {lookback_start.isoformat()})" if lookback_start else "")
@@ -140,8 +145,9 @@ def sales_report(lines: list[SalesLine], start: date, end: date, group_by: str) 
         if line.cost is not None:
             g["cost_revenue"] += line.revenue
             g["margin"] += line.revenue - line.cost
-        g["accounts"].add(line.account_id)
-        g["invoices"].add(line.invoice_id)
+        if line.is_order:
+            g["accounts"].add(line.account_id)
+            g["invoices"].add(line.invoice_id)
     total = sum((g["revenue"] for g in groups.values()), ZERO)
     rows = [{
         "key": g["key"], "label": g["label"], "revenue": money(g["revenue"]),

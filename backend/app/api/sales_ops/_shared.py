@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from app.connectors.errors import QuickBooksNotConnected
 from app.auth.rbac import ROLE_PERMISSIONS
+from app.intelligence.net_sales import detailed_sales
 from app.intelligence.sales_ops.common import as_date, dec
 from app.intelligence.sales_ops.facts import (
     SalesLine, account_index, build_sales_lines, scope_to_rep,
@@ -111,8 +112,14 @@ async def subtract_returns(adapter, lines: list[SalesLine], start: date, end: da
     return out
 
 
-async def load_sales_lines(adapter, db, user: dict, start: date, end: date) -> tuple[list[SalesLine], dict]:
-    """Invoice lines from (start - lookback) to end, scoped for sales reps."""
+async def load_sales_lines(adapter, db, user: dict, start: date, end: date, *,
+                           net: bool = False) -> tuple[list[SalesLine], dict]:
+    """Sales lines from (start - lookback) to end, scoped for sales reps.
+
+    ``net=True`` for any figure shown as sales: after credits, refunds and
+    discounts, as on the dashboard. The default is invoiced product lines only,
+    for contests (which subtract returns by their own rules) and buying habits.
+    """
     company_id = user["company_id"]
     lookback = start - timedelta(days=LOOKBACK_DAYS)
     try:
@@ -122,6 +129,13 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date) -> t
     except Exception as exc:
         log.warning("Sales-ops invoice read failed")
         raise HTTPException(503, "QuickBooks sales history is unavailable; nothing was calculated") from exc
+    invoices = inputs.get("current_invoices") or []
+    if net:
+        try:
+            invoices = detailed_sales(invoices, inputs["current_receipts"], inputs["current_credits"])
+        except ValueError as exc:
+            log.warning("Sales-ops source document invalid")
+            raise HTTPException(503, "A QuickBooks document could not be read; nothing was calculated") from exc
     accounts = account_index(db_rows(
         lambda: db.table("accounts").select("qb_customer_id,assigned_rep_id,territory,state,name")
         .eq("company_id", company_id).execute(), "Account assignments"))
@@ -146,7 +160,7 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date) -> t
     except Exception:
         log.warning("Sales-ops brand overrides unavailable")
     lines, quality = build_sales_lines(
-        invoices=inputs.get("current_invoices") or [], accounts=accounts,
+        invoices=invoices, accounts=accounts,
         items=inputs.get("items") or {}, unit_costs=unit_costs,
         brand_overrides=overrides, rep_names=rep_names,
     )

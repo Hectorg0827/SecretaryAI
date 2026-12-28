@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,7 +24,8 @@ def auth(role, company=A, sub=None):
 
 def inv(iid, days_ago, cust, lines, rep=None):
     return {"qb_id": iid, "date": TODAY - timedelta(days=days_ago), "customer_id": cust,
-            "customer_name": cust, "status": "paid", "sales_rep": rep, "line_items": lines}
+            "customer_name": cust, "status": "paid", "sales_rep": rep, "line_items": lines,
+            "total": str(sum(Decimal(x["amount"]) for x in lines))}
 
 
 INVOICES = [
@@ -331,3 +333,29 @@ def test_account_intel_rep_scope_and_follow_up_draft(env):
                     headers=auth("sales_rep"))
     assert r.status_code == 200 and r.json()["status"] == "pending_approval"
     assert client.get("/api/sales-ops/accounts/dormant", headers=auth("viewer")).status_code == 403
+
+
+def test_sales_desk_reports_are_after_credits_but_a_credit_is_not_an_order(env):
+    client, _, adapter = env
+    adapter.receipts = [{"id": "7", "txn_date": TODAY.isoformat(), "customer_id": "c1", "total": "20",
+                         "line_items": [{"item_id": "i1", "amount": "20", "quantity": "2"}]}]
+    adapter.sales_credits = [
+        {"id": "8", "txn_date": TODAY.isoformat(), "customer_id": "c1", "total": "35",
+         "line_items": [{"item_id": "i1", "amount": "30", "quantity": "3"}]},   # and 5.00 of freight given back
+        {"id": "9", "txn_date": TODAY.isoformat(), "customer_id": "c9", "total": "4", "line_items": []}]
+    sales = client.get("/api/sales-ops/reports/sales", params={**period(), "group_by": "account"},
+                       headers=auth("manager")).json()
+    rows = {r["key"]: r for r in sales["rows"]}
+    assert sales["total_revenue"] == "131.00"  # 100 + 50 + 20 - 35 - 4
+    assert (rows["c1"]["revenue"], rows["c1"]["qty"], rows["c1"]["invoices"]) == ("85.00", "9", 2)
+    assert (rows["c9"]["revenue"], rows["c9"]["accounts"], rows["c9"]["invoices"]) == ("-4.00", 0, 0)
+    cards = client.get("/api/sales-ops/reports/scorecards", params=period(), headers=auth("sales_rep")).json()
+    assert [c["revenue"] for c in cards["scorecards"]] == ["85.00"]
+    assert cards["scorecards"][0]["gross_margin"] == "31.00"  # 85.00 less 9 kept at 6.00
+
+
+def test_sales_desk_says_so_when_a_total_cannot_be_read(env):
+    client, _, adapter = env
+    adapter.sales_credits = [{"id": "8", "txn_date": TODAY.isoformat(), "customer_id": "c1", "total": None}]
+    r = client.get("/api/sales-ops/reports/sales", params=period(), headers=auth("manager"))
+    assert r.status_code == 503 and "total_revenue" not in r.text

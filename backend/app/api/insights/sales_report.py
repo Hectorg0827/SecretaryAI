@@ -38,7 +38,7 @@ _BRAND_EDITORS = frozenset({"owner", "manager"})
 
 def _cache_key(company_id: str, start: date, end: date) -> str:
     tenant = hashlib.sha256(company_id.encode("utf-8")).hexdigest()
-    return f"lionbi:sales-report:v2:{tenant}:{start.isoformat()}:{end.isoformat()}"
+    return f"lionbi:sales-report:v3:{tenant}:{start.isoformat()}:{end.isoformat()}"
 
 
 def _redis():
@@ -92,6 +92,9 @@ def _apply_brands(result: dict, overrides: dict[str, str | None]) -> dict:
     counts = {"override": 0, "quickbooks": 0, "none": 0}
     products = []
     for product in result["products"]:
+        if product["brand_source"] == "other":
+            products.append(product)
+            continue
         override = overrides.get(product["id"])
         auto = product.get("auto_brand")
         if override:
@@ -131,12 +134,17 @@ async def sales_report(
             adapter.get_sales_report_inputs(current=(start, end), prior=prior),
             source_name="QuickBooks sales history",
         )
-        cached = build_sales_facts(
-            current_invoices=inputs["current_invoices"],
-            prior_invoices=inputs["prior_invoices"],
-            current=(start, end), prior=prior,
-            items=inputs["items"], brand_overrides={},
-        )
+        try:
+            cached = build_sales_facts(
+                **{key: inputs[key] for key in (
+                    "current_invoices", "current_receipts", "current_credits",
+                    "prior_invoices", "prior_receipts", "prior_credits")},
+                current=(start, end), prior=prior,
+                items=inputs["items"], brand_overrides={},
+            )
+        except ValueError as exc:  # an unreadable total: no report beats a wrong one
+            log.warning("Sales report source document invalid")
+            raise HTTPException(503, "A QuickBooks document could not be read; no report was produced") from exc
         cached["rep_field"] = inputs.get("rep_field", "unknown")
         _cache_set(key, cached)
     overrides, brand_edits_available = _load_brand_overrides(db, company_id)

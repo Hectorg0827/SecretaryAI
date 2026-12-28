@@ -24,7 +24,8 @@ class Adapter:
         return []
 
     async def get_sales_report_inputs(self, *, current, prior):
-        return {"current_invoices": [], "items": {}}
+        return {"current_receipts": [], "current_credits": [], 
+                    "current_invoices": [], "items": {}}
 
 
 @contextmanager

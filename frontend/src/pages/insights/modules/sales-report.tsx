@@ -7,7 +7,7 @@ import type { InsightMeta } from '../registry';
 import { ErrorState, InsightShell, LoadingState, useInsight, type AdvisoryFields } from '../ui';
 import { SalesTrend } from '../SalesTrend';
 import {
-  BLANK, EMPTY_FILTERS, NO_BRAND, NO_REP, PRESET_LABELS, drillGroup, groupRows, highlights, presetRange, rowView,
+  BLANK, EMPTY_FILTERS, NO_BRAND, NO_CUSTOMER, NO_REP, OTHER, OTHER_AMOUNTS, PRESET_LABELS, drillGroup, groupRows, highlights, presetRange, rowView,
   toCsv, trend, type Filters, type GroupBy, type Preset, type ReportData, type Row, type View,
 } from '../salesReport';
 
@@ -52,7 +52,9 @@ const viewName = (v: View) => ({
   new: tl('New', 'Nuevos'), stopped: tl('No sales now', 'Sin ventas ahora'),
 }[v]);
 const rowName = (label: string) => (label === NO_BRAND ? tl(NO_BRAND, 'Sin marca')
-  : label === NO_REP ? tl(NO_REP, 'Factura sin vendedor') : label);
+  : label === NO_REP ? tl(NO_REP, 'Factura sin vendedor')
+    : label === NO_CUSTOMER ? tl(NO_CUSTOMER, 'Venta sin cliente')
+      : label === OTHER_AMOUNTS ? tl(OTHER_AMOUNTS, 'Descuentos, flete y otros') : label);
 
 function Change({ value, pct, fresh }: { value: number; pct: number | null; fresh?: boolean }) {
   const { lang } = useT();
@@ -109,7 +111,7 @@ function Mover({ row, onOpen, children }: { row: Row | undefined; onOpen: (row: 
     <button type="button" onClick={() => onOpen(row)}
       className="group flex w-full items-center justify-between gap-3 py-2 text-left text-sm">
       <span className="min-w-0"><span className="block text-xs text-slate-600">{children}</span>
-        <span className="block truncate font-medium text-slate-900 group-hover:underline">{row.label}</span></span>
+        <span className="block truncate font-medium text-slate-900 group-hover:underline">{rowName(row.label)}</span></span>
       <span className={`whitespace-nowrap font-semibold ${row.change >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{signed(lang, row.change)}</span>
     </button>
   );
@@ -121,7 +123,7 @@ function BrandEditor({ data, onSaved }: { data: SalesReportResponse; onSaved: ()
   const [message, setMessage] = useState<string | null>(null);
   const [onlyMissing, setOnlyMissing] = useState(true);
   const products = data.products
-    .filter((p) => !onlyMissing || !p.brand)
+    .filter((p) => p.id !== OTHER && (!onlyMissing || !p.brand))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const save = async (id: string, brand: string | null) => {
@@ -242,9 +244,13 @@ export default function SalesReport() {
     const byName = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label);
     return {
       customer: (data?.customers ?? []).map((c) => ({ value: c.id, label: c.name })).sort(byName),
-      brand: [...new Set((data?.products ?? []).map((p) => p.brand))].map((b) => ({ value: b || BLANK, label: b || NO_BRAND })).sort(byName),
+      brand: [
+        ...[...new Set((data?.products ?? []).filter((p) => p.id !== OTHER).map((p) => p.brand))]
+          .map((b) => ({ value: b || BLANK, label: b || NO_BRAND })).sort(byName),
+        ...(data?.products.some((p) => p.id === OTHER) ? [{ value: OTHER, label: OTHER_AMOUNTS }] : []),
+      ],
       rep: (data?.reps ?? []).map((r) => ({ value: r || BLANK, label: r || NO_REP })).sort(byName),
-      product: (data?.products ?? []).map((p) => ({ value: p.id, label: p.name })).sort(byName),
+      product: (data?.products ?? []).map((p) => ({ value: p.id, label: p.id === OTHER ? OTHER_AMOUNTS : p.name })).sort(byName),
     };
   }, [data]);
 
@@ -363,7 +369,7 @@ export default function SalesReport() {
               <div role="group" aria-label={tl('Group by', 'Agrupar por')} className="flex overflow-hidden rounded-lg border border-slate-300">
                 {GROUPS.map((g) => (
                   <button key={g} type="button" aria-pressed={group === g} onClick={() => { setShowAll(false); change({ by: g, show: null }); }}
-                    className={`px-3 py-1.5 text-sm ${group === g ? 'bg-slate-800 font-medium text-white' : 'bg-white text-slate-700'}`}>
+                    className={`px-3 py-1.5 text-sm ${group === g ? 'bg-blue-600 font-medium text-white' : 'bg-white text-slate-700'}`}>
                     {groupName(g)}
                   </button>
                 ))}
@@ -442,11 +448,11 @@ export default function SalesReport() {
           {data.can_edit_brands && <BrandEditor data={data} onSaved={reload} />}
 
           <div className="space-y-1 text-xs text-slate-600">
-            <p>{tl('Counts invoiced product lines, before invoice discounts, credit memos and refunds. Void and draft invoices are left out. The download includes cents.',
-              'Cuenta las líneas de producto facturadas, antes de descuentos de factura, notas de crédito y reembolsos. No incluye facturas anuladas ni borradores. La descarga incluye centavos.')}</p>
+            <p>{tl('Sales are invoices and sales receipts, minus credits, refunds and discounts, before sales tax: the same as on your dashboard. The download includes cents.',
+              'Las ventas son facturas y recibos de venta, menos créditos, reembolsos y descuentos, antes de impuestos: lo mismo que en su panel. La descarga incluye centavos.')}</p>
             <p>
-              {formatNumber(lang, data.quality.invoices_used)} {tl('QuickBooks invoices read. Nothing was changed.', 'facturas de QuickBooks leídas. No se cambió nada.')}
-              {data.quality.lines_skipped > 0 && <> {formatNumber(lang, data.quality.lines_skipped)} {tl('lines could not be read and are not counted.', 'líneas no se pudieron leer y no se cuentan.')}</>}{' '}
+              {formatNumber(lang, data.quality.invoices_used)} {tl('QuickBooks sales read. Nothing was changed.', 'ventas de QuickBooks leídas. No se cambió nada.')}
+              {data.quality.lines_skipped > 0 && <> {formatNumber(lang, data.quality.lines_skipped)} {tl('lines name no product; their amounts are under “Discounts, freight and other”.', 'líneas no indican producto; sus montos están en “Descuentos, flete y otros”.')}</>}{' '}
               <button type="button" onClick={() => setForceRefresh(true)} disabled={forceRefresh}
                 className="inline-flex min-h-6 items-center gap-1 text-slate-700 underline"><RefreshCw size={12} aria-hidden="true" /> {tl('Read again', 'Leer de nuevo')}</button>
             </p>

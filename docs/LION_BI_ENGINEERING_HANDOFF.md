@@ -15,8 +15,8 @@
   guard or server permission changed. A new screen must be added there:
   `navigation.test.ts` compares it with the routes in `App.tsx`, and
   `backend/tests/test_feature_reachability.py` with server access.
-- The signed-in app is light. Colours are tokens in `index.css`; sign-in pages
-  stay dark. Lola's orb is kept, smaller, beside the greeting on Home.
+- The signed-in app is light. Colours are tokens in `index.css`; since
+  the "One definition of sales" change below, sign-in pages are light too. Lola's orb is kept, smaller, beside the greeting on Home.
 - Checked with sample data in Chromium only: browser, phone-width and axe
   scripts in `ci.yml`. Firefox, WebKit and a real company's data: NOT RUN.
 - Known gaps: "What Lola found", "What Lola checked" and "Your desk" are not
@@ -199,3 +199,33 @@ and schema checks as one tree.
   can open the report and the database are unchanged.
 - Sales Desk still has its own smaller sales table (`/api/sales-ops/sales`).
 - Real QuickBooks data, Firefox and WebKit: NOT RUN.
+
+## One definition of sales, and light everywhere (2026-12-28)
+
+- Sales = invoices + sales receipts - credit memos - refunds, after discounts
+  and before sales tax (`app/intelligence/net_sales.py`). The dashboard and
+  Lola already used it. The Sales report, company goals, the Sales Desk
+  scorecards and sales table, and Lola's answers to a rep now use it too.
+  `backend/tests/test_one_definition_of_sales.py` proves the Sales report equals
+  the dashboard to the cent for QuickBooks Online and Desktop shaped data.
+- What no product explains (invoice discounts, freight, rounding) is one row,
+  "Discounts, freight and other". A credit lowers sales and quantity but is not
+  an order. A credit with no rep goes to the customer's rep only when every
+  sale to that customer in the period names that one rep.
+- A goal for a brand counts that brand's product lines less its returns; a
+  discount on a whole invoice is not split between brands.
+- Deliberately unchanged: contests (own return rules, they decide payouts),
+  buying-habit alerts (they look at orders), brand scorecards, and margins
+  (product lines less credits, because they compare with product cost).
+- The report's cache key moved to `v3`. Each report makes six more QuickBooks
+  reads (receipts, credit memos and refunds, for two years).
+- Sign-in, sign-up, invitation and password pages, dark buttons and the desktop
+  app use the light colours. The desktop app changes only with its next release.
+- "Supabase Preview" check: it compares `supabase/migrations` with the STAGING
+  database. Staging holds changes recorded under other version numbers, or kept
+  in `backend/supabase/migrations`, so it fails on every commit. Read only, on
+  2026-12-28: production lists every change made since 2026-12-21, by name
+  (`mail_center` is there as `lola_email_action_center`). Nothing was changed.
+  See `STAGING_MIGRATION_RECONCILIATION.md` before repairing it.
+- NOT RUN: real QuickBooks data, Firefox, WebKit, the desktop app after
+  sign-in, the phone app.

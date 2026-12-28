@@ -1,6 +1,6 @@
 /**
  * Pure helpers for the year-over-year sales report. The backend sends one
- * compact fact per invoice line for the chosen period (p=0) and the same
+ * compact fact per product line for the chosen period (p=0) and the same
  * period last year (p=1); everything here runs in the browser so changing a
  * grouping or filter is instant and never re-reads QuickBooks.
  */
@@ -8,12 +8,15 @@
 export type GroupBy = 'customer' | 'brand' | 'rep' | 'product';
 export type Preset = 'mtd' | 'last_month' | 'qtd' | 'last_quarter' | 'ytd' | 'last_12m' | 'custom';
 
-/** [period, invoice, customer, product, rep, sales_cents, qty, day inside its own period] */
+/**
+ * [period, invoice, customer, product, rep, sales_cents, qty, day inside its own period]
+ * invoice is -1 on a credit or refund: it lowers sales but is not an order.
+ */
 export type Fact = [number, number, number, number, number, number, number, number?];
 
 export interface ReportProduct {
   id: string; name: string; sku: string; brand: string;
-  brand_source: 'override' | 'quickbooks' | 'none'; auto_brand: string | null;
+  brand_source: 'override' | 'quickbooks' | 'none' | 'other'; auto_brand: string | null;
 }
 
 export interface ReportData {
@@ -32,6 +35,10 @@ export interface Filters {
 export const EMPTY_FILTERS: Filters = { customer: '', brand: '', rep: '', product: '', search: '' };
 /** Filter value for "has no brand" / "no rep"; an empty filter means everything. */
 export const BLANK = '(blank)';
+/** The "product" that holds what no product explains: invoice discounts, freight, rounding. */
+export const OTHER = '(other)';
+export const OTHER_AMOUNTS = 'Discounts, freight and other';
+export const NO_CUSTOMER = 'No customer on the sale';
 export const NO_BRAND = 'No brand';
 export const NO_REP = 'No rep on invoice';
 
@@ -72,6 +79,9 @@ export const PRESET_LABELS: Record<Preset, string> = {
   last_quarter: 'Last quarter', ytd: 'Year to date', last_12m: 'Last 12 months', custom: 'Custom',
 };
 
+const brandKey = (p?: ReportProduct) => (p?.id === OTHER ? OTHER : p?.brand || '');
+const isOrder = (fact: Fact) => fact[1] >= 0;
+
 function keyFor(data: ReportData, fact: Fact, group: GroupBy): [string, string] {
   switch (group) {
     case 'customer': {
@@ -80,11 +90,12 @@ function keyFor(data: ReportData, fact: Fact, group: GroupBy): [string, string] 
     }
     case 'product': {
       const p = data.products[fact[3]];
+      if (p?.id === OTHER) return [OTHER, OTHER_AMOUNTS];
       return [p?.id ?? String(fact[3]), p ? (p.sku ? `${p.name} (${p.sku})` : p.name) : '?'];
     }
     case 'brand': {
-      const brand = data.products[fact[3]]?.brand || '';
-      return [brand, brand || NO_BRAND];
+      const brand = brandKey(data.products[fact[3]]);
+      return [brand, brand === OTHER ? OTHER_AMOUNTS : brand || NO_BRAND];
     }
     case 'rep': {
       const rep = data.reps[fact[4]] || '';
@@ -96,7 +107,7 @@ function keyFor(data: ReportData, fact: Fact, group: GroupBy): [string, string] 
 export function matches(data: ReportData, fact: Fact, f: Filters): boolean {
   if (f.customer && data.customers[fact[2]]?.id !== f.customer) return false;
   if (f.product && data.products[fact[3]]?.id !== f.product) return false;
-  if (f.brand && (data.products[fact[3]]?.brand || BLANK) !== f.brand) return false;
+  if (f.brand && (brandKey(data.products[fact[3]]) || BLANK) !== f.brand) return false;
   if (f.rep && (data.reps[fact[4]] || BLANK) !== f.rep) return false;
   return true;
 }
@@ -112,8 +123,8 @@ export function groupRows(data: ReportData, group: GroupBy, f: Filters): Row[] {
     const [key, label] = keyFor(data, fact, group);
     let row = acc.get(key);
     if (!row) { row = { label, cur: 0, pri: 0, qty: 0, o: new Set(), po: new Set() }; acc.set(key, row); }
-    if (fact[0] === 0) { row.cur += fact[5]; row.qty += fact[6]; row.o.add(fact[1]); }
-    else { row.pri += fact[5]; row.po.add(fact[1]); }
+    if (fact[0] === 0) { row.cur += fact[5]; row.qty += fact[6]; if (isOrder(fact)) row.o.add(fact[1]); }
+    else { row.pri += fact[5]; if (isOrder(fact)) row.po.add(fact[1]); }
   }
   const search = f.search.trim().toLowerCase();
   const rows: Row[] = [];
@@ -199,12 +210,12 @@ export function highlights(data: ReportData, f: Filters): Highlights {
   const c = new Set<number>(); const pc = new Set<number>();
   for (const fact of data.facts) {
     if (!matches(data, fact, f)) continue;
-    if (fact[0] === 0) { cur += fact[5]; o.add(fact[1]); c.add(fact[2]); }
-    else { pri += fact[5]; po.add(fact[1]); pc.add(fact[2]); }
+    if (fact[0] === 0) { cur += fact[5]; if (isOrder(fact)) { o.add(fact[1]); c.add(fact[2]); } }
+    else { pri += fact[5]; if (isOrder(fact)) { po.add(fact[1]); pc.add(fact[2]); } }
   }
   const noSearch = { ...f, search: '' };
   const byCustomer = groupRows(data, 'customer', noSearch);
-  const byBrand = groupRows(data, 'brand', noSearch);
+  const byBrand = groupRows(data, 'brand', noSearch).filter((r) => r.key !== OTHER);
   const up = (rows: Row[]) => rows.filter((r) => r.change > 0).sort((a, b) => b.change - a.change).slice(0, 3);
   const down = (rows: Row[]) => rows.filter((r) => r.change < 0).sort((a, b) => a.change - b.change).slice(0, 3);
   return {
@@ -213,8 +224,8 @@ export function highlights(data: ReportData, f: Filters): Highlights {
     customers: c.size, priorCustomers: pc.size,
     avgOrder: o.size ? cur / 100 / o.size : null,
     priorAvgOrder: po.size ? pri / 100 / po.size : null,
-    newCustomers: byCustomer.filter((r) => r.sales > 0 && r.priorSales === 0).map((r) => r.label),
-    lostCustomers: byCustomer.filter((r) => r.priorSales > 0 && r.sales === 0).map((r) => r.label),
+    newCustomers: byCustomer.filter((r) => rowView(r) === 'new').map((r) => r.label),
+    lostCustomers: byCustomer.filter((r) => rowView(r) === 'stopped').map((r) => r.label),
     topGrowers: up(byCustomer), topDecliners: down(byCustomer),
     brandGrowers: up(byBrand), brandDecliners: down(byBrand),
   };

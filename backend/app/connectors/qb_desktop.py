@@ -264,6 +264,31 @@ class QBDesktopAdapter(QuickBooksAdapter):
         raw = await self._paginate("/quickbooks-desktop/invoices", {"paymentStatus": "not_paid"})
         return [self._normalize_invoice(i) for i in raw if i.get("isPending") is not True]
 
+    def _product_lines(self, raw: dict, subtotal: Decimal) -> list[dict]:
+        """Products on a receipt or credit memo.
+
+        The document total is what counts. A line that cannot be read is left
+        out here and stays in the total as an "other amount".
+        """
+        lines = [*(raw.get("lines") or []),
+                 *(line for group in raw.get("lineGroups") or [] for line in group.get("lines") or [])]
+        result = []
+        for line in lines:
+            item_id, name = self._ref(line, "item")
+            if not item_id or line.get("amount") in (None, ""):
+                continue
+            try:
+                result.append({
+                    "item_id": item_id, "name": name,
+                    "quantity": optional_decimal_field(line.get("quantity"), "Conductor line quantity"),
+                    "amount": decimal_field(line["amount"], "Conductor line amount", signed=True),
+                    "has_rate": line.get("rate") not in (None, "") or line.get("ratePercent") not in (None, ""),
+                })
+            except ValueError:
+                continue
+        return [{k: v for k, v in line.items() if k != "has_rate"}
+                for line in self._drop_subtotals(result, subtotal)]
+
     async def _money_documents(self, path: str, date_from: date, date_to: date) -> list[dict]:
         raw = await self._paginate(f"/quickbooks-desktop/{path}", {
             "transactionDateFrom": date_from.isoformat(), "transactionDateTo": date_to.isoformat(),
@@ -273,11 +298,13 @@ class QBDesktopAdapter(QuickBooksAdapter):
             if item.get("isPending") is True:
                 continue
             customer_id, customer_name = self._ref(item, "customer")
+            total = decimal_field(item.get("totalAmount"), f"Conductor {path} totalAmount")
+            tax = optional_decimal_field(item.get("salesTaxTotal"), f"Conductor {path} salesTaxTotal")
             result.append({
                 "id": str(item["id"]), "txn_date": item.get("transactionDate"), "customer_id": customer_id,
                 "customer_name": customer_name,
-                "total": decimal_field(item.get("totalAmount"), f"Conductor {path} totalAmount"),
-                "tax": optional_decimal_field(item.get("salesTaxTotal"), f"Conductor {path} salesTaxTotal"),
+                "total": total, "tax": tax,
+                "line_items": self._product_lines(item, total - (tax or Decimal("0"))),
                 "exchange_rate": optional_decimal_field(item.get("exchangeRate"), "Conductor exchangeRate"),
             })
         return result

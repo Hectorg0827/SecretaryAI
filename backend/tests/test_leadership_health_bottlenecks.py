@@ -114,7 +114,8 @@ async def test_monthly_portfolio_report_built_and_stored():
 
     class A2(Adapter):
         async def get_sales_report_inputs(self, *, current, prior):
-            return {"current_invoices": [], "items": {}}
+            return {"current_receipts": [], "current_credits": [], 
+                    "current_invoices": [], "items": {}}
 
     report = await h.build_portfolio_report(db, A2(), {"id": CO, "name": "Lion Imports"}, now=NOW)
     assert report["delivery"] == "stored_in_app_only"
@@ -139,8 +140,10 @@ def test_weekly_report_includes_goal_progress_and_survives_outage():
 
     class A2:
         async def get_sales_report_inputs(self, *, current, prior):
-            return {"current_invoices": [{"id": "i1", "customer_id": "c", "date": "2026-03-01",
-                                          "status": "paid", "line_items": [{"item_id": "x", "amount": "250"}]}],
+            return {"current_receipts": [], "current_credits": [], 
+                    "current_invoices": [{"id": "i1", "customer_id": "c", "date": "2026-03-01",
+                                          "status": "paid", "total": "250",
+                                          "line_items": [{"item_id": "x", "amount": "250"}]}],
                     "items": {}}
 
         async def get_all_customers(self):

@@ -7,12 +7,9 @@ Writing is always a DRAFT_AND_WAIT action.
 import logging
 from typing import Optional
 
-log = logging.getLogger(__name__)
+from app.connectors.google_access import credentials_from
 
-SHEETS_SCOPES = [
-    "https://www.googleapis.com/auth/spreadsheets.readonly",
-    "https://www.googleapis.com/auth/spreadsheets",
-]
+log = logging.getLogger(__name__)
 
 
 class GoogleSheetsConnector:
@@ -22,11 +19,9 @@ class GoogleSheetsConnector:
 
     def _get_service(self):
         if self._service is None:
-            from google.oauth2.credentials import Credentials
             from googleapiclient.discovery import build
 
-            creds = Credentials.from_authorized_user_info(self._creds_dict, SHEETS_SCOPES)
-            self._service = build("sheets", "v4", credentials=creds, cache_discovery=False)
+            self._service = build("sheets", "v4", credentials=credentials_from(self._creds_dict), cache_discovery=False)
         return self._service
 
     async def read_range(self, spreadsheet_id: str, range_notation: str) -> list[list]:

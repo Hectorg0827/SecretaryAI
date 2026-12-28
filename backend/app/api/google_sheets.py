@@ -16,6 +16,7 @@ from app.api.accounts import list_accounts
 from app.api.deps import get_adapter, get_db
 from app.api.inventory import list_inventory
 from app.auth.rbac import get_current_user
+from app.connectors.google_access import failure_reason
 from app.utils.audit import write_audit_event
 from app.utils.rate_limiter import RedisRateLimiter, require_rate_limit
 
@@ -66,7 +67,7 @@ async def export_list(body: ExportBody, user: dict = Depends(_exporter),
     try:
         url = await sheets.create_with_rows(title, rows)
     except Exception as exc:
-        log.error("Google Sheets export failed (%s)", type(exc).__name__)
+        log.error("Google Sheets export failed (%s)", failure_reason(exc))
         raise HTTPException(502, "Google did not accept the export. Try again, or reconnect Google in "
                                  "Settings.") from None
     write_audit_event(db, company_id=user["company_id"], event_type="list_exported", actor_id=user["sub"],

@@ -29,3 +29,28 @@ it('shows a review-only follow-up and scopes pause to the displayed revision', a
     await act(async () => root.unmount());
   }
 });
+
+it('requires explicit confirmation before recording the displayed claim revision', async () => {
+  mock.get.mockImplementation(async (path: string) => path.endsWith('my-preferences') ? null : [{
+    id: 'c1', title: 'Test claim', kind: 'claim', state: 'active', mode: 'draft', revision: 7,
+    history: [], cadence_hours: 24, finding: { code: 'approval', match: { supplier: 'Test supplier',
+      method: 'credit', amount: '10.00', reference: 'C1', claim_number: 'BB-12345678', quickbooks_id: 'Q1' } },
+  }]);
+  mock.post.mockClear();
+  const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<MemoryRouter><LolaAssignments /></MemoryRouter>); });
+    const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Approve and record settlement');
+    expect(button).toBeTruthy();
+    await act(async () => { button?.click(); });
+    expect(mock.post).not.toHaveBeenCalled();
+    await act(async () => { button?.click(); });
+    expect(mock.post).toHaveBeenCalledWith('/api/leadership/assignments/c1/settle',
+      { revision: 7, confirm: 'record_matched_settlement' });
+  } finally {
+    ask.mockRestore();
+    await act(async () => root.unmount());
+  }
+});

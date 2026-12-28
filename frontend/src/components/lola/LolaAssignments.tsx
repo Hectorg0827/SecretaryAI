@@ -1,11 +1,13 @@
+import { PersonalDefaults, PlanReview, type Context, type Findings } from './AgentControls';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 
 type Source = { source_id: string; title: string; due_on?: string };
-type Finding = { step?: string; code?: string; attention?: boolean; actual?: string; target?: string; unit?: string; deadline?: string; blockers?: number };
+type Finding = Findings & { step?: string; code?: string; attention?: boolean; actual?: string; target?: string; unit?: string; deadline?: string; blockers?: number };
 type Watch = Source & {
+  source_context?: Context;
   id: string; mode: string; note: string; kind: string; state: string; revision: number; cadence_hours: number;
   checked_at?: string; next_check?: string; finding: Finding;
   history: (Finding & { at: string; action: string })[];
@@ -17,6 +19,7 @@ const button = 'rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medi
 export function LolaAssignments() {
   const { lang } = useT();
   const t = (en: string, es: string) => lang === 'es' ? es : en;
+  const [hours, setHours] = useState(24);
   const [items, setItems] = useState<Watch[]>([]);
   const [kind, setKind] = useState('');
   const [sources, setSources] = useState<Source[]>([]);
@@ -26,6 +29,10 @@ export function LolaAssignments() {
   const [refresh, setRefresh] = useState(0);
   const [archive, setArchive] = useState(false);
   const labels: Record<string, string> = {
+    investigation: t('Investigation','Investigación'), exceptions: t('Threshold reached','Umbral alcanzado'),
+    below_threshold: t('Below thresholds','Por debajo de los umbrales'), delegated: t('Step checked','Paso revisado'),
+    settled: t('Settlement approved','Pago aprobado'), approval: t('Approval needed','Requiere aprobación'),
+    verify_match: t('Verify the supplier and document before approval.','Verifique el proveedor y el documento antes de aprobar.'),
     proposed: t('Awaiting confirmation', 'Pendiente de confirmación'), confirm: t('Start monitoring', 'Iniciar seguimiento'),
     changed: t('Source updated', 'Registro actualizado'),
     observe: t('Monitor only','Solo vigilar'), recommend: t('Suggest next step','Sugerir próximo paso'),
@@ -111,6 +118,7 @@ export function LolaAssignments() {
       'Compartido entre dueños y gerentes. Solo lectura, sin envíos ni registros contables. Fechas en UTC.')}</p>
     {error && <p role="alert">{t('Could not complete request. Check the connection or refresh.', 'No se pudo completar la solicitud. Revise la conexión o actualice.')}
       <button className={button} onClick={() => { setError(false); setRefresh(n => n + 1); setKind(''); setSources([]); }}>{t('Refresh','Actualizar')}</button></p>}
+    <PersonalDefaults onCadence={setHours} />
     {!archive && <form className="my-3 flex flex-wrap items-end gap-2" onSubmit={e => {
       e.preventDefault();
       const data = new FormData(e.currentTarget);
@@ -127,7 +135,7 @@ export function LolaAssignments() {
           {free.map(s => <option key={s.source_id} value={s.source_id}>{s.title} {s.due_on}</option>)}
         </select>
         {kind === 'invoice' && <label className="text-sm">{t('Promised date (optional)', 'Fecha prometida (opcional)')} <input className={input} name="due" type="date"/></label>}
-        <select name="hours" aria-label={t('Frequency','Frecuencia')} className={input} defaultValue="24">
+        <select name="hours" aria-label={t('Frequency','Frecuencia')} className={input} key={hours} defaultValue={hours}>
           <option value="6">{t('Every 6 hours', 'Cada 6 horas')}</option><option value="24">{t('Daily','Diario')}</option><option value="168">{t('Weekly','Semanal')}</option>
         </select>
         <select name="mode" aria-label={t('Authority','Autonomía')} className={input} defaultValue="recommend">
@@ -149,6 +157,9 @@ export function LolaAssignments() {
       {r.state === 'proposed' && <p className="my-2 text-sm">
         {t('Confirm this record and schedule to start.', 'Confirme el registro y la frecuencia para iniciar.')} {labels[r.mode]} · {r.cadence_hours} h · {r.due_on}
       </p>}
+      <PlanReview context={r.source_context} finding={r.finding} busy={busy}
+        approve={r.state === 'active' && r.kind === 'claim' && r.mode === 'draft' ? () =>
+          void save(() => api.post(`${path}/${r.id}/settle`, { revision: r.revision, confirm: 'record_matched_settlement' })) : undefined}/>
       {r.note && <p className="my-2 break-words text-sm">{t('Team note','Nota del equipo')} · {r.note}</p>}
       {r.state === 'active' && r.finding.step && <>
         <p className="my-2 text-sm">{labels[r.finding.step]}</p>

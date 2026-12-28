@@ -230,6 +230,7 @@ echo '── validating supplier bill backs (arrangements, claims, settlements)'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221140000_brand_portfolio_intelligence.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_brand_portfolio_intelligence.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224110000_supplier_bill_backs.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261228160000_lola_assignments.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_supplier_bill_backs.sql
 echo '✓ Claim money, status, tenant isolation and grants passed.'
 

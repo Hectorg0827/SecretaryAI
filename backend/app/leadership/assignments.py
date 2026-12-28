@@ -169,9 +169,11 @@ async def run_due(db, company, adapter_factory):
     pending = rows(db, cid, due=at)
     if not pending or automation_paused_for(db, cid, "lola_assignments"):
         return 0
+    import asyncio
+    from app.leadership import agent
     adapter = None
     try:
-        adapter = adapter_factory(company)
+        adapter = await asyncio.to_thread(adapter_factory, company)
         adapter.set_db(db)
     except Exception:
         adapter = None
@@ -197,7 +199,16 @@ async def run_due(db, company, adapter_factory):
     saved = 0
     for row in pending:
         try:
-            finding = evaluate(row, await source(row), at.date())
+            if row["kind"] == "investigation":
+                saved += await agent.investigate(db, cid, row, adapter, at,
+                                                 lambda: automation_paused_for(db, cid, "lola_assignments"))
+                continue
+            record = await source(row)
+            finding = evaluate(row, record, at.date())
+            if row["kind"] == "claim" and row["mode"] == "draft" and finding["code"] in ("overdue", "waiting"):
+                match = await agent.settlement_match(db, cid, adapter, record, at.date())
+                if match:
+                    finding.update(code="approval", attention=True, match=match)
         except Exception:
             finding = dict(code="unavailable", attention=True)
         if row["mode"] != "observe":
@@ -223,6 +234,8 @@ def wake(db, company, kind, source_id):
 def plan(row, finding):
     """Bounded playbooks. Suggestions have no write authority."""
     code = finding["code"]
+    if code == "approval":
+        return "verify_match"
     if code == "unavailable":
         return "retry"
     if code == "review":

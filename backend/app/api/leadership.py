@@ -270,6 +270,12 @@ async def bottlenecks(user: dict = Depends(_LEADERS), db=Depends(get_db)):
 
 # Company leadership shares these assignments. Source records are resolved
 # on the server even when the caller supplies a previously listed identifier.
+from app.api._desk_access import LEADERS, desk_user
+from app.leadership import agent
+
+_live_leader = desk_user(LEADERS)
+
+
 from uuid import UUID
 from app.leadership import assignments as monitors
 
@@ -282,7 +288,7 @@ def _monitor_ids(user):
 
 
 @router.get("/assignments")
-def list_assignments(user: dict = Depends(_LEADERS), db=Depends(get_db)):
+def list_assignments(user: dict = Depends(_live_leader), db=Depends(get_db)):
     company, _ = _monitor_ids(user)
     try:
         return monitors.rows(db, company)
@@ -291,7 +297,7 @@ def list_assignments(user: dict = Depends(_LEADERS), db=Depends(get_db)):
 
 
 @router.get("/assignment-sources/{kind}")
-async def assignment_sources(kind: monitors.Kind, user: dict = Depends(_LEADERS),
+async def assignment_sources(kind: monitors.Kind, user: dict = Depends(_live_leader),
                              db=Depends(get_db), adapter=Depends(_optional_adapter)):
     company, _ = _monitor_ids(user)
     try:
@@ -302,7 +308,7 @@ async def assignment_sources(kind: monitors.Kind, user: dict = Depends(_LEADERS)
 
 
 @router.post("/assignments", status_code=201)
-async def create_assignment(body: monitors.Assignment, user: dict = Depends(_LEADERS),
+async def create_assignment(body: monitors.Assignment, user: dict = Depends(_live_leader),
                             db=Depends(get_db), adapter=Depends(_optional_adapter)):
     company, actor = _monitor_ids(user)
     try:
@@ -316,7 +322,7 @@ async def create_assignment(body: monitors.Assignment, user: dict = Depends(_LEA
 
 
 @router.patch("/assignments/{key}")
-def control_assignment(key: UUID, body: monitors.Control, user: dict = Depends(_LEADERS), db=Depends(get_db)):
+def control_assignment(key: UUID, body: monitors.Control, user: dict = Depends(_live_leader), db=Depends(get_db)):
     company, actor = _monitor_ids(user)
     try:
         updated = monitors.control(db, company, actor, str(key), body)
@@ -327,3 +333,56 @@ def control_assignment(key: UUID, body: monitors.Control, user: dict = Depends(_
     if not updated:
         raise HTTPException(409, "Refresh this assignment")
     return {"updated": True}
+
+
+@router.get("/my-preferences")
+def read_preferences(user: dict = Depends(_live_leader), db=Depends(get_db)):
+    return agent.preferences(db, *_monitor_ids(user))
+
+
+@router.put("/my-preferences")
+def remember_preferences(body: agent.Preferences, user: dict = Depends(_live_leader), db=Depends(get_db)):
+    return agent.preferences(db, *_monitor_ids(user), save=body)
+
+
+@router.delete("/my-preferences")
+def forget_preferences(user: dict = Depends(_live_leader), db=Depends(get_db)):
+    cid, actor = _monitor_ids(user)
+    db.table("lola_preferences").delete().eq("company_id", cid).eq("user_id", actor).execute()
+    return {"cleared": True}
+
+
+class SettlementApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0)
+    confirm: Literal["record_matched_settlement"]
+
+
+@router.post("/assignments/{key}/settle")
+async def confirm_settlement(key: UUID, body: SettlementApproval, user: dict = Depends(_live_leader),
+                             db=Depends(get_db), adapter=Depends(get_adapter)):
+    from app.bill_backs import service
+    from app.safety.kill_switch import KillSwitch
+    cid, actor = _monitor_ids(user)
+    if KillSwitch(db).state(cid).paused:
+        raise HTTPException(409, "Automation paused")
+    try:
+        records = (db.table(monitors.TABLE).select("*").eq("company_id", cid).eq("id", str(key))
+                   .eq("kind", "claim").eq("state", "active").eq("mode", "draft")
+                   .eq("revision", body.revision).limit(1).execute().data)
+        if not records or not records[0]["finding"].get("match"):
+            raise HTTPException(409, "Refresh the assignment")
+        row = records[0]
+        claim = service.claim(db, cid, row["source_id"])
+        match = await agent.settlement_match(db, cid, adapter, claim, service.today())
+        if not match or match != row["finding"]["match"] or KillSwitch(db).state(cid).paused:
+            raise HTTPException(409, "Request a new check before approving")
+        result = db.rpc("confirm_lola_claim", dict(p_company=cid, p_actor=actor, p_assignment=str(key),
+                        p_revision=body.revision, p_match=match)).execute().data
+        if not isinstance(result, dict) or result.get("status") != "paid":
+            raise HTTPException(503, "Review claim history before retrying")
+        return result
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(409, "Settlement unconfirmed. Refresh and review claim history") from None

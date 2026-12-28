@@ -17,8 +17,7 @@ import { api, type DashboardSummary } from '../lib/api';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
-import { useServerModules } from '../lib/modules';
-import { currentLang, translate, useT, localeFor, type Lang, type TranslationKey } from '../lib/i18n';
+import { currentLang, translate, useT, localeFor, type Lang } from '../lib/i18n';
 import './lola-home.css';
 
 function greeting(lang: Lang = currentLang()): string {
@@ -34,15 +33,6 @@ function welcomeText(quality: 'ready' | 'missing' | 'unknown', lang: Lang = curr
       : 'home.introUnknown');
   return `${greeting(lang)}. ${intro}`;
 }
-
-const workspaces = [
-  { label: 'home.ws.finance', to: '/finance', roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks', 'accounting'] },
-  { label: 'home.ws.accounts', to: '/accounts', roles: ['owner', 'manager', 'back_office'] },
-  { label: 'home.ws.inventory', to: '/inventory', roles: ['owner', 'manager', 'sales_rep', 'back_office', 'warehouse'] },
-  { label: 'home.ws.logistics', to: '/logistics', roles: ['owner', 'manager', 'back_office', 'warehouse'], module: 'logistics' },
-  { label: 'home.ws.compliance', to: '/compliance', roles: ['owner', 'manager', 'compliance'], module: 'compliance' },
-  { label: 'home.ws.insights', to: '/insights', roles: ['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks'] },
-] as const satisfies readonly { label: TranslationKey; to: string; roles: readonly string[]; module?: string }[];
 
 function MailBrief() {
   const { lang } = useT();
@@ -74,7 +64,6 @@ function MailBrief() {
 export function LolaHome() {
   const { role, hasPermission, canAccessChat, canApprove } = useAuth();
   const { t, lang } = useT();
-  const { modules } = useServerModules();
   const canReadSnapshot = hasPermission('view_dashboard');
   const canSeeInventory = hasPermission('view_inventory') || hasPermission('view_all');
   const canSeeAccounts = hasPermission('view_customers') || hasPermission('view_all');
@@ -170,9 +159,6 @@ export function LolaHome() {
 
   const freshness = summary?.generated_at ? new Date(summary.generated_at).toLocaleString(localeFor(lang)) : null;
   const stale = summary?.snapshot_stale !== false;
-  const availableWorkspaces = workspaces.filter((item) =>
-    (item.roles as readonly string[]).includes(role)
-    && (!('module' in item) || modules[item.module]));
   const firstName = name?.split(/\s+/)[0];
 
   const tiles: Array<{ label: string; value: string; detail: string; link: string }> = [];
@@ -197,24 +183,6 @@ export function LolaHome() {
 
   return (
     <div className="lola-home">
-      <header className="lola-home__header">
-        <div className="lola-home__brand" aria-label={t('home.brandRegion')}>
-          <LolaGlyph size={28} className="lola-home__nameplate-glyph" />
-          <span className="lola-home__nameplate">
-            <strong>LOLA</strong>
-            <small>{lang === 'en' ? 'YOUR INTELLIGENCE PARTNER' : t('home.partner')}</small>
-          </span>
-        </div>
-        <div className="lola-home__header-actions">
-          <span className="lola-home__private"><LionUIIcon kind="compliance" size={14} /> {t('home.accessLevel', { role: t(`role.${role}` as TranslationKey) })}</span>
-          <button className="lola-home__voice-toggle" type="button" aria-label={voiceGreeting ? t('home.voiceGreetingOn') : t('home.voiceGreetingOff')} aria-pressed={voiceGreeting} onClick={toggleGreeting}>
-            {voiceGreeting ? <LionUIIcon kind="voice" size={16} /> : <LionUIIcon kind="voice-off" size={16} />}
-            <span>{lang === 'en' ? BRAND_LABELS.voiceGreeting : t('home.voiceGreeting')}</span>
-            <span className={`lola-home__switch ${voiceGreeting ? 'lola-home__switch--on' : ''}`} aria-hidden="true"><i /></span>
-          </button>
-        </div>
-      </header>
-
       {conversationActive && canAccessChat ? (
         <main className="lola-home__conversation" aria-label={t('home.conversationRegion')}>
           <div className="lola-home__conversation-content">
@@ -226,15 +194,25 @@ export function LolaHome() {
       <div className="lola-home__scroll">
         <div className="lola-home__inner">
           <section className="lola-home__hero" aria-labelledby="lola-hero-title">
-            <div className="lola-home__eyebrow"><span /> {t('home.eyebrow')}</div>
-            <LolaOrb
-              state={listening ? 'listening' : voiceStatus === 'speaking' ? 'speaking' : chatBusy ? 'thinking' : undefined}
-              audioLevel={listening ? 0 : voiceLevel}
-              micEnabled={listening}
-              onActivate={canAccessChat ? () => { setHistoryRequested(false); setConversationActive(true); } : undefined}
-            />
-            <h1 id="lola-hero-title">{greeting(lang)}{firstName ? `, ${firstName}` : ''}<span className="lola-home__period">.</span></h1>
-            <p className="lola-home__hero-lead">{t('home.lead')}</p>
+            <div className="lola-home__top">
+              <div className="lola-home__greeting">
+                <LolaOrb
+                  state={listening ? 'listening' : voiceStatus === 'speaking' ? 'speaking' : chatBusy ? 'thinking' : undefined}
+                  audioLevel={listening ? 0 : voiceLevel}
+                  micEnabled={listening}
+                  onActivate={canAccessChat ? () => { setHistoryRequested(false); setConversationActive(true); } : undefined}
+                />
+                <div>
+                  <h1 id="lola-hero-title">{greeting(lang)}{firstName ? `, ${firstName}` : ''}</h1>
+                  <p className="lola-home__hero-lead">{t('home.lead')}</p>
+                </div>
+              </div>
+              <button className="lola-home__voice-toggle" type="button" aria-label={voiceGreeting ? t('home.voiceGreetingOn') : t('home.voiceGreetingOff')} aria-pressed={voiceGreeting} onClick={toggleGreeting}>
+                {voiceGreeting ? <LionUIIcon kind="voice" size={16} /> : <LionUIIcon kind="voice-off" size={16} />}
+                <span>{lang === 'en' ? BRAND_LABELS.voiceGreeting : t('home.voiceGreeting')}</span>
+                <span className={`lola-home__switch ${voiceGreeting ? 'lola-home__switch--on' : ''}`} aria-hidden="true"><i /></span>
+              </button>
+            </div>
 
             {canAccessChat ? (
               <>
@@ -249,19 +227,17 @@ export function LolaHome() {
                     onClick={toggleMicrophone}>{listening ? <LionUIIcon kind="microphone-off" size={19} /> : <LionUIIcon kind="microphone" size={19} />}</button>
                   <button type="submit" className="lola-home__send" aria-label={t('home.send')} disabled={!prompt.trim() || chatBusy}><LionUIIcon kind="arrow" size={19} /></button>
                 </form>
-                <div className="lola-home__history-link">
-                  <button type="button" onClick={() => { setHistoryRequested(true); setConversationActive(true); }}>
-                    <LionUIIcon kind="history" size={16} /> {t('home.pastConversations')}
-                  </button>
-                  <span>{t('home.autosave')}</span>
-                </div>
                 {micError && <p className="lola-home__hint" role="status">{micError}</p>}
                 <div className="lola-home__suggestions" aria-label={t('home.suggestionsRegion')}>
                   {[t('home.suggest1'), t('home.suggest2'), t('home.suggest3')].map((question) => (
                     <button key={question} type="button" onClick={() => submit(question)} disabled={chatBusy}>
-                      {question} <LionUIIcon kind="chevron" size={13} />
+                      {question}
                     </button>
                   ))}
+                  <button type="button" className="lola-home__past" title={t('home.autosave')}
+                    onClick={() => { setHistoryRequested(true); setConversationActive(true); }}>
+                    <LionUIIcon kind="history" size={15} /> {t('home.pastConversations')}
+                  </button>
                 </div>
               </>
             ) : (
@@ -271,33 +247,17 @@ export function LolaHome() {
             )}
           </section>
 
-          {role === 'owner' && <OnboardingChecklist userId={userId} />}
-
-          {(role === 'owner' || role === 'manager') && (
-            <section className="grid gap-3 md:grid-cols-2" aria-label="Lola findings and checks">
-              <MailBrief key={userId} />
-              <LolaFindings />
-              <WhatLolaChecked />
-            </section>
-          )}
-          {hasPermission('use_team_workspace') && <RoleHomePanel />}
-
-          <section className="lola-home__overview" aria-labelledby="lola-overview-title">
+          {canReadSnapshot && <section className="lola-home__overview" aria-labelledby="lola-overview-title">
             <div className="lola-home__section-heading">
-              <div>
-                <p className="lola-home__section-kicker">{t('home.atAGlance')}</p>
-                <h2 id="lola-overview-title">{t('home.inFocus')}</h2>
-              </div>
-              {canReadSnapshot && <Link to="/dashboard" className="lola-home__subtle-link">{t('home.openDashboard')} <LionUIIcon kind="arrow" size={15} /></Link>}
+              <h2 id="lola-overview-title">{t('home.atAGlance')}</h2>
+              <Link to="/dashboard" className="lola-home__subtle-link">{t('home.openDashboard')} <LionUIIcon kind="arrow" size={15} /></Link>
             </div>
 
-            {canReadSnapshot && (
-              <div className="lola-home__source-line" role="status">
-                {snapshotLoading ? t('home.checkingSnapshot') : summary
-                  ? `${t('home.snapshotLine', { time: freshness ?? t('home.timeUnavailable') })} ${stale ? t('home.staleNote') : t('home.currentNote')}`
-                  : needsQuickBooks ? t('quickbooks.notConnectedTitle') : t('home.snapshotUnavailable')}
-              </div>
-            )}
+            <div className="lola-home__source-line" role="status">
+              {snapshotLoading ? t('home.checkingSnapshot') : summary
+                ? `${t('home.snapshotLine', { time: freshness ?? t('home.timeUnavailable') })} ${stale ? t('home.staleNote') : t('home.currentNote')}`
+                : needsQuickBooks ? t('quickbooks.notConnectedTitle') : t('home.snapshotUnavailable')}
+            </div>
             {tiles.length > 0 && <div className="lola-home__stat-grid">
               {tiles.map((tile) => (
                 <Link to={tile.link} key={tile.label} className="lola-home__stat">
@@ -307,34 +267,18 @@ export function LolaHome() {
                 </Link>
               ))}
             </div>}
+          </section>}
 
-            <div className="lola-home__action-panel">
-              <div className="lola-home__action-icon"><LionUIIcon kind="notification" size={20} /></div>
-              <div className="lola-home__action-copy">
-                <h3>{t('home.execBriefing')}</h3>
-                <p>{canReadSnapshot
-                  ? summary ? t('home.briefingReady')
-                    : t('home.briefingWaiting')
-                  : t('home.briefingNoAccess')}</p>
-              </div>
-              {canReadSnapshot && <Link to="/dashboard" className="lola-home__action-link">{t('home.viewBriefing')} <LionUIIcon kind="arrow" size={16} /></Link>}
-            </div>
-          </section>
+          {role === 'owner' && <OnboardingChecklist userId={userId} />}
 
-          <section className="lola-home__workspaces" aria-labelledby="lola-workspaces-title">
-            <div className="lola-home__section-heading">
-              <div>
-                <p className="lola-home__section-kicker">{t('home.yourWorkspace')}</p>
-                <h2 id="lola-workspaces-title">{t('home.explore')}</h2>
-              </div>
-            </div>
-            <div className="lola-home__workspaces-grid">
-              {availableWorkspaces.map((item) => (
-                <Link key={item.to} to={item.to}>{t(item.label)}<LionUIIcon kind="arrow" size={15} /></Link>
-              ))}
-            </div>
-          </section>
-          <footer className="lola-home__footer">LION BI <span>·</span> {t('home.footer')}</footer>
+          {(role === 'owner' || role === 'manager') && (
+            <section className="mb-8 grid gap-3 md:grid-cols-[repeat(auto-fit,minmax(280px,1fr))]" aria-label="Lola findings and checks">
+              <MailBrief key={userId} />
+              <LolaFindings />
+              <WhatLolaChecked />
+            </section>
+          )}
+          {hasPermission('use_team_workspace') && <RoleHomePanel />}
         </div>
       </div>
       )}

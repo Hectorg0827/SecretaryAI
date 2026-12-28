@@ -116,11 +116,11 @@ export function Accounts() {
     <div className="flex h-full bg-slate-50 overflow-hidden">
     <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
       {/* Header */}
-      <div className="border-b border-[#34405d] bg-[#121a2f] px-4 py-5 sm:px-7">
+      <div className="border-b border-line bg-white px-4 py-5 sm:px-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-[#f6f0ff]">{tl('Accounts', 'Clientes')}</h1>
-            <p className="mt-1 text-sm text-[#aab8d0]">{loading ? tl('Loading accounts…', 'Cargando clientes…') : loadError ? tl('Account count unavailable', 'Cantidad de clientes no disponible') : `${total ?? accounts.length} ${tl('total accounts', 'clientes en total')}${total !== null && total > accounts.length ? ` (${tl('showing first', 'se muestran los primeros')} ${accounts.length})` : ''}`}</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-ink">{tl('Accounts', 'Clientes')}</h1>
+            <p className="mt-1 text-sm text-muted">{loading ? tl('Loading accounts…', 'Cargando clientes…') : loadError ? tl('Account count unavailable', 'Cantidad de clientes no disponible') : `${total ?? accounts.length} ${tl('total accounts', 'clientes en total')}${total !== null && total > accounts.length ? ` (${tl('showing first', 'se muestran los primeros')} ${accounts.length})` : ''}`}</p>
           </div>
           {/* Search */}
           <div className="relative">
@@ -129,7 +129,7 @@ export function Accounts() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={tl('Search accounts…', 'Buscar clientes…')}
-              className="w-full rounded-xl border border-[#475574] bg-[#1c2941] py-2.5 pl-9 pr-4 text-sm text-white outline-none placeholder:text-[#98a6be] focus:border-[#dfc18e] sm:w-64"
+              className="w-full rounded-xl border border-line-strong bg-white py-2.5 pl-9 pr-4 text-sm text-ink outline-none placeholder:text-muted focus:border-accent sm:w-64"
             />
           </div>
         </div>
@@ -143,8 +143,8 @@ export function Accounts() {
               className={clsx(
                 'px-3 py-1.5 text-xs font-medium rounded-lg transition-colors capitalize',
                 filter === f
-                  ? 'border border-[#e0bf88] bg-[#342f45] text-[#f0d4a1]'
-                  : 'border border-[#35405b] bg-[#1a253c] text-[#bac7dc] hover:bg-[#2c3851]',
+                  ? 'border border-accent bg-accent-soft text-accent-strong'
+                  : 'border border-line bg-white text-muted hover:bg-hover',
               )}
             >
               {f === 'all' ? tl('All', 'Todos') : tl(HEALTH_CFG[f].label[0], HEALTH_CFG[f].label[1])} ({counts[f] ?? 0})
@@ -190,7 +190,7 @@ export function Accounts() {
 
       {/* Account detail drawer */}
       {selectedAccount && (
-        <div className="fixed inset-y-0 right-0 z-30 w-full max-w-sm overflow-hidden border-l border-[#37435e] bg-[#182238] shadow-2xl sm:w-96 lg:static lg:z-auto lg:flex-shrink-0">
+        <div className="fixed inset-y-0 right-0 z-30 w-full max-w-sm overflow-hidden border-l border-line bg-white shadow-2xl sm:w-96 lg:static lg:z-auto lg:flex-shrink-0">
           <AccountDetail
             account={selectedAccount}
             onClose={() => setSelected(null)}

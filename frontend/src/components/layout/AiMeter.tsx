@@ -38,19 +38,19 @@ export function AiMeter() {
   const used = state.percent_used;
   const resets = new Date(`${state.resets_on}T12:00:00`)
     .toLocaleDateString(lang === 'es' ? 'es' : 'en-US', { month: 'short', day: 'numeric' });
-  const color = state.limit_reached ? 'bg-red-400' : used >= 80 ? 'bg-amber-400' : 'bg-emerald-400';
+  const color = state.limit_reached ? 'bg-red-600' : used >= 80 ? 'bg-amber-500' : 'bg-accent';
 
   return (
-    <div className="px-3 py-2 rounded-lg bg-slate-800/60 text-[11px] text-slate-200 space-y-1.5">
+    <div className="space-y-1.5 px-3 py-1 text-xs text-ink">
       <div className="flex justify-between gap-2">
         <span>{t('aiMeter.title')}</span>
         <span className="tabular-nums whitespace-nowrap">{t('aiMeter.used', { percent: used })}</span>
       </div>
-      <div className="h-1.5 rounded-full bg-slate-700 overflow-hidden" role="progressbar"
+      <div className="h-1.5 rounded-full bg-line overflow-hidden" role="progressbar"
         aria-label={t('aiMeter.title')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used}>
         <div className={`h-full ${color}`} style={{ width: `${used}%` }} />
       </div>
-      <div className="text-slate-300" role={state.limit_reached ? 'alert' : undefined}>
+      <div className="text-muted" role={state.limit_reached ? 'alert' : undefined}>
         {state.limit_reached
           ? t('aiMeter.full', { date: resets })
           : t('aiMeter.yours', { percent: state.your_percent ?? 0, date: resets })}

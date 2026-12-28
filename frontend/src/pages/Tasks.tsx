@@ -83,12 +83,12 @@ export function Tasks() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-5 text-slate-100">
+    <div className="h-full overflow-y-auto p-6 space-y-5 text-ink">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">{scope === 'team' ? 'Team tasks' : 'My tasks'}</h1>
           {summary && (
-            <p className="text-sm text-slate-300" role="status">
+            <p className="text-sm text-muted" role="status">
               {summary.open} open · {summary.overdue} overdue · {summary.due_this_week} due this week
             </p>
           )}
@@ -107,7 +107,7 @@ export function Tasks() {
         </div>
       </header>
 
-      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
       <form onSubmit={create} className="flex flex-wrap items-end gap-2" aria-label="New task">
         <label className="flex flex-col text-sm">Task
@@ -128,13 +128,13 @@ export function Tasks() {
             className="rounded-lg border px-3 py-1.5 text-slate-900" />
         </label>
         <button type="submit" disabled={busy || !title.trim()}
-          className="rounded-lg bg-amber-300 px-4 py-1.5 text-sm font-medium text-slate-900 disabled:opacity-50">
+          className="rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-accent-strong disabled:opacity-50">
           Add task
         </button>
       </form>
 
       {plan.length > 0 && (
-        <section aria-label="Suggested schedule" className="rounded-xl border border-slate-600 p-4">
+        <section aria-label="Suggested schedule" className="rounded-xl border border-line bg-white p-4">
           <h2 className="font-medium">Suggested work blocks (not booked on any calendar)</h2>
           <ul className="mt-2 text-sm space-y-1">
             {plan.map((s) => (
@@ -145,18 +145,18 @@ export function Tasks() {
       )}
 
       <ul className="space-y-2" aria-label="Tasks">
-        {tasks.length === 0 && <li className="text-sm text-slate-300">No tasks yet.</li>}
+        {tasks.length === 0 && <li className="text-sm text-muted">No tasks yet.</li>}
         {tasks.map((task) => (
-          <li key={task.id} className="rounded-xl border border-slate-600 p-3 flex flex-wrap items-center justify-between gap-2">
+          <li key={task.id} className="rounded-xl border border-line bg-white p-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="font-medium">{task.title}</p>
-              <p className="text-xs text-slate-300">
+              <p className="text-xs text-muted">
                 {STATUS_LABEL[task.status]} · {formatDue(task.due_at)}
                 {task.source === 'lola_alert' && ' · from a Lola alert'}
                 {scope === 'team' && ` · ${nameOf(task.assigned_to)}`}
               </p>
               {isLive(task) && task.last_reminded_at && (
-                <p className="text-xs text-amber-200" role="status">
+                <p className="text-xs text-amber-800" role="status">
                   Lola reminded {scope === 'team' ? 'them' : 'you'} on {formatDue(task.last_reminded_at)}
                   {isOverdue(task) ? ' · overdue' : ''}
                 </p>

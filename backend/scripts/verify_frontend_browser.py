@@ -157,14 +157,22 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
         close_button = page.get_by_role("button", name="Close navigation", exact=True)
         assert close_button.evaluate("(element) => document.activeElement === element"), "Drawer must focus close control on open"
         page.keyboard.press("Shift+Tab")
-        assert page.get_by_role("button", name="Sign out").evaluate("(element) => document.activeElement === element"), (
+        assert aside.locator("summary").evaluate("(element) => document.activeElement === element"), (
             "Shift+Tab leaked out of navigation modal"
         )
         page.keyboard.press("Tab")
         assert close_button.evaluate("(element) => document.activeElement === element"), "Tab did not wrap to first control"
         page.wait_for_function("document.querySelector('#secretaryai-sidebar').getBoundingClientRect().left >= -1")
         page.screenshot(path=str(artifacts / (engine + "-navigation-open-" + str(width) + ".png")))
-        page.get_by_role("link", name="Logistics").click()
+        # Sign out sits inside the account section and must work by keyboard too.
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Enter")
+        sign_out = aside.get_by_role("button", name="Sign out")
+        assert sign_out.is_visible(), "Account section did not open from the keyboard"
+        close_button.focus()
+        page.keyboard.press("Shift+Tab")
+        assert sign_out.evaluate("(element) => document.activeElement === element"), "Sign out is not reachable by keyboard"
+        aside.get_by_role("link", name="Operations", exact=True).click()
         assert open_btn.get_attribute("aria-expanded") == "false"
         assert open_btn.evaluate("(element) => document.activeElement === element"), "Route dismissal did not restore opener focus"
         assert aside.evaluate("(element) => element.inert") is True
@@ -174,6 +182,9 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
         assert open_btn.get_attribute("aria-expanded") == "false", "Escape did not close mobile navigation"
         assert open_btn.evaluate("(element) => document.activeElement === element"), "Escape dismissal did not restore opener focus"
         assert aside.evaluate("(element) => element.inert") is True
+        # Every other screen of the area is one tap away in its tabs.
+        page.get_by_role("navigation", name="Operations screens").get_by_role("link", name="Logistics").click()
+        page.get_by_role("heading", name="Logistics Manager").wait_for(state="visible", timeout=5000)
     else:
         assert page.get_by_role("button", name="Open navigation").is_hidden()
         assert aside.evaluate("(element) => element.inert") is False, (
@@ -243,16 +254,12 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
     page.get_by_role("button", name="Automatic Lola voice greeting on").click()
     assert page.get_by_role("button", name="Automatic Lola voice greeting off").is_visible()
     assert page.get_by_label("Ask Lola").is_visible()
-    home_brand = page.locator(".lola-home__brand")
+    assert page.get_by_text("I'm Lola").is_visible(), "Home must introduce Lola by name"
+    assert page.locator(".lola-home .lionbi-brand").count() == 0, (
+        "Lola Home must not duplicate the Lion BI brand"
+    )
     if mobile:
-        assert home_brand.is_hidden(), (
-            "Mobile Lola Home must not duplicate the global Lion BI brand bar"
-        )
         assert page.get_by_role("button", name="Open navigation").is_visible()
-    else:
-        assert home_brand.is_visible(), (
-            "Desktop Lola Home must retain its own page-level brand"
-        )
     _measure(page, "lola home " + str(width))
     page.screenshot(path=str(artifacts / (engine + "-lola-home-" + str(width) + ".png")), full_page=True)
 
@@ -301,7 +308,11 @@ def _switched_off_modules_are_hidden(browser, base: str, width: int, height: int
         assert aside.get_by_role("link", name=label, exact=True).count() == 0, (
             label + " must be hidden from the menu when the server switches it off"
         )
-    assert aside.get_by_role("link", name="Insights", exact=True).count() == 1
+    # With both off, the area is named after its one remaining screen.
+    assert aside.locator("a", has_text="Inventory").count() == 1
+    page.goto(base + "/tools", wait_until="networkidle")
+    assert page.locator("main a[href='/logistics'], main a[href='/compliance']").count() == 0
+    assert page.locator("main a[href='/insights']").count() == 1
     context.close()
 
 

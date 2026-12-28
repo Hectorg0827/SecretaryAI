@@ -132,6 +132,10 @@ def run_audit(preview: str, axe_script: Path, report_dir: Path) -> int:
                     page.goto(preview + "/logistics", wait_until="networkidle")
                     assert page.get_by_role("heading", name="Logistics Manager").is_visible()
                     _audit_page(page, f"logistics-{width}", axe_script, report_dir, failures)
+                    for route, heading, key in (("/", "Good ", "home"), ("/tools", "All tools", "all-tools")):
+                        page.goto(preview + route, wait_until="networkidle")
+                        assert page.get_by_role("heading", name=heading).first.is_visible()
+                        _audit_page(page, f"{key}-{width}", axe_script, report_dir, failures)
                     if width < 768:
                         page.get_by_role("button", name="Open navigation").click()
                         assert page.get_by_role("button", name="Close navigation", exact=True).is_visible()
@@ -142,7 +146,7 @@ def run_audit(preview: str, axe_script: Path, report_dir: Path) -> int:
             browser.close()
 
     (report_dir / "summary.json").write_text(json.dumps({
-        "pages": ["login/register/logistics at 390 and 1440", "mobile menu at 390"],
+        "pages": ["login/register/logistics/home/all-tools at 390 and 1440", "mobile menu at 390"],
         "violation_rules": len(failures),
         "failed": bool(failures),
     }, indent=2) + "\n")

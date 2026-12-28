@@ -80,10 +80,23 @@ MENU_NEEDS = {
 
 
 def _menu() -> dict[str, set[str]]:
-    source = (ROOT / "frontend/src/components/layout/Sidebar.tsx").read_text(encoding="utf-8")
-    menu = {to: set(re.findall(r"'([a-z_]+)'", roles))
-            for to, roles in re.findall(r"\{ to: '([^']+)'.*?roles: \[([^\]]*)\]", source)}
-    assert len(menu) > 15
+    """Every screen offered by the menu, its tabs and All tools, with its roles."""
+    source = (ROOT / "frontend/src/lib/navigation.ts").read_text(encoding="utf-8")
+    named: dict[str, set[str]] = {}
+
+    def roles_in(text: str) -> set[str]:
+        found = set(re.findall(r"'([a-z_]+)'", text))
+        for name in re.findall(r"\b([A-Z]{2,})\b", text):
+            found |= named[name]
+        return found
+
+    for name, value in re.findall(r"^const ([A-Z]+)(?:: readonly Role\[\])? = (.*?);$", source, re.M | re.S):
+        without = re.fullmatch(r"([A-Z]+)\.filter\(\(role\) => role !== '([a-z_]+)'\)", value)
+        named[name] = named[without[1]] - {without[2]} if without else roles_in(value)
+    entries = re.findall(r"\{ to: '([^']+)'.*?roles: (\[[^\]]*\]|[A-Z]+)", source)
+    assert len(entries) == source.count("{ to: '") > 15
+    menu = {to: roles_in(roles) for to, roles in entries}
+    assert all(menu.values()) and set(MENU_NEEDS) <= set(menu)
     return menu
 
 

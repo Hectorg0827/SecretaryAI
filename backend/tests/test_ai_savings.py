@@ -120,8 +120,11 @@ async def test_a_bad_answer_is_never_shown_or_remembered(store, ai, answer):
 
 @pytest.mark.asyncio
 async def test_saved_summaries_are_encrypted(store, ai):
-    await dashboard._ai_analyze_emails([email(1)], A)
-    assert "Subject" not in json.dumps(store.data) and "m1" not in json.dumps(store.data)
+    # A short id such as "m1" can turn up in encrypted text by chance.
+    message = email(1, id="message-id-in-plain-text")
+    await dashboard._ai_analyze_emails([message], A)
+    saved = json.dumps(store.data)
+    assert store.data and "Subject" not in saved and message["id"] not in saved
 
 
 @pytest.mark.asyncio

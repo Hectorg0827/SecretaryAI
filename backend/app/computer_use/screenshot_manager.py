@@ -123,9 +123,22 @@ class MockScreenshotManager(ScreenshotManager):
         if self._png_path:
             with open(self._png_path, "rb") as f:
                 return f.read()
-        # Return a 1×1 white PNG
-        from PIL import Image
-        img = Image.new("RGB", (TARGET_WIDTH, TARGET_HEIGHT), (255, 255, 255))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return buf.getvalue()
+        return blank_png()
+
+
+def blank_png(width: int = TARGET_WIDTH, height: int = TARGET_HEIGHT) -> bytes:
+    """Generate an opaque blank frame without decoding untrusted images."""
+    import struct
+    import zlib
+
+    if not 1 <= width <= 4096 or not 1 <= height <= 4096:
+        raise ValueError("Invalid blank frame size")
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data)))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    pixels = (b"\x00" + b"\xff" * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))

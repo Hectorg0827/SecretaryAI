@@ -35,6 +35,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field
 
 from app.actions.approval_queue import ApprovalQueue
+from app.api import mail_center
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import require_permission
 from app.communications import attachments as att
@@ -44,6 +45,7 @@ from app.domain.policy import PolicyEngine
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["communications"])
+router.include_router(mail_center.router)
 
 # Email content is visible to owners and managers only (as in /api/inbox).
 _read = require_permission("view_all")
@@ -257,6 +259,7 @@ async def sync_triage(body: SyncRequest, user: dict = Depends(_read), db=Depends
         window = min(SYNC_WINDOW_CAP, window + body.max_results)
     emails = new[: body.max_results]
     out = await _store_triaged(db, user["company_id"], emails, body.use_ai, user.get("sub"))
+    await _capture(db, user, out, adapter)
     out["provider"] = provider
     out["skipped_existing"] = len(known)
     out["more_may_remain"] = len(new) > body.max_results or (
@@ -283,7 +286,22 @@ async def triage_manual(body: ManualEmail, user: dict = Depends(_read), db=Depen
     out = await _store_triaged(db, user["company_id"], [email], body.use_ai, user.get("sub"))
     if not out["items"]:
         raise HTTPException(status_code=409, detail="This email was already triaged")
+    await _capture(db, user, out)
     return out["items"][0]
+
+
+async def _capture(db, user, out, adapter=None):
+    # Preserve interactive triage during rolling deploys. A monitor scan
+    # replays recent rows if the ledger was temporarily unavailable.
+    if not out["items"]:
+        return
+    try:
+        from app.communications import center
+        await center.refresh(db, user["company_id"], user["sub"], 1,
+                             adapter=adapter, rows=out["items"])
+    except Exception:
+        log.warning("Mail action capture incomplete")
+        out["actions_pending"] = True
 
 
 class TriageUpdate(BaseModel):
@@ -449,6 +467,8 @@ async def create_email_draft(body: DraftRequest, user: dict = Depends(_act), db=
     source = None
     if body.triage_id:
         source = _get_owned(db, "email_triage", body.triage_id, company_id)
+    if source and source.get("direction") == "sent":
+        raise HTTPException(422, "Compose a new follow-up to the verified recipient")
     to = (body.to or (source or {}).get("from_email") or "").strip()
     language = body.language or ((source or {}).get("language") if (source or {}).get("language") in ("en", "es") else "en")
     if source:

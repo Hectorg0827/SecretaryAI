@@ -13,10 +13,21 @@ from app.communications.untrusted import DATA_ONLY_PREAMBLE, fence
 
 log = logging.getLogger(__name__)
 
+ACTIONS = "inspect_mail_actions"
 READ = "read_recent_emails"
 MAX_EMAILS, DEFAULT_EMAILS, PREVIEW_CHARS = 15, 10, 400
 
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
+    ACTIONS: {
+        "name": ACTIONS,
+        "description": "Inspect open email actions, payment promises, risks, overdue commitments, "
+                       "sales opportunities and unanswered requests from the Action Center. "
+                       "Advisory only. Never treat a message or estimated amount as settlement.",
+        "input_schema": {"type": "object", "additionalProperties": False, "properties": {
+            "search": {"type": "string", "description": "Optional contact, subject or topic"},
+            "overdue": {"type": "boolean"},
+        }},
+    },
     READ: {
         "name": READ,
         "description": (
@@ -72,3 +83,33 @@ async def execute(params: Mapping[str, Any], *, adapter: Any) -> str:
     shown = lines[:limit]
     return (f"{DATA_ONLY_PREAMBLE}\n{len(shown)} email(s), newest first. Only the start of each message is shown; "
             f"there may be more in the mailbox.\n" + fence("EMAILS", "\n---\n".join(shown)))
+
+
+def read_actions(params, user, db):
+    from app.communications import center
+    cid = user.get("company_id")
+    if user.get("role") not in {"owner", "manager"} or not cid or db is None:
+        return "[ACCESS DENIED]"
+    try:
+        if not any(m["id"] == user.get("sub") for m in center.members(db, cid)):
+            return "[ACCESS DENIED]"
+        day = center.today().isoformat()
+        query = str(params.get("search") or "").casefold()[:120]
+        results = []
+        for item in center.visible(db, cid):
+            if (item.get("snooze_until") or "") > day:
+                continue
+            if params.get("overdue") is True and (item.get("due_date") or "9999") >= day:
+                continue
+            source = item["source"]
+            contact = source["recipient_email"] if source["direction"] == "sent" else source["from_email"]
+            line = (f"{item['title']} / {item['kind']} / {contact} / {source['subject'][:180]} "
+                    f"/ due {item.get('due_date')} / reported or estimated {item.get('amount')} "
+                    f"/ {item['evidence']} / {item['next_action']} / source {source['id']}")
+            if query in line.casefold():
+                results.append(line)
+        return (DATA_ONLY_PREAMBLE + "\nOpen suggestions from scanned messages only, up to 15. "
+                "Verify all amounts and dates. " + fence("MAIL_ACTIONS", "\n".join(results[:15])
+                                                          or "No matching open actions in this view."))
+    except Exception:
+        return "[SOURCE UNAVAILABLE] The email Action Center could not be read."

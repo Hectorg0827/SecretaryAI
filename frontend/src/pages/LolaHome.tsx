@@ -44,6 +44,33 @@ const workspaces = [
   { label: 'home.ws.insights', to: '/insights', roles: ['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks'] },
 ] as const satisfies readonly { label: TranslationKey; to: string; roles: readonly string[]; module?: string }[];
 
+function MailBrief() {
+  const { lang } = useT();
+  const [brief, setBrief] = useState<{ open: number; urgent: number; overdue: number } | null>(null);
+  useEffect(() => {
+    let active = true;
+    async function check() {
+      try {
+        const result = await api.get<NonNullable<typeof brief>>('/api/communications/center/summary');
+        if (active) setBrief(result);
+      } catch {
+        if (active) setBrief(null);
+      }
+    }
+    void check();
+    const timer = window.setInterval(() => void check(), 300000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+  if (!brief?.open) return null;
+  return <Link to="/email" className="lola-home__stat" aria-live="polite">
+    <span className="lola-home__stat-label">{lang === 'es' ? 'Acciones de correo' : 'Email actions'}
+      <LionUIIcon kind="arrow" size={14} /></span>
+    <strong>{brief.open} {lang === 'es' ? 'pendientes' : 'open'}</strong>
+    <span className="lola-home__stat-detail">{brief.urgent} {lang === 'es' ? 'urgentes' : 'high priority'}
+      {' · '}{brief.overdue} {lang === 'es' ? 'vencidas' : 'overdue'}</span>
+  </Link>;
+}
+
 export function LolaHome() {
   const { role, hasPermission, canAccessChat, canApprove } = useAuth();
   const { t, lang } = useT();
@@ -248,6 +275,7 @@ export function LolaHome() {
 
           {(role === 'owner' || role === 'manager') && (
             <section className="grid gap-3 md:grid-cols-2" aria-label="Lola findings and checks">
+              <MailBrief key={userId} />
               <LolaFindings />
               <WhatLolaChecked />
             </section>

@@ -236,6 +236,8 @@ echo '✓ Claim money, status, tenant isolation and grants passed.'
 echo '── validating email triage, attachment extraction and follow-up tables'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221100000_email_communications.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_email_communications.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261228140000_mail_center.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_mail_center.sql
 echo '✓ Email communication tables are server-only, tenant-scoped and non-truncatable.'
 
 echo '── verifying V1–V5 installed baseline without history mutation'

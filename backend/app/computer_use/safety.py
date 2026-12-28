@@ -131,17 +131,10 @@ class ComputerUseSafety:
 
     def check_screenshot_for_pii(self, screenshot_bytes: bytes) -> bytes:
         """
-        Scan a screenshot for PII (credit cards, SSNs, bank accounts).
-        Uses regex on the PNG text chunks and PIL to blur sensitive regions.
-        Returns the (possibly redacted) screenshot bytes.
-
-        Strategy (no Tesseract required):
-        1. Extract any embedded text metadata from the PNG stream with regex.
-        2. If any PII patterns are found, blur the bottom half of the image
-           (where status bars / form fields typically appear) as a conservative
-           but fast redaction that doesn't require a full OCR pass.
-        3. Logs a warning so operators know redaction was applied.
+        Inspect embedded text only. Suppress the entire frame on a match
+        or a scan error. Pixel-level OCR remains a desktop responsibility.
         """
+        from app.computer_use.screenshot_manager import blank_png
         # PII patterns to search for in embedded text metadata
         _PII_RE = [
             re.compile(r"\b(?:\d[ -]?){15,16}\b"),           # Credit / debit card numbers
@@ -158,27 +151,11 @@ class ComputerUseSafety:
             found_pii = any(p.search(text_sample) for p in _PII_RE)
 
             if found_pii:
-                log.warning(
-                    "PII pattern detected in screenshot metadata — applying blur redaction"
-                )
-                from PIL import Image, ImageFilter
-                import io
-
-                img = Image.open(io.BytesIO(screenshot_bytes)).convert("RGB")
-                w, h = img.size
-
-                # Blur the bottom third where sensitive fields commonly appear
-                redact_top = int(h * 0.6)
-                region = img.crop((0, redact_top, w, h))
-                blurred = region.filter(ImageFilter.GaussianBlur(radius=20))
-                img.paste(blurred, (0, redact_top))
-
-                buf = io.BytesIO()
-                img.save(buf, format="PNG")
-                return buf.getvalue()
-
-        except Exception as exc:
-            log.warning("PII check failed (passing through unchanged): %s", exc)
+                log.warning("Sensitive screenshot metadata detected, withholding frame")
+                return blank_png()
+        except Exception:
+            log.warning("Metadata inspection failed, withholding frame")
+            return blank_png()
 
         return screenshot_bytes
 

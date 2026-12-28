@@ -13,7 +13,7 @@ ROW = dict(id="a", company_id="one", kind="invoice", source_id="33", state="acti
 
 def invoice(**overrides):
     return SimpleNamespace(**{**dict(customer_id="c", date="2026-12-01", qb_id="33", total=100,
-                                     status="open", balance=50), **overrides})
+                                     status="open", balance=50, due_date=AT.date().replace(day=27)), **overrides})
 
 
 class Fake:
@@ -133,3 +133,25 @@ class TestAssignments(unittest.TestCase):
         self.assertTrue(a.control(db, "one", "u", "a", a.Control(action="confirm", revision=1)))
         self.assertEqual(db.row["state"], "active")
         self.assertTrue(db.row["next_check"])
+
+    def test_invoice_due_date_and_explicit_promise(self):
+        newer = invoice(due_date=AT.date().replace(year=2027, month=1, day=15))
+        actual = a.evaluate(ROW, newer, AT.date())
+        self.assertEqual((actual["code"], actual["deadline"]), ("waiting", "2027-01-15"))
+        promised = dict(ROW, source_context=dict(ROW["source_context"], promised_on="2026-12-27"))
+        self.assertEqual(a.evaluate(promised, newer, AT.date())["code"], "overdue")
+        self.assertEqual(a.evaluate(ROW, invoice(due_date=None), AT.date())["code"], "review")
+
+    def test_open_monitors_paginate_independently_of_archive(self):
+        from unittest.mock import Mock
+        db = Mock()
+        query = db.table.return_value.select.return_value.eq.return_value
+        ordered = query.in_.return_value.order.return_value.order.return_value
+        ordered.range.return_value.execute.side_effect = [
+            SimpleNamespace(data=[{"state":"active"}] * 200),
+            SimpleNamespace(data=[{"state":"paused"}])]
+        ordered.limit.return_value.execute.return_value.data = [{"state":"closed"}] * 500
+        rows = a.rows(db, "one")
+        self.assertEqual(len(rows), 701)
+        self.assertEqual(rows[200]["state"], "paused")
+        self.assertEqual(query.in_.call_args_list[0].args[1], ["proposed", "active", "paused"])

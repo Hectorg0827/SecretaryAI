@@ -447,3 +447,12 @@ Only run Part E **after Part D prints `RESULT: GREEN`**, because `https://api.<y
 3. **[You]** Click **Edit** on the draft → scroll down → click **Publish release** *(publishing freezes the files permanently)*.
 4. **[You]** Open the public release page in an incognito window (signed out of GitHub) and download one installer (**Launch Check 2**).
 5. **[Both]** Install on a clean Windows PC and a clean Mac, record your screen confirming zero security warnings, open the app, and sign in (**Launch Checks 3, 4, and 12**).
+
+## Lola assignment staging checks
+
+After independent staging approval, apply the assignment migration once after the supplier and goal migrations. Deploy the web and API from the same reviewed revision. Use a dedicated Railway cron service rooted at `/backend` with the backend dependencies, the isolated snapshot sandbox settings and `LOLA_STAGING_ASSIGNMENTS=enabled`. Run `python -m tasks.staging_lola_assignments` every 15 minutes (`*/15 * * * *` UTC), restart policy Never. Keep the dashboard worker and snapshot job separate. Leave the general Beat schedule disabled in staging.
+
+1. Confirm the service uses the allowlisted staging project, database, sandbox company and Redis instance. Keep all outbound actions disabled. Check the deployment SHA on each service.
+2. Confirm a proposed investigation on Home. Verify the next run writes dated evidence, that a repeated proposal leaves one open plan, and that pause prevents further checks. Test the partial-data branch with one missing measurement alongside a known risk.
+3. Use only synthetic settlement documents. A wrong, missing or conflicting claim reference must never enable assignment approval. A single matching document may be confirmed once. Verify the audit record and replay rejection. Verify a second user cannot read personal defaults.
+4. Disable the dedicated cron to stop the pilot. Revert the web and API together and retain assignment history. Keep staging results separate from production approval.

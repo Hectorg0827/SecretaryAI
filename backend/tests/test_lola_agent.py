@@ -67,12 +67,63 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         from app.bill_backs import service
         claim = dict(status="sent", sent_on="2026-12-01", claimed_amount=100, received_amount=0,
                      supplier_ref="Test Supplier", settlement_method="credit", claim_number="BB-00000012")
-        doc = dict(id="VC1", amount=100, supplier="Test Supplier", kind="credit", date="2026-12-03", reference="CM9")
+        doc = dict(id="VC1", amount=100, supplier="Test Supplier", kind="credit", date="2026-12-03", reference="CM9", memo="BB-00000012")
         adapter = Mock()
         with patch.object(service, "settlements", return_value=[]):
             for docs, ok in [([doc], True), ([doc, dict(doc,id="VC2")], False), ([],False),
                              ([dict(doc, supplier="Other", memo="BB-00000012")],False),
+                             ([dict(doc, memo="")],False),
+                             ([dict(doc, memo="BB-00000099")],False),
+                             ([dict(doc, memo="BB-00000012 and BB-00000099")],False),
+                             ([dict(doc, reference="BB-00000099")],False),
+                             ([dict(doc, memo="BB-000000123")],False),
                              ([dict(doc, amount=90)],False), ([dict(doc, kind="check")],False)]:
                 adapter.get_supplier_money_received = AsyncMock(return_value=docs)
                 match = await agent.settlement_match(None, "c", adapter, claim, AT.date())
                 self.assertEqual(bool(match), ok)
+
+    async def test_partial_risk_still_triggers_follow_up(self):
+        from types import SimpleNamespace
+        adapter = Mock()
+        adapter.get_open_invoice_summaries = AsyncMock(return_value=[
+            SimpleNamespace(due_date=None),
+            SimpleNamespace(due_date=AT.date().replace(day=1), balance=10, customer_name="Late")])
+        adapter.get_inventory_merged = AsyncMock(return_value=[
+            dict(product_name="Sold out", total_qty=0, weekly_sell_rate_observed=True, weekly_sell_rate=2),
+            dict(product_name="New", total_qty=4)])
+        overdue = await agent.delegate(agent.Step(specialist="collections"), [], None, "co", adapter, AT)
+        stock = await agent.delegate(agent.Step(specialist="inventory", after=1, when="risk"),
+                                     [overdue], None, "co", adapter, AT)
+        for outcome in (overdue, stock):
+            self.assertEqual((outcome["count"], outcome["unknown"], outcome["status"]), (1,1,"risk"))
+        uncertain = await agent.delegate(agent.Step(specialist="collections", threshold=2), [], None, "co", adapter, AT)
+        self.assertEqual(uncertain["status"], "partial")
+        clear = await agent.delegate(agent.Step(specialist="inventory", after=1, when="clear"),
+                                    [uncertain], None, "co", adapter, AT)
+        self.assertEqual(clear["status"], "blocked")
+
+    async def test_scheduled_goal_never_reads_future_invoice(self):
+        from app.leadership import goals
+        goal = dict(id="test", status="active", period_start="2027-01-01", deadline="2027-03-31",
+                    metric="net_sales", target_value="100")
+        adapter = AsyncMock()
+        p, = await goals.progress_for_goals([goal], adapter=adapter, db=None, company_id="co", today=AT.date())
+        adapter.get_sales_report_inputs.assert_not_awaited()
+        inputs = goals.SalesInputs(invoices=[dict(qb_id="1", date="2027-01-01", status="open",
+                    customer_id="1", line_items=[dict(amount="100", quantity="10")])],
+                    items={}, brand_overrides={}, customer_states={}, as_of=AT.isoformat())
+        self.assertEqual(goals.compute_goal_progress(goal, inputs, today=AT.date())["state"], "scheduled")
+        finding = agent.store.evaluate({"kind":"goal"}, p, AT.date())
+        checkpoint = agent.store.checkpoint({"cadence_hours":24}, finding, AT)
+        self.assertEqual((checkpoint["state"], checkpoint["next_check"]), ("active", "2027-01-01T00:00:00+00:00"))
+
+    def test_duplicate_plan_uses_same_atomic_key(self):
+        db = Mock()
+        for objective in ("Watch sales risk", "Review sales again"):
+            agent.propose(db,"one","leader",agent.Investigation(**dict(PLAN,objective=objective,cadence_hours=24)))
+        writes = db.table.return_value.insert.call_args_list
+        self.assertEqual(writes[0].args[0]["source_id"], writes[1].args[0]["source_id"])
+        error = RuntimeError("duplicate")
+        error.code = "23505"
+        db.table.return_value.insert.return_value.execute.side_effect = error
+        self.assertFalse(agent.propose(db,"one","leader",agent.Investigation(**PLAN,cadence_hours=24)))

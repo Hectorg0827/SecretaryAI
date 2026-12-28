@@ -33,9 +33,23 @@ def rows(db, company, *, due=None):
     query = db.table(TABLE).select("*").eq("company_id", company)
     if due:
         query = query.eq("state", "active").lte("next_check", due.isoformat()).order("next_check").limit(50)
-    else:
-        query = query.order("created_at", desc=True).limit(500)
-    return query.execute().data or []
+        return query.execute().data or []
+
+    # Archive volume must never hide a monitor that is still running.
+    current = []
+    while True:
+        page = (db.table(TABLE).select("*").eq("company_id", company)
+                .in_("state", ["proposed", "active", "paused"])
+                .order("created_at", desc=True).order("id")
+                .range(len(current), len(current) + 199).execute().data or [])
+        if not page:
+            break
+        current.extend(page)
+        if len(page) < 200:
+            break
+    archive = (query.in_("state", ["verified", "closed"]).order("created_at", desc=True)
+               .order("id").limit(500).execute().data or [])
+    return current + archive
 
 
 def update(db, company, row, changes, event, at):
@@ -91,6 +105,7 @@ def save_assignment(db, company, actor, body, entry, *, proposed=False):
         entry.update(state="proposed", next_check=None)
     if body.kind == "invoice" and body.due_on:
         entry["due_on"] = body.due_on.isoformat()
+        entry["source_context"] = dict(entry["source_context"], promised_on=entry["due_on"])
     entry.update(mode=body.mode, note=body.note.strip(), company_id=company, created_by=actor, kind=body.kind, cadence_hours=body.cadence_hours,
                  history=[dict(action="proposed" if proposed else "created", actor=actor, at=now().isoformat())])
     return db.table(TABLE).insert(entry).execute().data[0]
@@ -110,6 +125,8 @@ def evaluate(row, record, today):
     kind = row["kind"]
     if kind == "goal":
         p = record
+        if p.get("state") == "scheduled":
+            return dict(code="scheduled", attention=False, starts=p["window"]["start"])
         if p.get("state") == "unavailable":
             return dict(code="unavailable", attention=True)
         quality = p.get("quality") or {}
@@ -137,9 +154,15 @@ def evaluate(row, record, today):
                 or money(record.total) <= 0):
             return dict(code="review", attention=True)
         balance = money(record.balance)
-        evidence = dict(actual=str(balance), unit=getattr(record, "currency", None), deadline=row.get("due_on"))
+        promised = row["source_context"].get("promised_on")
+        terms = getattr(record, "due_date", None)
+        evidence = dict(actual=str(balance), unit=getattr(record, "currency", None),
+                        deadline=promised or (terms.isoformat() if terms else None),
+                        promised_on=promised)
         if balance == 0:
             return dict(code="zero_balance", attention=False, **evidence)
+        if not evidence["deadline"]:
+            return dict(code="review", attention=True, **evidence)
     late = bool(evidence["deadline"] and date.fromisoformat(evidence["deadline"]) < today)
     return dict(code="overdue" if late else "waiting", attention=late, **evidence)
 
@@ -152,6 +175,8 @@ def checkpoint(row, finding, at):
     if finding["code"] == "unavailable":
         hours = 6
     next_at = at + timedelta(hours=hours)
+    if finding.get("starts"):
+        next_at = datetime.fromisoformat(finding["starts"]).replace(tzinfo=timezone.utc)
     if finding.get("deadline"):
         boundary = datetime.fromisoformat(finding["deadline"]).replace(tzinfo=timezone.utc) + timedelta(days=1)
         if at < boundary < next_at:
@@ -192,7 +217,7 @@ async def run_due(db, company, adapter_factory):
             return cache["goals"].get(key)
         day = date.fromisoformat(row["source_context"]["day"])
         if day not in cache:
-            cache[day] = await adapter.get_invoices_between(day, day)
+            cache[day] = await adapter.get_invoice_summaries_between(day, day)
         matches = [inv for inv in cache[day] if str(inv.qb_id) == key]
         return matches[0] if len(matches) == 1 else None
 

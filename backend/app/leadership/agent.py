@@ -7,7 +7,8 @@ import asyncio
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
-from uuid import uuid4
+import hashlib
+import json
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -77,13 +78,22 @@ class Investigation(Strict):
 
 def propose(db, company, actor, body):
     p = preferences(db, company, actor) if body.cadence_hours is None else None
-    key = str(uuid4())
     plan = body.model_copy(update={"cadence_hours": body.cadence_hours or (p.cadence_hours if p else 24)})
+    # Objective wording varies between chat turns. Only the ordered checks and
+    # schedule determine what will actually run. The open-source index is atomic.
+    spec = plan.model_dump(exclude={"objective"})
+    key = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
     entry = dict(company_id=company, created_by=actor, kind="investigation", source_id=key,
                  title=plan.objective, state="proposed", mode="recommend", next_check=None,
                  source_context={"plan": plan.model_dump()}, cadence_hours=plan.cadence_hours,
                  history=[dict(action="proposed", actor=actor, at=store.now().isoformat())])
-    db.table(store.TABLE).insert(entry).execute()
+    try:
+        db.table(store.TABLE).insert(entry).execute()
+    except Exception as exc:
+        if getattr(exc, "code", None) == "23505":
+            return False
+        raise
+    return True
 
 
 def result(names):
@@ -95,7 +105,7 @@ async def sales(db, cid, adapter, today):
     """Customers invoiced in the previous 30 complete days but absent in the latest 30."""
     from app.api.chat import _validated_account_rows
     start = today - timedelta(days=60)
-    invoices = await adapter.get_invoices_between(start, today - timedelta(days=1))
+    invoices = await adapter.get_invoice_summaries_between(start, today - timedelta(days=1))
     customers = await adapter.get_all_customers()
     if not customers or invoices is None:
         raise ValueError
@@ -108,20 +118,37 @@ async def sales(db, cid, adapter, today):
 
 async def collections(db, cid, adapter, today):
     invoices = await adapter.get_open_invoice_summaries()
-    if any(not i.due_date for i in invoices):
-        raise ValueError
-    return result([i.customer_name for i in invoices if i.due_date < today and store.money(i.balance) > 0])
+    names = []
+    unknown = 0
+    for invoice in invoices:
+        try:
+            if not invoice.due_date:
+                unknown += 1
+            elif invoice.due_date < today and store.money(invoice.balance) > 0:
+                names.append(invoice.customer_name)
+        except (ValueError, ArithmeticError, AttributeError, TypeError):
+            unknown += 1
+    return dict(result(names), unknown=unknown)
 
 
 async def inventory(db, cid, adapter, today):
     from app.api.chat import _qty_to_status
+    from fastapi import HTTPException
     items = await adapter.get_inventory_merged()
     if not items:
         raise ValueError
-    statuses = [(_qty_to_status(i), i["product_name"]) for i in items]
-    if any(s == "unassessed" for s, _ in statuses):
-        raise ValueError
-    return result([name for s, name in statuses if s in ("out_of_stock", "critical", "low")])
+    names = []
+    unknown = 0
+    for item in items:
+        try:
+            status = _qty_to_status(item)
+            if status in ("out_of_stock", "critical", "low"):
+                names.append(item["product_name"])
+            elif status != "healthy":
+                unknown += 1
+        except (ValueError, HTTPException, KeyError, AttributeError, TypeError):
+            unknown += 1
+    return dict(result(names), unknown=unknown)
 
 
 async def claims(db, cid, adapter, today):
@@ -153,13 +180,14 @@ async def delegate(step, prior, db, cid, adapter, at):
     unit = step.specialist
     if step.after:
         parent = prior[step.after - 1]["status"]
-        if parent in ("blocked", "unavailable"):
+        if parent in ("blocked", "unavailable", "partial"):
             return dict(specialist=unit, status="blocked")
         if parent == "skipped" or step.when not in ("always", parent):
             return dict(specialist=unit, status="skipped")
     try:
         evidence = await asyncio.wait_for(SPECIALISTS[unit](db, cid, adapter, at.date()), timeout=60)
-        return dict(specialist=unit, status="risk" if evidence["count"] >= step.threshold else "clear",
+        status = "partial" if evidence.get("unknown") else "clear"
+        return dict(specialist=unit, status="risk" if evidence["count"] >= step.threshold else status,
                     at=at.isoformat(), **evidence)
     except Exception:
         return dict(specialist=unit, status="unavailable")
@@ -188,11 +216,12 @@ async def investigate(db, cid, row, adapter, at, paused):
     last = {item["specialist"]: item for item in row.get("finding", {}).get("evidence", [])}
     for item in prior:
         old = last.get(item["specialist"], {})
-        if "count" in item and "count" in old:
+        if "count" in item and "count" in old and not (old.get("unknown") or item.get("unknown")):
             item["change"] = item["count"] - old["count"]
-    incomplete = any(r["status"] in ("blocked", "unavailable") for r in prior)
+    incomplete = any(r["status"] in ("blocked", "unavailable", "partial") or r.get("unknown") for r in prior)
+    partial = incomplete and any("count" in r for r in prior)
     risks = [r["specialist"] for r in prior if r["status"] == "risk"]
-    finding = dict(code="unavailable" if incomplete else "exceptions" if risks else "below_threshold",
+    finding = dict(code="partial" if partial else "unavailable" if incomplete else "exceptions" if risks else "below_threshold",
                    attention=incomplete or bool(risks), evidence=prior,
                    step={"sales": "recover", "inventory": "restock", "collections": "collect",
                          "claims": "supplier", "goals": "review_goals"}[risks[0]]
@@ -224,6 +253,9 @@ async def settlement_match(db, cid, adapter, claim, today):
     if len(docs) != 1:
         return None
     doc = docs[0]
+    # Supplier and amount alone cannot distinguish simultaneous same-value claims.
+    if core.claim_references(doc) != {claim["claim_number"]}:
+        return None
     if (not m["id"] or m["kind"] != claim["settlement_method"] or store.money(m["amount"]) != remaining
             or store.money(doc["amount"]) != remaining or not sent <= core.day(m["date"]) <= today
             or core.key(doc.get("supplier")) != core.key(claim["supplier_ref"])):

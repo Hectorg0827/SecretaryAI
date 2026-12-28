@@ -55,7 +55,7 @@ export function PersonalDefaults({ onCadence }: { onCadence: (hours: number) => 
 }
 
 type Step = { specialist: string; threshold: number; when: string; after?: number };
-type Evidence = { specialist: string; status: string; count?: number; change?: number; examples?: string[]; at?: string };
+type Evidence = { unknown?: number; specialist: string; status: string; count?: number; change?: number; examples?: string[]; at?: string };
 export type Context = { plan?: { steps: Step[] }; results?: Evidence[] };
 export type Findings = { evidence?: Evidence[]; match?: { method: string; amount: string; supplier: string; reference: string;
   claim_number: string; received_on: string; quickbooks_id: string } };
@@ -71,6 +71,7 @@ export function PlanReview({ context, finding, approve, busy }: {
     collections: t('Overdue invoices','Facturas vencidas'), claims: t('Late supplier claims','Reclamaciones vencidas'),
     goals: t('Sales goals behind or blocked','Metas de ventas atrasadas o bloqueadas'),
     risk: t('Threshold reached','Umbral alcanzado'), clear:t('Below threshold','Por debajo del umbral'),
+    partial: t('Incomplete data','Datos parciales'),
     skipped:t('Condition not met','Condición no cumplida'), unavailable:t('Unavailable','No disponible'),
     blocked:t('Waiting for data','En espera de datos'), always:t('After completion','Al completar'),
     credit:t('Credit','Crédito'),check:t('Check','Cheque'),
@@ -86,6 +87,7 @@ export function PlanReview({ context, finding, approve, busy }: {
         return <li key={step.specialist}>{labels[step.specialist]} ≥ {step.threshold}
           {step.after && <span> · {t('Step','Paso')} {step.after} · {labels[step.when]}</span>}
           {result && <div className="break-words font-medium">{labels[result.status]} {result.count}
+            {!!result.unknown && <span> · {result.unknown} {t('not assessed','sin evaluar')}</span>}
             {result.change != null && <span> ({result.change > 0 ? '+' : ''}{result.change} {t('since last check','desde la última revisión')})</span>}
             {' '}{result.examples?.join(' · ')}</div>}
         </li>;

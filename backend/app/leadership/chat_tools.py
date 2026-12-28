@@ -171,7 +171,8 @@ async def execute(name: str, params: Mapping[str, Any], *, user: dict, db, adapt
     if name == "propose_investigation":
         from app.leadership import agent
         try:
-            agent.propose(db, company_id, user_id, agent.Investigation.model_validate(params))
+            if not agent.propose(db, company_id, user_id, agent.Investigation.model_validate(params)):
+                return "The same checks and schedule already exist. Review the existing assignment on Home."
         except Exception:
             return "Plan not confirmed. Check the scope, dependencies and availability on Home."
         return "Shared plan proposed. Explain the steps and ask a leader to confirm on Home. Monitoring has not started."

@@ -253,6 +253,12 @@ class UnifiedDataAdapter:
             raise QuickBooksNotConnected()
         date_to = date.today()
         date_from = date_to - timedelta(days=days)
+        return await self.get_invoice_summaries_between(date_from, date_to)
+
+    async def get_invoice_summaries_between(self, date_from: date, date_to: date) -> list[Invoice]:
+        """Use the same validated headers for selection and follow-up checks."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
         if isinstance(self._qb, QBOnlineAdapter):
             return await self._qb.get_invoice_summaries(date_from, date_to)
         return await self._qb.get_invoices(date_from, date_to)

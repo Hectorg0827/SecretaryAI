@@ -5,7 +5,7 @@ import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 
 type Source = { source_id: string; title: string; due_on?: string };
-type Finding = Findings & { step?: string; code?: string; attention?: boolean; actual?: string; target?: string; unit?: string; deadline?: string; blockers?: number };
+type Finding = Findings & { starts?: string; promised_on?: string; step?: string; code?: string; attention?: boolean; actual?: string; target?: string; unit?: string; deadline?: string; blockers?: number };
 type Watch = Source & {
   source_context?: Context;
   id: string; mode: string; note: string; kind: string; state: string; revision: number; cadence_hours: number;
@@ -53,6 +53,7 @@ export function LolaAssignments() {
     verified: t('Verified', 'Verificado'), created: t('Created', 'Creada'),
     pause: t('Pause', 'Pausar'), resume: t('Resume', 'Reanudar'), close: t('Close', 'Cerrar'),
     check: t('Queue check', 'Solicitar revisión'), waiting: t('Pending', 'Pendiente'),
+    scheduled: t('Scheduled','Programada'), partial: t('Incomplete data','Datos parciales'),
     overdue: t('Past due', 'Vencido'), review: t('Check source', 'Revisar fuente'),
     unavailable: t('Source unavailable', 'Fuente no disponible'), achieved: t('Target reached', 'Meta alcanzada'),
     reimbursed: t('Full settlement recorded', 'Liquidación completa registrada'),
@@ -101,10 +102,10 @@ export function LolaAssignments() {
     finally { setBusy(false); setRefresh(n => n + 1); }
   }
   const time = (value: string) => new Date(value).toLocaleString(lang === 'es' ? 'es-US' : 'en-US',
-    { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const status = (f: Finding) => [
     f.code && labels[f.code], f.actual != null && [f.actual, f.target && '/ ' + f.target, f.unit].filter(Boolean).join(' '),
-    f.deadline, f.blockers ? t('Blockers ', 'Bloqueos ') + f.blockers : '',
+    f.starts, f.promised_on ? t('Promised ', 'Promesa ') + f.promised_on : f.deadline, f.blockers ? t('Blockers ', 'Bloqueos ') + f.blockers : '',
   ].filter(Boolean).join(' · ');
   const open = items.filter(r => ['proposed', 'active', 'paused'].includes(r.state));
   const urgent = (r: Watch) => r.state === 'proposed' || r.state === 'active' && (r.finding.attention ||
@@ -116,8 +117,8 @@ export function LolaAssignments() {
       <h2 className="text-lg font-semibold">{t('Lola assignments', 'Asignaciones de Lola')} · {open.length}</h2>
       <button className={button} onClick={() => setArchive(!archive)}>{archive ? t('Current', 'Actuales') : t('History', 'Historial')}</button>
     </div>
-    <p className="my-2 text-sm text-slate-600">{t('Shared by owners and managers. Read-only checks, no messages or postings. Dates use UTC.',
-      'Compartido entre dueños y gerentes. Solo lectura, sin envíos ni registros contables. Fechas en UTC.')}</p>
+    <p className="my-2 text-sm text-slate-600">{t('Owners and managers share these checks. Recording a supplier settlement in Lion BI requires approval. Times are UTC.',
+      'Seguimiento compartido entre dueños y gerentes. Registrar un pago de proveedor en Lion BI requiere aprobación. Horario UTC.')}</p>
     {error && <p role="alert">{t('Could not complete request. Check the connection or refresh.', 'No se pudo completar la solicitud. Revise la conexión o actualice.')}
       <button className={button} onClick={() => { setError(false); setRefresh(n => n + 1); setKind(''); setSources([]); }}>{t('Refresh','Actualizar')}</button></p>}
     <PersonalDefaults onCadence={setHours} />
@@ -147,6 +148,7 @@ export function LolaAssignments() {
         <button disabled={busy} className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">{t('Start monitoring', 'Iniciar seguimiento')}</button>
       </>)}
     </form>}
+    {archive && visible.length === 500 && <p>{t('Showing the 500 most recent archived assignments.', 'Se muestran las 500 asignaciones archivadas más recientes.')}</p>}
     {visible.map(r => <details key={r.id} className="border-t border-slate-200 py-3">
       <summary className="cursor-pointer break-words">
         <strong>{r.title}</strong> · {labels[r.state]}

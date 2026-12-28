@@ -25,7 +25,7 @@ async def rep_scorecards(
 ):
     """Owners/managers see every rep; a sales rep sees only their own card."""
     check_period(start, end)
-    lines, quality = await load_sales_lines(adapter, db, user, start, end)
+    lines, quality = await load_sales_lines(adapter, db, user, start, end, net=True)
     result = scorecards.rep_scorecards(
         lines, start, end, reactivation_gap_days=reactivation_gap_days,
         lookback_start=date.fromisoformat(quality["lookback_start"]),
@@ -41,7 +41,7 @@ async def sales_by(
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     check_period(start, end)
-    lines, quality = await load_sales_lines(adapter, db, user, start, end)
+    lines, quality = await load_sales_lines(adapter, db, user, start, end, net=True)
     try:
         result = scorecards.sales_report(lines, start, end, group_by)
     except ValueError as exc:

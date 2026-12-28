@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BLANK, EMPTY_FILTERS, NO_BRAND, NO_REP, drillGroup, groupRows, highlights, presetRange, rowView, toCsv, trend,
+  BLANK, EMPTY_FILTERS, NO_BRAND, NO_REP, OTHER, OTHER_AMOUNTS, drillGroup, groupRows, highlights, presetRange, rowView, toCsv, trend,
   type Fact, type ReportData,
 } from './salesReport';
 
@@ -134,5 +134,39 @@ describe('toCsv', () => {
     const line = csv.split('\n')[1];
     expect(line.startsWith(`"'=HYPERLINK(""bad"")"`)).toBe(true);
     expect(line).toContain(',-12.00,-92.3,');
+  });
+});
+
+describe('credits and refunds', () => {
+  const withCredits: ReportData = {
+    ...data,
+    products: [...data.products, { id: OTHER, name: 'x', sku: '', brand: '', brand_source: 'other', auto_brand: null }],
+    facts: [
+      ...data.facts,
+      [0, -1, 0, 0, 1, -4000, -1],   // C1 returned one A
+      [0, 0, 0, 2, 1, -500, 0],      // and had 5.00 off the whole invoice
+      [0, -1, 2, 1, 0, -700, 0],     // C3 only got a credit this year
+    ],
+  };
+
+  it('lower sales and quantity but are not orders', () => {
+    const rows = groupRows(withCredits, 'customer', EMPTY_FILTERS);
+    expect(rows.find((r) => r.key === 'C1')).toMatchObject({ sales: 105, qty: 2, orders: 1 });
+    const h = highlights(withCredits, EMPTY_FILTERS);
+    expect(h).toMatchObject({ sales: 128, orders: 2, customers: 2, avgOrder: 64 });
+  });
+
+  it('a customer with only a credit has stopped buying', () => {
+    const corner = groupRows(withCredits, 'customer', EMPTY_FILTERS).find((r) => r.key === 'C3')!;
+    expect(rowView(corner)).toBe('stopped');
+    expect(highlights(withCredits, EMPTY_FILTERS).lostCustomers).toEqual(['Corner Store']);
+  });
+
+  it('keeps whole-invoice discounts apart from products that lack a brand', () => {
+    const rows = groupRows(withCredits, 'brand', EMPTY_FILTERS);
+    expect(rows.find((r) => r.key === OTHER)).toMatchObject({ label: OTHER_AMOUNTS, sales: -5 });
+    expect(rows.find((r) => r.label === NO_BRAND)!.sales).toBe(43);
+    expect(groupRows(withCredits, 'customer', { ...EMPTY_FILTERS, brand: OTHER }).map((r) => r.sales)).toEqual([-5]);
+    expect(rows.reduce((t, r) => t + r.sales, 0)).toBe(highlights(withCredits, EMPTY_FILTERS).sales);
   });
 });

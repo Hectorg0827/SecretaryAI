@@ -21,6 +21,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Iterable, Mapping, Optional
 
+from app.intelligence.net_sales import OTHER_ITEM_ID, OTHER_ITEM_NAME
+
 from .common import as_date, clean, dec, field
 
 EXCLUDED_STATUSES = frozenset({
@@ -46,6 +48,7 @@ class SalesLine:
     qty: Optional[Decimal]
     revenue: Decimal
     cost: Optional[Decimal]   # extended cost (unit cost x qty) or None
+    is_order: bool = True     # False for a credit memo or refund
 
     @property
     def margin(self) -> Optional[Decimal]:
@@ -106,7 +109,8 @@ def build_sales_lines(
             quality["invoices_duplicate"] += 1
             continue
         seen.add(invoice_id)
-        quality["invoices_used"] += 1
+        is_order = bool(field(invoice, "is_order", True))
+        quality["invoices_used"] += is_order
         acct = accounts.get(account_id, {})
         assigned = acct.get("assigned_rep_id") or ""
         invoice_rep = clean(field(invoice, "sales_rep"), 80)
@@ -131,9 +135,13 @@ def build_sales_lines(
             qty = dec(raw.get("quantity"))
             info = items.get(item_id) or {}
             brand = clean(brand_overrides.get(item_id) or info.get("brand"), 80)
+            if item_id == OTHER_ITEM_ID:
+                brand = OTHER_ITEM_NAME  # its own row, not a product that lacks a brand
             category = clean(info.get("category"), 80) or brand
             unit_cost = unit_costs.get(item_id)
             cost = unit_cost * qty if (unit_cost is not None and unit_cost > 0 and qty is not None) else None
+            if qty is None and amount < 0 and (item_id == OTHER_ITEM_ID or not is_order):
+                cost = Decimal("0")  # money off, not goods coming back
             if cost is None:
                 quality["lines_without_cost"] += 1
             if not rep_key:
@@ -146,7 +154,7 @@ def build_sales_lines(
                 invoice_id=invoice_id, day=day, account_id=account_id, account_name=name,
                 rep_key=rep_key, rep_label=rep_label, territory=territory, state=state,
                 item_id=item_id, item_name=clean(raw.get("name") or info.get("name"), 120) or item_id,
-                brand=brand, category=category, qty=qty, revenue=amount, cost=cost,
+                brand=brand, category=category, qty=qty, revenue=amount, cost=cost, is_order=is_order,
             ))
     return lines, quality
 

@@ -132,7 +132,7 @@ export function useConfirmedWrite<T>() {
 }
 
 export const BUTTON_PRIMARY =
-  'bg-slate-800 text-white rounded-lg px-3 py-2 text-sm font-medium hover:bg-slate-700 disabled:opacity-50';
+  'bg-blue-600 text-white rounded-lg px-3 py-2 text-sm font-medium hover:bg-blue-700 disabled:opacity-50';
 export const BUTTON_SECONDARY =
   'border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 bg-white hover:bg-slate-50 disabled:opacity-50';
 export const INPUT =

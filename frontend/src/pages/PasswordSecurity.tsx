@@ -6,9 +6,9 @@ import { LanguageSwitcher } from '../components/i18n/LanguageSwitcher';
 
 function RecoveryShell({ title, children }: { title: string; children: ReactNode }) {
   const { t } = useT();
-  return <main className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
-    <section className="w-full max-w-md rounded-2xl bg-white p-7 shadow-xl space-y-5">
-      <div className="flex justify-end"><LanguageSwitcher signedIn={false} tone="light" /></div>
+  return <main className="min-h-screen bg-canvas flex items-center justify-center p-4">
+    <section className="w-full max-w-md rounded-2xl border border-line bg-white p-7 space-y-5">
+      <div className="flex justify-end"><LanguageSwitcher signedIn={false} /></div>
       <h1 className="text-2xl font-bold">{title}</h1>{children}
       <Link to="/login" className="block text-sm text-blue-700">{t('pw.back')}</Link>
     </section>

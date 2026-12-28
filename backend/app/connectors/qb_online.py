@@ -582,8 +582,36 @@ class QBOnlineAdapter(QuickBooksAdapter):
         raw = await self._query_all("Invoice", "Balance > '0'")
         return [self._normalize_invoice_summary(i) for i in raw]
 
+    @staticmethod
+    def _product_lines(raw: dict) -> list[dict]:
+        """Products on a receipt, credit memo or refund.
+
+        The document total is what counts. A line that cannot be read is left
+        out here and stays in the total as an "other amount".
+        """
+        lines = [line for line in raw.get("Line") or [] if isinstance(line, dict)]
+        for bundle in [line for line in lines if line.get("DetailType") == "GroupLineDetail"]:
+            inside = (bundle.get("GroupLineDetail") or {}).get("Line") or []
+            lines.extend(line for line in inside if isinstance(line, dict))
+        result = []
+        for line in lines:
+            detail = line.get("SalesItemLineDetail")
+            ref = detail.get("ItemRef") if isinstance(detail, dict) else None
+            item_id = str(ref.get("value") or "") if isinstance(ref, dict) else ""
+            if not item_id or item_id == "SHIPPING_ITEM_ID":
+                continue
+            try:
+                result.append({
+                    "item_id": item_id, "name": ref.get("name") or "",
+                    "quantity": optional_decimal_field(detail.get("Qty"), "QBO line Qty"),
+                    "amount": decimal_field(line.get("Amount"), "QBO line Amount", signed=True),
+                })
+            except ValueError:
+                continue
+        return result
+
     async def _money_documents(self, entity: str, date_from: date, date_to: date) -> list[dict]:
-        """Headers of sales receipts, credit memos or refunds, as positive totals."""
+        """Sales receipts, credit memos or refunds, as positive totals, with product lines."""
         raw = await self._query_all(
             entity, f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'")
         result = []
@@ -594,6 +622,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 "id": str(item["Id"]), "txn_date": item.get("TxnDate"), "customer_id": customer_id,
                 "customer_name": customer_name, "total": total,
                 "status": self._invoice_status(item, total, Decimal("0")), **self._tax_and_rate(item),
+                "sales_rep": _invoice_sales_rep(item), "line_items": self._product_lines(item),
             })
         return result
 

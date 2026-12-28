@@ -157,21 +157,21 @@ function InstallGuide({ secret }: { secret: string }) {
   };
 
   return (
-    <div className="bg-slate-900 text-slate-100 rounded-xl p-5 space-y-4">
+    <div className="rounded-xl border border-line bg-white p-5 text-ink space-y-4">
       <h3 className="text-sm font-semibold">One-time connector installation secret</h3>
-      <p className="text-xs text-slate-300">
+      <p className="text-xs text-muted">
         This secret is shown only for this setup session. Copy it to an approved secure location.
         Do not share it in support tickets, screenshots, chat, or email.
       </p>
       <div className="flex flex-wrap gap-3 items-center">
         <input aria-label="Hidden one-time install secret" type="password" value={secret} readOnly
-          className="min-w-0 flex-1 px-3 py-2 rounded border border-slate-600 bg-slate-800 font-mono text-sm" />
+          className="min-w-0 flex-1 px-3 py-2 rounded border border-line-strong bg-canvas font-mono text-sm" />
         <button type="button" onClick={copy}
-          className="inline-flex gap-2 items-center rounded bg-blue-600 px-3 py-2 text-xs font-medium hover:bg-blue-500">
+          className="inline-flex gap-2 items-center rounded bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700">
           {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy secret'}
         </button>
       </div>
-      <p className="text-xs text-amber-200" role="status">
+      <p className="text-xs text-amber-800" role="status">
         Connector package distribution and signed installer instructions are not yet verified.
         Do not install an unverified package or start a production sync from this screen.
       </p>

@@ -100,7 +100,7 @@ function navigateTo(url: string) {
 }
 
 const BUTTON_PRIMARY =
-  'inline-flex items-center gap-1.5 bg-slate-800 text-white rounded-lg px-3 py-2 text-sm font-medium hover:bg-slate-700 disabled:opacity-50';
+  'inline-flex items-center gap-1.5 bg-blue-600 text-white rounded-lg px-3 py-2 text-sm font-medium hover:bg-blue-700 disabled:opacity-50';
 const BUTTON_SECONDARY =
   'inline-flex items-center gap-1.5 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 bg-white hover:bg-slate-50 disabled:opacity-50';
 
@@ -169,7 +169,7 @@ function PlanPicker({ redirect }: { redirect: (url: string) => void }) {
             {(['monthly', 'yearly'] as const).map((value) => (
               <button key={value} type="button" role="radio" aria-checked={period === value} disabled={busy}
                 onClick={() => setPeriod(value)}
-                className={`px-3 py-1.5 rounded-md ${period === value ? 'bg-slate-800 text-white' : 'text-slate-700'}`}>
+                className={`px-3 py-1.5 rounded-md ${period === value ? 'bg-blue-600 text-white' : 'text-slate-700'}`}>
                 {value === 'monthly' ? tl('Pay monthly', 'Pago mensual') : tl('Pay yearly', 'Pago anual')}
               </button>
             ))}

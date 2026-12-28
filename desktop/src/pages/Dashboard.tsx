@@ -142,7 +142,7 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
         {state === 'error' && (
           <div style={s.errorBox}>
             <div style={{ fontWeight: 600, marginBottom: 6 }}>{t('dash.cantLoad')}</div>
-            <div style={{ fontSize: 13, color: '#fecaca' }}>{error}</div>
+            <div style={{ fontSize: 13, color: '#b42318' }}>{error}</div>
             <button style={{ ...s.ghost, marginTop: 12 }} onClick={load}>{t('dash.retry')}</button>
           </div>
         )}
@@ -192,25 +192,25 @@ export default function Dashboard({ onSignOut }: { onSignOut: () => void }) {
 }
 
 const s: Record<string, React.CSSProperties> = {
-  page: { minHeight: '100vh', background: '#0f172a', color: '#e2e8f0', fontFamily: "'Inter', system-ui, sans-serif" },
+  page: { minHeight: '100vh', background: '#f7f8fa', color: '#101828', fontFamily: "'Inter', system-ui, sans-serif" },
   header: {
     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    padding: '14px 20px', borderBottom: '1px solid #1e293b',
+    padding: '14px 20px', borderBottom: '1px solid #e4e7ec', background: '#fff',
   },
-  logo: { fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#6366f1' },
+  logo: { fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#2457e6' },
   ghost: {
-    background: 'transparent', border: '1px solid #334155', color: '#cbd5e1',
+    background: 'transparent', border: '1px solid #d0d5dd', color: '#475467',
     padding: '7px 12px', borderRadius: 8, fontSize: 13, cursor: 'pointer',
   },
   main: { padding: 24 },
-  muted: { color: '#94a3b8', fontSize: 14 },
+  muted: { color: '#475467', fontSize: 14 },
   grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 14 },
-  tile: { background: '#1e293b', border: '1px solid #334155', borderRadius: 12, padding: 16 },
-  tileValue: { fontSize: 24, fontWeight: 700, color: '#f1f5f9' },
-  tileLabel: { fontSize: 12, color: '#94a3b8', marginTop: 4, textTransform: 'capitalize' },
+  tile: { background: '#fff', border: '1px solid #d0d5dd', borderRadius: 12, padding: 16 },
+  tileValue: { fontSize: 24, fontWeight: 700, color: '#101828' },
+  tileLabel: { fontSize: 12, color: '#475467', marginTop: 4, textTransform: 'capitalize' },
   offlineBanner: {
-    background: '#422006', border: '1px solid #b45309', color: '#fde68a', borderRadius: 10,
+    background: '#fffaeb', border: '1px solid #fedf89', color: '#93370d', borderRadius: 10,
     padding: '10px 14px', fontSize: 13, marginBottom: 16,
   },
-  errorBox: { background: '#1e293b', border: '1px solid #7f1d1d', borderRadius: 12, padding: 20, maxWidth: 460 },
+  errorBox: { background: '#fef3f2', border: '1px solid #fecdca', borderRadius: 12, padding: 20, maxWidth: 460 },
 };

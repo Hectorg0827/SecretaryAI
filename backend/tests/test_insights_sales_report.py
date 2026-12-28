@@ -26,10 +26,12 @@ CUR = (date(2026, 1, 1), date(2026, 3, 31))
 PRI = (date(2025, 1, 1), date(2025, 3, 31))
 
 
-def inv(inv_id, customer, day, lines, *, status="paid", rep=None, name=None):
+def inv(inv_id, customer, day, lines, *, status="paid", rep=None, name=None, total=None, **extra):
+    if total is None:
+        total = sum((x["amount"] for x in lines), Decimal("0"))
     return Invoice(id=inv_id, qb_id=inv_id, customer_id=customer, customer_name=name or customer,
-                   date=day, due_date=None, total=Decimal("0"), balance=Decimal("0"),
-                   status=status, line_items=lines, sales_rep=rep)
+                   date=day, due_date=None, total=Decimal(str(total)), balance=Decimal("0"),
+                   status=status, line_items=lines, sales_rep=rep, **extra)
 
 
 def line(item_id, qty, amount, name=""):
@@ -108,8 +110,9 @@ def test_void_draft_out_of_period_and_duplicate_invoices_are_excluded_and_counte
 def test_returns_and_negative_lines_reduce_sales_and_bad_lines_are_skipped():
     result = facts(current=[inv("1", "C1", date(2026, 1, 5), [
         line("A", 5, 50), line("A", -1, -10), {"item_id": "", "amount": 3}, "junk",
-    ])])
-    assert sum(f[5] for f in result["facts"]) == 4000
+    ], total=43)])
+    # The unreadable lines are not lost: the invoice total still counts.
+    assert sum(f[5] for f in result["facts"]) == 4300
     assert result["quality"]["lines_skipped"] == 2
 
 
@@ -175,6 +178,7 @@ def _adapter():
     adapter.get_sales_report_inputs.return_value = {
         "current_invoices": [inv("1", "C1", today - timedelta(days=2), [line("A", 3, 30)], rep="Ana")],
         "prior_invoices": [inv("9", "C1", same_day_last_year(today - timedelta(days=2)), [line("A", 1, 10)])],
+        "current_receipts": [], "current_credits": [], "prior_receipts": [], "prior_credits": [],
         "items": ITEMS, "rep_field": "configured",
     }
     return adapter

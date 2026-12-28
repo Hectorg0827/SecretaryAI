@@ -29,7 +29,7 @@ export function PricingDesk() {
         <div role="tablist" aria-label="Pricing Desk" className="flex gap-1 overflow-x-auto pb-1">
           {TABS.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-              className={clsx('shrink-0 rounded-lg px-4 py-2 text-sm font-medium', tab === id ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100')}>{label}</button>
+              className={clsx('shrink-0 rounded-lg px-4 py-2 text-sm font-medium', tab === id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100')}>{label}</button>
           ))}
         </div>
         <Notice error={error} />

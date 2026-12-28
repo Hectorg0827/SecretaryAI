@@ -409,14 +409,20 @@ class UnifiedDataAdapter:
     ) -> dict:
         """Read-only inputs for the year-over-year sales report.
 
-        Invoices for both periods (with line items and the QBO 'Sales Rep'
-        invoice field), product names/SKUs with an auto brand hint, and
+        Invoices, sales receipts and credits (credit memos and refunds) for both
+        periods, with line items and the QBO 'Sales Rep' field; product names/SKUs with an auto brand hint, and
         whether the Sales Rep field is configured. Nothing is written.
         """
         if not self._qb:
             raise QuickBooksNotConnected()
         current_invoices = await self._qb.get_invoices(*current)
         prior_invoices = await self._qb.get_invoices(*prior)
+        returns = {
+            f"{name}_{kind}": await read(*period)
+            for name, period in (("current", current), ("prior", prior))
+            for kind, read in (("receipts", self._qb.get_sales_receipts_read_only),
+                               ("credits", self._qb.get_sales_credits_read_only))
+        }
         if isinstance(self._qb, QBOnlineAdapter):
             items = await self._qb.get_item_brand_hints()
             try:
@@ -432,6 +438,7 @@ class UnifiedDataAdapter:
         return {
             "current_invoices": current_invoices,
             "prior_invoices": prior_invoices,
+            **returns,
             "items": items,
             "rep_field": rep_field,
         }

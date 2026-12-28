@@ -294,7 +294,7 @@ export function EmailInbox() {
                   onClick={() => setFilter(f)}
                   className={clsx(
                     'px-2.5 py-1 font-medium capitalize transition-colors',
-                    filter === f ? 'bg-slate-800 text-white' : 'text-slate-500 hover:bg-slate-50',
+                    filter === f ? 'bg-blue-600 text-white' : 'text-slate-500 hover:bg-slate-50',
                   )}
                 >
                   {t(f === 'unread' ? 'email.filter.unread' : 'email.filter.all')}

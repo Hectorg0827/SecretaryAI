@@ -128,7 +128,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
 const s: Record<string, React.CSSProperties> = {
   container: {
     minHeight: '100vh',
-    background: '#0f172a',
+    background: '#f7f8fa',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -138,20 +138,20 @@ const s: Record<string, React.CSSProperties> = {
   card: { width: '100%', maxWidth: 340, display: 'flex', flexDirection: 'column', gap: 12 },
   logo: {
     fontSize: 22, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase',
-    color: '#6366f1', textAlign: 'center',
+    color: '#2457e6', textAlign: 'center',
   },
-  subtitle: { color: '#94a3b8', fontSize: 14, textAlign: 'center', marginBottom: 8 },
-  label: { color: '#cbd5e1', fontSize: 13, fontWeight: 600 },
+  subtitle: { color: '#475467', fontSize: 14, textAlign: 'center', marginBottom: 8 },
+  label: { color: '#475467', fontSize: 13, fontWeight: 600 },
   input: {
-    padding: '11px 14px', borderRadius: 10, border: '1px solid #334155',
-    background: '#1e293b', color: '#e2e8f0', fontSize: 14, outline: 'none',
+    padding: '11px 14px', borderRadius: 10, border: '1px solid #d0d5dd',
+    background: '#fff', color: '#101828', fontSize: 14, outline: 'none',
   },
   button: {
     marginTop: 4, padding: '11px 14px', borderRadius: 10, border: 'none',
-    background: '#6366f1', color: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer',
+    background: '#2457e6', color: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer',
   },
-  cancel: { background: 'transparent', border: 'none', color: '#cbd5e1', cursor: 'pointer', padding: 10 },
+  cancel: { background: 'transparent', border: 'none', color: '#475467', cursor: 'pointer', padding: 10 },
   error: {
-    background: '#7f1d1d', color: '#fecaca', padding: '9px 12px', borderRadius: 8, fontSize: 13,
+    background: '#fef3f2', color: '#b42318', padding: '9px 12px', borderRadius: 8, fontSize: 13,
   },
 };

@@ -215,11 +215,11 @@ export default function QbDesktopHelper({ onConnected }: { onConnected?: () => v
 }
 
 const s: Record<string, React.CSSProperties> = {
-  box: { background: '#1e293b', border: '1px solid #334155', borderRadius: 12, padding: 16, marginBottom: 20, maxWidth: 460 },
-  status: { fontSize: 14, color: '#cbd5e1', marginBottom: 10 },
-  help: { fontSize: 13, color: '#94a3b8', marginBottom: 10 },
+  box: { background: '#fff', border: '1px solid #d0d5dd', borderRadius: 12, padding: 16, marginBottom: 20, maxWidth: 460 },
+  status: { fontSize: 14, color: '#475467', marginBottom: 10 },
+  help: { fontSize: 13, color: '#475467', marginBottom: 10 },
   button: {
-    background: '#6366f1', border: 'none', color: '#fff', padding: '8px 14px',
+    background: '#2457e6', border: 'none', color: '#fff', padding: '8px 14px',
     borderRadius: 8, fontSize: 13, cursor: 'pointer',
   },
 };

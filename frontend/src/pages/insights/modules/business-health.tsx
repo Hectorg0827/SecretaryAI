@@ -73,7 +73,7 @@ function WhatIf() {
         <input aria-label="Percent change" value={pct} onChange={(e) => setPct(e.target.value)} inputMode="decimal"
           className="w-20 rounded-lg border px-2 py-1" />
         <span>%</span>
-        <button type="submit" disabled={busy} className="rounded-lg bg-slate-900 text-white font-semibold px-3 py-1">Calculate</button>
+        <button type="submit" disabled={busy} className="rounded-lg bg-blue-600 text-white font-semibold px-3 py-1">Calculate</button>
       </form>
       {error && <ErrorState message={error} />}
       {result && (

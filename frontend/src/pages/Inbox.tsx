@@ -455,7 +455,7 @@ export default function Inbox() {
               onClick={() => setFilter(key)}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                 filter === key
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-blue-600 text-white'
                   : 'text-slate-500 hover:bg-slate-100'
               }`}
             >

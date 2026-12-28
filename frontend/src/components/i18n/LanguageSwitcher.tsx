@@ -9,11 +9,9 @@ import { chooseLanguage } from '../../lib/i18n/sync';
  */
 export function LanguageSwitcher({
   signedIn = true,
-  tone = 'dark',
   className = '',
 }: {
   signedIn?: boolean;
-  tone?: 'dark' | 'light';
   className?: string;
 }) {
   const { t, lang } = useT();
@@ -27,14 +25,9 @@ export function LanguageSwitcher({
     }
   };
 
-  const base = tone === 'dark'
-    ? 'border-[#3a4862] bg-[#131c30] text-[#d3c6a9]'
-    : 'border-slate-200 bg-white text-slate-700';
-  const active = tone === 'dark' ? 'bg-[#e3c18d] text-[#151b2a]' : 'bg-slate-900 text-white';
-
   return (
     <div role="group" aria-label={t('language.label')}
-      className={`inline-flex items-center rounded-full border p-0.5 text-[11px] ${base} ${className}`}>
+      className={`inline-flex items-center rounded-full border p-0.5 border-line bg-white text-[11px] text-muted ${className}`}>
       {LANGUAGES.map(({ code, label }) => (
         <button
           key={code}
@@ -42,7 +35,7 @@ export function LanguageSwitcher({
           lang={code}
           aria-pressed={lang === code}
           onClick={() => { void pick(code); }}
-          className={`rounded-full px-2.5 py-1 font-semibold transition-colors ${lang === code ? active : 'hover:opacity-80'}`}
+          className={`rounded-full px-2.5 py-1 font-semibold transition-colors ${lang === code ? 'bg-accent text-white' : 'hover:text-ink'}`}
         >
           {label}
         </button>

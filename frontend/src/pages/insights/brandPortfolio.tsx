@@ -84,4 +84,4 @@ export function downloadText(filename: string, text: string, type: string) {
 }
 
 export const inputClass = 'rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm';
-export const buttonClass = 'rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50';
+export const buttonClass = 'rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50';

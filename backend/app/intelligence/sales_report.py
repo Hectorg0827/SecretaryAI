@@ -1,13 +1,13 @@
 """Year-over-year sales report facts.
 
-Turns billed QuickBooks invoices for a period and the same period one year
-earlier into compact *facts* (one per invoice line) that the UI can group by
+Turns QuickBooks sales and returns for a period and the same period one year
+earlier into compact *facts* (one per product line) that the UI can group by
 customer, brand, rep or product and filter instantly without re-reading
 QuickBooks. Every amount stays a Decimal until it is converted to cents.
 
-What counts as a sale here: product lines on non-void, non-draft invoices.
-Invoice-level discounts, credit memos and refunds are not netted out; the
-response says so in ``basis`` so no one mistakes this for net revenue.
+Sales means what it means everywhere in Lion BI (app.intelligence.net_sales):
+after credits, refunds and discounts, before sales tax. The facts of a period
+add up to exactly the dashboard's figure for the same dates.
 """
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Iterable
+
+from app.intelligence.net_sales import OTHER_ITEM_ID, OTHER_ITEM_NAME, detailed_sales
 
 EXCLUDED_STATUSES = frozenset({
     "void", "voided", "cancelled", "canceled", "deleted", "draft", "refunded",
@@ -104,12 +106,17 @@ def build_sales_facts(
     prior: tuple[date, date],
     items: dict[str, dict],
     brand_overrides: dict[str, str | None],
+    current_receipts: Iterable[Any] = (),
+    current_credits: Iterable[Any] = (),
+    prior_receipts: Iterable[Any] = (),
+    prior_credits: Iterable[Any] = (),
 ) -> dict:
     """Return compact facts plus lookup tables for customers, products and reps.
 
     Fact layout: [period, invoice, customer, product, rep, sales_cents, qty, day]
     where period is 0 = current, 1 = same period last year, and day counts from
-    0 at the first day of that fact's own period.
+    0 at the first day of that fact's own period. ``invoice`` is -1 on a credit
+    or refund: it lowers sales and quantity but is not an order.
     """
     customers = _Index.new()
     customer_names: dict[str, str] = {}
@@ -124,44 +131,37 @@ def build_sales_facts(
     seen: set[tuple[int, str]] = set()
     items = dict(items)  # local copy; unknown invoice items are added below
 
-    for period_flag, rows, (start, end) in (
-        (0, current_invoices, current), (1, prior_invoices, prior),
+    for period_flag, sources, (start, end) in (
+        (0, (current_invoices, current_receipts, current_credits), current),
+        (1, (prior_invoices, prior_receipts, prior_credits), prior),
     ):
-        for invoice in rows:
-            invoice_id = _clean(_field(invoice, "id") or _field(invoice, "qb_id"), 64)
-            day = _field(invoice, "date")
-            status = str(_field(invoice, "status") or "").strip().lower()
-            if status in EXCLUDED_STATUSES:
-                quality["invoices_excluded_status"] += 1
-                continue
-            if not invoice_id or not isinstance(day, date) or not start <= day <= end:
+        sources = [list(rows) for rows in sources]
+        sales = detailed_sales(*sources)
+        quality["invoices_excluded_status"] += sum(map(len, sources)) - len(sales)
+        quality["lines_skipped"] += sum(
+            1 for rows in sources for row in rows for line in _field(row, "line_items") or []
+            if str(_field(row, "status") or "").strip().casefold() not in EXCLUDED_STATUSES
+            and (not isinstance(line, dict) or not line.get("item_id") or _decimal(line.get("amount")) is None))
+        for invoice in sales:
+            invoice_id, day = _clean(invoice.id, 80), invoice.date
+            if not invoice_id or not start <= day <= end:
                 quality["invoices_outside_period"] += 1
                 continue
             if (period_flag, invoice_id) in seen:
                 quality["invoices_duplicate"] += 1
                 continue
             seen.add((period_flag, invoice_id))
-            customer_id = _clean(_field(invoice, "customer_id"), 64)
-            if not customer_id:
-                quality["lines_skipped"] += len(_field(invoice, "line_items") or [])
-                continue
-            customer_names.setdefault(customer_id, _clean(_field(invoice, "customer_name"), 120) or customer_id)
-            rep_name = _clean(_field(invoice, "sales_rep"), 80)
-            quality["invoices_used"] += 1
-            inv_index = invoices.add(f"{period_flag}:{invoice_id}")
+            customer_id = _clean(invoice.customer_id, 64)
+            customer_names.setdefault(customer_id, _clean(invoice.customer_name, 120) or customer_id)
+            rep_name = _clean(invoice.sales_rep, 80)
+            quality["invoices_used"] += invoice.is_order
+            inv_index = invoices.add(f"{period_flag}:{invoice_id}") if invoice.is_order else -1
             cust_index = customers.add(customer_id)
             rep_index = reps.add(rep_name) if rep_name else 0
-            for line in _field(invoice, "line_items") or []:
-                if not isinstance(line, dict):
-                    quality["lines_skipped"] += 1
-                    continue
-                item_id = _clean(line.get("item_id"), 64)
-                amount = _decimal(line.get("amount"))
-                qty = _decimal(line.get("quantity"))
-                if not item_id or amount is None:
-                    quality["lines_skipped"] += 1
-                    continue
-                if not rep_name:
+            for line in invoice.line_items:
+                item_id = _clean(line["item_id"], 64)
+                amount, qty = line["amount"], line["quantity"]
+                if not rep_name and item_id != OTHER_ITEM_ID:
                     quality["lines_without_rep"] += 1
                 if item_id not in items:
                     items[item_id] = {
@@ -177,6 +177,10 @@ def build_sales_facts(
     brand_from = {"override": 0, "quickbooks": 0, "none": 0}
     for item_id in products.keys:
         info = items.get(item_id) or {}
+        if item_id == OTHER_ITEM_ID:  # not a product, so it has no brand to set
+            product_rows.append({"id": item_id, "name": OTHER_ITEM_NAME, "sku": "", "brand": "",
+                                 "brand_source": "other", "auto_brand": None})
+            continue
         override = brand_overrides.get(item_id)
         auto = info.get("brand")
         if override:
@@ -203,7 +207,7 @@ def build_sales_facts(
         "invoice_count": len(invoices.keys),
         "quality": {**quality, "products_brand_source": brand_from},
         "basis": (
-            "Invoiced product lines on non-void invoices, before invoice-level discounts, "
-            "credit memos and refunds."
+            "Invoices and sales receipts, minus credit memos, refunds and discounts, before "
+            "sales tax. Void and draft documents are left out."
         ),
     }

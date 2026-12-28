@@ -58,13 +58,13 @@ export function Register() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
       <div className="w-full max-w-sm">
         {/* Lion BI is the platform; Lola is introduced inside the signed-in experience. */}
         <div className="mb-8 flex flex-col items-center gap-4"><LionBrand /><LanguageSwitcher signedIn={false} /></div>
 
         {/* Card */}
-        <div className="bg-white rounded-2xl shadow-2xl p-8">
+        <div className="bg-white rounded-2xl border border-line p-8">
           <h1 className="text-xl font-bold text-slate-900 mb-1">{t('register.title')}</h1>
           <p className="text-sm text-slate-600 mb-6">{t('register.subtitle')}</p>
 
@@ -186,7 +186,7 @@ export function Register() {
           </p>
         </div>
 
-        <p className="text-xs text-slate-300 text-center mt-6">
+        <p className="text-xs text-muted text-center mt-6">
           {t('register.footer')}
         </p>
       </div>

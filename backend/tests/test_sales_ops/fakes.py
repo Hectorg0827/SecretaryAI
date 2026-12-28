@@ -99,9 +99,12 @@ class FakeAdapter:
         if "sales" in self.fail:
             raise ConnectionError("qb down")
         return {"current_invoices": [i for i in self.invoices if current[0] <= i["date"] <= current[1]],
+                "current_receipts": self.receipts, "current_credits": self.sales_credits,
                 "prior_invoices": [], "items": self.items, "rep_field": "configured"}
 
-    credits: list = []
+    credits: list = []          # credit memos with product lines, for contests
+    receipts: list = []
+    sales_credits: list = []    # credit memos and refunds, for net sales
 
     async def get_credit_memos_read_only(self, start, end):
         if "credits" in self.fail:

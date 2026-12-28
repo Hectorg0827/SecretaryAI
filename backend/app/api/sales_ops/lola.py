@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from fastapi import HTTPException
 
 from app.intelligence.sales_ops import account_intel, service
+from app.intelligence.net_sales import OTHER_ITEM_ID
 from app.intelligence.sales_ops.common import ZERO, clean, money
 
 from ._shared import load_sales_lines, perms, rows
@@ -73,7 +74,7 @@ async def rep_scoped_chat_context(user: dict, adapter, db, message: str) -> str:
     parts: list[str] = []
     today = date.today()
     try:
-        lines, quality = await load_sales_lines(adapter, db, user, today - timedelta(days=89), today)
+        lines, quality = await load_sales_lines(adapter, db, user, today - timedelta(days=89), today, net=True)
     except HTTPException:
         lines, quality = None, None
     if lines is None:
@@ -85,6 +86,8 @@ async def rep_scoped_chat_context(user: dict, adapter, db, message: str) -> str:
             if line.day >= recent_start:
                 name, total = revenue.get(line.account_id, (line.account_name, ZERO))
                 revenue[line.account_id] = (name, total + line.revenue)
+        # Buying habits are about products bought, not about money given back.
+        lines = [line for line in lines if line.is_order and line.item_id != OTHER_ITEM_ID]
         top = sorted(revenue.items(), key=lambda kv: (-kv[1][1], kv[0]))[:10]
         dropped = []
         for account_id in sorted({l.account_id for l in lines}):
@@ -99,7 +102,7 @@ async def rep_scoped_chat_context(user: dict, adapter, db, message: str) -> str:
             "dormant_accounts": [{"account": d["account_name"], "days_since_order": d["days_since_order"]}
                                  for d in account_intel.dormant_accounts(lines, today)[:10]],
             "dropping_accounts": dropped[:10],
-            "basis": "QuickBooks invoices, before discounts and credit memos. Explanations are patterns to confirm.",
+            "basis": "Sales are QuickBooks invoices and sales receipts minus credits, refunds and discounts, before tax. Explanations are patterns to confirm.",
         }
         parts.append("[Your accounts]\n" + json.dumps(summary, ensure_ascii=False))
     if is_order_status_question(message):

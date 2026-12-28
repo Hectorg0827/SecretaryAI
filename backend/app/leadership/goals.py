@@ -20,6 +20,7 @@ from typing import Any, Iterable, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.intelligence.net_sales import OTHER_ITEM_ID, detailed_sales
 from app.intelligence.sales_report import EXCLUDED_STATUSES
 
 log = logging.getLogger(__name__)
@@ -393,6 +394,8 @@ def compute_goal_progress(goal: dict, inputs: SalesInputs | None, *, today: date
                 continue
             item_id = str(line.get("item_id") or "")
             if brands:
+                if item_id == OTHER_ITEM_ID:
+                    continue  # an invoice-wide discount or freight belongs to no brand
                 brand = product_brand(item_id, inputs.items, inputs.brand_overrides) if item_id else ""
                 if not brand:
                     quality["lines_without_brand"] += 1
@@ -408,7 +411,7 @@ def compute_goal_progress(goal: dict, inputs: SalesInputs | None, *, today: date
             if qty is not None:
                 total_cases += qty
             used = True
-        if used:
+        if used and _field(invoice, "is_order", True):
             quality["invoices_used"] += 1
             first_sale = day if first_sale is None or day < first_sale else first_sale
     quality["customers_without_state"] = len(no_state_customers)
@@ -428,8 +431,9 @@ def compute_goal_progress(goal: dict, inputs: SalesInputs | None, *, today: date
         "as_of": inputs.as_of,
         "quality": quality,
         "basis": (
-            "Invoiced product lines on non-void QuickBooks invoices in the window, before "
-            "invoice-level discounts and credit memos. Brand = your brand setting, else the "
+            "QuickBooks invoices and sales receipts in the window, minus credit memos, refunds and "
+            "discounts, before sales tax. A brand goal counts that brand's product lines, so "
+            "discounts on a whole invoice are not taken off it. Brand = your brand setting, else the "
             "QuickBooks parent/category; state = the customer's QuickBooks billing state."
         ),
     }
@@ -477,7 +481,8 @@ async def load_sales_inputs(adapter, db, company_id: str, *, start: date, end: d
     except Exception:
         log.warning("Brand overrides unavailable for goal progress")
     return SalesInputs(
-        invoices=list(inputs.get("current_invoices") or []),
+        invoices=detailed_sales(inputs["current_invoices"], inputs["current_receipts"],
+                                inputs["current_credits"]),
         items=dict(inputs.get("items") or {}),
         brand_overrides=overrides,
         customer_states=states,

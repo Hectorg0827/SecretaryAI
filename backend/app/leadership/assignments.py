@@ -14,6 +14,8 @@ class Assignment(BaseModel):
     kind: Kind
     source_id: str = Field(min_length=1, max_length=200)
     due_on: date | None = None
+    mode: Literal["observe", "recommend", "draft"] = "recommend"
+    note: str = Field(default="", max_length=400)
     cadence_hours: Literal[6, 24, 168] = 24
 
 
@@ -83,7 +85,7 @@ async def create(db, company, actor, adapter, body):
     entry = matches[0]
     if body.kind == "invoice" and body.due_on:
         entry["due_on"] = body.due_on.isoformat()
-    entry.update(company_id=company, created_by=actor, kind=body.kind, cadence_hours=body.cadence_hours,
+    entry.update(mode=body.mode, note=body.note.strip(), company_id=company, created_by=actor, kind=body.kind, cadence_hours=body.cadence_hours,
                  history=[dict(action="created", actor=actor, at=now().isoformat())])
     return db.table(TABLE).insert(entry).execute().data[0]
 
@@ -107,6 +109,8 @@ def evaluate(row, record, today):
         quality = p.get("quality") or {}
         if (p.get("state") not in {"achieved", "missed", "on_track", "behind", "in_progress"}
                 or not quality or any(quality.get(k) for k in ("lines_skipped", "lines_without_brand", "customers_without_state"))):
+            return dict(code="review", attention=True)
+        if p["state"] == "achieved" and money(p["actual"]) < money(p["target"]):
             return dict(code="review", attention=True)
         return dict(code=p["state"], attention=p["state"] in ("behind", "missed") or bool(p.get("open_blockers")),
                     actual=p["actual"], target=p["target"], unit="cases" if p["metric"] == "cases" else p["currency"],
@@ -190,6 +194,40 @@ async def run_due(db, company, adapter_factory):
             finding = evaluate(row, await source(row), at.date())
         except Exception:
             finding = dict(code="unavailable", attention=True)
+        if row["mode"] != "observe":
+            finding["step"] = plan(row, finding)
         if update(db, cid, row, checkpoint(row, finding, at), dict(action="checked", **finding), at):
             saved += 1
     return saved
+
+
+def wake(db, company, kind, source_id):
+    """Best effort after a committed source change. Scheduled checks cover missed events."""
+    import logging
+    try:
+        query = (db.table(TABLE).select("*").eq("company_id", company).eq("kind", kind)
+                 .eq("source_id", str(source_id)).eq("state", "active"))
+        for row in query.limit(1).execute().data or []:
+            at = now()
+            update(db, company, row, dict(next_check=at.isoformat()), dict(action="changed"), at)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not expedite assignment check")
+
+
+def plan(row, finding):
+    """Bounded playbooks. Suggestions have no write authority."""
+    code = finding["code"]
+    if code == "unavailable":
+        return "retry"
+    if code == "review":
+        return "inspect"
+    if code in ("zero_balance", "reimbursed", "achieved"):
+        return "done"
+    if row["kind"] == "goal":
+        if finding.get("blockers"):
+            return "blockers"
+        if finding["attention"]:
+            return "recover"
+    if code == "overdue":
+        return "collect" if row["kind"] == "invoice" else "supplier"
+    return "monitor"

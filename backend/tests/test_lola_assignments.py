@@ -100,3 +100,25 @@ class TestAssignments(unittest.TestCase):
         for fields in (dict(company_id="other"), dict(cadence_hours=1), dict(title="fake")):
             with self.assertRaises(ValueError):
                 a.Assignment(kind="invoice", source_id="1", **fields)
+
+    def test_next_step(self):
+        self.assertEqual(a.plan(ROW, dict(code="overdue")), "collect")
+        self.assertEqual(a.plan(dict(ROW, kind="claim"), dict(code="overdue")), "supplier")
+        self.assertEqual(a.plan(dict(ROW, kind="goal"), dict(code="behind", attention=True)), "recover")
+        self.assertEqual(a.plan(ROW, dict(code="review")), "inspect")
+        self.assertEqual(a.plan(ROW, dict(code="unavailable")), "retry")
+
+    def test_event_scoping_and_pause(self):
+        db = Fake()
+        a.wake(db, "other", "invoice", "33")
+        self.assertEqual(db.row["revision"], 1)
+        a.wake(db, "one", "invoice", "33")
+        self.assertEqual(db.row["history"][0]["action"], "changed")
+        db.row.update(state="paused")
+        a.wake(db, "one", "invoice", "33")
+        self.assertEqual(db.row["revision"], 2)
+
+    def test_monitor_modes(self):
+        self.assertEqual(a.Assignment(kind="claim", source_id="1").mode, "recommend")
+        with self.assertRaises(ValueError):
+            a.Assignment(kind="claim", source_id="1", mode="send")

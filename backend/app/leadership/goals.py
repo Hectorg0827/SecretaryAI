@@ -228,6 +228,8 @@ def _update(db, company_id: str, goal_id: str, changes: dict) -> dict:
         raise GoalStoreUnavailable("Goal could not be updated") from exc
     if len(rows) != 1 or rows[0].get("company_id") != company_id:
         raise GoalNotFound(goal_id)
+    from app.leadership.assignments import wake
+    wake(db, company_id, "goal", goal_id)
     return rows[0]
 
 

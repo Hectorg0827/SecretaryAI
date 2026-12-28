@@ -8,6 +8,8 @@ create table public.lola_assignments (
   title text not null check (length(title) between 1 and 300),
   source_context jsonb not null default '{}',
   due_on date,
+  mode text not null default 'recommend' check (mode in ('observe','recommend','draft')),
+  note text not null default '' check (length(note) <= 400),
   cadence_hours integer not null check (cadence_hours in (6,24,168)),
   state text not null default 'active' check (state in ('active','paused','verified','closed')),
   revision integer not null default 0,

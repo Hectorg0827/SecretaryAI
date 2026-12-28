@@ -4,9 +4,9 @@ import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 
 type Source = { source_id: string; title: string; due_on?: string };
-type Finding = { code?: string; attention?: boolean; actual?: string; target?: string; unit?: string; deadline?: string; blockers?: number };
+type Finding = { step?: string; code?: string; attention?: boolean; actual?: string; target?: string; unit?: string; deadline?: string; blockers?: number };
 type Watch = Source & {
-  id: string; kind: string; state: string; revision: number; cadence_hours: number;
+  id: string; mode: string; note: string; kind: string; state: string; revision: number; cadence_hours: number;
   checked_at?: string; next_check?: string; finding: Finding;
   history: (Finding & { at: string; action: string })[];
 };
@@ -26,6 +26,17 @@ export function LolaAssignments() {
   const [refresh, setRefresh] = useState(0);
   const [archive, setArchive] = useState(false);
   const labels: Record<string, string> = {
+    changed: t('Source updated', 'Registro actualizado'),
+    observe: t('Monitor only','Solo vigilar'), recommend: t('Suggest next step','Sugerir próximo paso'),
+    draft: t('Prepare follow-up','Preparar seguimiento'),
+    retry: t('Check the connection. Lola will retry.', 'Revise la conexión. Lola volverá a intentarlo.'),
+    inspect: t('Verify the original record before following up.', 'Verifique el registro original antes de continuar.'),
+    done: t('Monitoring complete.', 'Seguimiento completado.'),
+    blockers: t('Resolve the open blockers on this goal.', 'Resuelva los obstáculos pendientes de la meta.'),
+    recover: t('Review declining customers with the sales team.', 'Revise los clientes en descenso con el equipo de ventas.'),
+    collect: t('Reconcile unapplied credits before contacting the customer.', 'Revise los créditos sin aplicar antes de contactar al cliente.'),
+    supplier: t('Check supplier credits and confirm the claim reference.', 'Revise los créditos del proveedor y confirme la referencia.'),
+    monitor: t('Continue monitoring.', 'Continuar el seguimiento.'),
     goal: t('Sales target', 'Meta de ventas'), invoice: t('Invoice balance', 'Saldo de factura'),
     claim: t('Supplier claim', 'Reclamación al proveedor'), active: t('Watching', 'En seguimiento'),
     paused: t('Paused', 'En pausa'), closed: t('Closed manually', 'Cierre manual'),
@@ -38,6 +49,16 @@ export function LolaAssignments() {
     zero_balance: t('Zero balance · verify payment method', 'Saldo cero · verificar forma de pago'),
     behind: t('Behind pace', 'Por debajo del ritmo previsto'), missed: t('Target missed', 'Meta incumplida'),
     on_track: t('On track', 'Al ritmo previsto'), in_progress: t('In progress', 'En curso'),
+  };
+  const drafts: Record<string, string> = {
+    collect: t('Could you confirm the payment date for this invoice or share the remittance details if already sent?',
+      '¿Podría confirmar la fecha de pago de esta factura o compartir el comprobante si ya realizó el pago?'),
+    supplier: t('Could you confirm the status of this claim and the expected settlement date?',
+      '¿Podría confirmar el estado de esta reclamación y la fecha prevista de liquidación?'),
+    recover: t('Please identify the accounts behind the sales gap and send a recovery plan with owners and dates.',
+      'Identifiquen las cuentas que explican la diferencia de ventas y envíen un plan con responsables y fechas.'),
+    blockers: t('Please confirm who owns each open issue and when we can expect it to be resolved.',
+      'Confirmen quién está a cargo de cada asunto pendiente y cuándo se resolverá.'),
   };
   useEffect(() => {
     let alive = true;
@@ -92,7 +113,7 @@ export function LolaAssignments() {
     {!archive && <form className="my-3 flex flex-wrap items-end gap-2" onSubmit={e => {
       e.preventDefault();
       const data = new FormData(e.currentTarget);
-      void save(() => api.post(path, { kind, source_id: data.get('source'), cadence_hours: Number(data.get('hours')), due_on: data.get('due') || null }));
+      void save(() => api.post(path, { kind, note: data.get('note'), mode: data.get('mode'), source_id: data.get('source'), cadence_hours: Number(data.get('hours')), due_on: data.get('due') || null }));
     }}>
       <select aria-label={t('Monitor', 'Seguimiento')} className={input} value={kind} disabled={busy}
         onChange={e => { setSources([]); setKind(e.target.value); }}>
@@ -108,6 +129,10 @@ export function LolaAssignments() {
         <select name="hours" aria-label={t('Frequency','Frecuencia')} className={input} defaultValue="24">
           <option value="6">{t('Every 6 hours', 'Cada 6 horas')}</option><option value="24">{t('Daily','Diario')}</option><option value="168">{t('Weekly','Semanal')}</option>
         </select>
+        <select name="mode" aria-label={t('Authority','Autonomía')} className={input} defaultValue="recommend">
+          {['observe','recommend','draft'].map(m => <option key={m} value={m}>{labels[m]}</option>)}
+        </select>
+        <input name="note" className={input} maxLength={400} placeholder={t('Shared note (optional)', 'Nota compartida (opcional)')} aria-label={t('Shared note','Nota compartida')} />
         <button disabled={busy} className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">{t('Start monitoring', 'Iniciar seguimiento')}</button>
       </>)}
     </form>}
@@ -120,6 +145,14 @@ export function LolaAssignments() {
           {r.next_check && ' · ' + t('Next ', 'Próxima ') + time(r.next_check)}
         </span>
       </summary>
+      {r.note && <p className="my-2 break-words text-sm">{t('Team note','Nota del equipo')} · {r.note}</p>}
+      {r.state === 'active' && r.finding.step && <>
+        <p className="my-2 text-sm">{labels[r.finding.step]}</p>
+        {r.mode === 'draft' && drafts[r.finding.step] && <label className="text-sm">
+          {t('Draft for review · verify current figures before use','Borrador para revisión · verifique las cifras antes de usarlo')}
+          <textarea key={r.revision} className={input + ' w-full'} readOnly rows={3} value={r.title + '\n' + drafts[r.finding.step]}/>
+        </label>}
+      </>}
       <div className="my-3 flex flex-wrap items-center gap-2">
         <Link className="underline" to={r.kind === 'claim' ? '/bill-backs' : r.kind === 'invoice' ? '/finance' : '/insights'}>
           {labels[r.kind]} · {r.cadence_hours} h</Link>

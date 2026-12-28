@@ -52,18 +52,30 @@ class GmailConnector:
             raise
 
     async def count_emails(self, query: str, up_to: int) -> int:
-        """How many emails match, without downloading any (one light request)."""
+        """How many emails match, without downloading any."""
         import asyncio
 
         def count() -> int:
-            page = self._get_service().users().messages().list(
-                userId="me", q=query, maxResults=up_to).execute(num_retries=RETRIES)
-            refs = page.get("messages") if isinstance(page, dict) else None
-            if refs is None and isinstance(page, dict) and page.get("resultSizeEstimate") == 0:
-                return 0
-            if not isinstance(refs, list):
-                raise ValueError("Gmail messages response missing message results")
-            return len(refs)
+            found: set[str] = set()
+            token = None
+            while len(found) < up_to:
+                page = self._get_service().users().messages().list(
+                    userId="me", q=query, maxResults=up_to - len(found),
+                    **({"pageToken": token} if token else {})).execute(num_retries=RETRIES)
+                refs = page.get("messages") if isinstance(page, dict) else None
+                next_token = page.get("nextPageToken") if isinstance(page, dict) else None
+                if refs is None and isinstance(page, dict) and page.get("resultSizeEstimate") == 0 and not next_token:
+                    refs = []
+                if not isinstance(refs, list):
+                    raise ValueError("Gmail messages response missing message results")
+                before = len(found)
+                found.update(str(ref["id"]) for ref in refs)
+                if not next_token:
+                    break
+                if len(found) == before:   # a page that adds nothing would loop forever
+                    raise ValueError("Gmail messages pagination stalled")
+                token = next_token
+            return min(len(found), up_to)
         try:
             return await asyncio.to_thread(count)
         except Exception as exc:

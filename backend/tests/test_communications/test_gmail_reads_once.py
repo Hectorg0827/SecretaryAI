@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlsplit
 
 import httplib2
@@ -106,3 +107,23 @@ async def test_counting_downloads_nothing(gmail):
     gmail.refusals = 99
     with pytest.raises(HttpError):
         await GmailConnector(SAVED).count_emails("is:unread", 50)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pages, up_to, expected", [
+    ([{"messages": [{"id": "a"}, {"id": "b"}], "nextPageToken": "n"}, {"messages": [{"id": "c"}]}], 50, 3),
+    ([{"messages": [{"id": "a"}, {"id": "b"}], "nextPageToken": "n"}, {"messages": [{"id": "c"}], "nextPageToken": "o"}], 3, 3),
+    ([{"messages": [{"id": "a"}], "nextPageToken": "n"}, {"messages": [{"id": "a"}], "nextPageToken": "n"}], 5, None),
+    ([{"error": "odd"}], 5, None),
+])
+async def test_counting_follows_every_page(pages, up_to, expected):
+    service = MagicMock()
+    service.users().messages().list().execute.side_effect = pages
+    mail = GmailConnector(SAVED)
+    mail._service = service
+    if expected is None:
+        with pytest.raises(ValueError):
+            await mail.count_emails("is:unread", up_to)
+    else:
+        assert await mail.count_emails("is:unread", up_to) == expected
+        assert service.users().messages().list.call_args.kwargs["pageToken"] == "n"

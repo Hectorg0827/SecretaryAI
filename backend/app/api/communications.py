@@ -54,7 +54,8 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def get_ai_call(task: str, company_id: Optional[str] = None, user_id: Optional[str] = None):
+def get_ai_call(task: str, company_id: Optional[str] = None, user_id: Optional[str] = None,
+                max_tokens: int = 800):
     """Return an async ``prompt -> text`` callable, or None if AI is not configured.
 
     Callers must already have fenced any untrusted text in the prompt.
@@ -71,7 +72,7 @@ def get_ai_call(task: str, company_id: Optional[str] = None, user_id: Optional[s
         client = Switchboard(company_id, user_id)
         response = await client.messages.create(
             task=task,
-            model=model_for(task), max_tokens=800,
+            model=model_for(task), max_tokens=max_tokens,
             messages=[{"role": "user", "content": prompt}],
         )
         return response.content[0].text

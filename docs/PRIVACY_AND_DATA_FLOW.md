@@ -11,6 +11,7 @@ How SecretaryAI collects, stores, moves, and deletes data. Pairs with
 | Accounting | invoices, balances, customers, vendors | QuickBooks (source), Supabase cache, desktop local cache | High |
 | Inventory / pricing | items, quantities, prices | Supabase, desktop cache | Medium |
 | Email | Gmail content, drafts, priority triage | processed transiently; drafts in Supabase; AI summaries in Redis, **encrypted**, 14 days | High |
+| Google Meet calls | who joined, transcript, suggested summary | transcript and summary **not stored**; sent once to the AI when a person asks for a review; approved tasks in Supabase | High |
 | Integration tokens | QBO/Google/Conductor tokens | Supabase, **encrypted at rest** (`utils/encryption`) | Critical |
 | AI | prompts, model responses, computer-use screenshots | transient; screenshots not retained by default | High |
 | Telemetry | errors, traces | Sentry — **scrubbed** of headers/cookies/body/PII | Medium |

@@ -306,6 +306,12 @@ async def gmail_callback(
     Google redirects here after the user approves or denies access.
     Stores encrypted access + refresh tokens, then redirects back to the app.
     """
+    from app.api import meet
+
+    if state.startswith(meet.STATE_PREFIX):   # one person connecting Google Meet
+        connected = await meet.finish_connection(state, code, error)
+        return RedirectResponse(url=f"{_app_base_url()}/email?meet={'connected' if connected else 'error'}")
+
     if error:
         reason = _safe_oauth_reason(error)
         log.warning("Google OAuth error: %s", reason)

@@ -82,11 +82,13 @@ export interface Followup {
 }
 
 const BASE = '/api/communications';
+export const TRIAGE_LIMIT = 500;
 
 export const communications = {
   triage: (category?: EmailCategory | 'all') =>
-    api.get<{ items: TriagedEmail[]; counts: Record<string, number>; total: number }>(
-      `${BASE}/triage${category && category !== 'all' ? `?category=${category}` : ''}`,
+    api.get<{ items: TriagedEmail[]; counts: Record<string, number>; total: number; other?: number }>(
+      // The server counts and lists at most 500, so every counted email can be opened.
+      `${BASE}/triage?limit=${TRIAGE_LIMIT}${category && category !== 'all' ? `&category=${category}` : ''}`,
     ),
   sync: () => api.post<{ created: number; skipped_existing: number; provider: string; more_may_remain?: boolean }>(
     `${BASE}/triage/sync`, { max_results: 25 },

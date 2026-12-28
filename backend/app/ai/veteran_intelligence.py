@@ -730,19 +730,23 @@ class VeteranToolRuntime:
         from app.ai import draft_tools
 
         allowed.extend(draft_tools.authorized(role, self.db))
+        from app.ai import email_tools
+
+        allowed.extend(email_tools.authorized(role, self.adapter))
         return allowed
 
     def tool_schemas(self) -> list[dict[str, Any]]:
         from app.ai.brand_portfolio_tools import TOOL_SCHEMAS as brand_schemas
         from app.ai.bill_back_tools import TOOL_SCHEMAS as bill_back_schemas
         from app.ai.draft_tools import TOOL_SCHEMAS as draft_schemas
+        from app.ai.email_tools import TOOL_SCHEMAS as email_schemas
         from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS
         from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS
         from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
 
         schemas = {
             **_ALL_TOOL_SCHEMAS, **FINANCE_TOOL_SCHEMAS, **PRICING_TOOL_SCHEMAS, **brand_schemas,
-            **_LEADERSHIP_SCHEMAS, **bill_back_schemas, **draft_schemas,
+            **_LEADERSHIP_SCHEMAS, **bill_back_schemas, **draft_schemas, **email_schemas,
         }
         return [schemas[name] for name in self.authorized_tool_names()]
 
@@ -789,6 +793,10 @@ class VeteranToolRuntime:
             except Exception as exc:
                 log.warning("Draft tool unavailable: %s", type(exc).__name__)
                 return "[NOT SAVED] The draft could not be saved. Say so; do not claim it exists."
+        from app.ai import email_tools
+
+        if tool_name == email_tools.READ:
+            return await email_tools.execute(params, adapter=self.adapter)
         try:
             if tool_name == "inspect_account_deep_dive":
                 return await self._tool_account_deep_dive(str(params.get("account_query") or "overview"))

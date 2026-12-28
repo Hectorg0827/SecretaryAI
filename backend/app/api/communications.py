@@ -23,10 +23,12 @@ PolicyEngine, durable gateway).
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import uuid
 from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -134,6 +136,17 @@ def _get_owned(db, table: str, row_id: str, company_id: str) -> dict:
 _PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
+def _sent_at(row: dict) -> float:
+    """When the email was sent, for sorting. Gmail and Outlook write dates differently."""
+    text = str(row.get("received_at") or "")
+    for read in (parsedate_to_datetime, lambda t: datetime.fromisoformat(t.replace("Z", "+00:00"))):
+        try:
+            return read(text).timestamp()
+        except (ValueError, TypeError, IndexError, OverflowError):
+            continue
+    return 0.0
+
+
 @router.get("/triage")
 async def list_triage(
     category: Optional[Category] = None,
@@ -146,18 +159,21 @@ async def list_triage(
     q = db.table("email_triage").select("*").eq("company_id", user["company_id"]).eq("status", status)
     if category:
         q = q.eq("category", category)
-    if not include_all:
+    if not include_all and category != "other":
         q = q.eq("matters", True)
     try:
         rows = _rows(q.order("created_at", desc=True).limit(limit).execute())
+        # Emails that need nothing are not listed, so say how many there are.
+        other = len(_rows(db.table("email_triage").select("id").eq("company_id", user["company_id"])
+                          .eq("status", status).eq("matters", False).limit(500).execute()))
     except Exception as exc:
         log.warning("communications: triage list failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Email triage is unavailable") from None
-    rows.sort(key=lambda r: _PRIORITY_ORDER.get(r.get("priority"), 3))
+    rows.sort(key=lambda r: (_PRIORITY_ORDER.get(r.get("priority"), 3), -_sent_at(r)))
     counts: dict[str, int] = {}
     for r in rows:
         counts[r["category"]] = counts.get(r["category"], 0) + 1
-    return {"items": rows, "counts": counts, "total": len(rows)}
+    return {"items": rows, "counts": counts, "total": len(rows), "other": other}
 
 
 def _existing_keys(db, company_id: str, emails: list[triage.IncomingEmail]) -> set[tuple[str, str]]:
@@ -175,18 +191,28 @@ async def _store_triaged(db, company_id: str, emails: list[triage.IncomingEmail]
     rules = _sender_rules(db, company_id)
     ai_call = get_ai_call("email_priority_batch", company_id, user_id) if use_ai else None
     existing = _existing_keys(db, company_id, emails)
-    created = []
+    new = []
     for email in emails:
         if (email.provider, email.provider_message_id) in existing:
             continue   # never overwrite a user's correction or status on re-sync
-        result = await triage.triage_email(email, rules, ai_call)
+        new.append(email)
+        existing.add((email.provider, email.provider_message_id))
+    at_once = asyncio.Semaphore(SORT_AT_ONCE)
+
+    async def sort_one(email: triage.IncomingEmail) -> triage.TriageResult:
+        async with at_once:
+            return await triage.triage_email(email, rules, ai_call)
+
+    created = []
+    for email, result in zip(new, await asyncio.gather(*(sort_one(e) for e in new))):
         row = _triage_row(company_id, email, result)
         db.table("email_triage").insert(row).execute()
         created.append(row)
-        existing.add((email.provider, email.provider_message_id))
     return {"created": len(created), "skipped_existing": len(emails) - len(created), "items": created}
 
 
+# How many emails the AI sorts at the same time.
+SORT_AT_ONCE = 5
 # Largest read-only window one sync will request from the mailbox.
 SYNC_WINDOW_CAP = 300
 

@@ -786,10 +786,20 @@ class UnifiedDataAdapter:
             return "outlook"
         return None
 
-    async def get_emails(self, query: str = "", max_results: int = 20) -> list[dict]:
-        """Get emails — routes to Gmail or Outlook depending on what's configured."""
+    async def count_emails(self, query: str, up_to: int) -> int:
+        """How many emails match, up to a maximum."""
         if self._gmail:
-            return await self._gmail.get_recent_emails(query=query, max_results=max_results)
+            return await self._gmail.count_emails(query, up_to)
+        return len(await self.get_emails(query=query, max_results=up_to))
+
+    async def get_emails(self, query: str = "", max_results: int = 20, known_ids=()) -> list[dict]:
+        """
+        Get emails — routes to Gmail or Outlook depending on what's configured.
+
+        Gmail does not download ``known_ids`` again (it returns only their id).
+        """
+        if self._gmail:
+            return await self._gmail.get_recent_emails(query=query, max_results=max_results, known_ids=known_ids)
         if self._outlook:
             return await self._outlook.get_emails(query=query, max_results=max_results)
         raise RuntimeError("No email connector configured")

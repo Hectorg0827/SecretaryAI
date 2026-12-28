@@ -7,6 +7,7 @@ from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
 from app.communications.events import analyze
+from app.communications.mail_context import enrich, invoice_context
 
 EAST = ZoneInfo("America/New_York")
 log = logging.getLogger(__name__)
@@ -80,10 +81,14 @@ async def refresh(db, company_id, user_id, level, *, adapter=None, rows=None):
         try:
             from app.connectors.unified_adapter import read_invoice_summaries
             invoices = await read_invoice_summaries(adapter, 90)
+            invoices = await invoice_context(adapter, invoices)
             actions = list(derive(rows, day, invoices))
+            checked = datetime.now(timezone.utc).isoformat(timespec="minutes")
+            for action in actions:
+                if action["kind"] == "payment":
+                    action["details"]["evidence"] += f" Snapshot checked {checked}."
         except Exception:
             log.warning("Mail center: invoice comparison unavailable")
-    from app.communications.mail_context import enrich
     await enrich(db, company_id, actions, rows, adapter, day)
     # Only derived columns are in the conflict update. Never overwrite a
     # human assignment, decision, snooze, id or creation timestamp on replay.

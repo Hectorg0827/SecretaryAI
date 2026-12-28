@@ -297,6 +297,7 @@ async def test_veteran_tool_runtime_rbac_and_module_switches(monkeypatch):
         "save_purchase_order_draft",
         # Reads the connected mailbox (owner and manager only).
         "read_recent_emails",
+        "inspect_mail_actions",
     } | set(LEADERSHIP_TOOL_SCHEMAS)  # owner goals/watch/what-if tools (app/leadership/chat_tools.py)
 
     rep_rt = VeteranToolRuntime(
@@ -306,6 +307,7 @@ async def test_veteran_tool_runtime_rbac_and_module_switches(monkeypatch):
     )
     assert rep_rt.authorized_tool_names() == ["inspect_inventory_and_reorder_risk"]
     for forbidden_tool in (
+        "inspect_mail_actions",
         "inspect_account_deep_dive",
         "inspect_ar_aging_and_collections",
         "inspect_pricing_and_margin_benchmarks",
@@ -500,8 +502,8 @@ async def test_veteran_tools_execute_cross_department_and_stream_with_untrusted_
     assert "FL Importer License Renewal" in full_text
     assert len(round_calls) == 2
     # 6 department + 4 finance planning + 4 pricing & cost + 1 bill back + 7 brand/portfolio/purchasing
-    # tools, plus the owner leadership tools.
-    assert len(round_calls[0]["tools"]) == 25 + len(LEADERSHIP_TOOL_SCHEMAS)
+    # tools, two draft tools, two mail reads and the owner leadership tools.
+    assert len(round_calls[0]["tools"]) == 26 + len(LEADERSHIP_TOOL_SCHEMAS)
 
     # Second round must carry untrusted-context delimiters around every tool_result
     tool_result_msg = round_calls[1]["messages"][-1]

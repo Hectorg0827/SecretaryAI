@@ -83,3 +83,37 @@ class Flow(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(email_tools.read_actions({}, dict(user, role=role), self.db), "[ACCESS DENIED]")
         with patch.object(center, "members", return_value=[]):
             self.assertEqual(email_tools.read_actions({}, user, self.db), "[ACCESS DENIED]")
+
+    async def test_stock_evidence_uses_exact_sku(self):
+        from unittest.mock import AsyncMock
+        adapter = SimpleNamespace(get_inventory_qb=AsyncMock(return_value=[
+            SimpleNamespace(sku="A100", quantity_on_hand=2, unit_price=8),
+            SimpleNamespace(sku="A1000", quantity_on_hand=25, unit_price=80)]))
+        rows = [message(direction="received", subject="Purchase order", snippet="SKU A100 qty 12")]
+        await center.refresh(self.db, "co", "owner", 2, adapter=adapter, rows=rows)
+        event = self.table.upsert.call_args.args[0][0]["details"]
+        self.assertIn("Possible shortfall", event["evidence"])
+        self.assertNotIn("A1000", event["evidence"])
+
+    def test_claim_evidence_requires_unique_name(self):
+        from app.communications.mail_context import promo_note
+        promo = {"promotion": {"name": "December tasting"}, "supplier": "Vendor",
+                 "claim_by": "2027-01-12", "questions": ["rate"]}
+        self.assertIn("2027-01-12", promo_note("December Tasting", [promo]))
+        self.assertNotIn("Vendor", promo_note("December Tasting", [promo, promo]))
+        self.assertNotIn("Vendor", promo_note("different tasting", [promo]))
+
+    async def test_aging_duplicate_void_and_sender_conflict(self):
+        from unittest.mock import AsyncMock
+        from app.communications.mail_context import invoice_context
+        old = {"qb_id": "x", "customer_id": "c", "number": "7890", "balance": 15}
+        adapter = SimpleNamespace(
+            get_open_invoice_summaries=AsyncMock(return_value=[old, {"qb_id": "y", "status": "void"}]),
+            get_all_customers=AsyncMock(return_value=[SimpleNamespace(qb_id="c", email="real@example.org")]))
+        self.assertEqual(len(await invoice_context(adapter, [old])), 1)
+        data = await invoice_context(adapter, [])
+        self.assertEqual(data[0]["customer_email"], "real@example.org")
+        row = message(direction="received", snippet="Payment for invoice #7890 tomorrow")
+        evidence = list(center.derive([row], self.day, data))[0]["details"]["evidence"]
+        self.assertIn("sender differs", evidence)
+        self.assertNotIn("15.00", evidence)

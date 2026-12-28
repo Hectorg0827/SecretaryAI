@@ -74,3 +74,30 @@ async def enrich(db, cid, actions, rows, adapter, day):
         else:
             continue
         action["details"]["evidence"] += f" {note} Checked {checked}."
+
+
+async def invoice_context(adapter, recent):
+    """Include aging beyond the recent window. Never infer a match from a name."""
+    rows = [dict(r) if isinstance(r, dict) else vars(r).copy() for r in recent]
+    try:
+        outstanding = await adapter.get_open_invoice_summaries()
+        known = {r["qb_id"] for r in rows if r.get("qb_id")}
+        for item in outstanding:
+            data = dict(item) if isinstance(item, dict) else vars(item).copy()
+            if data.get("qb_id") not in known:
+                rows.append(data)
+    except Exception:
+        log.warning("Mail center: older outstanding invoices unavailable")
+    rows = [r for r in rows if str(r.get("status")).casefold() not in {"void", "voided"}]
+    try:
+        by_id = defaultdict(list)
+        for customer in await adapter.get_all_customers():
+            if customer.qb_id and customer.email:
+                by_id[customer.qb_id].append(customer.email.strip())
+        for row in rows:
+            emails = by_id.get(row.get("customer_id"), [])
+            if len(emails) == 1 and not row.get("customer_email"):
+                row["customer_email"] = emails[0]
+    except Exception:
+        log.warning("Mail center: sender comparison unavailable")
+    return rows

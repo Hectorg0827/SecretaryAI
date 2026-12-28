@@ -6,7 +6,6 @@ End-to-end tests for every gap implementation:
   - PII redaction in safety layer
   - Agent sync + upload endpoints
 """
-import io
 import os
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key-32-chars-long!!x")
@@ -407,11 +406,8 @@ class TestPIIRedaction:
 
     def _make_tiny_png(self, width=50, height=50) -> bytes:
         """Create a minimal valid PNG for testing."""
-        from PIL import Image
-        img = Image.new("RGB", (width, height), color=(128, 128, 128))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return buf.getvalue()
+        from app.computer_use.screenshot_manager import blank_png
+        return blank_png(width, height)
 
     def test_clean_screenshot_passes_through_unchanged(self):
         """A screenshot with no PII should be returned unchanged."""
@@ -422,9 +418,8 @@ class TestPIIRedaction:
         assert result == png
 
     def test_credit_card_pattern_triggers_redaction(self):
-        """A PNG whose bytes contain a credit-card-like number should trigger blur."""
+        """A PNG whose bytes contain a credit-card-like number should suppress the frame."""
         from app.computer_use.safety import ComputerUseSafety
-        from PIL import Image
         safety = ComputerUseSafety({})
 
         # Craft bytes that contain a CC-like pattern in the latin-1 decode
@@ -434,14 +429,9 @@ class TestPIIRedaction:
         cc_pattern = b" 4111 1111 1111 1111 "
         poisoned = base_png + cc_pattern
 
-        # It won't be valid PNG but the regex check runs before PIL opens it
-        # The safety layer should attempt blur and fall back gracefully if PIL fails
-        try:
-            result = safety.check_screenshot_for_pii(poisoned)
-            # If it didn't raise, it either blurred or passed through
-            assert isinstance(result, bytes)
-        except Exception:
-            pytest.fail("check_screenshot_for_pii should never raise")
+        result = safety.check_screenshot_for_pii(poisoned)
+        assert result.startswith(b"\x89PNG")
+        assert result != poisoned and cc_pattern not in result
 
     def test_ssn_pattern_in_metadata(self):
         """SSN pattern in raw bytes should be detected."""

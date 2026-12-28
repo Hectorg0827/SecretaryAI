@@ -30,8 +30,8 @@ class TestBrowserJobParamRedaction:
 
 class TestScreenshotRedactionFailSafe:
     def _img(self):
-        from PIL import Image
-        return Image.new("RGB", (32, 32), (255, 255, 255))
+        from app.computer_use.screenshot_manager import blank_png
+        return blank_png(32, 32)
 
     def test_strict_raises_when_redaction_unavailable(self):
         # pytesseract is not installed in the test env, so redaction cannot run.

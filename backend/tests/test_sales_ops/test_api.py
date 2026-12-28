@@ -359,3 +359,21 @@ def test_sales_desk_says_so_when_a_total_cannot_be_read(env):
     adapter.sales_credits = [{"id": "8", "txn_date": TODAY.isoformat(), "customer_id": "c1", "total": None}]
     r = client.get("/api/sales-ops/reports/sales", params=period(), headers=auth("manager"))
     assert r.status_code == 503 and "total_revenue" not in r.text
+
+
+def test_a_credit_goes_to_the_rep_of_this_period_not_of_last_year(env):
+    """The scorecard must agree with the Sales report, which only reads the period."""
+    client, _, adapter = env
+
+    def sale(number, days_ago, rep, amount):
+        return {"qb_id": number, "date": TODAY - timedelta(days=days_ago), "customer_id": "moved",
+                "customer_name": "Moved", "status": "open", "sales_rep": rep, "total": amount, "tax": "0",
+                "line_items": [{"item_id": "i1", "quantity": "1", "amount": amount}]}
+
+    adapter.invoices = [sale("old", 200, "Ana", "50.00"), sale("new", 5, "Luis", "100.00")]
+    adapter.sales_credits = [{"id": "c", "txn_date": (TODAY - timedelta(days=2)).isoformat(), "customer_id": "moved",
+                              "total": "40.00", "line_items": [{"item_id": "i1", "quantity": "1", "amount": "40.00"}]}]
+    result = client.get("/api/sales-ops/reports/sales", headers=auth("owner"), params={
+        "start": (TODAY - timedelta(days=30)).isoformat(), "end": TODAY.isoformat(), "group_by": "rep"})
+    assert result.status_code == 200, result.text
+    assert [(r["label"], r["revenue"]) for r in result.json()["rows"]] == [("Luis", "60.00")]

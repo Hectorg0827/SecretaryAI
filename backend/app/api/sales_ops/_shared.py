@@ -132,7 +132,8 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date, *,
     invoices = inputs.get("current_invoices") or []
     if net:
         try:
-            invoices = detailed_sales(invoices, inputs["current_receipts"], inputs["current_credits"])
+            invoices = detailed_sales(
+                invoices, inputs["current_receipts"], inputs["current_credits"], period_start=start)
         except ValueError as exc:
             log.warning("Sales-ops source document invalid")
             raise HTTPException(503, "A QuickBooks document could not be read; nothing was calculated") from exc

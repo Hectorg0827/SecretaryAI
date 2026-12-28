@@ -11,13 +11,9 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from typing import Optional
 
-log = logging.getLogger(__name__)
+from app.connectors.google_access import credentials_from, failure_reason
 
-GMAIL_SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/gmail.send",
-    "https://www.googleapis.com/auth/gmail.compose",
-]
+log = logging.getLogger(__name__)
 
 
 class GmailConnector:
@@ -31,18 +27,20 @@ class GmailConnector:
 
     def _get_service(self):
         if self._service is None:
-            from google.oauth2.credentials import Credentials
             from googleapiclient.discovery import build
 
-            creds = Credentials.from_authorized_user_info(self._creds_dict, GMAIL_SCOPES)
-            self._service = build("gmail", "v1", credentials=creds, cache_discovery=False)
+            self._service = build("gmail", "v1", credentials=credentials_from(self._creds_dict), cache_discovery=False)
         return self._service
 
     async def get_recent_emails(self, query: str = "", max_results: int = 20) -> list[dict]:
         """Retrieve emails matching a Gmail search query."""
         import asyncio
         loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, self._fetch_emails, query, max_results)
+        try:
+            return await loop.run_in_executor(None, self._fetch_emails, query, max_results)
+        except Exception as exc:
+            log.warning("Gmail read failed: %s", failure_reason(exc))
+            raise
 
     def _fetch_emails(self, query: str, max_results: int) -> list[dict]:
         if max_results <= 0:

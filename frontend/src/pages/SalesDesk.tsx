@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useT } from '../lib/i18n';
 import {
@@ -630,7 +631,10 @@ export function SalesDesk() {
   const desk = hasPermission('view_orders');
   const sales = hasPermission('view_own_accounts');
   const tabs = ALL_TABS.filter((t) => (!t.desk || desk) && (!t.sales || sales));
-  const [active, setActive] = useState<TabId>(tabs[0]?.id ?? 'orders');
+  // The open tab is in the address, so Home and bookmarks can link to it.
+  const [params, setParams] = useSearchParams();
+  const active: TabId = (tabs.find((t) => t.id === params.get('tab')) ?? tabs[0])?.id ?? 'orders';
+  const setActive = (next: TabId) => setParams({ tab: next }, { replace: true });
   return (
     <div className="flex h-full flex-col bg-slate-50">
       <div className="flex-shrink-0 border-b border-slate-100 bg-white px-4 py-4 sm:px-6">

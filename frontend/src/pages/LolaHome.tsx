@@ -17,7 +17,9 @@ import { api, type DashboardSummary } from '../lib/api';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
-import { currentLang, translate, useT, localeFor, type Lang } from '../lib/i18n';
+import { currentLang, tl, translate, useT, localeFor, type Lang } from '../lib/i18n';
+import { homeKind, useFigures } from './home/figures';
+import { TodayBody, TodayHeadline, type MailCount } from './home/RoleToday';
 import './lola-home.css';
 
 function greeting(lang: Lang = currentLang()): string {
@@ -34,15 +36,16 @@ function welcomeText(quality: 'ready' | 'missing' | 'unknown', lang: Lang = curr
   return `${greeting(lang)}. ${intro}`;
 }
 
-function MailBrief() {
-  const { lang } = useT();
-  const [brief, setBrief] = useState<{ open: number; urgent: number; overdue: number } | null>(null);
+/** Emails that need an answer, checked every five minutes. Undefined: still reading. Null: could not be read. */
+function useMailCount(on: boolean): MailCount | null | undefined {
+  const [brief, setBrief] = useState<MailCount | null>();
   useEffect(() => {
+    if (!on) return undefined;
     let active = true;
     async function check() {
       try {
-        const result = await api.get<NonNullable<typeof brief>>('/api/communications/center/summary');
-        if (active) setBrief(result);
+        const result = await api.get<MailCount>('/api/communications/center/summary');
+        if (active) setBrief(result && Number.isInteger(result.open) ? result : null);
       } catch {
         if (active) setBrief(null);
       }
@@ -50,15 +53,8 @@ function MailBrief() {
     void check();
     const timer = window.setInterval(() => void check(), 300000);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
-  if (!brief?.open) return null;
-  return <Link to="/email" className="lola-home__stat" aria-live="polite">
-    <span className="lola-home__stat-label">{lang === 'es' ? 'Acciones de correo' : 'Email actions'}
-      <LionUIIcon kind="arrow" size={14} /></span>
-    <strong>{brief.open} {lang === 'es' ? 'pendientes' : 'open'}</strong>
-    <span className="lola-home__stat-detail">{brief.urgent} {lang === 'es' ? 'urgentes' : 'high priority'}
-      {' · '}{brief.overdue} {lang === 'es' ? 'vencidas' : 'overdue'}</span>
-  </Link>;
+  }, [on]);
+  return brief;
 }
 
 export function LolaHome() {
@@ -74,6 +70,10 @@ export function LolaHome() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const [snapshotLoading, setSnapshotLoading] = useState(canReadSnapshot);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const kind = homeKind(role);
+  const { figures, reload } = useFigures(role);
+  const mail = useMailCount(kind === 'owner');
   const [prompt, setPrompt] = useState('');
   const [conversationActive, setConversationActive] = useState(false);
   const [historyRequested, setHistoryRequested] = useState(false);
@@ -182,7 +182,7 @@ export function LolaHome() {
   });
 
   return (
-    <div className="lola-home">
+    <div className={`lola-home ${kind ? 'lola-home--today' : ''}`}>
       {conversationActive && canAccessChat ? (
         <main className="lola-home__conversation" aria-label={t('home.conversationRegion')}>
           <div className="lola-home__conversation-content">
@@ -213,6 +213,7 @@ export function LolaHome() {
                 <span className={`lola-home__switch ${voiceGreeting ? 'lola-home__switch--on' : ''}`} aria-hidden="true"><i /></span>
               </button>
             </div>
+            {kind && <TodayHeadline kind={kind} role={role} figures={figures} reload={reload} />}
 
             {canAccessChat ? (
               <>
@@ -240,14 +241,18 @@ export function LolaHome() {
                   </button>
                 </div>
               </>
-            ) : (
+            ) : !kind && (
               <div className="lola-home__restricted" role="status">
                 {t('home.restricted')}
               </div>
             )}
           </section>
 
-          {canReadSnapshot && <section className="lola-home__overview" aria-labelledby="lola-overview-title">
+          {kind && <TodayBody kind={kind} figures={figures} mail={mail} summary={kind === 'owner' ? summary : null}
+            summaryMissing={kind === 'owner' && !snapshotLoading && !summary
+              ? <p role="status" className="today__note">{needsQuickBooks ? t('quickbooks.notConnectedTitle') : t('home.snapshotUnavailable')}</p> : null} />}
+
+          {!kind && canReadSnapshot && <section className="lola-home__overview" aria-labelledby="lola-overview-title">
             <div className="lola-home__section-heading">
               <h2 id="lola-overview-title">{t('home.atAGlance')}</h2>
               <Link to="/dashboard" className="lola-home__subtle-link">{t('home.openDashboard')} <LionUIIcon kind="arrow" size={15} /></Link>
@@ -271,14 +276,18 @@ export function LolaHome() {
 
           {role === 'owner' && <OnboardingChecklist userId={userId} />}
 
-          {(role === 'owner' || role === 'manager') && (
-            <section className="mb-8 grid gap-3 md:grid-cols-[repeat(auto-fit,minmax(280px,1fr))]" aria-label="Lola findings and checks">
-              <MailBrief key={userId} />
-              <LolaFindings />
-              <WhatLolaChecked />
-            </section>
-          )}
-          {hasPermission('use_team_workspace') && <RoleHomePanel />}
+          {kind === 'owner' && <div className="mb-4"><LolaFindings /></div>}
+          {kind && hasPermission('use_team_workspace') ? (
+            // Opened by the person, so what is inside is only read when it is wanted.
+            <details className="today__more" onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
+              <summary>{tl('Show more', 'Ver más')}</summary>
+              {moreOpen && <>
+                {canReadSnapshot && <Link to="/dashboard" className="lola-home__subtle-link">{t('home.openDashboard')} <LionUIIcon kind="arrow" size={15} /></Link>}
+                {kind === 'owner' && <div className="my-4"><WhatLolaChecked /></div>}
+                <RoleHomePanel />
+              </>}
+            </details>
+          ) : hasPermission('use_team_workspace') && <RoleHomePanel />}
         </div>
       </div>
       )}

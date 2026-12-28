@@ -333,6 +333,8 @@ app.include_router(briefing_router.router,  prefix="/api/briefing",      tags=["
 app.include_router(finance_workspace_router.router, prefix="/api/finance", tags=["finance-workspace"], dependencies=[*_PAID, Depends(require_entitlement("finance_workspace"))])
 app.include_router(finance_ar_preview_router.router, prefix="/api/finance", tags=["finance-ar-acceptance"], dependencies=_PAID)
 app.include_router(finance_planning_router.router, prefix="/api/finance/planning", tags=["finance-planning"], dependencies=[*_PAID, Depends(require_entitlement("finance_workspace"))])
+from app.api import home_figures as home_figures_router  # noqa: E402
+app.include_router(home_figures_router.router, prefix="/api/home", tags=["home"], dependencies=_PAID)
 app.include_router(accounts.router,         prefix="/api/accounts",      tags=["accounts"],      dependencies=_PAID)
 app.include_router(inventory.router,        prefix="/api/inventory",     tags=["inventory"],     dependencies=_PAID)
 from app.api import google_sheets as google_sheets_router

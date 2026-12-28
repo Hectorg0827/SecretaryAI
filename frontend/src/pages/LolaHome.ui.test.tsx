@@ -128,7 +128,10 @@ describe('Lola-first homepage (synthetic data only)', () => {
     mocks.summary.mockRejectedValue(new Error('offline'));
     const node = await renderHome();
     expect(node.textContent).toContain('Business snapshot unavailable');
-    expect(node.textContent).toContain('Not verified');
+    // No list of things to do, and no all-clear either.
+    expect(node.textContent).toContain('this list may be incomplete');
+    expect(node.textContent).not.toContain('Nothing needs you right now');
+    expect(node.textContent).toContain('This does not mean they are zero');
     expect(node.textContent).not.toContain('Inventory alerts 0');
   });
 

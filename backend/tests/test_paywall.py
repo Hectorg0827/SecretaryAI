@@ -172,7 +172,7 @@ PAID = [
     "/api/workflows", "/api/feed", "/api/computer-use", "/api/logistics",
     "/api/bill-backs",
     "/api/feature-builder", "/api/company-connections", "/api/compliance", "/api/insights", "/api/alerts", "/api/workspace", "/api/leadership", "/api/team-link", "/api/sales-ops", "/api/communications", "/api/meet",
-    "/api/pricing-desk", "/api/rate-changes",
+    "/api/pricing-desk", "/api/rate-changes", "/api/home",
 ]
 
 # Free on purpose. Each entry would break something specific if gated.

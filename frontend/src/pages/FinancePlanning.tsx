@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { CollectionsPanel } from './CollectionsPanel';
 import { tl, useT } from '../lib/i18n';
@@ -56,7 +57,10 @@ function Stat({ label, value }: { label: string; value: unknown }) {
 
 export function FinancePlanning() {
   useT();
-  const [tab, setTab] = useState<Tab>('ap');
+  // The open tab is in the address, so Home and bookmarks can link to it.
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'ap';
+  const setTab = (next: Tab) => setParams({ tab: next }, { replace: true });
   const [currency, setCurrency] = useState('');
   const [dimension, setDimension] = useState<string>('brand');
   const [data, setData] = useState<Json | null>(null);

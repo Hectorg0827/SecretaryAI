@@ -19,9 +19,25 @@
   the "One definition of sales" change below, sign-in pages are light too. Lola's orb is kept, smaller, beside the greeting on Home.
 - Checked with sample data in Chromium only: browser, phone-width and axe
   scripts in `ci.yml`. Firefox, WebKit and a real company's data: NOT RUN.
-- Known gaps: "What Lola found", "What Lola checked" and "Your desk" are not
-  translated into Spanish; a Portfolio area, clickable figures, saved reports
+- Known gaps: a Portfolio area, clickable figures, saved reports
   and Lola for finance roles are not built.
+
+## Homes for the owner, sales reps and finance (2026-12-28)
+
+- `backend/app/api/home_figures.py` (`/api/home/*`) gives one figure per
+  address, reusing the report code each links to. Every address checks its own
+  permission before the saved copy (Redis, 5 minutes) is read. No migration.
+- Reps get only customers assigned to them. "Late to reorder" needs 4 order
+  days, and a silence of 1.5 times that customer's usual gap.
+- The goal sentence uses the active whole-company net-sales goal, and the
+  average of full days so far; it needs a week of sales.
+- `frontend/src/pages/home/` draws them. Each figure fails alone, shows "could
+  not be read", and never becomes zero. Other roles keep the earlier Home.
+- `?tab=` now opens a tab in Finance Planning and Sales Desk.
+- Checked with sample data in Chromium only. Real QuickBooks data, Firefox and
+  WebKit: NOT RUN for this change.
+- Known gaps: no goal per rep exists, so none is shown; the text inside Lola's
+  findings and the Sales Desk screen are still English only.
 
 ## Steady database connections (2026-12-24)
 

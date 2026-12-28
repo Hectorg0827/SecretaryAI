@@ -1,5 +1,6 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../lib/api';
 import { useLanguageStore } from '../lib/i18n';
@@ -25,7 +26,7 @@ async function mount(node: ReactNode) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => { root?.render(node); });
+  await act(async () => { root?.render(<MemoryRouter>{node}</MemoryRouter>); });
   await flush();
   return container;
 }

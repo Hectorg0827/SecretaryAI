@@ -22,6 +22,8 @@ export interface SuggestedAction {
 export interface TriagedEmail {
   id: string;
   provider: 'gmail' | 'outlook' | 'manual';
+  direction?: 'sent' | 'received';
+  recipient_email?: string | null;
   from_name: string;
   from_email: string;
   subject: string;
@@ -81,10 +83,50 @@ export interface Followup {
   provenance: { line?: number; text?: string };
 }
 
+export interface MailAction {
+  id: string;
+  triage_id: string;
+  kind: string;
+  title: string;
+  department: string;
+  priority: string;
+  next_action: string;
+  due_date: string | null;
+  amount: number | null;
+  evidence: string;
+  preview?: string | null;
+  status: string;
+  assigned_to: string | null;
+  snooze_until: string | null;
+  source: TriagedEmail;
+}
+
+export interface MailCenter {
+  items: MailAction[];
+  monitoring: boolean;
+  level: number;
+  can_manage: boolean;
+  last_sync: string | null;
+  last_error: string | null;
+  impact: Record<string, number>;
+  members: { id: string; name: string }[];
+}
+
+export interface MailActionUpdate {
+  status?: 'done' | 'dismissed' | 'open';
+  assigned_to?: string | null;
+  snooze_until?: string | null;
+}
+
 const BASE = '/api/communications';
 export const TRIAGE_LIMIT = 500;
 
 export const communications = {
+  center: () => api.get<MailCenter>(`${BASE}/center`),
+  updateAction: (id: string, update: MailActionUpdate) =>
+    api.patch<unknown>(`${BASE}/center/${encodeURIComponent(id)}`, update),
+  setMonitoring: (settings: { monitoring: boolean; level: number }) =>
+    api.put<unknown>(`${BASE}/center/settings`, settings),
   triage: (category?: EmailCategory | 'all') =>
     api.get<{ items: TriagedEmail[]; counts: Record<string, number>; total: number; other?: number }>(
       // The server counts and lists at most 500, so every counted email can be opened.
@@ -107,8 +149,10 @@ export const communications = {
     ),
   reviewExtraction: (id: string, decision: 'accepted' | 'rejected') =>
     api.post<{ id: string; status: string }>(`${BASE}/attachments/${id}/review`, { decision }),
-  draftReply: (triageId: string, language?: 'en' | 'es', instructions?: string) =>
-    api.post<EmailDraftResult>(`${BASE}/drafts`, { triage_id: triageId, language, instructions: instructions ?? '' }),
+  draftReply: (triageId: string, language?: 'en' | 'es', instructions?: string, body?: string) =>
+    api.post<EmailDraftResult>(`${BASE}/drafts`, { triage_id: triageId, language, instructions: instructions ?? '',
+      ...(body ? { body, use_ai: false } : {}),
+    }),
   /** A new email Lola writes from a short instruction. It waits for approval. */
   draftNew: (email: { to: string; subject: string; purpose: string; language: 'en' | 'es' }) =>
     api.post<EmailDraftResult>(`${BASE}/drafts`, email),

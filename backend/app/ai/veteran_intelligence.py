@@ -733,6 +733,8 @@ class VeteranToolRuntime:
         from app.ai import email_tools
 
         allowed.extend(email_tools.authorized(role, self.adapter))
+        if role in {"owner", "manager"} and self.db is not None and self.user.get("company_id"):
+            allowed.append(email_tools.ACTIONS)
         return allowed
 
     def tool_schemas(self) -> list[dict[str, Any]]:
@@ -795,6 +797,8 @@ class VeteranToolRuntime:
                 return "[NOT SAVED] The draft could not be saved. Say so; do not claim it exists."
         from app.ai import email_tools
 
+        if tool_name == email_tools.ACTIONS:
+            return email_tools.read_actions(params, self.user, self.db)
         if tool_name == email_tools.READ:
             return await email_tools.execute(params, adapter=self.adapter)
         try:

@@ -45,10 +45,85 @@ function click(el: Element | null | undefined) {
   return act(async () => { (el as HTMLElement).click(); });
 }
 
+async function mountMailbox() {
+  vi.spyOn(communications, 'center').mockRejectedValue(new Error('No center'));
+  const el = await mount(<EmailInbox />);
+  await click(Array.from(el.querySelectorAll('button')).find(b => b.textContent === 'Email'));
+  await flush();
+  return el;
+}
+
+const ACTION = {
+  id: 'a1', triage_id: EMAIL.id, kind: 'service', title: 'Review damage', department: 'Service',
+  priority: 'high', next_action: 'Check delivery evidence', due_date: null, amount: null,
+  evidence: 'Three cases', preview: '¿Qué cantidad?', status: 'open', assigned_to: null,
+  snooze_until: null, source: EMAIL,
+};
+const CENTER = {
+  items: [ACTION], monitoring: true, level: 2, can_manage: false, last_sync: null,
+  impact: { detected: 1, completed: 0, assigned: 0 }, last_error: null, members: [],
+};
+
+describe('Email actions', () => {
+  it('shows a suggestion on entry, preserves its source and requires separate approval', async () => {
+    vi.spyOn(communications, 'center').mockResolvedValue(CENTER);
+    vi.spyOn(communications, 'extractions').mockResolvedValue({ items: [] });
+    const draft = vi.spyOn(communications, 'draftReply').mockResolvedValue({
+      draft_id: 'd3', status: 'pending', content: { to: EMAIL.from_email, subject: EMAIL.subject,
+        body: '¿Qué cantidad?', language: 'es', generated_by: 'template' },
+    });
+    const approve = vi.spyOn(api.actions, 'approve');
+    const el = await mount(<EmailInbox />);
+    expect(el.textContent).toContain('Review damage');
+    expect(el.textContent).not.toContain('Monitoring settings');
+    expect(el.querySelector('[aria-label="Delegate"]')).toBeNull();
+    await click(el.querySelector('[aria-expanded="false"]'));
+    await flush();
+    expect(el.textContent).toContain(EMAIL.snippet);
+    await click(Array.from(el.querySelectorAll('button')).find(b => b.textContent === 'Create draft for approval'));
+    await flush();
+    expect(draft).toHaveBeenCalledWith(EMAIL.id, 'es', '', ACTION.preview);
+    expect(el.querySelector('[data-testid="draft-editor"]')).toBeTruthy();
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it('refreshes after completion and keeps closed actions available for review', async () => {
+    const read = vi.spyOn(communications, 'center').mockResolvedValueOnce(CENTER)
+      .mockResolvedValue({ ...CENTER, items: [{ ...ACTION, status: 'done' }] });
+    const patch = vi.spyOn(communications, 'updateAction').mockResolvedValue({});
+    const el = await mount(<EmailInbox />);
+    await click(Array.from(el.querySelectorAll('button')).find(b => b.textContent === 'Complete'));
+    await flush();
+    expect(patch).toHaveBeenCalledWith('a1', { status: 'done' });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[data-testid="mail-action"]')).toBeNull();
+    await click(Array.from(el.querySelectorAll('button')).find(b => b.textContent === 'Closed (1)'));
+    expect(el.textContent).toContain('Reopen');
+  });
+
+  it('uses the recipient of sent mail instead of replying to the connected mailbox', async () => {
+    const recipient = 'delivery@example.com';
+    vi.spyOn(communications, 'center').mockResolvedValue({ ...CENTER, items: [
+      { ...ACTION, source: { ...EMAIL, direction: 'sent', recipient_email: recipient } },
+    ] });
+    vi.spyOn(communications, 'extractions').mockResolvedValue({ items: [] });
+    const draft = vi.spyOn(communications, 'draftWritten').mockResolvedValue({
+      draft_id: 'd4', status: 'pending', content: { to: recipient, subject: EMAIL.subject,
+        body: '¿Qué cantidad?', language: 'es', generated_by: 'user' },
+    });
+    const el = await mount(<EmailInbox />);
+    await click(el.querySelector('[aria-expanded="false"]'));
+    await flush();
+    await click(Array.from(el.querySelectorAll('button')).find(b => b.textContent === 'Create draft for approval'));
+    await flush();
+    expect(draft).toHaveBeenCalledWith({ to: recipient, subject: 'Re: ' + EMAIL.subject, body: ACTION.preview, language: 'es' });
+  });
+});
+
 describe('EmailInbox', () => {
   it('shows only what matters with one suggested action each', async () => {
     vi.spyOn(communications, 'triage').mockResolvedValue({ items: [EMAIL], counts: { customer_problem: 1 }, total: 1 });
-    const el = await mount(<EmailInbox />);
+    const el = await mountMailbox();
     const rows = el.querySelectorAll('[data-testid="email-row"]');
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toContain('Draft a reply to the customer');
@@ -59,7 +134,7 @@ describe('EmailInbox', () => {
     const newsletter = { ...EMAIL, id: 't2', category: 'other' as const, matters: false, subject: 'Newsletter' };
     const list = vi.spyOn(communications, 'triage').mockImplementation(async (tab) => (
       tab === 'other' ? { items: [newsletter], counts: {}, total: 1, other: 50 } : { items: [], counts: {}, total: 0, other: 50 }));
-    const el = await mount(<EmailInbox />);
+    const el = await mountMailbox();
     expect(el.textContent).toContain('Other (50)');
     await click(Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'See 50 other emails'));
     await flush();
@@ -71,7 +146,7 @@ describe('EmailInbox', () => {
     const get = vi.spyOn(api, 'get').mockResolvedValue({ items: [], counts: {}, total: 0, other: 500 });
     await communications.triage('other');
     expect(get).toHaveBeenCalledWith('/api/communications/triage?limit=500&category=other');
-    expect((await mount(<EmailInbox />)).textContent).toContain('Other (500+)');
+    expect((await mountMailbox()).textContent).toContain('Other (500+)');
   });
 
   it('drafts a Spanish reply and approves it through the approval queue', async () => {
@@ -84,7 +159,7 @@ describe('EmailInbox', () => {
     const approveSpy = vi.spyOn(api.actions, 'approve').mockResolvedValue({
       draft_id: 'd1', status: 'approved', execution_status: 'queued',
     });
-    const el = await mount(<EmailInbox />);
+    const el = await mountMailbox();
     await click(el.querySelector('[data-testid="email-row"]'));
     await flush();
     const draftButton = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Draft reply');
@@ -100,7 +175,7 @@ describe('EmailInbox', () => {
 
   it('shows a load error instead of an empty inbox', async () => {
     vi.spyOn(communications, 'triage').mockRejectedValue(new Error('Email triage is unavailable'));
-    const el = await mount(<EmailInbox />);
+    const el = await mountMailbox();
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('Email triage is unavailable');
     expect(el.textContent).not.toContain('Nothing needs your attention');
   });
@@ -141,7 +216,7 @@ describe('EmailInbox', () => {
     const approveSpy = vi.spyOn(api.actions, 'approve').mockResolvedValue({
       draft_id: 'd2', status: 'approved', execution_status: 'queued',
     });
-    const el = await mount(<EmailInbox />);
+    const el = await mountMailbox();
     await click(el.querySelector('[data-testid="email-row"]'));
     await flush();
     const draftButton = () => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Draft reply');

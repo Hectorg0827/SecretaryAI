@@ -1,0 +1,102 @@
+import unittest
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from app.leadership import assignments as a
+
+
+AT = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+ROW = dict(id="a", company_id="one", kind="invoice", source_id="33", state="active",
+           source_context=dict(customer="c", day="2026-12-01"), due_on="2026-12-27",
+           revision=1, history=[], cadence_hours=168)
+
+
+def invoice(**overrides):
+    return SimpleNamespace(**{**dict(customer_id="c", date="2026-12-01", qb_id="33", total=100,
+                                     status="open", balance=50), **overrides})
+
+
+class Fake:
+    def __init__(self):
+        self.row = ROW.copy()
+
+    def table(self, name):
+        assert name == a.TABLE
+        self.match = True
+        self.changes = {}
+        return self
+
+    def select(self, *_):
+        return self
+
+    limit = select
+
+    def eq(self, field, value):
+        self.match &= self.row[field] == value
+        return self
+
+    def update(self, changes):
+        self.changes = changes
+        return self
+
+    def execute(self):
+        if self.match:
+            self.row.update(self.changes)
+        return SimpleNamespace(data=[self.row.copy()] if self.match else [])
+
+
+class TestAssignments(unittest.TestCase):
+    def test_invoice_evidence(self):
+        for source in (None, invoice(customer_id="b"), invoice(status="void", balance=0), invoice(qb_id="44")):
+            self.assertEqual(a.evaluate(ROW, source, AT.date())["code"], "review")
+        self.assertEqual(a.evaluate(ROW, invoice(), AT.date())["code"], "overdue")
+        result = a.evaluate(ROW, invoice(balance=0), AT.date())
+        self.assertEqual(result["code"], "zero_balance")
+        self.assertIsNone(a.checkpoint(ROW, result, AT)["next_check"])
+        with self.assertRaises(ValueError):
+            a.evaluate(ROW, invoice(balance="NaN"), AT.date())
+
+    def test_claim(self):
+        row = dict(ROW, kind="claim")
+        source = dict(status="short_paid", claimed_amount=100, received_amount=90)
+        self.assertEqual(a.evaluate(row, source, AT.date())["code"], "review")
+        source.update(status="paid", received_amount=100)
+        self.assertEqual(a.evaluate(row, source, AT.date())["code"], "reimbursed")
+
+    def test_goals_and_quality(self):
+        row = dict(ROW, kind="goal")
+        p = dict(state="achieved", actual="101", target="100", metric="cases", quality=dict(lines_skipped=0))
+        self.assertEqual(a.evaluate(row, p, AT.date())["code"], "achieved")
+        p["quality"]["lines_skipped"] = 1
+        self.assertTrue(a.evaluate(row, p, AT.date())["attention"])
+        self.assertEqual(a.evaluate(row, {"state": "unavailable"}, AT.date())["code"], "unavailable")
+
+    def test_due_boundary_and_recovery(self):
+        p = dict(code="waiting", attention=False, deadline="2026-12-28")
+        self.assertEqual(a.checkpoint(ROW, p, AT)["next_check"], "2026-12-29T00:00:00+00:00")
+        p.update(code="unavailable", attention=True)
+        self.assertEqual(a.checkpoint(ROW, p, AT)["next_check"], "2026-12-28T18:00:00+00:00")
+
+    def test_pause_wins_over_stale_run(self):
+        db = Fake()
+        cmd = a.Control(action="pause", revision=1)
+        with self.assertRaises(LookupError):
+            a.control(db, "other", "u", "a", cmd)
+        self.assertTrue(a.control(db, "one", "u", "a", cmd))
+        self.assertFalse(a.update(db, "one", ROW, dict(state="verified"), {}, AT))
+        self.assertFalse(a.control(db, "one", "u", "a", cmd))
+        self.assertEqual(db.row["state"], "paused")
+        self.assertTrue(a.control(db, "one", "u", "a", a.Control(action="resume", revision=2)))
+        self.assertEqual(db.row["state"], "active")
+
+    def test_replay_and_bounded_history(self):
+        db = Fake()
+        row = dict(ROW, history=[{}] * 30)
+        self.assertTrue(a.update(db, "one", row, {}, {}, AT))
+        self.assertFalse(a.update(db, "one", row, {}, {}, AT))
+        self.assertEqual(len(db.row["history"]), 30)
+
+    def test_forbid_scope_and_unbounded_cadence(self):
+        for fields in (dict(company_id="other"), dict(cadence_hours=1), dict(title="fake")):
+            with self.assertRaises(ValueError):
+                a.Assignment(kind="invoice", source_id="1", **fields)

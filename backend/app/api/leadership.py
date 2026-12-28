@@ -266,3 +266,64 @@ async def run_what_if(body: what_if.Scenario, user: dict = Depends(_LEADERS), db
 async def bottlenecks(user: dict = Depends(_LEADERS), db=Depends(get_db)):
     company_id, _ = _ids(user)
     return bn.find_bottlenecks(db, company_id)
+
+
+# Company leadership shares these assignments. Source records are resolved
+# on the server even when the caller supplies a previously listed identifier.
+from uuid import UUID
+from app.leadership import assignments as monitors
+
+
+def _monitor_ids(user):
+    company, actor = _ids(user)
+    if not actor or user.get("role") not in ("owner", "manager"):
+        raise HTTPException(403, "Leadership access required")
+    return company, actor
+
+
+@router.get("/assignments")
+def list_assignments(user: dict = Depends(_LEADERS), db=Depends(get_db)):
+    company, _ = _monitor_ids(user)
+    try:
+        return monitors.rows(db, company)
+    except Exception:
+        raise HTTPException(503, "Assignments unavailable") from None
+
+
+@router.get("/assignment-sources/{kind}")
+async def assignment_sources(kind: monitors.Kind, user: dict = Depends(_LEADERS),
+                             db=Depends(get_db), adapter=Depends(_optional_adapter)):
+    company, _ = _monitor_ids(user)
+    try:
+        sources = await monitors.choices(db, company, adapter, kind)
+        return [{k: v for k, v in item.items() if k != "source_context"} for item in sources]
+    except Exception:
+        raise HTTPException(503, "Source unavailable") from None
+
+
+@router.post("/assignments", status_code=201)
+async def create_assignment(body: monitors.Assignment, user: dict = Depends(_LEADERS),
+                            db=Depends(get_db), adapter=Depends(_optional_adapter)):
+    company, actor = _monitor_ids(user)
+    try:
+        return await monitors.create(db, company, actor, adapter, body)
+    except LookupError:
+        raise HTTPException(404, "Source unavailable") from None
+    except Exception as exc:
+        if getattr(exc, "code", "") == "23505":
+            raise HTTPException(409, "Already monitored") from None
+        raise HTTPException(503, "Could not create assignment") from None
+
+
+@router.patch("/assignments/{key}")
+def control_assignment(key: UUID, body: monitors.Control, user: dict = Depends(_LEADERS), db=Depends(get_db)):
+    company, actor = _monitor_ids(user)
+    try:
+        updated = monitors.control(db, company, actor, str(key), body)
+    except LookupError:
+        raise HTTPException(404, "Assignment unavailable") from None
+    except Exception:
+        raise HTTPException(503, "Could not update assignment") from None
+    if not updated:
+        raise HTTPException(409, "Refresh this assignment")
+    return {"updated": True}

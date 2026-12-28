@@ -72,6 +72,10 @@ celery_app = app
 
 # ─── Beat schedule ─────────────────────────────────────────────────────────────
 app.conf.beat_schedule = {
+    "lola-assignments": {
+        "task": "tasks.leadership.check_assignments",
+        "schedule": crontab(minute="*/15"),
+    },
     "mail-monitor": {
         "task": "tasks.mail_monitor.dispatch",
         "schedule": crontab(minute="*/10"),

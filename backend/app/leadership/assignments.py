@@ -1,0 +1,195 @@
+"""Read-only monitors. Persist each observation and schedule in a single conditional write."""
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+TABLE = "lola_assignments"
+Kind = Literal["goal", "invoice", "claim"]
+
+
+class Assignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Kind
+    source_id: str = Field(min_length=1, max_length=200)
+    due_on: date | None = None
+    cadence_hours: Literal[6, 24, 168] = 24
+
+
+class Control(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["pause", "resume", "close", "check"]
+    revision: int = Field(ge=0)
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def rows(db, company, *, due=None):
+    query = db.table(TABLE).select("*").eq("company_id", company)
+    if due:
+        query = query.eq("state", "active").lte("next_check", due.isoformat()).order("next_check").limit(50)
+    else:
+        query = query.order("created_at", desc=True).limit(500)
+    return query.execute().data or []
+
+
+def update(db, company, row, changes, event, at):
+    history = [dict(at=at.isoformat(), **event), *row["history"]][:30]
+    # A concurrent pause or a retry of the same check invalidates this write.
+    return (db.table(TABLE).update(dict(changes, history=history, revision=row["revision"] + 1))
+            .eq("company_id", company).eq("id", row["id"]).eq("revision", row["revision"]).execute().data)
+
+
+def control(db, company, actor, key, body):
+    result = db.table(TABLE).select("*").eq("company_id", company).eq("id", key).limit(1).execute().data
+    if not result:
+        raise LookupError
+    row = result[0]
+    allowed = {"active": {"pause", "check", "close"}, "paused": {"resume", "close"}}
+    if body.revision != row["revision"] or body.action not in allowed.get(row["state"], set()):
+        return False
+    at = now()
+    state = {"pause": "paused", "close": "closed"}.get(body.action, "active")
+    changes = dict(state=state, next_check=at.isoformat() if state == "active" else None)
+    return bool(update(db, company, row, changes, dict(action=body.action, actor=actor), at))
+
+
+async def choices(db, company, adapter, kind):
+    from app.leadership import goals
+    from app.bill_backs import service, core
+
+    if kind == "goal":
+        return [dict(source_id=str(g["id"]), title=g["title"], due_on=g.get("deadline"))
+                for g in goals.list_goals(db, company)
+                if g["status"] == "active" and g.get("target_value") and g.get("metric")]
+    if kind == "claim":
+        return [dict(source_id=str(c["id"]), title=f'{c["claim_number"]} · {c["title"]}'[:300],
+                     due_on=c.get("expected_by")) for c in service.claims(db, company) if c["status"] in core.OPEN]
+    return [dict(source_id=str(i.qb_id), title=f'{i.customer_name} · QB {i.qb_id} · {i.date}'[:300],
+                 due_on=str(i.due_date) if i.due_date else None,
+                 source_context=dict(day=str(i.date), customer=str(i.customer_id)))
+            for i in await adapter.get_open_invoice_summaries()
+            if i.qb_id and i.customer_id and i.balance > 0]
+
+
+async def create(db, company, actor, adapter, body):
+    options = await choices(db, company, adapter, body.kind)
+    matches = [o for o in options if o["source_id"] == body.source_id]
+    if len(matches) != 1:
+        raise LookupError
+    entry = matches[0]
+    if body.kind == "invoice" and body.due_on:
+        entry["due_on"] = body.due_on.isoformat()
+    entry.update(company_id=company, created_by=actor, kind=body.kind, cadence_hours=body.cadence_hours,
+                 history=[dict(action="created", actor=actor, at=now().isoformat())])
+    return db.table(TABLE).insert(entry).execute().data[0]
+
+
+def money(value):
+    number = Decimal(str(value))
+    if not number.is_finite() or number < 0:
+        raise ValueError
+    return number
+
+
+def evaluate(row, record, today):
+    """A missing invoice or an ambiguous source is never proof of settlement."""
+    if not record:
+        return dict(code="review", attention=True)
+    kind = row["kind"]
+    if kind == "goal":
+        p = record
+        if p.get("state") == "unavailable":
+            return dict(code="unavailable", attention=True)
+        quality = p.get("quality") or {}
+        if (p.get("state") not in {"achieved", "missed", "on_track", "behind", "in_progress"}
+                or not quality or any(quality.get(k) for k in ("lines_skipped", "lines_without_brand", "customers_without_state"))):
+            return dict(code="review", attention=True)
+        return dict(code=p["state"], attention=p["state"] in ("behind", "missed") or bool(p.get("open_blockers")),
+                    actual=p["actual"], target=p["target"], unit="cases" if p["metric"] == "cases" else p["currency"],
+                    deadline=p.get("deadline"), blockers=p.get("open_blockers", 0))
+    if kind == "claim":
+        total, received = money(record["claimed_amount"]), money(record["received_amount"])
+        if total <= 0:
+            raise ValueError
+        evidence = dict(actual=str(received), target=str(total), deadline=record.get("expected_by"))
+        if record["status"] == "paid" and received >= total:
+            return dict(code="reimbursed", attention=False, **evidence)
+        if record["status"] not in ("sent", "approved", "part_paid") or received >= total:
+            return dict(code="review", attention=True, **evidence)
+    else:
+        if (str(record.qb_id) != row["source_id"] or str(record.customer_id) != row["source_context"]["customer"]
+                or str(record.date) != row["source_context"]["day"]
+                or str(record.status).lower() in ("void", "voided", "deleted", "cancelled", "canceled")
+                or money(record.total) <= 0):
+            return dict(code="review", attention=True)
+        balance = money(record.balance)
+        evidence = dict(actual=str(balance), unit=getattr(record, "currency", None), deadline=row.get("due_on"))
+        if balance == 0:
+            return dict(code="zero_balance", attention=False, **evidence)
+    late = bool(evidence["deadline"] and date.fromisoformat(evidence["deadline"]) < today)
+    return dict(code="overdue" if late else "waiting", attention=late, **evidence)
+
+
+def checkpoint(row, finding, at):
+    verified = finding["code"] in ("achieved", "reimbursed", "zero_balance")
+    hours = row["cadence_hours"]
+    if finding["attention"]:
+        hours = min(hours, 24)
+    if finding["code"] == "unavailable":
+        hours = 6
+    next_at = at + timedelta(hours=hours)
+    if finding.get("deadline"):
+        boundary = datetime.fromisoformat(finding["deadline"]).replace(tzinfo=timezone.utc) + timedelta(days=1)
+        if at < boundary < next_at:
+            next_at = boundary
+    return dict(finding=finding, checked_at=at.isoformat(), state="verified" if verified else "active",
+                next_check=None if verified else next_at.isoformat())
+
+
+async def run_due(db, company, adapter_factory):
+    from app.leadership import goals
+    from app.bill_backs import service
+    from tasks.base import automation_paused_for
+
+    cid, at = company["id"], now()
+    pending = rows(db, cid, due=at)
+    if not pending or automation_paused_for(db, cid, "lola_assignments"):
+        return 0
+    adapter = None
+    try:
+        adapter = adapter_factory(company)
+        adapter.set_db(db)
+    except Exception:
+        adapter = None
+    cache = {}
+
+    async def source(row):
+        kind, key = row["kind"], row["source_id"]
+        if kind == "claim":
+            return service.claim(db, cid, key)
+        if kind == "goal":
+            if "goals" not in cache:
+                current = [g for g in goals.list_goals(db, cid) if g["status"] == "active"
+                           and any(r["kind"] == "goal" and r["source_id"] == str(g["id"]) for r in pending)]
+                progress = await goals.progress_for_goals(current, adapter=adapter, db=db, company_id=cid, today=at.date())
+                cache["goals"] = {str(p["goal_id"]): p for p in progress}
+            return cache["goals"].get(key)
+        day = date.fromisoformat(row["source_context"]["day"])
+        if day not in cache:
+            cache[day] = await adapter.get_invoices_between(day, day)
+        matches = [inv for inv in cache[day] if str(inv.qb_id) == key]
+        return matches[0] if len(matches) == 1 else None
+
+    saved = 0
+    for row in pending:
+        try:
+            finding = evaluate(row, await source(row), at.date())
+        except Exception:
+            finding = dict(code="unavailable", attention=True)
+        if update(db, cid, row, checkpoint(row, finding, at), dict(action="checked", **finding), at):
+            saved += 1
+    return saved

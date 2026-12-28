@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { LolaAssignments } from './LolaAssignments';
@@ -14,11 +15,17 @@ it('shows a review-only follow-up and scopes pause to the displayed revision', a
     finding: { code: 'overdue', attention: true, step: 'collect' },
   }]);
   mock.patch.mockResolvedValue({ updated: true });
-  render(<MemoryRouter><LolaAssignments /></MemoryRouter>);
-  fireEvent.click(await screen.findByText('Test invoice'));
-  expect(screen.getByDisplayValue(/Could you confirm/)).toBeTruthy();
-  fireEvent.click(screen.getByText('Pause'));
-  await waitFor(() => expect(mock.patch).toHaveBeenCalledWith('/api/leadership/assignments/a1',
-    { action: 'pause', revision: 3 }));
-  expect(mock.post).not.toHaveBeenCalled();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<MemoryRouter><LolaAssignments /></MemoryRouter>); });
+    expect(host.querySelector('textarea')?.value).toContain('Could you confirm');
+    const pause = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Pause');
+    expect(pause).toBeTruthy();
+    await act(async () => { pause?.click(); });
+    expect(mock.patch).toHaveBeenCalledWith('/api/leadership/assignments/a1', { action: 'pause', revision: 3 });
+    expect(mock.post).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

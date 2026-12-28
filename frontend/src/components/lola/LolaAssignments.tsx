@@ -26,6 +26,7 @@ export function LolaAssignments() {
   const [refresh, setRefresh] = useState(0);
   const [archive, setArchive] = useState(false);
   const labels: Record<string, string> = {
+    proposed: t('Awaiting confirmation', 'Pendiente de confirmación'), confirm: t('Start monitoring', 'Iniciar seguimiento'),
     changed: t('Source updated', 'Registro actualizado'),
     observe: t('Monitor only','Solo vigilar'), recommend: t('Suggest next step','Sugerir próximo paso'),
     draft: t('Prepare follow-up','Preparar seguimiento'),
@@ -96,8 +97,8 @@ export function LolaAssignments() {
     f.code && labels[f.code], f.actual != null && [f.actual, f.target && '/ ' + f.target, f.unit].filter(Boolean).join(' '),
     f.deadline, f.blockers ? t('Blockers ', 'Bloqueos ') + f.blockers : '',
   ].filter(Boolean).join(' · ');
-  const open = items.filter(r => ['active', 'paused'].includes(r.state));
-  const urgent = (r: Watch) => r.state === 'active' && (r.finding.attention ||
+  const open = items.filter(r => ['proposed', 'active', 'paused'].includes(r.state));
+  const urgent = (r: Watch) => r.state === 'proposed' || r.state === 'active' && (r.finding.attention ||
     (r.next_check && Date.parse(r.next_check) < Date.now() - 1800000));
   const visible = archive ? items.filter(r => !open.includes(r)) : open.slice().sort((a,b) => Number(!!urgent(b)) - Number(!!urgent(a)));
   const free = sources.filter(s => !open.some(r => r.kind === kind && r.source_id === s.source_id));
@@ -145,6 +146,9 @@ export function LolaAssignments() {
           {r.next_check && ' · ' + t('Next ', 'Próxima ') + time(r.next_check)}
         </span>
       </summary>
+      {r.state === 'proposed' && <p className="my-2 text-sm">
+        {t('Confirm this record and schedule to start.', 'Confirme el registro y la frecuencia para iniciar.')} {labels[r.mode]} · {r.cadence_hours} h · {r.due_on}
+      </p>}
       {r.note && <p className="my-2 break-words text-sm">{t('Team note','Nota del equipo')} · {r.note}</p>}
       {r.state === 'active' && r.finding.step && <>
         <p className="my-2 text-sm">{labels[r.finding.step]}</p>
@@ -156,7 +160,7 @@ export function LolaAssignments() {
       <div className="my-3 flex flex-wrap items-center gap-2">
         <Link className="underline" to={r.kind === 'claim' ? '/bill-backs' : r.kind === 'invoice' ? '/finance' : '/insights'}>
           {labels[r.kind]} · {r.cadence_hours} h</Link>
-        {(r.state === 'active' ? ['check','pause','close'] : r.state === 'paused' ? ['resume','close'] : []).map(action =>
+        {(r.state === 'proposed' ? ['confirm','close'] : r.state === 'active' ? ['check','pause','close'] : r.state === 'paused' ? ['resume','close'] : []).map(action =>
           <button className={button} disabled={busy} key={action} onClick={() => {
             if (action === 'close' && !window.confirm(t('Stop monitoring without verifying the outcome?', '¿Cerrar sin verificar el resultado?'))) return;
             void save(() => api.patch(path + '/' + r.id, { action, revision: r.revision }));

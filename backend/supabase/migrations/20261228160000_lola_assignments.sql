@@ -11,7 +11,7 @@ create table public.lola_assignments (
   mode text not null default 'recommend' check (mode in ('observe','recommend','draft')),
   note text not null default '' check (length(note) <= 400),
   cadence_hours integer not null check (cadence_hours in (6,24,168)),
-  state text not null default 'active' check (state in ('active','paused','verified','closed')),
+  state text not null default 'active' check (state in ('proposed','active','paused','verified','closed')),
   revision integer not null default 0,
   next_check timestamptz default now(),
   checked_at timestamptz,
@@ -20,7 +20,7 @@ create table public.lola_assignments (
   created_at timestamptz not null default now()
 );
 create unique index lola_one_open_source on public.lola_assignments(company_id,kind,source_id)
-  where state in ('active','paused');
+  where state in ('proposed','active','paused');
 create index lola_due on public.lola_assignments(company_id,next_check) where state='active';
 alter table public.lola_assignments enable row level security;
 revoke all on public.lola_assignments from public, anon, authenticated;

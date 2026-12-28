@@ -26,9 +26,25 @@ log = logging.getLogger(__name__)
 LEADER_ROLES = frozenset({"owner", "manager"})
 
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
+    "propose_lola_assignment": {
+        "name": "propose_lola_assignment",
+        "description": (
+            "Only when a leader asks for ongoing monitoring. Propose watching an existing active sales target, "
+            "open invoice or supplier claim. Match a unique title, customer or reference. Never say monitoring "
+            "has started. A leader must confirm the shared proposal on Home. No sending or posting."
+        ),
+        "input_schema": {"type": "object", "additionalProperties": False, "required": ["kind", "match"],
+                         "properties": {
+                             "kind": {"type": "string", "enum": ["goal", "invoice", "claim"]},
+                             "match": {"type": "string", "minLength": 2, "maxLength": 300},
+                             "mode": {"type": "string", "enum": ["observe", "recommend", "draft"]},
+                             "cadence_hours": {"type": "integer", "enum": [6, 24, 168]},
+                             "due_on": {"type": "string", "description": "Explicitly promised invoice payment date, YYYY-MM-DD"},
+                         }},
+    },
     "review_lola_assignments": {
         "name": "review_lola_assignments",
-        "description": "Read the latest saved checks on leadership assignments. To start or change monitoring direct the user to Home > Lola assignments.",
+        "description": "Read the latest saved checks on leadership assignments. Leaders confirm or change monitoring on Home.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     "propose_company_goal": {
@@ -125,6 +141,25 @@ async def execute(name: str, params: Mapping[str, Any], *, user: dict, db, adapt
     user_id = user.get("sub") or user.get("user_id")
     if not company_id:
         return "[ACCESS DENIED] No company on this session."
+    if name == "propose_lola_assignment":
+        from app.leadership import assignments
+        if not user_id or user.get("role") not in LEADER_ROLES:
+            return "[ACCESS DENIED]"
+        try:
+            query = str(params.get("match") or "").strip().casefold()
+            if not 2 <= len(query) <= 300:
+                return "Ask for the specific title or reference. No proposal saved."
+            body = assignments.Assignment(source_id="pending", **_clean(
+                params, {"kind", "mode", "cadence_hours", "due_on"}))
+            options = await assignments.choices(db, company_id, adapter, body.kind)
+            matches = [o for o in options if query in o["title"].casefold()]
+            if len(matches) != 1:
+                return "No unique match. Ask for a precise title or reference, or choose on Home. No proposal saved."
+            body.source_id = matches[0]["source_id"]
+            assignments.save_assignment(db, company_id, user_id, body, matches[0], proposed=True)
+        except Exception:
+            return "No new proposal confirmed. Check existing assignments and source availability on Home."
+        return "Proposal saved. Monitoring is OFF until a leader confirms the record and schedule on Home."
     if name == "review_lola_assignments":
         import json
         from app.leadership import assignments

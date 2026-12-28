@@ -21,7 +21,7 @@ class Assignment(BaseModel):
 
 class Control(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["pause", "resume", "close", "check"]
+    action: Literal["confirm", "pause", "resume", "close", "check"]
     revision: int = Field(ge=0)
 
 
@@ -50,7 +50,7 @@ def control(db, company, actor, key, body):
     if not result:
         raise LookupError
     row = result[0]
-    allowed = {"active": {"pause", "check", "close"}, "paused": {"resume", "close"}}
+    allowed = {"proposed": {"confirm", "close"}, "active": {"pause", "check", "close"}, "paused": {"resume", "close"}}
     if body.revision != row["revision"] or body.action not in allowed.get(row["state"], set()):
         return False
     at = now()
@@ -82,11 +82,17 @@ async def create(db, company, actor, adapter, body):
     matches = [o for o in options if o["source_id"] == body.source_id]
     if len(matches) != 1:
         raise LookupError
-    entry = matches[0]
+    return save_assignment(db, company, actor, body, matches[0])
+
+
+def save_assignment(db, company, actor, body, entry, *, proposed=False):
+    entry = entry.copy()
+    if proposed:
+        entry.update(state="proposed", next_check=None)
     if body.kind == "invoice" and body.due_on:
         entry["due_on"] = body.due_on.isoformat()
     entry.update(mode=body.mode, note=body.note.strip(), company_id=company, created_by=actor, kind=body.kind, cadence_hours=body.cadence_hours,
-                 history=[dict(action="created", actor=actor, at=now().isoformat())])
+                 history=[dict(action="proposed" if proposed else "created", actor=actor, at=now().isoformat())])
     return db.table(TABLE).insert(entry).execute().data[0]
 
 

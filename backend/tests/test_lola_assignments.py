@@ -122,3 +122,14 @@ class TestAssignments(unittest.TestCase):
         self.assertEqual(a.Assignment(kind="claim", source_id="1").mode, "recommend")
         with self.assertRaises(ValueError):
             a.Assignment(kind="claim", source_id="1", mode="send")
+
+    def test_proposal_requires_confirmation(self):
+        db = Fake()
+        db.row.update(state="proposed", next_check=None)
+        a.wake(db, "one", "invoice", "33")
+        self.assertIsNone(db.row["next_check"])
+        for action in ("resume", "check"):
+            self.assertFalse(a.control(db, "one", "u", "a", a.Control(action=action, revision=1)))
+        self.assertTrue(a.control(db, "one", "u", "a", a.Control(action="confirm", revision=1)))
+        self.assertEqual(db.row["state"], "active")
+        self.assertTrue(db.row["next_check"])

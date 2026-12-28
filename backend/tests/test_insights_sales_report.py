@@ -82,6 +82,15 @@ def test_facts_split_current_and_prior_with_exact_cents():
     assert result["customers"] == [{"id": "C1", "name": "C1"}]
 
 
+def test_each_fact_carries_the_day_inside_its_own_period():
+    result = facts(
+        current=[inv("1", "C1", CUR[0], [line("A", 1, 1)]), inv("2", "C1", CUR[1], [line("A", 1, 1)])],
+        prior=[inv("9", "C1", date(2025, 2, 1), [line("A", 1, 1)])],
+    )
+    assert result["fact_columns"][7] == "day"
+    assert [(f[0], f[7]) for f in result["facts"]] == [(0, 0), (0, 89), (1, 31)]
+
+
 def test_void_draft_out_of_period_and_duplicate_invoices_are_excluded_and_counted():
     result = facts(current=[
         inv("1", "C1", date(2026, 1, 5), [line("A", 1, 100)]),

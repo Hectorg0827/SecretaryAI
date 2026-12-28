@@ -8,8 +8,8 @@
 export type GroupBy = 'customer' | 'brand' | 'rep' | 'product';
 export type Preset = 'mtd' | 'last_month' | 'qtd' | 'last_quarter' | 'ytd' | 'last_12m' | 'custom';
 
-/** [period, invoice, customer, product, rep, sales_cents, qty] */
-export type Fact = [number, number, number, number, number, number, number];
+/** [period, invoice, customer, product, rep, sales_cents, qty, day inside its own period] */
+export type Fact = [number, number, number, number, number, number, number, number?];
 
 export interface ReportProduct {
   id: string; name: string; sku: string; brand: string;
@@ -30,6 +30,8 @@ export interface Filters {
 }
 
 export const EMPTY_FILTERS: Filters = { customer: '', brand: '', rep: '', product: '', search: '' };
+/** Filter value for "has no brand" / "no rep"; an empty filter means everything. */
+export const BLANK = '(blank)';
 export const NO_BRAND = 'No brand';
 export const NO_REP = 'No rep on invoice';
 
@@ -94,8 +96,8 @@ function keyFor(data: ReportData, fact: Fact, group: GroupBy): [string, string] 
 export function matches(data: ReportData, fact: Fact, f: Filters): boolean {
   if (f.customer && data.customers[fact[2]]?.id !== f.customer) return false;
   if (f.product && data.products[fact[3]]?.id !== f.product) return false;
-  if (f.brand && (data.products[fact[3]]?.brand || '') !== f.brand) return false;
-  if (f.rep && (data.reps[fact[4]] || '') !== f.rep) return false;
+  if (f.brand && (data.products[fact[3]]?.brand || BLANK) !== f.brand) return false;
+  if (f.rep && (data.reps[fact[4]] || BLANK) !== f.rep) return false;
   return true;
 }
 
@@ -124,6 +126,61 @@ export function groupRows(data: ReportData, group: GroupBy, f: Filters): Row[] {
     });
   }
   return rows.sort((a, b) => b.sales - a.sales || a.label.localeCompare(b.label));
+}
+
+/** Which rows to show, comparing this period with the same dates last year. */
+export type View = 'all' | 'growing' | 'down' | 'new' | 'stopped';
+
+/** Every row belongs to at most one of growing, down, new and stopped. */
+export function rowView(r: Row): Exclude<View, 'all'> | null {
+  if (r.orders > 0 && r.priorOrders === 0) return 'new';
+  if (r.orders === 0 && r.priorOrders > 0) return 'stopped';
+  if (r.change > 0) return 'growing';
+  return r.change < 0 ? 'down' : null;
+}
+
+/** Where a click on a row leads: the next question about it, skipping ones already answered. */
+const NEXT: Record<GroupBy, GroupBy[]> = {
+  customer: ['product', 'brand', 'rep'],
+  brand: ['customer', 'product', 'rep'],
+  rep: ['customer', 'brand', 'product'],
+  product: ['customer', 'rep', 'brand'],
+};
+
+export function drillGroup(group: GroupBy, f: Filters): GroupBy | null {
+  return NEXT[group].find((next) => !f[next] && !(next === 'brand' && (f.product || group === 'product'))) ?? null;
+}
+
+export interface TrendPoint { start: string; sales: number; prior: number }
+
+/** Up to 10 weeks is drawn by week, anything longer by calendar month. */
+export function trend(data: ReportData, f: Filters): { unit: 'week' | 'month'; points: TrendPoint[] } {
+  const at = (from: string, day: number) => {
+    const [y, m, d] = from.split('-').map(Number);
+    return new Date(y, m - 1, d + day);
+  };
+  const first = at(data.period.start, 0);
+  const priorFirst = at(data.prior_period.start, 0);
+  const days = Math.round((at(data.period.end, 0).getTime() - first.getTime()) / 86_400_000) + 1;
+  const unit = days <= 70 ? 'week' : 'month';
+  const month = (d: Date, from: Date) => (d.getFullYear() - from.getFullYear()) * 12 + d.getMonth() - from.getMonth();
+  const slot = (day: number, from: Date, iso0: string) => (unit === 'week' ? Math.floor(day / 7) : month(at(iso0, day), from));
+  const size = slot(days - 1, first, data.period.start) + 1;
+  const cur = new Array<number>(size).fill(0);
+  const pri = new Array<number>(size).fill(0);
+  for (const fact of data.facts) {
+    // Older saved answers have no day: draw nothing instead of a wrong shape.
+    if (fact[7] === undefined) return { unit, points: [] };
+    if (!matches(data, fact, f)) continue;
+    // 29 February can push last year one step past the end; keep it in the last slot.
+    if (fact[0] === 0) cur[Math.min(size - 1, slot(fact[7], first, data.period.start))] += fact[5];
+    else pri[Math.min(size - 1, slot(fact[7], priorFirst, data.prior_period.start))] += fact[5];
+  }
+  return { unit, points: cur.map((cents, i) => ({
+    start: iso(unit === 'week' ? at(data.period.start, i * 7)
+      : i === 0 ? first : new Date(first.getFullYear(), first.getMonth() + i, 1)),
+    sales: cents / 100, prior: pri[i] / 100,
+  })) };
 }
 
 export interface Highlights {

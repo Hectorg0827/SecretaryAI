@@ -1,19 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, Download, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { ArrowDownRight, ArrowUpRight, ChevronRight, Download, RefreshCw, X } from 'lucide-react';
 import { api } from '../../../lib/api';
+import { formatCurrency, formatDate, formatNumber, tl, useT, type Lang } from '../../../lib/i18n';
 import type { InsightMeta } from '../registry';
+import { ErrorState, InsightShell, LoadingState, useInsight, type AdvisoryFields } from '../ui';
+import { SalesTrend } from '../SalesTrend';
 import {
-  AdvisoryNotice, ErrorState, InsightShell, LoadingState, useInsight, type AdvisoryFields,
-} from '../ui';
-import {
-  EMPTY_FILTERS, NO_BRAND, NO_REP, PRESET_LABELS, groupRows, highlights, presetRange, toCsv,
-  type Filters, type GroupBy, type Preset, type ReportData, type Row,
+  BLANK, EMPTY_FILTERS, NO_BRAND, NO_REP, PRESET_LABELS, drillGroup, groupRows, highlights, presetRange, rowView,
+  toCsv, trend, type Filters, type GroupBy, type Preset, type ReportData, type Row, type View,
 } from '../salesReport';
 
 export const meta: InsightMeta = {
   slug: 'sales-report',
-  title: 'Sales report vs last year',
-  description: 'Sales compared with the same period last year, by customer, brand, rep or product, with quick filters and highlights.',
+  title: 'Sales report',
+  description: 'Sales compared with the same dates last year, by customer, brand, rep or product. Click any row to see what is behind it.',
   group: 'Growth',
   // Backend permission view_financials admits owner and manager only.
   roles: ['owner', 'manager'],
@@ -31,73 +32,86 @@ interface SalesReportResponse extends AdvisoryFields, ReportData {
   };
 }
 
-const money = (n: number) => n.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
-const money2 = (n: number) => n.toLocaleString(undefined, { style: 'currency', currency: 'USD' });
-const pctText = (p: number | null) => (p === null ? 'new' : `${p >= 0 ? '+' : ''}${p.toFixed(1)}%`);
+const GROUPS: GroupBy[] = ['customer', 'brand', 'rep', 'product'];
+const VIEWS: View[] = ['all', 'growing', 'down', 'new', 'stopped'];
+const FIRST_ROWS = 25;
 
-function Change({ value, pct }: { value: number; pct: number | null }) {
-  const up = value >= 0;
+const money = (lang: Lang, n: number) => formatCurrency(lang, n, 'USD', { maximumFractionDigits: 0 });
+const signed = (lang: Lang, n: number) => `${n > 0 ? '+' : ''}${money(lang, n)}`;
+
+const groupName = (g: GroupBy) => ({
+  customer: tl('Customer', 'Cliente'), brand: tl('Brand', 'Marca'),
+  rep: tl('Rep', 'Vendedor'), product: tl('Product', 'Producto'),
+}[g]);
+const presetName = (p: Preset) => tl(PRESET_LABELS[p], {
+  mtd: 'Este mes', last_month: 'Mes pasado', qtd: 'Este trimestre', last_quarter: 'Trimestre pasado',
+  ytd: 'Este año', last_12m: 'Últimos 12 meses', custom: 'Otras fechas',
+}[p]);
+const viewName = (v: View) => ({
+  all: tl('All', 'Todos'), growing: tl('Growing', 'Suben'), down: tl('Down', 'Bajan'),
+  new: tl('New', 'Nuevos'), stopped: tl('No sales now', 'Sin ventas ahora'),
+}[v]);
+const rowName = (label: string) => (label === NO_BRAND ? tl(NO_BRAND, 'Sin marca')
+  : label === NO_REP ? tl(NO_REP, 'Factura sin vendedor') : label);
+
+function Change({ value, pct, fresh }: { value: number; pct: number | null; fresh?: boolean }) {
+  const { lang } = useT();
+  if (value === 0) return <span className="text-slate-600">{tl('no change', 'sin cambio')}</span>;
+  const up = value > 0;
   const Icon = up ? ArrowUpRight : ArrowDownRight;
+  const text = pct === null ? (fresh ? tl('new', 'nuevo') : '—') : `${up ? '+' : ''}${formatNumber(lang, pct, { maximumFractionDigits: 1 })}%`;
   return (
-    <span className={`inline-flex items-center gap-0.5 font-semibold ${up ? 'text-emerald-700' : 'text-red-700'}`}>
-      <Icon size={13} />{pctText(pct)}
+    <span className={`inline-flex items-baseline gap-0.5 whitespace-nowrap font-semibold ${up ? 'text-emerald-700' : 'text-red-700'}`}>
+      <Icon size={13} className="self-center" aria-hidden="true" />{text}
     </span>
   );
 }
 
-function Kpi({ label, now, before, format }: {
+function Figure({ label, now, before, format }: {
   label: string; now: number | null; before: number | null; format: (n: number) => string;
 }) {
-  const p = now !== null && before ? ((now - before) / Math.abs(before)) * 100 : null;
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</div>
-      <div className="text-xl font-bold text-slate-900 mt-1">{now === null ? '—' : format(now)}</div>
-      <div className="text-xs text-slate-500 mt-0.5">
-        Last year {before === null ? '—' : format(before)}
-        {now !== null && before !== null && <> · <Change value={now - before} pct={p} /></>}
-      </div>
-    </div>
-  );
-}
-
-function MiniList({ title, rows, empty }: { title: string; rows: Row[]; empty: string }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1">{title}</div>
-      {rows.length === 0 ? <div className="text-xs text-slate-400">{empty}</div> : (
-        <ul className="space-y-0.5">
-          {rows.map((r) => (
-            <li key={r.key} className="flex justify-between gap-2 text-sm">
-              <span className="truncate text-slate-700">{r.label}</span>
-              <span className={r.change >= 0 ? 'text-emerald-700' : 'text-red-700'}>
-                {r.change >= 0 ? '+' : ''}{money(r.change)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+    <div>
+      <div className="text-xs text-slate-600">{label}</div>
+      <div className="mt-0.5 text-lg font-semibold text-slate-900">{now === null ? '—' : format(now)}</div>
+      <div className="text-xs text-slate-600">{tl('Last year', 'Año pasado')} {before === null ? '—' : format(before)}</div>
     </div>
   );
 }
 
 function RepFieldNotice({ status }: { status: SalesReportResponse['rep_field'] }) {
   if (status === 'configured') return null;
+  const box = 'rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900';
   if (status === 'not_supported') {
-    return <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-      Rep breakdown is not available for QuickBooks Desktop yet; sales show as “{NO_REP}”.
+    return <p role="note" className={box}>
+      {tl('Sales by rep are not available for QuickBooks Desktop yet.', 'Las ventas por vendedor aún no están disponibles para QuickBooks Desktop.')}
     </p>;
   }
   return (
-    <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-1">
+    <div role="note" className={`${box} space-y-1`}>
       <div className="font-semibold">
         {status === 'missing'
-          ? 'QuickBooks has no “Sales Rep” field on invoices yet, so sales show as “' + NO_REP + '”.'
-          : 'Lion BI could not confirm a “Sales Rep” field in QuickBooks.'}
+          ? tl('Your QuickBooks invoices have no “Sales Rep” field yet, so sales cannot be split by rep.',
+            'Sus facturas de QuickBooks aún no tienen el campo “Sales Rep”, así que no se pueden separar por vendedor.')
+          : tl('Lion BI could not confirm a “Sales Rep” field in QuickBooks.', 'Lion BI no pudo confirmar el campo “Sales Rep” en QuickBooks.')}
       </div>
-      <div>One-time setup in QuickBooks: ⚙ Gear → Account and settings → Sales → Custom fields → Add field →
-        name it <b>Sales Rep</b>, turn it on for <b>Invoices</b>, and save. Then fill it in on new invoices.</div>
+      <div>{tl('To set it up once in QuickBooks: Gear → Account and settings → Sales → Custom fields → Add field. Name it Sales Rep, turn it on for Invoices, and save. Then fill it in on new invoices.',
+        'Para activarlo una sola vez en QuickBooks: Engranaje → Cuenta y configuración → Ventas → Campos personalizados → Agregar campo. Nómbrelo Sales Rep, actívelo para Facturas y guarde. Luego llénelo en las facturas nuevas.')}</div>
     </div>
+  );
+}
+
+/** The biggest move in each direction, each one a way in. */
+function Mover({ row, onOpen, children }: { row: Row | undefined; onOpen: (row: Row) => void; children: ReactNode }) {
+  const { lang } = useT();
+  if (!row) return null;
+  return (
+    <button type="button" onClick={() => onOpen(row)}
+      className="group flex w-full items-center justify-between gap-3 py-2 text-left text-sm">
+      <span className="min-w-0"><span className="block text-xs text-slate-600">{children}</span>
+        <span className="block truncate font-medium text-slate-900 group-hover:underline">{row.label}</span></span>
+      <span className={`whitespace-nowrap font-semibold ${row.change >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{signed(lang, row.change)}</span>
+    </button>
   );
 }
 
@@ -117,43 +131,44 @@ function BrandEditor({ data, onSaved }: { data: SalesReportResponse; onSaved: ()
       setDrafts((d) => { const next = { ...d }; delete next[id]; return next; });
       onSaved();
     } catch {
-      setMessage('That brand could not be saved. Nothing changed; try again.');
+      setMessage(tl('That brand could not be saved. Nothing changed; try again.', 'No se pudo guardar la marca. Nada cambió; intente de nuevo.'));
     } finally { setSaving(null); }
   };
 
   return (
     <details className="rounded-xl border border-slate-200 bg-white p-3">
       <summary className="cursor-pointer text-sm font-semibold text-slate-800">
-        Edit product brands ({data.quality.products_brand_source.none} without a brand)
+        {tl('Edit product brands', 'Editar marcas de productos')} ({data.quality.products_brand_source.none} {tl('without a brand', 'sin marca')})
       </summary>
       <p className="text-xs text-slate-500 mt-2">
-        Brands fill in automatically from the product’s QuickBooks category or parent item. Set one here to correct it.
+        {tl('Brands fill in automatically from the product’s QuickBooks category or parent item. Set one here to correct it.',
+          'Las marcas se llenan solas con la categoría o el artículo principal de QuickBooks. Corríjalas aquí.')}
       </p>
       <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
         <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} />
-        Show only products without a brand
+        {tl('Show only products without a brand', 'Mostrar solo productos sin marca')}
       </label>
       {message && <p role="alert" className="mt-2 text-xs text-red-700">{message}</p>}
       <div className="mt-2 max-h-80 overflow-y-auto divide-y divide-slate-100">
-        {products.length === 0 && <div className="py-2 text-xs text-slate-400">Every product has a brand.</div>}
+        {products.length === 0 && <div className="py-2 text-xs text-slate-500">{tl('Every product has a brand.', 'Todos los productos tienen marca.')}</div>}
         {products.map((p) => (
           <div key={p.id} className="flex flex-wrap items-center gap-2 py-1.5 text-sm">
             <span className="flex-1 min-w-[10rem] text-slate-700">{p.name}{p.sku ? ` (${p.sku})` : ''}</span>
             <input
-              aria-label={`Brand for ${p.name}`}
+              aria-label={`${tl('Brand for', 'Marca de')} ${p.name}`}
               className="w-44 rounded border border-slate-300 px-2 py-1 text-sm"
-              placeholder={p.auto_brand ?? 'Brand'}
+              placeholder={p.auto_brand ?? tl('Brand', 'Marca')}
               value={drafts[p.id] ?? (p.brand_source === 'override' ? p.brand : '')}
               onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
             />
             <button type="button" disabled={saving === p.id || !(drafts[p.id] ?? '').trim()}
               onClick={() => save(p.id, (drafts[p.id] ?? '').trim())}
               className="rounded border border-slate-300 px-2 py-1 text-xs font-semibold disabled:opacity-50">
-              {saving === p.id ? 'Saving…' : 'Save'}
+              {saving === p.id ? tl('Saving…', 'Guardando…') : tl('Save', 'Guardar')}
             </button>
             {p.brand_source === 'override' && (
               <button type="button" disabled={saving === p.id} onClick={() => save(p.id, null)}
-                className="text-xs text-slate-500 underline">Use QuickBooks</button>
+                className="text-xs text-slate-500 underline">{tl('Use QuickBooks', 'Usar QuickBooks')}</button>
             )}
           </div>
         ))}
@@ -162,23 +177,43 @@ function BrandEditor({ data, onSaved }: { data: SalesReportResponse; onSaved: ()
   );
 }
 
-const GROUPS: { id: GroupBy; label: string }[] = [
-  { id: 'customer', label: 'Customer' }, { id: 'brand', label: 'Brand' },
-  { id: 'rep', label: 'Rep' }, { id: 'product', label: 'Product' },
-];
+const control = 'rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-800';
 
 export default function SalesReport() {
-  const [preset, setPreset] = useState<Preset>('ytd');
-  const [custom, setCustom] = useState<[string, string]>(() => presetRange('mtd'));
-  const [group, setGroup] = useState<GroupBy>('customer');
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const { lang } = useT();
+  // The whole view lives in the address, so Back undoes a click and a bookmark reopens it.
+  const [params, setParams] = useSearchParams();
+  const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T =>
+    (allowed.includes(params.get(key) as T) ? params.get(key) as T : fallback);
+  const preset = pick('period', Object.keys(PRESET_LABELS) as Preset[], 'ytd');
+  const group = pick('by', GROUPS, 'customer');
+  const view = pick('show', VIEWS, 'all');
+  const customer = params.get('customer') ?? '';
+  const brand = params.get('brand') ?? '';
+  const rep = params.get('rep') ?? '';
+  const product = params.get('product') ?? '';
+  const filters = useMemo<Filters>(() => ({ ...EMPTY_FILTERS, customer, brand, rep, product }), [customer, brand, rep, product]);
+
+  const change = (next: Record<string, string | null>, replace = false) => setParams((old) => {
+    const out = new URLSearchParams(old);
+    for (const [key, value] of Object.entries(next)) {
+      if (value) out.set(key, value); else out.delete(key);
+    }
+    return out;
+  }, { replace });
+
+  const [search, setSearch] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const [sort, setSort] = useState<{ col: keyof Row; desc: boolean }>({ col: 'sales', desc: true });
   // One-shot: bypass the server's 5-minute cache for the next load only.
   const [forceRefresh, setForceRefresh] = useState(false);
 
-  const [start, end] = preset === 'custom' ? custom : presetRange(preset);
-  const path = start && end && start <= end
-    ? `/api/insights/sales-report?start=${start}&end=${end}${forceRefresh ? '&refresh=true' : ''}`
+  const fallback = presetRange('mtd');
+  const [start, end] = preset === 'custom'
+    ? [params.get('from') ?? fallback[0], params.get('to') ?? fallback[1]] : presetRange(preset);
+  const validDates = Boolean(start && end && start <= end);
+  const path = validDates
+    ? `/api/insights/sales-report?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${forceRefresh ? '&refresh=true' : ''}`
     : null;
   const { data, error, loading, reload } = useInsight<SalesReportResponse>(path);
   useEffect(() => {
@@ -186,208 +221,237 @@ export default function SalesReport() {
     if (forceRefresh && !loading && (data || error)) setForceRefresh(false);
   }, [forceRefresh, loading, data, error]);
 
+  const found = useMemo(() => (data ? groupRows(data, group, { ...filters, search }) : []), [data, group, filters, search]);
+  const counts = useMemo(() => {
+    const out: Record<View, number> = { all: found.length, growing: 0, down: 0, new: 0, stopped: 0 };
+    for (const row of found) { const v = rowView(row); if (v) out[v] += 1; }
+    return out;
+  }, [found]);
   const rows = useMemo(() => {
-    if (!data) return [];
-    const list = groupRows(data, group, filters);
     const dir = sort.desc ? -1 : 1;
-    return [...list].sort((a, b) => {
+    return found.filter((r) => view === 'all' || rowView(r) === view).sort((a, b) => {
       const x = a[sort.col]; const y = b[sort.col];
       if (typeof x === 'string' && typeof y === 'string') return x.localeCompare(y) * dir;
       return ((x as number ?? -Infinity) - (y as number ?? -Infinity)) * dir;
     });
-  }, [data, group, filters, sort]);
+  }, [found, view, sort]);
   const hl = useMemo(() => (data ? highlights(data, filters) : null), [data, filters]);
+  const overTime = useMemo(() => (data ? trend(data, filters) : null), [data, filters]);
 
   const options = useMemo(() => {
-    if (!data) return { customers: [], brands: [], reps: [], products: [] };
-    const brands = [...new Set(data.products.map((p) => p.brand))].sort();
+    const byName = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label);
     return {
-      customers: [...data.customers].sort((a, b) => a.name.localeCompare(b.name)),
-      brands,
-      reps: [...data.reps].sort(),
-      products: [...data.products].sort((a, b) => a.name.localeCompare(b.name)),
+      customer: (data?.customers ?? []).map((c) => ({ value: c.id, label: c.name })).sort(byName),
+      brand: [...new Set((data?.products ?? []).map((p) => p.brand))].map((b) => ({ value: b || BLANK, label: b || NO_BRAND })).sort(byName),
+      rep: (data?.reps ?? []).map((r) => ({ value: r || BLANK, label: r || NO_REP })).sort(byName),
+      product: (data?.products ?? []).map((p) => ({ value: p.id, label: p.name })).sort(byName),
     };
   }, [data]);
 
-  const totals = rows.reduce((t, r) => ({ s: t.s + r.sales, p: t.p + r.priorSales, q: t.q + r.qty }), { s: 0, p: 0, q: 0 });
-  const groupLabel = GROUPS.find((g) => g.id === group)?.label ?? 'Group';
-  const activeFilters = Object.entries(filters).filter(([k, v]) => k !== 'search' && v).length;
+  const active = GROUPS.filter((g) => filters[g]);
+  const labelOf = (g: GroupBy) => rowName(options[g].find((o) => o.value === filters[g])?.label ?? filters[g]);
+  const next = drillGroup(group, filters);
+  const open = (g: GroupBy, row: Row) => {
+    setSearch(''); setShowAll(false);
+    change({ [g]: row.key || BLANK, by: drillGroup(g, filters) ?? group, show: null });
+  };
+
+  // Add whole cents, so the total is exact.
+  const sum = (key: 'sales' | 'priorSales') => rows.reduce((t, r) => t + Math.round(r[key] * 100), 0) / 100;
+  const total = sum('sales'); const priorTotal = sum('priorSales');
+  const totalChange = Math.round((total - priorTotal) * 100) / 100;
+  const shown = showAll ? rows : rows.slice(0, FIRST_ROWS);
 
   const exportCsv = () => {
-    const blob = new Blob([toCsv(rows, groupLabel)], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([toCsv(rows, groupName(group))], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = `sales-by-${group}-${start}-to-${end}.csv`; a.click();
     URL.revokeObjectURL(url);
   };
 
-  const header = (col: keyof Row, label: string, right = true) => (
-    <th scope="col" className={`px-2 py-1.5 font-semibold ${right ? 'text-right' : 'text-left'}`}>
-      <button type="button" className="hover:underline"
+  const header = (col: keyof Row, label: string, extra = 'text-right') => (
+    <th scope="col" className={`px-2 py-2 sm:px-3 font-medium ${extra}`}
+      aria-sort={sort.col === col ? (sort.desc ? 'descending' : 'ascending') : undefined}>
+      <button type="button" className="min-h-6 whitespace-nowrap hover:underline"
         onClick={() => setSort((s) => ({ col, desc: s.col === col ? !s.desc : col !== 'label' }))}>
         {label}{sort.col === col ? (sort.desc ? ' ↓' : ' ↑') : ''}
       </button>
     </th>
   );
-
-  const select = (key: keyof Filters, label: string, items: { value: string; label: string }[]) => (
-    <label className="text-xs text-slate-600 flex flex-col gap-0.5">
-      {label}
-      <select aria-label={label} value={filters[key]} onChange={(e) => setFilters((f) => ({ ...f, [key]: e.target.value }))}
-        className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-800 bg-white max-w-[12rem]">
-        <option value="">All</option>
-        {items.map((i) => <option key={i.value} value={i.value}>{i.label}</option>)}
-      </select>
-    </label>
-  );
+  const day = (value: string) => formatDate(lang, value);
 
   return (
-    <InsightShell title={meta.title} description={meta.description}>
-      <div className="flex flex-wrap items-end gap-2">
-        {(Object.keys(PRESET_LABELS) as Preset[]).map((p) => (
-          <button key={p} type="button" onClick={() => setPreset(p)} aria-pressed={preset === p}
-            className={`rounded-full border px-3 py-1 text-xs font-semibold ${preset === p ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
-            {PRESET_LABELS[p]}
+    <InsightShell title={tl(meta.title, 'Informe de ventas')}
+      description={tl('Compared with the same dates last year. Click any row to see what is behind it.',
+        'Comparado con las mismas fechas del año pasado. Haga clic en una fila para ver el detalle.')}>
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label={tl('Period', 'Período')} value={preset} className={`${control} font-medium`}
+          onChange={(e) => change({ period: e.target.value, from: null, to: null })}>
+          {(Object.keys(PRESET_LABELS) as Preset[]).map((p) => <option key={p} value={p}>{presetName(p)}</option>)}
+        </select>
+        {preset === 'custom' && <>
+          <input type="date" aria-label={tl('Start date', 'Fecha inicial')} value={start} className={control}
+            onChange={(e) => change({ from: e.target.value }, true)} />
+          <span className="text-sm text-slate-600">{tl('to', 'a')}</span>
+          <input type="date" aria-label={tl('End date', 'Fecha final')} value={end} className={control}
+            onChange={(e) => change({ to: e.target.value }, true)} />
+        </>}
+        {active.map((g) => (
+          <button key={g} type="button" onClick={() => change({ [g]: null })}
+            aria-label={`${tl('Remove filter', 'Quitar filtro')}: ${groupName(g)} ${labelOf(g)}`}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-sm text-slate-900">
+            <span className="truncate">{groupName(g)}: <b className="font-semibold">{labelOf(g)}</b></span><X size={14} aria-hidden="true" />
           </button>
         ))}
-        {preset === 'custom' && (
-          <span className="flex items-center gap-1 text-xs">
-            <input type="date" aria-label="Start date" value={custom[0]} onChange={(e) => setCustom([e.target.value, custom[1]])}
-              className="rounded border border-slate-300 px-1 py-0.5" />
-            to
-            <input type="date" aria-label="End date" value={custom[1]} onChange={(e) => setCustom([custom[0], e.target.value])}
-              className="rounded border border-slate-300 px-1 py-0.5" />
-          </span>
-        )}
-        <button type="button" onClick={() => setForceRefresh(true)} disabled={forceRefresh}
-          className="ml-auto inline-flex items-center gap-1 text-xs text-slate-600 hover:underline">
-          <RefreshCw size={12} /> Refresh from QuickBooks
-        </button>
+        {data && <details className="relative" key={params.toString()}>
+          <summary className={`${control} cursor-pointer list-none`}>{tl('Add filter', 'Agregar filtro')}</summary>
+          <div className="absolute left-0 z-10 mt-1 w-64 space-y-2 rounded-lg border border-slate-200 bg-white p-3 shadow-lg">
+            {GROUPS.map((g) => (
+              <label key={g} className="block text-xs text-slate-600">{groupName(g)}
+                <select aria-label={groupName(g)} value={filters[g]} className={`${control} mt-0.5 w-full`}
+                  onChange={(e) => change({ [g]: e.target.value || null })}>
+                  <option value="">{tl('All', 'Todos')}</option>
+                  {options[g].map((o) => <option key={o.value} value={o.value}>{rowName(o.label)}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+        </details>}
+        {active.length > 1 && <button type="button" onClick={() => change({ customer: null, brand: null, rep: null, product: null })}
+          className="min-h-6 text-sm text-slate-600 underline">{tl('Clear all', 'Quitar todos')}</button>}
       </div>
 
-      {data && (
-        <p className="text-xs text-slate-500">
-          {data.period.start} to {data.period.end} vs {data.prior_period.start} to {data.prior_period.end}
-          {' · '}{data.quality.invoices_used} invoices
-        </p>
-      )}
-
-      <AdvisoryNotice source={data?.source} />
-      {loading && <LoadingState label="Reading two years of sales from QuickBooks…" />}
+      {!validDates && <p role="alert" className="text-sm text-red-700">
+        {tl('The start date must come before the end date.', 'La fecha inicial debe ser anterior a la fecha final.')}</p>}
+      {loading && <LoadingState label={tl('Reading two years of sales from QuickBooks…', 'Leyendo dos años de ventas de QuickBooks…')} />}
       {error && <ErrorState message={error} onRetry={reload} />}
 
-      {data && hl && (
+      {data && hl && validDates && !loading && (
         <>
-          <RepFieldNotice status={data.rep_field} />
-
-          <section aria-label="Highlights" className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Highlights{activeFilters ? ` (${activeFilters} filter${activeFilters > 1 ? 's' : ''} applied)` : ''}
-            </h2>
-            <div className="grid gap-2 grid-cols-2 lg:grid-cols-4">
-              <Kpi label="Sales" now={hl.sales} before={hl.priorSales} format={money} />
-              <Kpi label="Orders" now={hl.orders} before={hl.priorOrders} format={(n) => n.toLocaleString()} />
-              <Kpi label="Buying customers" now={hl.customers} before={hl.priorCustomers} format={(n) => n.toLocaleString()} />
-              <Kpi label="Average order" now={hl.avgOrder} before={hl.priorAvgOrder} format={money} />
+          <section aria-label={tl('Summary', 'Resumen')} className="grid gap-6 rounded-xl border border-slate-200 bg-white p-5 lg:grid-cols-[1fr_18rem]">
+            <div className="min-w-0">
+              <div className="text-sm text-slate-600">{tl('Sales', 'Ventas')}, {day(data.period.start)} – {day(data.period.end)}</div>
+              <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="text-3xl font-semibold text-slate-900">{money(lang, hl.sales)}</span>
+                <span className="text-sm text-slate-600">
+                  <Change value={hl.sales - hl.priorSales} pct={hl.changePct} />{' '}
+                  {tl('from', 'desde')} {money(lang, hl.priorSales)} {tl('last year', 'el año pasado')}
+                </span>
+              </div>
+              <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
+                <Figure label={tl('Orders', 'Pedidos')} now={hl.orders} before={hl.priorOrders} format={(n) => formatNumber(lang, n)} />
+                {!filters.customer && <Figure label={tl('Buying customers', 'Clientes que compran')} now={hl.customers} before={hl.priorCustomers} format={(n) => formatNumber(lang, n)} />}
+                <Figure label={tl('Average order', 'Pedido promedio')} now={hl.avgOrder} before={hl.priorAvgOrder} format={(n) => money(lang, n)} />
+              </div>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              <MiniList title="Customers growing most" rows={hl.topGrowers} empty="No growth vs last year" />
-              <MiniList title="Customers down most" rows={hl.topDecliners} empty="No declines vs last year" />
-              <MiniList title="Brands growing most" rows={hl.brandGrowers} empty="No growth vs last year" />
-              <MiniList title="Brands down most" rows={hl.brandDecliners} empty="No declines vs last year" />
-            </div>
-            <p className="text-xs text-slate-600">
-              <b>{hl.newCustomers.length}</b> new customers (bought now, not last year) ·{' '}
-              <b>{hl.lostCustomers.length}</b> customers not buying this period who did last year
-              {hl.lostCustomers.length > 0 && <>: {hl.lostCustomers.slice(0, 5).join(', ')}{hl.lostCustomers.length > 5 ? '…' : ''}</>}
-            </p>
+            {!filters.customer && (hl.topDecliners.length > 0 || hl.topGrowers.length > 0) && <div className="divide-y divide-slate-200">
+              <Mover row={hl.topDecliners[0]} onOpen={(r) => open('customer', r)}>{tl('Customer down the most', 'Cliente que más bajó')}</Mover>
+              <Mover row={hl.topGrowers[0]} onOpen={(r) => open('customer', r)}>{tl('Customer up the most', 'Cliente que más subió')}</Mover>
+              {hl.lostCustomers.length > 0 && <button type="button"
+                onClick={() => { setSearch(''); setSort({ col: 'priorSales', desc: true }); change({ by: 'customer', show: 'stopped' }); }}
+                className="w-full py-2 text-left text-sm font-medium text-blue-700 hover:underline">
+                {hl.lostCustomers.length} {tl('bought last year but not in these dates', 'compraron el año pasado pero no en estas fechas')}
+              </button>}
+            </div>}
           </section>
 
-          <section aria-label="Breakdown" className="space-y-2">
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="flex flex-col gap-0.5 text-xs text-slate-600">
-                Group by
-                <div className="flex rounded border border-slate-300 overflow-hidden">
-                  {GROUPS.map((g) => (
-                    <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)}
-                      className={`px-3 py-1 text-sm ${group === g.id ? 'bg-slate-800 text-white' : 'bg-white text-slate-700'}`}>
-                      {g.label}
-                    </button>
-                  ))}
-                </div>
+          {overTime && <SalesTrend unit={overTime.unit} points={overTime.points} />}
+
+          <section aria-label={tl('Breakdown', 'Detalle')} className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label={tl('Group by', 'Agrupar por')} className="flex overflow-hidden rounded-lg border border-slate-300">
+                {GROUPS.map((g) => (
+                  <button key={g} type="button" aria-pressed={group === g} onClick={() => { setShowAll(false); change({ by: g, show: null }); }}
+                    className={`px-3 py-1.5 text-sm ${group === g ? 'bg-slate-800 font-medium text-white' : 'bg-white text-slate-700'}`}>
+                    {groupName(g)}
+                  </button>
+                ))}
               </div>
-              {select('customer', 'Customer', options.customers.map((c) => ({ value: c.id, label: c.name })))}
-              {select('brand', 'Brand', options.brands.map((b) => ({ value: b, label: b || NO_BRAND })))}
-              {select('rep', 'Rep', options.reps.map((r) => ({ value: r, label: r || NO_REP })))}
-              {select('product', 'Product', options.products.map((p) => ({ value: p.id, label: p.name })))}
-              <label className="text-xs text-slate-600 flex flex-col gap-0.5">
-                Search
-                <input aria-label="Search rows" value={filters.search}
-                  onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
-                  className="rounded border border-slate-300 px-2 py-1 text-sm w-36" placeholder="Name…" />
-              </label>
-              {(activeFilters > 0 || filters.search) && (
-                <button type="button" onClick={() => setFilters(EMPTY_FILTERS)} className="text-xs text-slate-600 underline">
-                  Clear filters
-                </button>
-              )}
+              <input aria-label={tl('Search rows', 'Buscar filas')} value={search} onChange={(e) => setSearch(e.target.value)}
+                className={`${control} w-40`} placeholder={tl('Search', 'Buscar')} />
               <button type="button" onClick={exportCsv} disabled={rows.length === 0}
-                className="ml-auto inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-50">
-                <Download size={12} /> Export CSV
+                className={`${control} ml-auto inline-flex items-center gap-1.5 disabled:opacity-50`}>
+                <Download size={14} aria-hidden="true" /> {tl('Download', 'Descargar')}
               </button>
             </div>
+            <div role="group" aria-label={tl('Show', 'Mostrar')} className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              {VIEWS.filter((v) => v === 'all' || v === view || counts[v] > 0).map((v) => (
+                <button key={v} type="button" aria-pressed={view === v} onClick={() => { setShowAll(false); change({ show: v === 'all' ? null : v }); }}
+                  className={`min-h-7 border-b-2 ${view === v ? 'border-blue-600 font-semibold text-slate-900' : 'border-transparent text-slate-600'}`}>
+                  {viewName(v)} {counts[v]}
+                </button>
+              ))}
+            </div>
+            {(group === 'rep' || filters.rep) && <RepFieldNotice status={data.rep_field} />}
 
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-xs text-slate-600">
+              <table className="w-full min-w-0! text-sm">
+                <thead className="border-b border-slate-200 text-xs text-slate-600">
                   <tr>
-                    {header('label', groupLabel, false)}
-                    {header('sales', 'This period')}
-                    {header('priorSales', 'Last year')}
-                    {header('change', 'Change')}
-                    {header('changePct', '%')}
-                    {header('qty', 'Qty')}
-                    {header('orders', 'Orders')}
+                    {header('label', groupName(group), 'text-left')}
+                    {header('sales', tl('Sales', 'Ventas'))}
+                    {header('priorSales', tl('Last year', 'Año pasado'), 'hidden text-right sm:table-cell')}
+                    {header('change', tl('Change', 'Cambio'))}
+                    {header('changePct', '%', 'hidden text-right sm:table-cell')}
+                    {header('qty', tl('Quantity', 'Cantidad'), 'hidden text-right lg:table-cell')}
+                    {header('orders', tl('Orders', 'Pedidos'), 'hidden text-right lg:table-cell')}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {rows.length === 0 && (
-                    <tr><td colSpan={7} className="px-2 py-4 text-center text-xs text-slate-400">No sales match these filters.</td></tr>
+                    <tr><td colSpan={7} className="px-3 py-6 text-center text-sm text-slate-600">{tl('No sales match.', 'No hay ventas que coincidan.')}</td></tr>
                   )}
-                  {rows.map((r) => (
-                    <tr key={r.key}>
-                      <td className="px-2 py-1.5 text-slate-800">{r.label}</td>
-                      <td className="px-2 py-1.5 text-right font-medium">{money2(r.sales)}</td>
-                      <td className="px-2 py-1.5 text-right text-slate-600">{money2(r.priorSales)}</td>
-                      <td className={`px-2 py-1.5 text-right ${r.change >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{money2(r.change)}</td>
-                      <td className="px-2 py-1.5 text-right"><Change value={r.change} pct={r.changePct} /></td>
-                      <td className="px-2 py-1.5 text-right text-slate-600">{r.qty.toLocaleString()}</td>
-                      <td className="px-2 py-1.5 text-right text-slate-600">{r.orders}</td>
+                  {shown.map((r) => (
+                    <tr key={r.key} className="hover:bg-slate-50">
+                      <td className="whitespace-normal! px-2 py-2 text-slate-900 sm:px-3">
+                        {next ? <button type="button" onClick={() => open(group, r)}
+                          className="inline-flex min-h-6 items-center gap-1 whitespace-normal! text-left font-medium hover:underline"
+                          aria-label={`${rowName(r.label)}: ${tl('see by', 'ver por')} ${groupName(next).toLowerCase()}`}>
+                          {rowName(r.label)}<ChevronRight size={14} className="shrink-0 text-slate-500" aria-hidden="true" />
+                        </button> : rowName(r.label)}
+                      </td>
+                      <td className="px-2 py-2 sm:px-3 text-right font-medium tabular-nums text-slate-900">{money(lang, r.sales)}</td>
+                      <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 sm:table-cell">{money(lang, r.priorSales)}</td>
+                      <td className={`px-2 py-2 sm:px-3 text-right tabular-nums ${r.change === 0 ? 'text-slate-600' : r.change > 0 ? 'text-emerald-700' : 'text-red-700'}`}>{signed(lang, r.change)}</td>
+                      <td className="hidden px-2 py-2 sm:px-3 text-right sm:table-cell"><Change value={r.change} pct={r.changePct} fresh={rowView(r) === 'new'} /></td>
+                      <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 lg:table-cell">{formatNumber(lang, r.qty)}</td>
+                      <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 lg:table-cell">{formatNumber(lang, r.orders)}</td>
                     </tr>
                   ))}
                 </tbody>
                 {rows.length > 0 && (
-                  <tfoot className="bg-slate-50 text-sm font-semibold">
+                  <tfoot className="border-t border-slate-200 font-semibold text-slate-900">
                     <tr>
-                      <td className="px-2 py-1.5">Total ({rows.length})</td>
-                      <td className="px-2 py-1.5 text-right">{money2(totals.s)}</td>
-                      <td className="px-2 py-1.5 text-right">{money2(totals.p)}</td>
-                      <td className="px-2 py-1.5 text-right">{money2(totals.s - totals.p)}</td>
-                      <td className="px-2 py-1.5 text-right"><Change value={totals.s - totals.p} pct={totals.p ? ((totals.s - totals.p) / Math.abs(totals.p)) * 100 : null} /></td>
-                      <td className="px-2 py-1.5 text-right">{totals.q.toLocaleString()}</td>
-                      <td className="px-2 py-1.5" />
+                      <td className="px-2 py-2 sm:px-3">{tl('Total of', 'Total de')} {formatNumber(lang, rows.length)}</td>
+                      <td className="px-2 py-2 sm:px-3 text-right tabular-nums">{money(lang, total)}</td>
+                      <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums sm:table-cell">{money(lang, priorTotal)}</td>
+                      <td className="px-2 py-2 sm:px-3 text-right tabular-nums">{signed(lang, totalChange)}</td>
+                      <td className="hidden px-2 py-2 sm:px-3 text-right sm:table-cell"><Change value={totalChange} pct={priorTotal ? (totalChange / Math.abs(priorTotal)) * 100 : null} /></td>
+                      <td className="hidden lg:table-cell" /><td className="hidden lg:table-cell" />
                     </tr>
                   </tfoot>
                 )}
               </table>
             </div>
-            <p className="text-xs text-slate-500">{data.basis}</p>
+            {rows.length > FIRST_ROWS && <button type="button" onClick={() => setShowAll((v) => !v)} className="min-h-6 text-sm font-medium text-blue-700 hover:underline">
+              {showAll ? tl('Show fewer', 'Mostrar menos') : `${tl('Show all', 'Mostrar los')} ${formatNumber(lang, rows.length)}`}
+            </button>}
           </section>
 
           {data.can_edit_brands && <BrandEditor data={data} onSaved={reload} />}
-          {!data.brand_edits_available && (
-            <p className="text-xs text-slate-500">Brand editing is not set up on this server yet; brands come from QuickBooks categories.</p>
-          )}
+
+          <div className="space-y-1 text-xs text-slate-600">
+            <p>{tl('Counts invoiced product lines, before invoice discounts, credit memos and refunds. Void and draft invoices are left out. The download includes cents.',
+              'Cuenta las líneas de producto facturadas, antes de descuentos de factura, notas de crédito y reembolsos. No incluye facturas anuladas ni borradores. La descarga incluye centavos.')}</p>
+            <p>
+              {formatNumber(lang, data.quality.invoices_used)} {tl('QuickBooks invoices read. Nothing was changed.', 'facturas de QuickBooks leídas. No se cambió nada.')}
+              {data.quality.lines_skipped > 0 && <> {formatNumber(lang, data.quality.lines_skipped)} {tl('lines could not be read and are not counted.', 'líneas no se pudieron leer y no se cuentan.')}</>}{' '}
+              <button type="button" onClick={() => setForceRefresh(true)} disabled={forceRefresh}
+                className="inline-flex min-h-6 items-center gap-1 text-slate-700 underline"><RefreshCw size={12} aria-hidden="true" /> {tl('Read again', 'Leer de nuevo')}</button>
+            </p>
+            {!data.brand_edits_available && <p>{tl('Brands come from QuickBooks categories; editing them here is not set up yet.', 'Las marcas vienen de las categorías de QuickBooks; aún no se pueden editar aquí.')}</p>}
+          </div>
         </>
       )}
     </InsightShell>

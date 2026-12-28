@@ -37,17 +37,17 @@ export function InlineAssistant({ context, onClose, className = '' }: Props) {
   return (
     <div className={`py-3 pl-3 pr-28 ${className}`} /* room for the floating Lola button */>
       <button type="button"
-        className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#53607b] bg-[#202c45] px-3 py-3 text-left text-[#f1daab] transition hover:border-[#e2c18d] hover:bg-[#293852] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ebca91]"
+        className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-white px-3 py-3 text-left text-ink transition hover:border-accent hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         onClick={() => { openPanel(target); onClose?.(); }}
         aria-label={tl(`Ask Lola about ${label}`, `Preguntar a Lola sobre ${label}`)}>
         <span className="flex min-w-0 items-center gap-3">
           <LolaGlyph size={27} />
           <span className="min-w-0">
             <strong className="block text-sm">{tl('Ask Lola', 'Preguntar a Lola')}</strong>
-            <small className="block truncate text-xs text-[#b6c5dd]">{tl('Context', 'Contexto')}: {label}</small>
+            <small className="block truncate text-xs text-muted">{tl('Context', 'Contexto')}: {label}</small>
           </span>
         </span>
-        <span aria-hidden="true" className="text-[#e8c990]">›</span>
+        <span aria-hidden="true" className="text-accent">›</span>
       </button>
     </div>
   );

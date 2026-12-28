@@ -529,16 +529,16 @@ function ActionCenter({ revision }: { revision: number }) {
         {data.last_error && <p role="alert" className="rounded bg-amber-50 p-3 text-sm text-amber-900">
           Mailbox check failed. Results may be incomplete. {data.last_error}
         </p>}
-        <div className="rounded-xl bg-slate-900 p-4 text-white">
+        <div className="rounded-xl border border-line bg-white p-4 text-ink">
           <div className="grid gap-4 sm:grid-cols-2">
             {Object.entries({ 'This month': ['detected', 'completed', 'dismissed'],
               'Open now': ['overdue', 'waiting', 'assigned'] }).map(([label, metrics]) => (
               <div key={label}>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">{label}</h3>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</h3>
                 <dl className="mt-2 grid grid-cols-3 gap-2">
                   {metrics.map(metric => (
                     <div key={metric} className="flex flex-col-reverse">
-                      <dt className="text-xs capitalize text-slate-300">{metric}</dt>
+                      <dt className="text-xs capitalize text-muted">{metric}</dt>
                       <dd className="text-xl font-semibold tabular-nums">{data.impact[metric]?.toLocaleString() ?? '—'}</dd>
                     </div>
                   ))}

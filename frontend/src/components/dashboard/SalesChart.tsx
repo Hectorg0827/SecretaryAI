@@ -122,20 +122,20 @@ export function SalesChart() {
             <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%"  stopColor="#3b82f6" stopOpacity={0.15} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}    />
+                  <stop offset="5%"  stopColor="#2457e6" stopOpacity={0.15} />
+                  <stop offset="95%" stopColor="#2457e6" stopOpacity={0}    />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#e4e7ec" vertical={false} />
               <XAxis
                 dataKey="dateLabel"
-                tick={{ fontSize: 10, fill: '#94a3b8' }}
+                tick={{ fontSize: 10, fill: '#475467' }}
                 tickLine={false}
                 axisLine={false}
                 interval="preserveStartEnd"
               />
               <YAxis
-                tick={{ fontSize: 10, fill: '#94a3b8' }}
+                tick={{ fontSize: 10, fill: '#475467' }}
                 tickFormatter={(v) => compactMoney(lang, v)}
                 tickLine={false}
                 axisLine={false}
@@ -145,11 +145,11 @@ export function SalesChart() {
               <Area
                 type="monotone"
                 dataKey="revenue"
-                stroke="#3b82f6"
+                stroke="#2457e6"
                 strokeWidth={2}
                 fill="url(#salesGrad)"
                 dot={false}
-                activeDot={{ r: 4, fill: '#3b82f6' }}
+                activeDot={{ r: 4, fill: '#2457e6' }}
               />
             </AreaChart>
           </ResponsiveContainer>

@@ -33,11 +33,11 @@ export function RoleHomePanel() {
     <section className="lola-home__overview" aria-labelledby="role-home-title">
       <div className="lola-home__section-heading">
         <div>
-          <p className="lola-home__section-kicker">YOUR DESK</p>
           <h2 id="role-home-title">{config.title}</h2>
           <p className="lola-home__hint">{config.greeting}</p>
         </div>
       </div>
+      <div className="lola-home__desk">
       <p role="status">
         <Link to="/tasks">My tasks</Link>: {tasks.summary.open} open, {tasks.summary.overdue} overdue
       </p>
@@ -82,6 +82,7 @@ export function RoleHomePanel() {
         </div>
       )}
       <p><Link to="/knowledge">Ask Lola how we do things</Link></p>
+      </div>
     </section>
   );
 }

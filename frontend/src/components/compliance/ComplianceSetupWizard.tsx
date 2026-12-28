@@ -610,19 +610,19 @@ export function ComplianceSetupWizard({ onComplete, onDismiss }: Props) {
   const isLastStep = step === TOTAL_STEPS - 1;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#070c19]/85 p-3 backdrop-blur-sm sm:p-4"
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-ink/60 p-3 backdrop-blur-sm sm:p-4"
       data-testid="compliance-backdrop"
       onMouseDown={(event) => {
         // Only an actual backdrop click dismisses; clicks inside the form never do.
         if (event.target === event.currentTarget && !saving) onDismiss();
       }}>
       <div role="dialog" aria-modal="true" aria-labelledby="compliance-setup-title"
-        className="lionbi-compliance-wizard max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto rounded-[24px] border border-[#adb5d0] bg-[#f8fafc] p-5 text-[#14223c] shadow-[0_30px_90px_rgba(0,0,0,.55)] sm:p-8">
-        <div className="sticky -top-5 z-10 mb-4 flex items-center justify-between gap-3 rounded-xl border border-[#35425d] bg-[#141f34] px-3 py-2.5 shadow-sm sm:-top-8">
-          <h2 id="compliance-setup-title" className="text-base font-semibold tracking-wide text-[#f0d3a1]">Compliance setup</h2>
+        className="lionbi-compliance-wizard max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto rounded-[24px] border border-line bg-canvas p-5 text-ink shadow-xl sm:p-8">
+        <div className="sticky -top-5 z-10 mb-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-white px-3 py-2.5 shadow-sm sm:-top-8">
+          <h2 id="compliance-setup-title" className="text-base font-semibold tracking-wide text-ink">Compliance setup</h2>
           <button type="button" aria-label="Close compliance setup" title="Close compliance setup"
             onClick={onDismiss} disabled={saving}
-            className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-[#58637d] bg-[#25314a] text-white transition hover:border-[#ebce9e] focus-visible:outline-2 focus-visible:outline-[#ebce9e] disabled:opacity-50">
+            className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-line-strong bg-white text-ink transition hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
             <X size={20} aria-hidden="true" />
           </button>
         </div>
@@ -648,7 +648,7 @@ export function ComplianceSetupWizard({ onComplete, onDismiss }: Props) {
               Back
             </button>
             <button type="button" onClick={onDismiss} disabled={saving}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-[#8665e6] disabled:opacity-40"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40"
               aria-label="Exit compliance setup and return to dashboard">
               Exit setup
             </button>

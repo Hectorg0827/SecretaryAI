@@ -7,6 +7,22 @@
 
 ---
 
+## Calmer web layout: short menu, All tools, light look (2026-12-28)
+
+- `frontend/src/lib/navigation.ts` is the single list of screens. The sidebar
+  (seven areas, All tools, Settings), the tabs inside an area
+  (`AreaTabs.tsx`) and `/tools` (`AllTools.tsx`) all read it. No route, role
+  guard or server permission changed. A new screen must be added there:
+  `navigation.test.ts` compares it with the routes in `App.tsx`, and
+  `backend/tests/test_feature_reachability.py` with server access.
+- The signed-in app is light. Colours are tokens in `index.css`; sign-in pages
+  stay dark. Lola's orb is kept, smaller, beside the greeting on Home.
+- Checked with sample data in Chromium only: browser, phone-width and axe
+  scripts in `ci.yml`. Firefox, WebKit and a real company's data: NOT RUN.
+- Known gaps: "What Lola found", "What Lola checked" and "Your desk" are not
+  translated into Spanish; a Portfolio area, clickable figures, saved reports
+  and Lola for finance roles are not built.
+
 ## Steady database connections (2026-12-24)
 
 - Production incident, 2026-12-24 16:27 UTC: nine requests got 503 at once

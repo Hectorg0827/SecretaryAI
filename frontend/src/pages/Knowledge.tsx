@@ -85,22 +85,22 @@ export function Knowledge() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-6 text-slate-100">
+    <div className="h-full overflow-y-auto p-6 space-y-6 text-ink">
       <h1 className="text-xl font-semibold">Company knowledge</h1>
-      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
       <form onSubmit={ask} className="flex gap-2" aria-label="Ask Lola">
         <label className="sr-only" htmlFor="kb-question">Ask Lola about how we do things</label>
         <input id="kb-question" value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={500}
           placeholder='e.g. "How do we do a state registration?"'
           className="flex-1 rounded-lg border px-3 py-2 text-slate-900" />
-        <button type="submit" className="rounded-lg bg-amber-300 px-4 text-sm font-medium text-slate-900">Ask Lola</button>
+        <button type="submit" className="rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-strong">Ask Lola</button>
       </form>
       {answer && (
-        <section aria-label="Lola's answer" className="rounded-xl border border-slate-600 p-4 text-sm">
+        <section aria-label="Lola's answer" className="rounded-xl border border-line bg-white p-4 text-sm">
           <p className="whitespace-pre-line">{answer.answer}</p>
           {answer.citations.length > 0 && (
-            <p className="mt-2 text-xs text-slate-300">
+            <p className="mt-2 text-xs text-muted">
               Sources: {answer.citations.map((c) => `[${c.ref}] ${c.title}`).join(' · ')}
             </p>
           )}
@@ -110,12 +110,12 @@ export function Knowledge() {
       <section aria-label="Documents">
         <h2 className="font-medium">Documents you can see</h2>
         <ul className="mt-2 space-y-2">
-          {docs.length === 0 && <li className="text-sm text-slate-300">No documents yet.</li>}
+          {docs.length === 0 && <li className="text-sm text-muted">No documents yet.</li>}
           {docs.map((doc) => (
-            <li key={doc.id} className="rounded-xl border border-slate-600 p-3">
+            <li key={doc.id} className="rounded-xl border border-line bg-white p-3">
               <button type="button" className="text-left font-medium" aria-expanded={open === doc.id}
                 onClick={() => setOpen(open === doc.id ? null : doc.id)}>
-                {doc.title} <span className="text-xs text-slate-300">({doc.category.replace('_', ' ')})</span>
+                {doc.title} <span className="text-xs text-muted">({doc.category.replace('_', ' ')})</span>
               </button>
               {open === doc.id && <p className="mt-2 whitespace-pre-line text-sm">{doc.body}</p>}
               {open === doc.id && canEdit && (
@@ -130,7 +130,7 @@ export function Knowledge() {
       </section>
 
       {canEdit && (
-        <form id="kb-form" onSubmit={save} aria-label={editing ? 'Change a document' : 'Add a document'} className="space-y-2 rounded-xl border border-slate-600 p-4">
+        <form id="kb-form" onSubmit={save} aria-label={editing ? 'Change a document' : 'Add a document'} className="space-y-2 rounded-xl border border-line bg-white p-4">
           <h2 className="font-medium">{editing ? 'Change this document' : 'Add a process document or rule'}</h2>
           <label className="block text-sm">Title
             <input value={draft.title} maxLength={200} onChange={(e) => setDraft({ ...draft, title: e.target.value })}
@@ -157,7 +157,7 @@ export function Knowledge() {
             ))}
           </fieldset>
           <button type="submit" disabled={!draft.title.trim() || !draft.body.trim()}
-            className="rounded-lg bg-amber-300 px-4 py-1.5 text-sm font-medium text-slate-900 disabled:opacity-50">
+            className="rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-accent-strong disabled:opacity-50">
             {editing ? 'Save changes' : 'Save document'}
           </button>
           {editing && <button type="button" className="ml-3 text-sm underline" onClick={startOver}>Cancel</button>}
@@ -166,7 +166,7 @@ export function Knowledge() {
 
       <section aria-label="Office templates">
         <h2 className="font-medium">Office templates and forms</h2>
-        {templates.length === 0 && <p className="text-sm text-slate-300">No templates yet.</p>}
+        {templates.length === 0 && <p className="text-sm text-muted">No templates yet.</p>}
         <div className="flex flex-wrap gap-2 mt-2">
           {templates.map((t) => (
             <button key={t.id} type="button" className="rounded-lg border px-3 py-1 text-sm"
@@ -184,10 +184,10 @@ export function Knowledge() {
             ))}
             <button type="button" onClick={fill} className="rounded-lg border px-3 py-1 text-sm">Fill in</button>
             {filled && (
-              <div aria-label="Filled template" className="rounded-xl border border-slate-600 p-3 text-sm">
+              <div aria-label="Filled template" className="rounded-xl border border-line bg-white p-3 text-sm">
                 <p className="whitespace-pre-line">{filled.text}</p>
                 {filled.missing.length > 0 && (
-                  <p className="mt-1 text-xs text-amber-200">Still missing: {filled.missing.join(', ')}</p>
+                  <p className="mt-1 text-xs text-amber-800">Still missing: {filled.missing.join(', ')}</p>
                 )}
               </div>
             )}

@@ -35,23 +35,23 @@ export function pathFor(tab: Tab, currency: string, dimension: string): string {
   return `/api/finance/planning/brand-pnl?${period}&${cur}`;
 }
 
-const card = 'rounded-2xl border border-[#3d4a68] bg-[#151f35] p-5';
-const th = 'px-3 py-2 text-left text-xs font-medium text-[#a7b6cf]';
-const td = 'px-3 py-2 text-sm text-[#eff0fa]';
+const card = 'rounded-2xl border border-line bg-white p-5';
+const th = 'px-3 py-2 text-left text-xs font-medium text-muted';
+const td = 'px-3 py-2 text-sm text-ink';
 
 function Table({ columns, rows }: { columns: Array<[string, string]>; rows: Json[] }) {
-  if (!rows.length) return <p className="text-sm text-[#a9b7cf]">{tl('Nothing to show.', 'No hay nada que mostrar.')}</p>;
+  if (!rows.length) return <p className="text-sm text-muted">{tl('Nothing to show.', 'No hay nada que mostrar.')}</p>;
   return <div className="overflow-x-auto"><table className="w-full">
     <thead><tr>{columns.map(([, label]) => <th key={label} className={th}>{label}</th>)}</tr></thead>
-    <tbody>{rows.map((row, i) => <tr key={i} className="border-t border-[#2b3753]">
+    <tbody>{rows.map((row, i) => <tr key={i} className="border-t border-line">
       {columns.map(([key]) => <td key={key} className={td}>{String(row[key] ?? '—')}</td>)}
     </tr>)}</tbody>
   </table></div>;
 }
 
 function Stat({ label, value }: { label: string; value: unknown }) {
-  return <div><dt className="text-xs text-[#a7b6cf]">{label}</dt>
-    <dd className="text-xl font-semibold text-white">{value == null ? '—' : String(value)}</dd></div>;
+  return <div><dt className="text-xs text-muted">{label}</dt>
+    <dd className="text-xl font-semibold text-ink">{value == null ? '—' : String(value)}</dd></div>;
 }
 
 export function FinancePlanning() {
@@ -76,26 +76,26 @@ export function FinancePlanning() {
   const unavailable = data?.report_status === 'unavailable';
   const cur = String(data?.currency ?? '');
 
-  return <div className="h-full overflow-y-auto bg-[#0e1527] p-5 text-[#eff0fa] md:p-8">
+  return <div className="h-full overflow-y-auto bg-canvas p-5 text-ink md:p-8">
     <div className="mx-auto max-w-6xl space-y-6">
       <header>
-        <h1 className="text-3xl font-semibold text-[#f5f2ff]">{tl('Lola · Finance Planning', 'Lola · Planificación financiera')}</h1>
-        <p className="mt-2 text-sm text-[#a9b7cf]">{tl('Read-only views from your QuickBooks. Estimates, not certified statements.', 'Vistas de solo lectura de su QuickBooks. Son estimaciones, no estados certificados.')}</p>
+        <h1 className="text-2xl font-semibold text-ink">{tl('Lola · Finance Planning', 'Lola · Planificación financiera')}</h1>
+        <p className="mt-2 text-sm text-muted">{tl('Read-only views from your QuickBooks. Estimates, not certified statements.', 'Vistas de solo lectura de su QuickBooks. Son estimaciones, no estados certificados.')}</p>
       </header>
       <div className="flex flex-wrap items-center gap-2" role="tablist">
         {TABS.map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
-          className={`rounded-full px-4 py-1.5 text-sm ${tab === t.id ? 'bg-[#e9c787] text-[#0e1527]' : 'border border-[#3d4a68] text-[#cbd5e9]'}`}>{tl(t.label[0], t.label[1])}</button>)}
-        <label className="ml-auto text-sm text-[#a9b7cf]">{tl('Currency', 'Moneda')}{' '}
+          className={`rounded-full px-4 py-1.5 text-sm ${tab === t.id ? 'bg-accent text-white' : 'border border-line text-muted'}`}>{tl(t.label[0], t.label[1])}</button>)}
+        <label className="ml-auto text-sm text-muted">{tl('Currency', 'Moneda')}{' '}
           <input aria-label={tl('Currency', 'Moneda')} value={currency} maxLength={3} placeholder="USD"
             onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
-            className="w-16 rounded border border-[#3d4a68] bg-[#151f35] px-2 py-1 text-white" />
+            className="w-16 rounded border border-line bg-white px-2 py-1 text-ink" />
         </label>
         {tab === 'margins' && <select aria-label={tl('Group by', 'Agrupar por')} value={dimension} onChange={(e) => setDimension(e.target.value)}
-          className="rounded border border-[#3d4a68] bg-[#151f35] px-2 py-1 text-sm text-white">
+          className="rounded border border-line bg-white px-2 py-1 text-sm text-ink">
           {Object.entries(DIMENSIONS).map(([d, name]) => <option key={d} value={d}>{tl(name[0], name[1])}</option>)}</select>}
       </div>
 
-      {error && <div role="alert" className="rounded-xl border border-[#916a37] bg-[#3a2a24] p-4 text-[#fce7c2]">
+      {error && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
         {tl('This finance view is unavailable or not part of your role. No zero balances are implied.', 'Esta vista financiera no está disponible o no es parte de su puesto. No significa que los saldos sean cero.')}
       </div>}
       {tab === 'collections' && <CollectionsPanel currency={currency} />}
@@ -105,7 +105,7 @@ export function FinancePlanning() {
       </p>}
 
       {data && !unavailable && <>
-        <p className="text-xs text-[#a6b4cf]">{tl('Source', 'Fuente')}: {String(data.source_system)} · {tl('as of', 'al')} {String(data.as_of ?? data.end ?? '')} · {cur} · {tl('not reconciled to the ledger', 'sin conciliar con el libro mayor')}</p>
+        <p className="text-xs text-muted">{tl('Source', 'Fuente')}: {String(data.source_system)} · {tl('as of', 'al')} {String(data.as_of ?? data.end ?? '')} · {cur} · {tl('not reconciled to the ledger', 'sin conciliar con el libro mayor')}</p>
 
         {tab === 'ap' && <>
           <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`}>
@@ -119,7 +119,7 @@ export function FinancePlanning() {
         </>}
 
         {tab === 'cash' && <>
-          {Boolean(data.alert) && <div role="alert" className="rounded-xl border border-[#a64b4b] bg-[#3a2424] p-4 text-[#ffd9d9]">{String((data.alert as Json).message)}</div>}
+          {Boolean(data.alert) && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{String((data.alert as Json).message)}</div>}
           <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`}>
             <Stat label={tl('Opening cash', 'Efectivo inicial')} value={data.opening_cash} /><Stat label={tl('Low-cash threshold', 'Límite de efectivo bajo')} value={data.low_cash_threshold ?? tl('not set', 'sin definir')} />
             <Stat label={tl('Lowest week', 'Semana más baja')} value={(data.lowest_week as Json | null)?.closing} /><Stat label={tl('Doubtful (left out)', 'Cobro dudoso (no incluido)')} value={data.doubtful_total} />
@@ -127,7 +127,7 @@ export function FinancePlanning() {
           <section className={card} aria-label={tl('13 weeks', '13 semanas')}>
             <Table columns={[['week', tl('Week', 'Semana')], ['week_start', tl('Starts', 'Empieza')], ['collections', tl('Money in', 'Entradas')], ['bills', tl('Bills', 'Facturas')], ['purchase_orders', tl('POs', 'Órdenes')], ['closing', tl('Closing', 'Cierre')]]} rows={(data.weeks as Json[]) ?? []} />
           </section>
-          <ul className="list-disc pl-5 text-xs text-[#a9b7cf]">{((data.assumptions as string[]) ?? []).map((a) => <li key={a}>{a}</li>)}</ul>
+          <ul className="list-disc pl-5 text-xs text-muted">{((data.assumptions as string[]) ?? []).map((a) => <li key={a}>{a}</li>)}</ul>
         </>}
 
         {tab === 'margins' && <section className={card} aria-label={tl('Margins', 'Márgenes')}>
@@ -138,7 +138,7 @@ export function FinancePlanning() {
           <section className={card} aria-label={tl('Brand P&L', 'Resultados por marca')}>
             <Table columns={[['brand', tl('Brand', 'Marca')], ['net_revenue', tl('Net revenue', 'Ventas netas')], ['gross_margin', tl('Gross margin', 'Margen bruto')], ['allocated_costs', tl('Allocated costs', 'Costos asignados')], ['brand_profit', tl('Brand profit', 'Ganancia de la marca')]]} rows={(data.rows as Json[]) ?? []} />
           </section>
-          <ul className="list-disc pl-5 text-xs text-[#a9b7cf]">
+          <ul className="list-disc pl-5 text-xs text-muted">
             {((data.explanations as Json[]) ?? []).map((e) => <li key={String(e.pool)}>{String(e.explanation)} ({String(e.amount)})</li>)}
             {((data.notes as string[]) ?? []).map((n) => <li key={n}>{n}</li>)}
           </ul>

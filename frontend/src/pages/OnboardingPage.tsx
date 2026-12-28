@@ -53,17 +53,17 @@ export function OnboardingPage() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-6 text-slate-100">
+    <div className="h-full overflow-y-auto p-6 space-y-6 text-ink">
       <h1 className="text-xl font-semibold">Getting started</h1>
-      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-      {mine.length === 0 && <p className="text-sm text-slate-300">You have no onboarding checklist.</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {mine.length === 0 && <p className="text-sm text-muted">You have no onboarding checklist.</p>}
       {mine.map((list) => (
-        <section key={list.assignment_id} aria-label="My checklist" className="rounded-xl border border-slate-600 p-4">
+        <section key={list.assignment_id} aria-label="My checklist" className="rounded-xl border border-line bg-white p-4">
           <p className="text-sm" role="status">{list.completed} of {list.total} done ({list.percent}%)</p>
           <ul className="mt-2 space-y-1 text-sm">
             {list.items.map((item) => (
               <li key={item.key} className="flex items-center justify-between gap-2">
-                <span>{item.title} <span className="text-xs text-slate-300">· due {item.due_on} · {item.status.replace('_', ' ')}</span></span>
+                <span>{item.title} <span className="text-xs text-muted">· due {item.due_on} · {item.status.replace('_', ' ')}</span></span>
                 {item.status !== 'completed' && (
                   <button type="button" onClick={() => complete(list.assignment_id, item.key)}>Mark done</button>
                 )}
@@ -75,9 +75,9 @@ export function OnboardingPage() {
 
       <section aria-label="Company rules">
         <h2 className="font-medium">Company rules</h2>
-        {rules.length === 0 && <p className="text-sm text-slate-300">No company rules have been written yet.</p>}
+        {rules.length === 0 && <p className="text-sm text-muted">No company rules have been written yet.</p>}
         {rules.map((rule) => (
-          <article key={rule.id} className="mt-2 rounded-xl border border-slate-600 p-3 text-sm">
+          <article key={rule.id} className="mt-2 rounded-xl border border-line bg-white p-3 text-sm">
             <h3 className="font-medium">{rule.title}</h3>
             <p className="whitespace-pre-line">{rule.body}</p>
           </article>
@@ -97,10 +97,10 @@ export function OnboardingPage() {
             <label>First day<br />
               <input required type="date" value={hire.start_date} onChange={(e) => setHire({ ...hire, start_date: e.target.value })} className="rounded-lg border px-3 py-1.5 text-slate-900" />
             </label>
-            <button type="submit" className="rounded-lg bg-amber-300 px-4 py-1.5 font-medium text-slate-900">Give the checklist for their job</button>
+            <button type="submit" className="rounded-lg bg-accent px-4 py-1.5 font-medium text-white hover:bg-accent-strong">Give the checklist for their job</button>
           </form>
-          {saved && <p role="status" className="text-sm text-emerald-300">{saved}</p>}
-          {team.length === 0 && <p className="text-sm text-slate-300">No checklists assigned.</p>}
+          {saved && <p role="status" className="text-sm text-emerald-700">{saved}</p>}
+          {team.length === 0 && <p className="text-sm text-muted">No checklists assigned.</p>}
           <ul className="text-sm space-y-1 mt-2">
             {team.map((list) => (
               <li key={list.assignment_id}>

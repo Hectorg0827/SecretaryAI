@@ -1,30 +1,28 @@
-/* Lion BI operational surfaces.
- * Scoped to authenticated workspaces; preserves status/alert colors and data logic.
- * Explicitly higher specificity than legacy Tailwind light-surface utilities. */
-.lion-workspace{color:#f2f0fa;background:#0b1020}
-.lion-workspace :is(.bg-slate-50,.bg-gray-50,.bg-zinc-50){background-color:#0f1729}
-.lion-workspace .bg-white{background-color:#182238}
-.lion-workspace :is(.bg-slate-100,.bg-gray-100){background-color:#242d45}
-.lion-workspace :is(.text-slate-900,.text-gray-900,.text-slate-800,.text-gray-800){color:#f2effa}
-.lion-workspace :is(.text-slate-700,.text-gray-700,.text-slate-600,.text-gray-600){color:#c5cde0}
-.lion-workspace :is(.text-slate-500,.text-gray-500,.text-slate-400,.text-gray-400){color:#a1b0cb}
-.lion-workspace :is(.border-slate-50,.border-slate-100,.border-slate-200,.border-gray-100,.border-gray-200){border-color:#35405b}
-.lion-workspace :is(.divide-slate-50,.divide-slate-100,.divide-slate-200)>:not(:last-child){border-color:#35405b}
-.lion-workspace :is(input:not([type=checkbox]):not([type=radio]),textarea,select){background-color:#202b43;color:#f4f1fb;border-color:#475474;accent-color:#e7c891}
-.lion-workspace :is(input,textarea)::placeholder{color:#9faec8}
-.lion-workspace :is(input,textarea,select):focus-visible{outline:2px solid #e7c891;outline-offset:2px}
-.lion-workspace table{color:#e5e9f5}
-.lion-workspace tbody tr{border-color:#34405b}
-.lion-workspace tbody tr:hover{background-color:#242e47}
-.lion-workspace thead{background:#18243a}
-.lion-workspace :is(.hover\:bg-slate-50:hover,.hover\:bg-slate-100:hover,.hover\:bg-white:hover){background-color:#2b3753}
-.lion-workspace :is(.focus\:ring-blue-400:focus,.focus\:ring-blue-500:focus){--tw-ring-color:#d9b67c}
-.lion-workspace button:focus-visible,.lion-workspace a:focus-visible{outline:2px solid #e7c891;outline-offset:3px}
-.lion-workspace button:disabled{cursor:not-allowed}
-@media(max-width:640px){
- .lion-workspace table{min-width:620px}
- .lion-workspace table th,.lion-workspace table td{white-space:nowrap}
+/* Shared finish for every signed-in screen. Colours come from the palette in index.css.
+ * Screens use plain Tailwind greys; these rules only tune them for contrast and
+ * give buttons, inputs and tables one look. */
+.lion-workspace { color: var(--color-ink); background: var(--color-canvas); }
+.lion-workspace :is(.bg-slate-50, .bg-gray-50, .bg-zinc-50) { background-color: var(--color-canvas); }
+/* The lightest greys are too faint to read on white. */
+.lion-workspace :is(.text-slate-500, .text-gray-500, .text-slate-400, .text-gray-400) { color: #5a6578; }
+.lion-workspace :is(.border-slate-50, .border-slate-100, .border-slate-200, .border-gray-100, .border-gray-200) { border-color: var(--color-line); }
+.lion-workspace :is(input:not([type=checkbox]):not([type=radio]), textarea, select) { background-color: #fff; color: var(--color-ink); border-color: var(--color-line-strong); }
+.lion-workspace :is(input[type=checkbox], input[type=radio]) { accent-color: var(--color-accent); }
+.lion-workspace :is(input, textarea)::placeholder { color: #667085; }
+/* Status colours, deep enough to read on their pale backgrounds. */
+.lion-workspace :is(.text-amber-500, .text-amber-600) { color: #b45309; }
+.lion-workspace :is(.text-emerald-500, .text-emerald-600, .text-green-600) { color: #047857; }
+.lion-workspace :is(.text-orange-500, .text-orange-600) { color: #c2410c; }
+/* One main-button colour. */
+.lion-workspace :is(button, a):is(.bg-slate-900, .bg-slate-800) { background-color: var(--color-accent); }
+.lion-workspace :is(button, a):is(.bg-slate-900, .bg-slate-800):hover { background-color: var(--color-accent-strong); }
+.lion-workspace :is(button, a, input, textarea, select, summary):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.lion-workspace button:disabled { cursor: not-allowed; }
+.lion-workspace table { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .lion-workspace table { min-width: 620px; }
+  .lion-workspace table :is(th, td) { white-space: nowrap; }
 }
-@media(prefers-reduced-motion:reduce){
- .lion-workspace *{transition-duration:0.01ms!important;animation-duration:0.01ms!important}
+@media (prefers-reduced-motion: reduce) {
+  .lion-workspace * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }

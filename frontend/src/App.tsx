@@ -7,6 +7,8 @@ import { Sidebar } from './components/layout/Sidebar';
 import { AutomationPausedIndicator } from './components/safety/AutomationPausedIndicator';
 import { AccountNotices } from './components/layout/AccountNotices';
 import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
+import { AreaTabs } from './components/layout/AreaTabs';
+import { AllTools } from './pages/AllTools';
 import { Dashboard } from './pages/Dashboard';
 import { LolaHome } from './pages/LolaHome';
 import { Accounts } from './pages/Accounts';
@@ -78,8 +80,10 @@ function AppShell() {
       }
       if (event.key !== 'Tab' || !sidebar) return;
       const focusable = Array.from(
-        sidebar.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]'),
-      ).filter((element) => element.getClientRects().length > 0);
+        sidebar.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], summary'),
+      ).filter((element) => element.getClientRects().length > 0
+        // Browsers still report a box for controls inside a closed section.
+        && (element.tagName === 'SUMMARY' || !element.closest('details:not([open])')));
       if (!focusable.length) {
         event.preventDefault();
         return;
@@ -108,9 +112,9 @@ function AppShell() {
   }, []);
 
   return (
-    <div className="flex h-dvh flex-col bg-[#090e1c] overflow-hidden md:flex-row">
+    <div className="flex h-dvh flex-col bg-canvas overflow-hidden md:flex-row">
       {/* Navigation stays a real landmark on mobile; drawer is closed by default. */}
-      <header className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-[#343a54] bg-[#0b1122] px-4 md:hidden">
+      <header className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-line bg-canvas px-4 md:hidden">
         <button
           type="button"
           aria-label={t('shell.openNavigation')}
@@ -118,19 +122,22 @@ function AppShell() {
           aria-controls="secretaryai-sidebar"
           ref={menuButtonRef}
           onClick={() => setMobileMenuOpen(true)}
-          className="rounded-lg p-2 text-[#e9d29b] hover:bg-[#202b45] focus-visible:outline-2 focus-visible:outline-[#e9d29b]"
+          className="rounded-lg p-2 text-ink hover:bg-hover"
         >
           <LionUIIcon kind="menu" size={20} />
         </button>
-        <span className="font-semibold text-[#e9c787] tracking-wider">LION BI</span>
+        <span className="font-semibold tracking-wide text-ink">LION BI</span>
       </header>
       <Sidebar mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} />
       <main className="lion-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <AutomationPausedIndicator />
         <AccountNotices />
+        <AreaTabs />
         <div className="min-h-0 flex-1 overflow-hidden">
         <Routes>
           <Route path="/" element={<RoleHome />} />
+          {/* Lists only what the signed-in role may open. */}
+          <Route path="/tools" element={<AllTools />} />
           <Route path="/dashboard" element={<Dashboard />} />
           {/* Team workspace: every staff role; the API re-checks role and company. */}
           <Route path="/tasks" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}><Tasks /></RoleGuard>} />

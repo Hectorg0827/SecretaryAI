@@ -191,11 +191,11 @@ export function Inventory() {
   return (
     <div className="flex flex-col h-full bg-slate-50">
       {/* Header */}
-      <div className="border-b border-[#34405d] bg-[#121a2f] px-4 py-5 sm:px-7">
+      <div className="border-b border-line bg-white px-4 py-5 sm:px-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-[#f6f0ff]">{tl('Inventory', 'Inventario')}</h1>
-            <p className="mt-1 text-sm text-[#aab8d0]">
+            <h1 className="text-2xl font-semibold tracking-tight text-ink">{tl('Inventory', 'Inventario')}</h1>
+            <p className="mt-1 text-sm text-muted">
               {loading || loadError ? tl('Product count not available yet', 'Cantidad de productos aún no disponible') : tl(`${items.length} products`, `${items.length} productos`)}
               {!loading && !loadError && criticalCount > 0 && (
                 <span className="text-orange-600 font-medium ml-1">· {tl(`${criticalCount} critical`, `${criticalCount} críticos`)}</span>
@@ -208,7 +208,7 @@ export function Inventory() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={tl('Search products…', 'Buscar productos…')}
-              className="w-full rounded-xl border border-[#475574] bg-[#1c2941] py-2.5 pl-9 pr-4 text-sm text-white outline-none placeholder:text-[#98a6be] focus:border-[#dfc18e] sm:w-64"
+              className="w-full rounded-xl border border-line-strong bg-white py-2.5 pl-9 pr-4 text-sm text-ink outline-none placeholder:text-muted focus:border-accent sm:w-64"
             />
           </div>
         </div>
@@ -222,8 +222,8 @@ export function Inventory() {
               className={clsx(
                 'px-3 py-1.5 text-xs font-medium rounded-lg transition-colors capitalize',
                 filter === f
-                  ? 'border border-[#e0bf88] bg-[#342f45] text-[#f0d4a1]'
-                  : 'border border-[#35405b] bg-[#1a253c] text-[#bac7dc] hover:bg-[#2c3851]',
+                  ? 'border border-accent bg-accent-soft text-accent-strong'
+                  : 'border border-line bg-white text-muted hover:bg-hover',
               )}
             >
               {f === 'all' ? tl('All', 'Todos') : statusLabel(f)}{!loading && !loadError && ` (${counts[f] ?? 0})`}

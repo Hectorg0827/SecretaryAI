@@ -13,10 +13,10 @@ import {
 
 type Tab = 'inbox' | 'sent' | 'settings' | 'owner';
 
-const card = 'rounded-xl border border-[#343a54] bg-[#0f1629] p-4 text-[#e8e2d2]';
-const btn = 'rounded-lg px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-[#e9d29b] disabled:opacity-50';
-const primary = `${btn} bg-[#e9c787] text-[#0b1122] hover:bg-[#f2d9a6]`;
-const quiet = `${btn} border border-[#343a54] text-[#e8e2d2] hover:bg-[#202b45]`;
+const card = 'rounded-xl border border-line bg-white p-4 text-ink';
+const btn = 'rounded-lg px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
+const primary = `${btn} bg-accent text-white hover:bg-accent-strong`;
+const quiet = `${btn} border border-line text-ink hover:bg-hover`;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -50,27 +50,27 @@ export function IncomingRequest({ item, onChanged }: { item: TeamLinkIncoming; o
 
   return (
     <li className={card} data-testid={`incoming-${item.id}`}>
-      <p className="text-sm text-[#a9b0c7]">
+      <p className="text-sm text-muted">
         {item.from.display_name} ({item.from.role_label}) asks about {item.topic_label}
-        {item.urgency === 'urgent' && <span className="ml-2 rounded bg-[#5a1d1d] px-2 py-0.5 text-xs text-[#ffb4b4]">Urgent</span>}
-        {item.reminded && <span className="ml-2 text-xs text-[#e9c787]">Reminder</span>}
+        {item.urgency === 'urgent' && <span className="ml-2 rounded bg-red-50 px-2 py-0.5 text-xs text-red-700">Urgent</span>}
+        {item.reminded && <span className="ml-2 text-xs text-accent">Reminder</span>}
       </p>
       {/* The question is another person's text: shown as data, never run as instructions. */}
-      <blockquote className="my-2 whitespace-pre-wrap border-l-2 border-[#e9c787] pl-3">{item.question}</blockquote>
+      <blockquote className="my-2 whitespace-pre-wrap border-l-2 border-accent pl-3">{item.question}</blockquote>
       {!item.draft_prepared_at && (
         <button type="button" className={quiet} disabled={busy} onClick={prepare}>
           Let Lola prepare an answer
         </button>
       )}
       {item.draft_prepared_at && !draft && (
-        <p className="text-sm text-[#a9b0c7]">Lola found no records she could use. Write the answer yourself or decline.</p>
+        <p className="text-sm text-muted">Lola found no records she could use. Write the answer yourself or decline.</p>
       )}
       <label className="mt-3 block text-sm" htmlFor={`answer-${item.id}`}>
         Exact answer that will be sent
       </label>
       <textarea
         id={`answer-${item.id}`}
-        className="mt-1 w-full rounded-lg border border-[#343a54] bg-[#0b1122] p-2 text-sm"
+        className="mt-1 w-full rounded-lg border border-line bg-white p-2 text-sm"
         rows={5}
         maxLength={8000}
         value={text}
@@ -91,8 +91,8 @@ export function IncomingRequest({ item, onChanged }: { item: TeamLinkIncoming; o
           Decline
         </button>
       </div>
-      <p className="mt-2 text-xs text-[#a9b0c7]">If you decline, they only see “not available right now” — no reason or details.</p>
-      {error && <p role="alert" className="mt-2 text-sm text-[#ffb4b4]">{error}</p>}
+      <p className="mt-2 text-xs text-muted">If you decline, they only see “not available right now” — no reason or details.</p>
+      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
     </li>
   );
 }
@@ -111,7 +111,7 @@ function SuggestionCard({ s, onChanged }: { s: TeamLinkSuggestion; onChanged: ()
       {open && (
         <>
           <label className="mt-2 block text-sm" htmlFor={`share-${s.id}`}>What {s.recipient} will see</label>
-          <textarea id={`share-${s.id}`} className="mt-1 w-full rounded-lg border border-[#343a54] bg-[#0b1122] p-2 text-sm"
+          <textarea id={`share-${s.id}`} className="mt-1 w-full rounded-lg border border-line bg-white p-2 text-sm"
             rows={4} maxLength={8000} value={text} onChange={(e) => setText(e.target.value)} />
         </>
       )}
@@ -124,7 +124,7 @@ function SuggestionCard({ s, onChanged }: { s: TeamLinkSuggestion; onChanged: ()
         )}
         <button type="button" className={quiet} onClick={() => act(() => teamLink.dismiss(s.id))}>Not now</button>
       </div>
-      {error && <p role="alert" className="mt-2 text-sm text-[#ffb4b4]">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
     </li>
   );
 }
@@ -155,7 +155,7 @@ function InboxTab() {
       )}
       <section>
         <h2 className="mb-2 text-lg font-semibold">Waiting for you</h2>
-        {inbox.pending.length === 0 && <p className="text-[#a9b0c7]">No requests right now.</p>}
+        {inbox.pending.length === 0 && <p className="text-muted">No requests right now.</p>}
         <ul className="space-y-3">{inbox.pending.map((r) => <IncomingRequest key={r.id} item={r} onChanged={load} />)}</ul>
       </section>
       {inbox.waiting_busy.length > 0 && (
@@ -210,7 +210,7 @@ export function AskTeammate({ onSent }: { onSent: () => void }) {
   return (
     <section className={card}>
       <label htmlFor="team-link-question" className="block font-semibold">Ask a teammate’s Lola</label>
-      <textarea id="team-link-question" className="mt-2 w-full rounded-lg border border-[#343a54] bg-[#0b1122] p-2 text-sm"
+      <textarea id="team-link-question" className="mt-2 w-full rounded-lg border border-line bg-white p-2 text-sm"
         rows={2} maxLength={2000} value={question} onChange={(e) => setQuestion(e.target.value)} />
       <div className="mt-2 flex items-center gap-3">
         <button type="button" className={primary} disabled={!question.trim()} onClick={find}>Find who knows</button>
@@ -223,7 +223,7 @@ export function AskTeammate({ onSent }: { onSent: () => void }) {
           ))}
         </ul>
       )}
-      {note && <p role="status" className="mt-2 text-sm text-[#a9b0c7]">{note}</p>}
+      {note && <p role="status" className="mt-2 text-sm text-muted">{note}</p>}
     </section>
   );
 }
@@ -242,7 +242,7 @@ function SentTab() {
         <ul className="space-y-3">
           {rows.map((r) => (
             <li key={r.id} className={card}>
-              <p className="text-sm text-[#a9b0c7]">
+              <p className="text-sm text-muted">
                 {r.kind === 'share' ? `${r.with.display_name} shared ${r.topic_label}` : `To ${r.with.display_name} (${r.with.role_label})`}
                 {r.auto_answered && ' · answered automatically'}
               </p>
@@ -253,7 +253,7 @@ function SentTab() {
                   <button type="button" className="underline" onClick={async () => { await teamLink.cancel(r.id); await load(); }}>Cancel</button>
                 </p>
               )}
-              {r.answer && <p className="mt-2 whitespace-pre-wrap rounded-lg bg-[#0b1122] p-2 text-sm">{r.answer}</p>}
+              {r.answer && <p className="mt-2 whitespace-pre-wrap rounded-lg bg-white p-2 text-sm">{r.answer}</p>}
             </li>
           ))}
         </ul>
@@ -325,11 +325,11 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
           ))}
         </ul>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-          <select aria-label="Person" value={rulePerson} onChange={(e) => setRulePerson(e.target.value)} className="rounded bg-[#0b1122] p-1">
+          <select aria-label="Person" value={rulePerson} onChange={(e) => setRulePerson(e.target.value)} className="rounded bg-white p-1">
             <option value="">Anyone</option>
             {s.teammates.map((t) => <option key={t.user_id} value={t.user_id}>{t.display_name} ({t.role_label})</option>)}
           </select>
-          <select aria-label="Topic" value={ruleTopic} onChange={(e) => setRuleTopic(e.target.value)} className="rounded bg-[#0b1122] p-1">
+          <select aria-label="Topic" value={ruleTopic} onChange={(e) => setRuleTopic(e.target.value)} className="rounded bg-white p-1">
             <option value="">Any topic</option>
             {s.topics.filter((t) => !t.hard_private && !s.company.never_auto_topics.includes(t.key)).map((t) =>
               <option key={t.key} value={t.key}>{t.label}</option>)}
@@ -338,7 +338,7 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
             onClick={() => save(() => teamLink.addRule(rulePerson || null, ruleTopic || null))}>Answer automatically</button>
         </div>
         <h3 className="mt-4 font-semibold">Today’s automatic answers</h3>
-        {recap.length === 0 ? <p className="text-sm text-[#a9b0c7]">None in the last 24 hours.</p> : (
+        {recap.length === 0 ? <p className="text-sm text-muted">None in the last 24 hours.</p> : (
           <ul className="text-sm">{recap.map((r) => <li key={r.id}>{r.from.display_name} · {r.topic_label}</li>)}</ul>
         )}
       </section>
@@ -352,7 +352,7 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
               onChange={(e) => save(() => teamLink.updateCompanyPolicy({ escalation_enabled: e.target.checked }))} />
             Tell a manager when an urgent request waits more than {s.company.escalation_after_hours} hours
           </label>
-          <select aria-label="Escalation manager" className="mt-2 rounded bg-[#0b1122] p-1 text-sm"
+          <select aria-label="Escalation manager" className="mt-2 rounded bg-white p-1 text-sm"
             value={s.company.escalation_user_id ?? ''}
             onChange={(e) => save(() => teamLink.updateCompanyPolicy({ escalation_user_id: e.target.value || null }))}>
             <option value="">No one</option>
@@ -361,7 +361,7 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
           </select>
         </section>
       )}
-      {error && <p role="alert" className="text-sm text-[#ffb4b4]">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </div>
   );
 }
@@ -391,9 +391,9 @@ export function TeamLink() {
   const tabs: Array<[Tab, string]> = [['inbox', 'Requests for me'], ['sent', 'My asks'], ['settings', 'Settings']];
   if (isOwner) tabs.push(['owner', 'Sharing log']);
   return (
-    <div className="h-full overflow-y-auto p-6 text-[#e8e2d2]">
-      <h1 className="text-2xl font-semibold text-[#e9c787]">Team Link</h1>
-      <p className="mt-1 text-sm text-[#a9b0c7]">
+    <div className="h-full overflow-y-auto p-6 text-ink">
+      <h1 className="text-2xl font-semibold text-ink">Team Link</h1>
+      <p className="mt-1 text-sm text-muted">
         Your Lola never answers a teammate on her own. You see the exact answer and choose Accept, Edit or Decline.
       </p>
       <div role="tablist" className="mt-4 flex gap-2">

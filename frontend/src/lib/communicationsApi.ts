@@ -85,7 +85,7 @@ const BASE = '/api/communications';
 
 export const communications = {
   triage: (category?: EmailCategory | 'all') =>
-    api.get<{ items: TriagedEmail[]; counts: Record<string, number>; total: number }>(
+    api.get<{ items: TriagedEmail[]; counts: Record<string, number>; total: number; other?: number }>(
       `${BASE}/triage${category && category !== 'all' ? `?category=${category}` : ''}`,
     ),
   sync: () => api.post<{ created: number; skipped_existing: number; provider: string; more_may_remain?: boolean }>(

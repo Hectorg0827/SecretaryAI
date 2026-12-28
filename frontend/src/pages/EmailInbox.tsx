@@ -10,7 +10,7 @@ import {
 import { MeetCalls } from '../components/communications/MeetCalls';
 
 const TABS: Array<EmailCategory | 'all'> = [
-  'all', 'order', 'customer_problem', 'shipping_broker', 'compliance', 'supplier_update',
+  'all', 'order', 'customer_problem', 'shipping_broker', 'compliance', 'supplier_update', 'other',
 ];
 
 const ROUTE_LABELS: Record<string, string> = {
@@ -379,6 +379,7 @@ export default function EmailInbox() {
   const [tab, setTab] = useState<EmailCategory | 'all'>('all');
   const [items, setItems] = useState<TriagedEmail[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [other, setOther] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -388,6 +389,7 @@ export default function EmailInbox() {
       const res = await communications.triage(tab);
       setItems(res.items);
       if (tab === 'all') setCounts(res.counts);
+      setOther(res.other ?? 0);
       setLoadError(null);
     } catch (err) {
       setLoadError(errorText(err));
@@ -433,7 +435,7 @@ export default function EmailInbox() {
                 className={`rounded-full px-3 py-1 text-xs ${tab === t ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
                 onClick={() => { setTab(t); setSelected(null); }}>
                 {t === 'all' ? 'Needs attention' : CATEGORY_LABELS[t]}
-                {t !== 'all' && counts[t] ? ` (${counts[t]})` : ''}
+                {t === 'other' ? (other ? ` (${other})` : '') : t !== 'all' && counts[t] ? ` (${counts[t]})` : ''}
               </button>
             ))}
           </div>
@@ -441,7 +443,14 @@ export default function EmailInbox() {
           <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[22rem_1fr]">
             <ul className="overflow-y-auto border-r">
               {!loadError && items.length === 0 && (
-                <li className="p-4 text-sm text-slate-500">Nothing needs your attention here.</li>
+                <li className="p-4 text-sm text-slate-500">
+                  <p>Nothing needs your attention here.</p>
+                  {tab === 'all' && other > 0 && (
+                    <button className="mt-2 text-blue-600 underline" onClick={() => setTab('other')}>
+                      {other === 1 ? 'See 1 other email' : `See ${other} other emails`}
+                    </button>
+                  )}
+                </li>
               )}
               {items.map((e) => (
                 <li key={e.id}>

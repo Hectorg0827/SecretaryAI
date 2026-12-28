@@ -67,6 +67,13 @@ describe('EmailInbox', () => {
     expect(el.querySelector('[data-testid="email-row"]')?.textContent).toContain('Newsletter');
   });
 
+  it('asks for as many emails as the count can show', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ items: [], counts: {}, total: 0, other: 500 });
+    await communications.triage('other');
+    expect(get).toHaveBeenCalledWith('/api/communications/triage?limit=500&category=other');
+    expect((await mount(<EmailInbox />)).textContent).toContain('Other (500+)');
+  });
+
   it('drafts a Spanish reply and approves it through the approval queue', async () => {
     vi.spyOn(communications, 'triage').mockResolvedValue({ items: [EMAIL], counts: {}, total: 1 });
     vi.spyOn(communications, 'extractions').mockResolvedValue({ items: [] });

@@ -3,7 +3,7 @@ import toast from 'react-hot-toast';
 import { api } from '../lib/api';
 import { approveWithNotice } from '../lib/approveDraft';
 import {
-  CATEGORY_LABELS, communications,
+  CATEGORY_LABELS, TRIAGE_LIMIT, communications,
   type AttachmentExtraction, type EmailCategory, type EmailDraftResult, type FieldSource,
   type Followup, type TriagedEmail,
 } from '../lib/communicationsApi';
@@ -412,6 +412,7 @@ export default function EmailInbox() {
   }
 
   const current = items.find((i) => i.id === selected) ?? null;
+  const otherCount = other >= TRIAGE_LIMIT ? `${TRIAGE_LIMIT}+` : String(other);
 
   return (
     <div className="flex h-full flex-col">
@@ -435,7 +436,7 @@ export default function EmailInbox() {
                 className={`rounded-full px-3 py-1 text-xs ${tab === t ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
                 onClick={() => { setTab(t); setSelected(null); }}>
                 {t === 'all' ? 'Needs attention' : CATEGORY_LABELS[t]}
-                {t === 'other' ? (other ? ` (${other})` : '') : t !== 'all' && counts[t] ? ` (${counts[t]})` : ''}
+                {t === 'other' ? (other ? ` (${otherCount})` : '') : t !== 'all' && counts[t] ? ` (${counts[t]})` : ''}
               </button>
             ))}
           </div>
@@ -447,7 +448,7 @@ export default function EmailInbox() {
                   <p>Nothing needs your attention here.</p>
                   {tab === 'all' && other > 0 && (
                     <button className="mt-2 text-blue-600 underline" onClick={() => setTab('other')}>
-                      {other === 1 ? 'See 1 other email' : `See ${other} other emails`}
+                      {other === 1 ? 'See 1 other email' : `See ${otherCount} other emails`}
                     </button>
                   )}
                 </li>

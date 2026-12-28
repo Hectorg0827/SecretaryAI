@@ -159,7 +159,7 @@ export function LolaAssignments() {
       {r.state === 'proposed' && <p className="my-2 text-sm">
         {t('Confirm this record and schedule to start.', 'Confirme el registro y la frecuencia para iniciar.')} {labels[r.mode]} · {r.cadence_hours} h · {r.due_on}
       </p>}
-      <PlanReview context={r.source_context} finding={r.finding} busy={busy}
+      <PlanReview key={r.revision} context={r.source_context} finding={r.finding} busy={busy}
         approve={r.state === 'active' && r.kind === 'claim' && r.mode === 'draft' ? () =>
           void save(() => api.post(`${path}/${r.id}/settle`, { revision: r.revision, confirm: 'record_matched_settlement' })) : undefined}/>
       {r.note && <p className="my-2 break-words text-sm">{t('Team note','Nota del equipo')} · {r.note}</p>}

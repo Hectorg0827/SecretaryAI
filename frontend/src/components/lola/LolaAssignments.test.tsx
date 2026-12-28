@@ -37,20 +37,23 @@ it('requires explicit confirmation before recording the displayed claim revision
       method: 'credit', amount: '10.00', reference: 'C1', claim_number: 'BB-12345678', quickbooks_id: 'Q1' } },
   }]);
   mock.post.mockClear();
-  const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<MemoryRouter><LolaAssignments /></MemoryRouter>); });
-    const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Approve and record settlement');
-    expect(button).toBeTruthy();
-    await act(async () => { button?.click(); });
+    async function click(label: string) {
+      const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim().startsWith(label));
+      expect(button).toBeTruthy();
+      await act(async () => { button?.click(); });
+    }
+    await click('Review settlement');
+    await click('Cancel');
     expect(mock.post).not.toHaveBeenCalled();
-    await act(async () => { button?.click(); });
+    await click('Review settlement');
+    await click('Approve and record settlement');
     expect(mock.post).toHaveBeenCalledWith('/api/leadership/assignments/c1/settle',
       { revision: 7, confirm: 'record_matched_settlement' });
   } finally {
-    ask.mockRestore();
     await act(async () => root.unmount());
   }
 });

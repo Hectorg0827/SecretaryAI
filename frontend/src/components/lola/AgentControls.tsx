@@ -75,6 +75,7 @@ export function PlanReview({ context, finding, approve, busy }: {
     blocked:t('Waiting for data','En espera de datos'), always:t('After completion','Al completar'),
     credit:t('Credit','Crédito'),check:t('Check','Cheque'),
   };
+  const [reviewing, review] = useState(false);
   const m = finding.match;
   const evidence = context?.results || finding.evidence;
   return <>
@@ -95,9 +96,13 @@ export function PlanReview({ context, finding, approve, busy }: {
       <p>{labels[m.method]} {m.reference} · {m.received_on} · {m.amount} · QB {m.quickbooks_id}</p>
       <p>{t('Records this existing settlement in Lion BI only. No transfer or QuickBooks write.',
         'Registra el pago existente solo en Lion BI. Sin transferencias ni cambios en QuickBooks.')}</p>
-      <button className={control} disabled={busy} onClick={() => {
-        if (window.confirm(t('Record this settlement for ', '¿Registrar este pago para ') + m.claim_number + ' · ' + m.amount + '?')) approve();
-      }}>{t('Approve and record settlement','Aprobar y registrar pago')}</button>
+      {!reviewing ? <button className={control} disabled={busy} onClick={() => review(true)}>
+        {t('Review settlement','Revisar pago')}</button> : <div className="flex flex-wrap gap-2">
+        <button className={control} disabled={busy} onClick={() => review(false)}>{t('Cancel','Cancelar')}</button>
+        <button className={control} disabled={busy} onClick={() => { review(false); approve(); }}>
+          {t('Approve and record settlement','Aprobar y registrar pago')} · {m.amount}
+        </button>
+      </div>}
     </div>}
   </>;
 }

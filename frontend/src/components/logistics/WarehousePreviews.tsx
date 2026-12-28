@@ -326,7 +326,7 @@ export function WarehousePreviews() {
     <div className="flex flex-wrap gap-2">
       {available.map((preview) => <button key={preview.id} type="button" onClick={() => setActive(preview.id)}
         className={clsx('px-3 py-1.5 rounded-lg text-sm', preview.id === current.id
-          ? 'bg-slate-800 text-white' : 'border border-slate-300 text-slate-700 hover:bg-slate-50')}>
+          ? 'bg-blue-600 text-white' : 'border border-slate-300 text-slate-700 hover:bg-slate-50')}>
         {preview.title}</button>)}
     </div>
     <PreviewForm key={current.id} config={current} />

@@ -90,7 +90,7 @@ export default function LandedPriceBuilder() {
       <form aria-label="State price builder" onSubmit={build} className="flex flex-wrap items-end gap-2 text-sm">
         <label className="flex flex-col">SKU<input name="sku" value={sku} onChange={(e) => setSku(e.target.value)} required /></label>
         <label className="flex flex-col">State<input name="state" value={state} maxLength={2} onChange={(e) => setState(e.target.value)} required /></label>
-        <button type="submit" className="rounded bg-slate-800 px-3 py-1 text-white">Build price ladder</button>
+        <button type="submit" className="rounded bg-blue-600 px-3 py-1 text-white">Build price ladder</button>
       </form>
       {ladderError && <ErrorState message={ladderError} />}
       {ladder && (

@@ -331,7 +331,7 @@ export default function Work() {
             <Briefcase className="w-5 h-5 text-slate-700" />
             <h1 className="text-lg font-semibold text-slate-900">{tl('Work Queue', 'Pendientes')}</h1>
             {totalPending > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-slate-900 text-white">
+              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-600 text-white">
                 {totalPending}
               </span>
             )}

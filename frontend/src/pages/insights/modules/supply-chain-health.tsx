@@ -331,7 +331,7 @@ function CheckForm({ prefill }: { prefill: HealthResponse['prefill'] | null }) {
             )}
           </div>
         </fieldset>
-        <button type="submit" disabled={busy} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50">
+        <button type="submit" disabled={busy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
           {busy ? 'Checking…' : 'Run health check'}
         </button>
       </form>

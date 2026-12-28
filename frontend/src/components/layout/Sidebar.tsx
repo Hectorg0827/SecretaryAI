@@ -175,7 +175,7 @@ export function Sidebar({
             <LionUIIcon kind="chevron" size={14} className="lionbi-account__chevron" />
           </summary>
           <div className="space-y-2 px-3 pb-1 pt-2">
-            <LanguageSwitcher tone="light" />
+            <LanguageSwitcher />
             <div className={clsx('flex items-center gap-2 text-xs', connected ? 'text-emerald-700' : 'text-muted')}>
               <LionUIIcon kind={connected ? 'online' : 'offline'} size={14} />
               <span>{connected ? t('sidebar.agentOnline') : agentConfigured ? t('sidebar.agentOffline') : t('sidebar.agentNotConfigured')}</span>

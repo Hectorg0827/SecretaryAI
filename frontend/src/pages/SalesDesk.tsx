@@ -44,7 +44,7 @@ function Notice({ error }: { error: string | null }) {
   return <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>;
 }
 
-const btn = 'rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-50';
+const btn = 'rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50';
 const btnLight = 'rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50';
 const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm';
 
@@ -641,7 +641,7 @@ export function SalesDesk() {
         <div role="tablist" className="mt-3 flex flex-wrap gap-1">
           {tabs.map((t) => (
             <button key={t.id} role="tab" aria-selected={active === t.id} onClick={() => setActive(t.id)}
-              className={`rounded-lg px-3 py-1.5 text-sm ${active === t.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+              className={`rounded-lg px-3 py-1.5 text-sm ${active === t.id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
               {t.label}
             </button>
           ))}

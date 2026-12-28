@@ -176,7 +176,7 @@ function NewGoal({ onSaved }: { onSaved: () => void }) {
         onChange={(e) => setBrands(e.target.value)} className="rounded-lg border px-2 py-1 text-sm" />
       <input aria-label="States" placeholder="States, e.g. NJ, NY" value={states}
         onChange={(e) => setStates(e.target.value)} className="rounded-lg border px-2 py-1 text-sm" />
-      <button type="submit" className="rounded-lg bg-slate-900 text-white text-sm font-semibold px-3 py-1">Add goal</button>
+      <button type="submit" className="rounded-lg bg-blue-600 text-white text-sm font-semibold px-3 py-1">Add goal</button>
       {error && <div className="md:col-span-5"><ErrorState message={error} /></div>}
     </form>
   );

@@ -22,8 +22,8 @@ export function LanguageToggle({ signedIn, onSaveResult }: {
       {(['en', 'es'] as const).map((code) => (
         <button key={code} type="button" lang={code} aria-pressed={lang === code} onClick={() => { void pick(code); }}
           style={{
-            background: lang === code ? '#6366f1' : 'transparent', color: lang === code ? '#fff' : '#cbd5e1',
-            border: '1px solid #334155', borderRadius: 999, padding: '3px 9px', fontSize: 11, cursor: 'pointer',
+            background: lang === code ? '#2457e6' : 'transparent', color: lang === code ? '#fff' : '#475467',
+            border: '1px solid #d0d5dd', borderRadius: 999, padding: '3px 9px', fontSize: 11, cursor: 'pointer',
           }}>
           {code === 'en' ? 'English' : 'Español'}
         </button>

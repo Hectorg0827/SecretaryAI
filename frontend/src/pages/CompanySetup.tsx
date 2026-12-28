@@ -17,7 +17,7 @@ export function CompanySetup() {
       <div className="mx-auto max-w-7xl space-y-4 p-4 sm:p-6">
         <div><h1 className="text-xl font-bold text-slate-900">Company Setup</h1><p className="text-sm text-slate-600">The facts about your company that Lola uses everywhere. Fill in what you have; you can come back any time.</p></div>
         <div role="tablist" aria-label="Company Setup" className="flex gap-1 overflow-x-auto pb-1">{TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={clsx('shrink-0 rounded-lg px-4 py-2 text-sm font-medium', tab === id ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100')}>{label}</button>))}</div>
+          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={clsx('shrink-0 rounded-lg px-4 py-2 text-sm font-medium', tab === id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100')}>{label}</button>))}</div>
         <Current />
       </div>
     </div>

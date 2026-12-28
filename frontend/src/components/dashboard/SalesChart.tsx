@@ -37,10 +37,10 @@ const CustomTooltip = ({ active, payload, label }: any) => {
   const { t, lang } = useT();
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-slate-900 text-white text-xs rounded-lg px-3 py-2 shadow-lg">
+    <div className="rounded-lg border border-line bg-white px-3 py-2 text-xs text-ink shadow-lg">
       <div className="font-medium mb-1">{label}</div>
-      <div className="text-blue-300">{t('sales.tooltipRevenue', { amount: compactMoney(lang, payload[0]?.value ?? 0) })}</div>
-      <div className="text-slate-400">{t('sales.tooltipOrders', { count: payload[0]?.payload?.order_count ?? 0 })}</div>
+      <div className="text-accent-strong">{t('sales.tooltipRevenue', { amount: compactMoney(lang, payload[0]?.value ?? 0) })}</div>
+      <div className="text-muted">{t('sales.tooltipOrders', { count: payload[0]?.payload?.order_count ?? 0 })}</div>
     </div>
   );
 };
@@ -85,7 +85,7 @@ export function SalesChart() {
               <button
                 key={d}
                 onClick={() => setDays(d)}
-                className={`px-2.5 py-1 font-medium transition-colors ${days === d ? 'bg-slate-800 text-white' : 'text-slate-500 hover:bg-slate-50'}`}
+                className={`px-2.5 py-1 font-medium transition-colors ${days === d ? 'bg-blue-600 text-white' : 'text-slate-500 hover:bg-slate-50'}`}
               >
                 {t('sales.daysShort', { days: d })}
               </button>

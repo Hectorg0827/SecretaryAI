@@ -65,7 +65,7 @@ function VerifyForm({ rule, onDone }: { rule: RulebookRule; onDone: () => void }
         onChange={(e) => setNote(e.target.value)} placeholder="What you checked (at least 10 characters)" />
       {error && <p role="alert" className="text-red-700">{error}</p>}
       <button type="button" disabled={busy || note.trim().length < 10 || !url.startsWith('https://')}
-        onClick={() => void submit()} className="px-3 py-1 bg-gray-900 text-white rounded disabled:opacity-50">
+        onClick={() => void submit()} className="px-3 py-1 bg-blue-600 text-white rounded disabled:opacity-50">
         I checked the official source - mark verified
       </button>
     </div>
@@ -203,7 +203,7 @@ function JourneyView({ canEdit }: { canEdit: boolean }) {
           <input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)}
             className="border px-2 flex-1" placeholder="e.g. COLA for Brand X 750ml" />
           <button type="button" disabled={title.trim().length < 2} onClick={() => void add()}
-            className="px-3 py-1 bg-gray-900 text-white rounded disabled:opacity-50">Add</button>
+            className="px-3 py-1 bg-blue-600 text-white rounded disabled:opacity-50">Add</button>
         </div>
       )}
       {items && items.length === 0 && <p>No licenses, approvals or labels tracked yet.</p>}
@@ -260,7 +260,7 @@ export function ComplianceDepartmentPanel() {
         {VIEWS.map((v) => (
           <button key={v.id} type="button" role="tab" aria-selected={view === v.id}
             onClick={() => setView(v.id)}
-            className={`px-3 py-1 rounded text-sm ${view === v.id ? 'bg-gray-900 text-white' : 'bg-gray-100'}`}>
+            className={`px-3 py-1 rounded text-sm ${view === v.id ? 'bg-blue-600 text-white' : 'bg-gray-100'}`}>
             {v.label}
           </button>
         ))}

@@ -241,7 +241,7 @@ export function PricePostingPreparationLedger({ programs }: { programs: PricePos
             I understand this is an internal evidence snapshot, not authorization to submit or publish.
           </label>
           <button type="button" disabled={!canPrepare} onClick={() => void prepare()}
-            className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-40">
+            className="rounded-md bg-blue-600 px-3 py-2 text-sm text-white disabled:opacity-40">
             {writing ? 'Recording…' : 'Create internal case — no filing'}
           </button>
         </div>
@@ -287,7 +287,7 @@ export function PricePostingPreparationLedger({ programs }: { programs: PricePos
               <button type="button" disabled={!referenceAck || referenceText.trim().length < 10 ||
                   referenceNote.trim().length < 30 || writing}
                 onClick={() => void recordReference()}
-                className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-40">
+                className="rounded-md bg-blue-600 px-3 py-2 text-sm text-white disabled:opacity-40">
                 Record unverified reference
               </button>
             </>

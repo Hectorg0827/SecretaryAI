@@ -91,7 +91,7 @@ export function UpgradePrompt({ featureLabel, requiredPlan }: {
       )}
       {role === 'owner' ? (
         <a href="/settings?tab=billing"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 font-medium text-white hover:bg-slate-700">
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 font-medium text-white hover:bg-blue-700">
           <Sparkles className="h-4 w-4" aria-hidden="true" /> {tl('See plans in Settings', 'Ver planes en Configuración')}
         </a>
       ) : (

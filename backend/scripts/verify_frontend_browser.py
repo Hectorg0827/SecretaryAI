@@ -108,10 +108,10 @@ def _login_and_register(browser, engine: str, base: str, artifacts: Path, width:
     background = page.locator(".min-h-dvh").first.evaluate(
         "(element) => getComputedStyle(element).backgroundColor"
     )
-    # Lion BI uses its approved deep navy login surface, not the former
+    # Lion BI uses its approved light surface on login too, not the former
     # SecretaryAI slate theme. Validate the actual rendered background.
-    assert background == "rgb(8, 14, 28)", (
-        "Lion BI navy login background missing: " + background
+    assert background == "rgb(247, 248, 250)", (
+        "Lion BI light login background missing: " + background
     )
     assert page.get_by_text("LION BUSINESS INTELLIGENCE", exact=True).is_visible()
     page.screenshot(path=str(artifacts / (engine + "-login-" + str(width) + ".png")), full_page=True)
@@ -208,7 +208,7 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
 
     page.get_by_role("button", name="Purchase Orders").click()
     # Correct tab switch is verified through the changed active button styling.
-    assert "bg-slate-800" in page.get_by_role("button", name="Purchase Orders").get_attribute("class")
+    assert "bg-blue-600" in page.get_by_role("button", name="Purchase Orders").get_attribute("class")
     _measure(page, "logistics " + str(width))
     page.screenshot(path=str(artifacts / (engine + "-logistics-" + str(width) + ".png")))
 

@@ -41,8 +41,8 @@ export function AcceptInvite() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-white rounded-xl shadow-xl p-8 space-y-5">
+    <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
+      <div className="max-w-md w-full bg-white rounded-2xl border border-line p-8 space-y-5">
         <h1 className="text-xl font-bold text-slate-900">Join Lion BI</h1>
         <p className="text-sm text-slate-600">Meet Lola, your AI business assistant at Lion Business Intelligence.</p>
         {done ? (

@@ -97,7 +97,7 @@ export function App() {
 const loadingStyles: Record<string, React.CSSProperties> = {
   container: {
     minHeight: '100vh',
-    background: '#0f172a',
+    background: '#f7f8fa',
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
@@ -110,13 +110,13 @@ const loadingStyles: Record<string, React.CSSProperties> = {
     fontWeight: 700,
     letterSpacing: '0.1em',
     textTransform: 'uppercase' as const,
-    color: '#6366f1',
+    color: '#2457e6',
   },
   spinner: {
     width: '28px',
     height: '28px',
-    border: '3px solid #1e293b',
-    borderTop: '3px solid #6366f1',
+    border: '3px solid #e4e7ec',
+    borderTop: '3px solid #2457e6',
     borderRadius: '50%',
     animation: 'spin 1s linear infinite',
   },

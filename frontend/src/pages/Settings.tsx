@@ -691,7 +691,7 @@ function LanguageSection() {
     <section aria-label={t('settings.tab.language')} className="rounded-xl border border-slate-100 bg-white shadow-sm p-5 space-y-3">
       <h2 className="text-sm font-semibold text-slate-800">{t('settings.language.title')}</h2>
       <p className="text-xs text-slate-500">{t('language.hint')}</p>
-      <LanguageSwitcher tone="light" />
+      <LanguageSwitcher />
       <p className="text-xs text-slate-400">{t('settings.language.companyNote')}</p>
     </section>
   );
@@ -1047,7 +1047,7 @@ export function Settings() {
                 className={clsx(
                   'shrink-0 md:w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left',
                   active === s.id
-                    ? 'bg-slate-800 text-white'
+                    ? 'bg-blue-600 text-white'
                     : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800',
                 )}
               >

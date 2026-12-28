@@ -561,7 +561,7 @@ function ActionCenter({ revision }: { revision: number }) {
             onClick={() => setContact('')}>Clear contact · {contact} ×</button>}
           {Object.entries(centerViews).map(([key, label]) => (
             <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}
-              className={`rounded-full border px-3 py-1 text-xs ${filter === key ? 'bg-slate-900 text-white' : 'bg-white'}`}>
+              className={`rounded-full border px-3 py-1 text-xs ${filter === key ? 'bg-blue-600 text-white' : 'bg-white'}`}>
               {label} ({filtered.filter(i => inView(i, key, today)).length})
             </button>
           ))}
@@ -682,9 +682,9 @@ export default function EmailInbox() {
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <div className="flex flex-wrap gap-2">
-          <button className={`rounded px-3 py-1 text-sm ${view === 'center' ? 'bg-slate-900 text-white' : 'border'}`} onClick={() => setView('center')}>Action Center</button>
-          <button className={`rounded px-3 py-1 text-sm ${view === 'email' ? 'bg-slate-900 text-white' : 'border'}`} onClick={() => setView('email')}>Email</button>
-          <button className={`rounded px-3 py-1 text-sm ${view === 'notes' ? 'bg-slate-900 text-white' : 'border'}`} onClick={() => setView('notes')}>Meeting notes</button>
+          <button className={`rounded px-3 py-1 text-sm ${view === 'center' ? 'bg-blue-600 text-white' : 'border'}`} onClick={() => setView('center')}>Action Center</button>
+          <button className={`rounded px-3 py-1 text-sm ${view === 'email' ? 'bg-blue-600 text-white' : 'border'}`} onClick={() => setView('email')}>Email</button>
+          <button className={`rounded px-3 py-1 text-sm ${view === 'notes' ? 'bg-blue-600 text-white' : 'border'}`} onClick={() => setView('notes')}>Meeting notes</button>
         </div>
         {view !== 'notes' && (
           <button disabled={syncing} className="rounded bg-blue-600 px-3 py-1 text-sm text-white disabled:opacity-50" onClick={sync}>

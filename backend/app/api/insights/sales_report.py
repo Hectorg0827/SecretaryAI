@@ -38,7 +38,7 @@ _BRAND_EDITORS = frozenset({"owner", "manager"})
 
 def _cache_key(company_id: str, start: date, end: date) -> str:
     tenant = hashlib.sha256(company_id.encode("utf-8")).hexdigest()
-    return f"lionbi:sales-report:v1:{tenant}:{start.isoformat()}:{end.isoformat()}"
+    return f"lionbi:sales-report:v2:{tenant}:{start.isoformat()}:{end.isoformat()}"
 
 
 def _redis():

@@ -107,8 +107,9 @@ def build_sales_facts(
 ) -> dict:
     """Return compact facts plus lookup tables for customers, products and reps.
 
-    Fact layout: [period, invoice, customer, product, rep, sales_cents, qty]
-    where period is 0 = current, 1 = same period last year.
+    Fact layout: [period, invoice, customer, product, rep, sales_cents, qty, day]
+    where period is 0 = current, 1 = same period last year, and day counts from
+    0 at the first day of that fact's own period.
     """
     customers = _Index.new()
     customer_names: dict[str, str] = {}
@@ -169,6 +170,7 @@ def build_sales_facts(
                 facts.append([
                     period_flag, inv_index, cust_index, products.add(item_id), rep_index,
                     _cents(amount), float(qty) if qty is not None else 0.0,
+                    (day - start).days,
                 ])
 
     product_rows = []
@@ -193,7 +195,7 @@ def build_sales_facts(
     return {
         "period": {"start": current[0].isoformat(), "end": current[1].isoformat()},
         "prior_period": {"start": prior[0].isoformat(), "end": prior[1].isoformat()},
-        "fact_columns": ["period", "invoice", "customer", "product", "rep", "sales_cents", "qty"],
+        "fact_columns": ["period", "invoice", "customer", "product", "rep", "sales_cents", "qty", "day"],
         "facts": facts,
         "customers": [{"id": cid, "name": customer_names.get(cid, cid)} for cid in customers.keys],
         "products": product_rows,

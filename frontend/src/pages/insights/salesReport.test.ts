@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EMPTY_FILTERS, NO_BRAND, NO_REP, groupRows, highlights, presetRange, toCsv, type ReportData,
+  BLANK, EMPTY_FILTERS, NO_BRAND, NO_REP, drillGroup, groupRows, highlights, presetRange, rowView, toCsv, trend,
+  type Fact, type ReportData,
 } from './salesReport';
 
 // facts: [period, invoice, customer, product, rep, cents, qty]
@@ -60,6 +61,57 @@ describe('groupRows', () => {
     expect(byRep[0].priorSales).toBe(80);
     expect(groupRows(data, 'customer', { ...EMPTY_FILTERS, brand: '' })).toHaveLength(3);
     expect(groupRows(data, 'customer', { ...EMPTY_FILTERS, search: 'bay' }).map((r) => r.key)).toEqual(['C2']);
+  });
+});
+
+describe('clicking into a number', () => {
+  it('can filter to what has no brand or no rep', () => {
+    expect(groupRows(data, 'customer', { ...EMPTY_FILTERS, brand: BLANK }).map((r) => r.key)).toEqual(['C1', 'C3']);
+    expect(groupRows(data, 'customer', { ...EMPTY_FILTERS, rep: BLANK }).map((r) => r.key)).toEqual(['C2', 'C3']);
+  });
+
+  it('moves to the next unanswered question and stops when none is left', () => {
+    expect(drillGroup('brand', EMPTY_FILTERS)).toBe('customer');
+    expect(drillGroup('brand', { ...EMPTY_FILTERS, customer: 'C1' })).toBe('product');
+    expect(drillGroup('customer', { ...EMPTY_FILTERS, product: 'A', rep: 'Ana' })).toBeNull();
+  });
+
+  it('puts each row in one list', () => {
+    const view = Object.fromEntries(groupRows(data, 'customer', EMPTY_FILTERS).map((r) => [r.key, rowView(r)]));
+    expect(view).toEqual({ C1: 'growing', C2: 'new', C3: 'stopped' });
+  });
+});
+
+describe('trend', () => {
+  const dated = (facts: Fact[], period = data.period, prior_period = data.prior_period) => ({ ...data, facts, period, prior_period });
+
+  it('adds up by month, lines last year up, and matches the totals', () => {
+    const t = trend(dated([
+      [0, 0, 0, 0, 1, 10000, 2, 0], [0, 1, 1, 0, 0, 3000, 1, 89], [1, 2, 0, 0, 1, 8000, 2, 31],
+    ]), EMPTY_FILTERS);
+    expect(t.unit).toBe('month');
+    expect(t.points).toEqual([
+      { start: '2026-01-01', sales: 100, prior: 0 },
+      { start: '2026-02-01', sales: 0, prior: 80 },
+      { start: '2026-03-01', sales: 30, prior: 0 },
+    ]);
+  });
+
+  it('uses weeks for a short period and respects filters', () => {
+    const t = trend(dated([[0, 0, 0, 0, 1, 500, 1, 6], [0, 1, 1, 0, 0, 700, 1, 7]],
+      { start: '2026-03-01', end: '2026-03-20' }, { start: '2025-03-01', end: '2025-03-20' }), { ...EMPTY_FILTERS, customer: 'C2' });
+    expect(t.unit).toBe('week');
+    expect(t.points.map((p) => p.sales)).toEqual([0, 7, 0]);
+  });
+
+  it('keeps every dollar when last year had a 29 February', () => {
+    const t = trend(dated([[1, 0, 0, 0, 0, 900, 1, 70]],
+      { start: '2025-01-01', end: '2025-03-11' }, { start: '2024-01-01', end: '2024-03-11' }), EMPTY_FILTERS);
+    expect(t.points.reduce((sum, p) => sum + p.prior, 0)).toBe(9);
+  });
+
+  it('draws nothing when the dates are missing', () => {
+    expect(trend(data, EMPTY_FILTERS).points).toEqual([]);
   });
 });
 

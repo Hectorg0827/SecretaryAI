@@ -187,3 +187,15 @@ and schema checks as one tree.
 3. **Owner Setup Clicks (`Steps 0A/0B` + `Steps 2.2–2.6` in `docs/DEPLOY_CHECKLIST.md`):**
    - Finalize `0A.1–0A.4` decisions and start `Phase 0B` long-lead items (Apple Developer ID, Windows code-signing cert, Intuit Production keys, Stripe live activation, SendGrid verified sender, domain, lawyer review).
    - Follow `docs/DEPLOY_CHECKLIST.md` Parts A–D to create `SecretaryAI-Production` on Supabase Pro and Railway.
+
+## Simpler Sales report (2026-12-28)
+
+- `/insights/sales-report` opens with one headline, a chart against the same
+  dates last year, then one table by customer, brand, rep or product. Clicking
+  a row filters to it and moves to the next breakdown. The period, filters and
+  grouping are in the page address. Both languages are complete.
+- The API sends one more column per invoice line: `day`, counted from the start
+  of its own period. The cache key moved to `v2`. What counts as a sale, who
+  can open the report and the database are unchanged.
+- Sales Desk still has its own smaller sales table (`/api/sales-ops/sales`).
+- Real QuickBooks data, Firefox and WebKit: NOT RUN.

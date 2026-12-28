@@ -78,7 +78,7 @@ export function LolaAssignments() {
     if (!kind) return;
     let alive = true;
     setLoading(true);
-    api.get<Source[]>('/api/leadership/assignment-sources/' + kind)
+    api.get<Source[]>(`/api/leadership/assignment-sources/${kind}`)
       .then(data => { if (alive && Array.isArray(data)) setSources(data); })
       .catch(() => { if (alive) setError(true); })
       .finally(() => { if (alive) setLoading(false); });
@@ -163,7 +163,7 @@ export function LolaAssignments() {
         {(r.state === 'proposed' ? ['confirm','close'] : r.state === 'active' ? ['check','pause','close'] : r.state === 'paused' ? ['resume','close'] : []).map(action =>
           <button className={button} disabled={busy} key={action} onClick={() => {
             if (action === 'close' && !window.confirm(t('Stop monitoring without verifying the outcome?', '¿Cerrar sin verificar el resultado?'))) return;
-            void save(() => api.patch(path + '/' + r.id, { action, revision: r.revision }));
+            void save(() => api.patch(`${path}/${r.id}`, { action, revision: r.revision }));
           }}>{labels[action]}</button>)}
       </div>
       <ol className="max-h-48 overflow-auto text-sm">{r.history.map((h,i) => <li key={i}>{time(h.at)} · {status(h) || labels[h.action]}</li>)}</ol>

@@ -3,8 +3,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), role: 'owner' }));
 vi.mock('../lib/api', () => ({ api: { get: mocks.get } }));
+vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ role: mocks.role }) }));
 
 import { FinanceWorkspace, groupDigits } from './FinanceWorkspace';
 
@@ -21,6 +22,7 @@ async function render() {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
+  mocks.role = 'owner';
 });
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
@@ -104,6 +106,23 @@ describe('finance workspace server-scoped rendering', () => {
     const node = await render();
     expect(mocks.get).toHaveBeenCalledTimes(1);
     expect(node.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it('warns when records were left out of a total', async () => {
+    routes({ '/api/finance/workspace': status(503), '/api/finance/planning/ar/collections': AR,
+      '/api/finance/planning/ap': { ...AP, open_total: '0.00', exceptions: ['bills_skipped_invalid'] } });
+    const node = await render();
+    const card = (name: string) => node.querySelector(`[aria-label="${name}"]`)?.textContent;
+    expect(card('Accounts Payable')).toContain('Some records could not be included');
+    expect(card('Accounts Receivable')).not.toContain('Some records could not be included');
+  });
+
+  it('gives accounting staff the totals without a link they cannot open', async () => {
+    mocks.role = 'accounting';
+    routes({ '/api/finance/workspace': status(503), '/api/finance/planning/ar/collections': AR, '/api/finance/planning/ap': AP });
+    const node = await render();
+    expect(node.textContent).toContain('USD 1,860.49');
+    expect(node.querySelectorAll('a')).toHaveLength(0);
   });
 
   it('groups digits without changing the amount', () => {

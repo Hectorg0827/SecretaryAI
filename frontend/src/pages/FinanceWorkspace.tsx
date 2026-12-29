@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
+import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { localeFor, tl, useT } from '../lib/i18n';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
@@ -30,7 +31,7 @@ const titles: Record<string, [string, string]> = {
 
 
 type MoneyScope = 'ar' | 'ap';
-type Figures = { currency: string; asOf: string; rows: Array<[[string, string], string]> };
+type Figures = { currency: string; asOf: string; partial: boolean; rows: Array<[[string, string], string]> };
 type Read = 'loading' | 'failed' | 'hidden' | 'no-currency' | Figures;
 
 const PATHS: Record<MoneyScope, string> = {
@@ -44,6 +45,9 @@ const LINKS: Record<string, { to: string; label: [string, string]; about: [strin
   pricing: { to: '/finance/planning?tab=margins', label: ['See margins', 'Ver márgenes'],
     about: ['What you earn by brand, product, customer and rep.', 'Lo que gana por marca, producto, cliente y vendedor.'] },
 };
+
+/** Reasons the server gives when a record was left out of the totals. */
+const LEFT_OUT = ['bills_skipped_invalid', 'foreign_currency_bills_excluded', 'invoice_rows_skipped', 'foreign_currency_invoices_excluded'];
 
 /** Adds thousands separators to an exact decimal string without float math. */
 export function groupDigits(amount: string): string {
@@ -63,11 +67,14 @@ function figuresFrom(scope: MoneyScope, raw: Record<string, unknown>): Read {
       [['Due this week', 'Vence esta semana'], 'due_this_week_total']];
   const rows = wanted.map(([label, key]) => [label, from?.[key]] as const);
   if (typeof raw?.currency !== 'string' || rows.some(([, v]) => typeof v !== 'string')) return 'failed';
-  return { currency: raw.currency, asOf: String(raw.as_of ?? ''), rows: rows as Figures['rows'] };
+  const partial = Array.isArray(raw.exceptions) && raw.exceptions.some((e) => LEFT_OUT.includes(String(e)));
+  return { currency: raw.currency, partial, asOf: String(raw.as_of ?? ''), rows: rows as Figures['rows'] };
 }
 
 export function FinanceWorkspace() {
   const { lang } = useT();
+  // Accounting staff may see these totals but not the Finance Planning page.
+  const canPlan = useAuth().role !== 'accounting';
   const [data, setData] = useState<FinanceWorkspaceData | null>(null);
   const [checked, setChecked] = useState(false);
   const [money, setMoney] = useState<Record<MoneyScope, Read>>({ ar: 'loading', ap: 'loading' });
@@ -134,12 +141,17 @@ export function FinanceWorkspace() {
               <h2 className="font-semibold text-ink">{tl(...titles[scope])}</h2>
               {read === 'loading' && <p role="status" className="mt-4 text-sm text-muted">{tl('Loading your numbers…', 'Cargando sus números…')}</p>}
               {read === 'failed' && <p role="status" className="mt-4 text-sm text-amber-800">{tl('These amounts could not be read right now. This does not mean they are zero.', 'Estos montos no se pudieron leer en este momento. No significa que sean cero.')}</p>}
-              {read === 'no-currency' && <p role="status" className="mt-4 text-sm text-muted">{tl('Choose your currency on the next page to see amounts.', 'Elija su moneda en la página siguiente para ver los montos.')}</p>}
+              {read === 'no-currency' && <p role="status" className="mt-4 text-sm text-muted">{canPlan
+                ? tl('Choose your currency on the next page to see amounts.', 'Elija su moneda en la página siguiente para ver los montos.')
+                : tl('Ask the owner to set the company currency to see amounts.', 'Pida al dueño que configure la moneda de la empresa para ver los montos.')}</p>}
               {read && typeof read === 'object' && <>
                 <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                   {read.rows.map(([label, amount]) => <div key={label[0]}><dt className="text-muted">{tl(...label)}</dt>
                     <dd className="text-xl font-semibold text-ink">{read.currency} {groupDigits(amount)}</dd></div>)}
                 </dl>
+                {read.partial && <p role="status" className="mt-3 text-sm text-amber-800">{tl(
+                  'Some records could not be included, so the real amounts may be higher.',
+                  'Algunos registros no se pudieron incluir, así que los montos reales pueden ser mayores.')}</p>}
                 <p className="mt-3 text-xs text-muted">{tl('As of', 'Al')} {read.asOf} · {tl('from QuickBooks, not reconciled', 'según QuickBooks, sin conciliar')}</p>
               </>}
               {summary?.status === 'observed' && read && <p className="mt-3 text-sm text-muted">{tl(
@@ -147,7 +159,7 @@ export function FinanceWorkspace() {
                 `Facturas abiertas: ${summary.open_count} · Vencidas: ${summary.overdue_count} · Sin fecha de vencimiento: ${summary.due_date_missing_count}`)}</p>}
               {summary?.status === 'observed' && scope === 'ledger' && <p className="mt-4 text-sm text-ink">{summary.variance_detected ? tl('Unreconciled variance detected', 'Se detectó una diferencia sin conciliar') : tl('No variance detected in this limited comparison', 'No se detectaron diferencias en esta comparación limitada')}</p>}
               {link.about[0] && <p className="mt-4 text-sm leading-6 text-muted">{tl(...link.about)}</p>}
-              <Link to={link.to} className="mt-4 inline-flex min-h-6 items-center text-sm font-semibold underline">{tl(...link.label)}</Link>
+              {canPlan && <Link to={link.to} className="mt-4 inline-flex min-h-6 items-center text-sm font-semibold underline">{tl(...link.label)}</Link>}
             </section>;
           })}
         </div>

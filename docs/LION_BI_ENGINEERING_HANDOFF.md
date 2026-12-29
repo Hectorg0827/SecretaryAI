@@ -7,6 +7,23 @@
 
 ---
 
+## Fixes from testing with a real QuickBooks company (2026-12-28)
+
+Three independent pull requests against the default branch, found by using
+app.lionbi.app with a test company in QuickBooks Online.
+
+- Stock: a product at or below its QuickBooks reorder point is now "low" on
+  Home, Logistics and for Lola, even with no sales rate. Screens say how many
+  products could not be checked. Lola looks things up without asking first and
+  answers simple questions briefly.
+- Dates: Finance planning and Sales Desk use the company's time zone
+  (`app/utils/company_date.py`), not the server's UTC day. Other modules still
+  call `date.today()` (insights, snapshot, chat): not changed.
+- Finance: `/finance` shows amounts from the finance planning reads. Currency
+  comes from QuickBooks Online preferences when multicurrency is off;
+  otherwise, and on QuickBooks Desktop, the user still confirms it.
+- Live check after deployment: NOT RUN.
+
 ## Calmer web layout: short menu, All tools, light look (2026-12-28)
 
 - `frontend/src/lib/navigation.ts` is the single list of screens. The sidebar
@@ -31,6 +48,9 @@
   days, and a silence of 1.5 times that customer's usual gap.
 - The goal sentence uses the active whole-company net-sales goal, and the
   average of full days so far; it needs a week of sales.
+- Money figures use the company's day and the QuickBooks currency, as Finance
+  Planning does. Links carry `period=mtd`, so the report opens on Home's dates.
+  A partial cash forecast says what is missing and blocks the all-clear.
 - `frontend/src/pages/home/` draws them. Each figure fails alone, shows "could
   not be read", and never becomes zero. Other roles keep the earlier Home.
 - `?tab=` now opens a tab in Finance Planning and Sales Desk.

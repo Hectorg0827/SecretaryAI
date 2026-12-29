@@ -6,7 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import get_adapter
 from app.auth.rbac import require_permission
-from app.intelligence.inventory_monitor import InventoryStatus, count_needs_checking, evaluate_inventory
+from app.intelligence.inventory_monitor import (
+    InventoryStatus, at_or_below_reorder_point, count_needs_checking, evaluate_inventory,
+)
 from app.intelligence.demand_forecasting import forecast_product
 
 log = logging.getLogger(__name__)
@@ -45,6 +47,9 @@ def _inventory_status(item: dict) -> InventoryStatus:
         status.needs_po = False
         status.weeks_remaining = None
         status.message = "Sales rate unavailable; stock coverage has not been assessed."
+    if status.status in ("unassessed", "healthy") and at_or_below_reorder_point(qty, item.get("reorder_point")):
+        status.status = "low"
+        status.message = "At or below the reorder point set in QuickBooks."
     return status
 
 
@@ -61,6 +66,7 @@ def _build_alert_dict(item: dict, status) -> dict:
         "weeks_remaining": float(status.weeks_remaining) if status.weeks_remaining is not None else None,
         "stock_status":   status.status,                   # was `status`
         "needs_po":       status.status in ("critical", "out_of_stock"),
+        "reorder_point":  item.get("reorder_point"),
     }
 
 

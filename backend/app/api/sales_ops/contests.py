@@ -18,6 +18,8 @@ from app.api.insights._common import advisory_response
 from app.auth.rbac import require_permission
 from app.intelligence.sales_ops import contests as engine
 
+from app.utils.company_date import company_today
+
 from ._shared import db_rows, first_row, is_rep_scoped, load_sales_lines, rows, subtract_returns
 
 log = logging.getLogger(__name__)
@@ -104,7 +106,7 @@ async def contest_leaderboard(contest_id: str, user: dict = Depends(require_perm
     me = f"user:{user.get('sub')}"
     if is_rep_scoped(user) and me not in contest.participants:
         raise HTTPException(404, "Contest not found")
-    end = min(contest.end, date.today())
+    end = min(contest.end, company_today(db, user["company_id"]))
     if end < contest.start:
         return {"contest": row, "rows": [], "status": "not_started"}
     # Leaderboards compare reps, so they read all reps' lines; a rep then sees
@@ -127,7 +129,7 @@ async def propose_payouts(contest_id: str, user: dict = Depends(require_permissi
     company_id = user["company_id"]
     row = _contest(db, company_id, contest_id)
     contest = engine.contest_from_row(row)
-    if contest.end >= date.today():
+    if contest.end >= company_today(db, company_id):
         raise HTTPException(409, "Payouts can be proposed only after the contest ends")
     existing = db_rows(lambda: db.table("sales_contest_payouts").select("id,status")
                        .eq("company_id", company_id).eq("contest_id", contest_id).execute(), "Payouts")

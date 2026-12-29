@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../lib/api', () => ({ api: { get: mocks.get } }));
 
+import { localIsoDate } from '../lib/localDate';
 import { FinancePlanning, pathFor } from './FinancePlanning';
 
 let root: Root | undefined;
@@ -33,6 +34,7 @@ describe('FinancePlanning', () => {
   it('builds read-only planning paths', () => {
     expect(pathFor('ap', 'USD', 'brand')).toBe('/api/finance/planning/ap?currency=USD');
     expect(pathFor('cash', '', 'brand')).toBe('/api/finance/planning/cash-forecast?');
+    expect(pathFor('ap', 'US', 'brand')).toBe('/api/finance/planning/ap?'); // still typing
     expect(pathFor('margins', 'USD', 'rep')).toContain('dimension=rep');
     expect(pathFor('brand', 'USD', 'brand')).toContain('/api/finance/planning/brand-pnl?start=');
   });
@@ -76,7 +78,7 @@ describe('FinancePlanning', () => {
     mocks.get.mockResolvedValue({ report_status: 'available_unreconciled', currency: 'USD', rows: [],
       totals: { net_revenue: '468200.00', gross_margin: '146265.68', gross_margin_pct: '31.24', cost_coverage_pct: '94.0' } });
     const el = await render('/finance/planning?tab=margins&period=mtd');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localIsoDate(new Date());
     expect(mocks.get.mock.lastCall?.[0]).toContain(`start=${today.slice(0, 8)}01&end=${today}`);
     expect(el.textContent).toContain('31.24');
     expect(el.querySelector<HTMLSelectElement>('[aria-label="Period"]')?.value).toBe('mtd');

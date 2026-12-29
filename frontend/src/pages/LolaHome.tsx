@@ -170,8 +170,14 @@ export function LolaHome() {
   });
   if (canSeeInventory && canReadSnapshot) tiles.push({
     label: t('home.tile.inventory'),
-    value: summary ? String(summary.inventory_alerts.length) : '—',
-    detail: summary ? t('home.fromSnapshot') : t('home.notVerified'),
+    // Zero alerts means nothing when the products were never checked.
+    value: summary && (summary.inventory_alerts.length > 0 || summary.inventory_unassessed === 0)
+      ? String(summary.inventory_alerts.length) : '—',
+    detail: !summary ? t('home.notVerified')
+      : summary.inventory_unassessed ? tl(
+        `${summary.inventory_unassessed} not checked yet: no sales rate`,
+        `${summary.inventory_unassessed} sin revisar: falta el ritmo de ventas`)
+        : summary.inventory_unassessed === null ? t('home.notVerified') : t('home.fromSnapshot'),
     link: '/inventory',
   });
   if (canSeeAccounts && canReadSnapshot) tiles.push({

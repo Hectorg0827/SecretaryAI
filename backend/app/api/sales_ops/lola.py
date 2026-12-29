@@ -10,13 +10,15 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 
 from fastapi import HTTPException
 
 from app.intelligence.sales_ops import account_intel, service
 from app.intelligence.net_sales import OTHER_ITEM_ID
 from app.intelligence.sales_ops.common import ZERO, clean, money
+
+from app.utils.company_date import company_today
 
 from ._shared import load_sales_lines, perms, rows
 
@@ -72,7 +74,7 @@ def order_status_chat_context(user: dict, db, message: str) -> str:
 
 async def rep_scoped_chat_context(user: dict, adapter, db, message: str) -> str:
     parts: list[str] = []
-    today = date.today()
+    today = company_today(db, user["company_id"])
     try:
         lines, quality = await load_sales_lines(adapter, db, user, today - timedelta(days=89), today, net=True)
     except HTTPException:

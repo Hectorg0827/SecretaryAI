@@ -10,10 +10,11 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_adapter, get_db
 from app.auth.jwt import create_access_token
 from app.main import app
+from app.utils.company_date import company_today
 
 from .fakes import FakeAdapter, FakeDB
 
-TODAY = date.today()
+TODAY = company_today(None, None)  # the day the app uses, not the server's UTC day
 A, B = "tenant-a", "tenant-b"
 
 
@@ -85,7 +86,7 @@ def test_sales_report_group_by_state_and_rbac(env):
     assert {row["key"]: row["revenue"] for row in r.json()["rows"]} == {"NY": "100.00", "FL": "50.00"}
     assert client.get("/api/sales-ops/reports/sales", params=period(), headers=auth("viewer")).status_code == 403
     assert client.get("/api/sales-ops/reports/sales", params=period(), headers=auth("back_office")).status_code == 403
-    bad = {"start": TODAY.isoformat(), "end": (TODAY + timedelta(days=1)).isoformat()}
+    bad = {"start": TODAY.isoformat(), "end": (date.today() + timedelta(days=1)).isoformat()}
     assert client.get("/api/sales-ops/reports/sales", params=bad, headers=auth("owner")).status_code == 422
 
 

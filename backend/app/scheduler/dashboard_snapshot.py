@@ -131,7 +131,7 @@ async def compute_dashboard_payload(adapter) -> dict:
     (minus pending_actions and unread_emails, which are always live).
     """
     from app.intelligence.account_health import score_account
-    from app.intelligence.inventory_monitor import evaluate_inventory
+    from app.intelligence.inventory_monitor import at_or_below_reorder_point, evaluate_inventory
     from app.connectors.unified_adapter import read_invoice_summaries
     from app.intelligence.net_sales import read_sales_documents
 
@@ -243,6 +243,19 @@ async def compute_dashboard_payload(adapter) -> dict:
                         "weeks_remaining": None,
                         "stock_status":    "out_of_stock",
                         "needs_po":        True,
+                        "reorder_point":   item.get("reorder_point"),
+                    })
+                elif at_or_below_reorder_point(qty, item.get("reorder_point")):
+                    # The company set this limit in QuickBooks, so reaching it
+                    # is an observed fact even with no sales rate yet.
+                    inventory_alerts.append({
+                        "item_id":         item.get("qb_id", ""),
+                        "product_name":    item.get("product_name", ""),
+                        "total_qty":       item.get("total_qty", 0),
+                        "weeks_remaining": None,
+                        "stock_status":    "low",
+                        "needs_po":        False,
+                        "reorder_point":   item.get("reorder_point"),
                     })
                 else:
                     inventory_unassessed += 1
@@ -260,14 +273,17 @@ async def compute_dashboard_payload(adapter) -> dict:
                 warehouse_2_qty=0,
                 weekly_sell_rate=rate,
             )
-            if status.status in ("critical", "low", "out_of_stock"):
+            below_point = at_or_below_reorder_point(qty, item.get("reorder_point"))
+            if status.status in ("critical", "low", "out_of_stock") or below_point:
+                from_point_only = status.status not in ("critical", "low", "out_of_stock")
                 inventory_alerts.append({
                     "item_id":         item.get("qb_id", ""),
                     "product_name":    item.get("product_name", ""),
                     "total_qty":       item.get("total_qty", 0),
                     "weeks_remaining": float(status.weeks_remaining) if status.weeks_remaining is not None else None,
-                    "stock_status":    status.status,
-                    "needs_po":        True,
+                    "stock_status":    "low" if from_point_only else status.status,
+                    "needs_po":        not from_point_only,
+                    "reorder_point":   item.get("reorder_point"),
                 })
     except Exception as exc:
         log.error("Dashboard snapshot: inventory eval failed")

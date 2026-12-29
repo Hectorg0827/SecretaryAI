@@ -7,6 +7,8 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
+from fastapi import HTTPException
+from app.utils.company_date import company_today
 from app.api import home_figures as api
 from app.api.deps import get_adapter, get_db
 from app.auth.jwt import create_access_token
@@ -20,7 +22,7 @@ import test_finance_planning_api as finance
 from test_sales_ops import fakes
 
 D = Decimal
-TODAY = date.today()
+TODAY = company_today(None, None)  # the day the app uses, not the server's UTC day
 START, PRIOR = TODAY.replace(day=1), prior_period(TODAY.replace(day=1), TODAY)
 
 
@@ -271,3 +273,40 @@ def test_cash_says_when_purchase_orders_are_missing(client):
     adapter.get_open_purchase_orders_read_only = down
     body = client.get("/api/home/cash", headers=auth("owner")).json()
     assert body["partial"] is True and body["orders_missing"] is True and body["in_bank"] == "500.00"
+
+
+def test_currency_comes_from_quickbooks_when_the_company_has_not_set_one(use):
+    adapter = finance.FakeAdapter()
+
+    async def home_currency():
+        return "USD"
+    adapter.get_home_currency_read_only = home_currency
+    body = use(adapter, finance.FakeDB()).get("/api/home/cash", headers=auth("owner")).json()
+    assert (body["state"], body["currency"], body["in_bank"]) == ("observed", "USD", "500.00")
+
+
+def test_a_missing_currency_is_asked_again_not_remembered(use, monkeypatch):
+    store = {}
+
+    class Memory:
+        def get(self, key):
+            return store.get(key)
+
+        def setex(self, key, _seconds, value):
+            store[key] = value
+    monkeypatch.setattr(api, "_redis", Memory)
+    client = use(finance.FakeAdapter(), finance.FakeDB())
+    assert client.get("/api/home/cash", headers=auth("owner")).json()["state"] == "currency_needed"
+    assert not store
+
+
+def test_money_uses_the_companys_day(client, monkeypatch):
+    seen = []
+
+    async def record(_adapter, *, today, **_):
+        seen.append(today)
+        raise HTTPException(503, "stop")
+    monkeypatch.setattr(api, "company_today", lambda *_: date(2026, 12, 28))
+    monkeypatch.setattr(api.planning, "compute_cash_forecast", record)
+    client.get("/api/home/cash", headers=auth("owner"))
+    assert seen == [date(2026, 12, 28)]

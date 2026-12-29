@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useT } from '../lib/i18n';
-import { localToday } from './home/figures';
 import {
   salesOps, checkBadge, ORDER_CHANNELS,
   type AccountExplain, type ChannelRow, type ChannelSummary, type Contest, type OrderChannel, type DeliveryPlan, type DormantAccount, type LeaderRow,
@@ -21,11 +20,16 @@ const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean }[] 
   { id: 'accounts', label: 'Account Intelligence', sales: true },
 ];
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
-const today = () => iso(new Date());
-const daysAgo = (n: number) => iso(new Date(Date.now() - n * 86400000));
+// The person's own calendar day. toISOString() is UTC: already tomorrow in the evening.
+const today = () => localIsoDate(new Date());
+const daysAgo = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return localIsoDate(d);
+};
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
+import { localIsoDate } from '../lib/localDate';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong; nothing was changed.');
 
@@ -53,9 +57,9 @@ const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm';
 // ── Scorecards & reports ─────────────────────────────────────────────────────
 
 function ScorecardsTab({ thisMonth }: { thisMonth: boolean }) {
-  // From Home: the same dates as the figure that was clicked, on the viewer's own clock.
-  const [start, setStart] = useState(thisMonth ? `${localToday().slice(0, 8)}01` : daysAgo(30));
-  const [end, setEnd] = useState(thisMonth ? localToday() : today());
+  // From Home: the same dates as the figure that was clicked.
+  const [start, setStart] = useState(thisMonth ? `${today().slice(0, 8)}01` : daysAgo(30));
+  const [end, setEnd] = useState(today());
   const [groupBy, setGroupBy] = useState('brand');
   const [cards, setCards] = useState<ScorecardResponse | null>(null);
   const [report, setReport] = useState<SalesResponse | null>(null);

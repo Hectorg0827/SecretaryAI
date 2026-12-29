@@ -5,6 +5,7 @@
  * empties the page. An answer with an unexpected shape counts as "could not be
  * read": it must never turn into a zero.
  */
+import { localIsoDate } from '../../lib/localDate';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import type { Role } from '../../hooks/useAuth';
@@ -85,9 +86,7 @@ const LANES: Partial<Record<Role, FigureName[][]>> = {
   ap_specialist: [['payables']],
 };
 
-export function localToday(now = new Date()): string {
-  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
-}
+export const localToday = (now = new Date()): string => localIsoDate(now);
 
 export function useFigures(role: Role): { figures: FigureSet; reload: () => void } {
   const [figures, setFigures] = useState<FigureSet>({});

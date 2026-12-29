@@ -148,7 +148,7 @@ export function Sidebar({
         >
           <span aria-hidden="true">×</span>
         </button>
-        <div className="order-1"><LionBrand /></div>
+        <div className="order-1 min-w-0 flex-1"><LionBrand /></div>
       </div>
 
       {/* Navigation: main areas first; every other screen is a tab or in All tools. */}

@@ -485,6 +485,12 @@ class UnifiedDataAdapter:
             raise RuntimeError("This QuickBooks connection cannot provide that finance data")
         return await reader(*args)
 
+    async def get_home_currency_read_only(self) -> str | None:
+        """Home currency from QuickBooks; None when this connection cannot say."""
+        if self._qb and getattr(self._qb, "get_home_currency_read_only", None) is None:
+            return None
+        return await self._finance_read("get_home_currency_read_only")
+
     async def get_open_bills_read_only(self) -> list[dict]:
         return await self._finance_read("get_open_bills_read_only")
 

@@ -27,6 +27,7 @@ from app.intelligence.home_figures import customer_figures, goal_pace, month_fig
 from app.intelligence.net_sales import detailed_sales
 from app.intelligence.sales_report import prior_period
 from app.leadership import goals as goal_store
+from app.utils.company_date import company_today
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -67,12 +68,9 @@ def _private(response: Response) -> None:
     response.headers["Cache-Control"] = "private, no-store"
 
 
-def viewer_today(today: date | None = Query(None)) -> date:
+def viewer_today(today: date | None = Query(None)) -> date | None:
     """The viewer's own date, so the month does not turn over early in the evening."""
-    server = date.today()
-    if today is None:
-        return server
-    if abs((today - server).days) > 1:
+    if today is not None and abs((today - date.today()).days) > 1:
         raise HTTPException(422, "Today's date does not match the server")
     return today
 
@@ -81,13 +79,14 @@ def viewer_today(today: date | None = Query(None)) -> date:
 
 @router.get("/sales")
 async def company_sales(
-    response: Response, today: date = Depends(viewer_today),
+    response: Response, today: date | None = Depends(viewer_today),
     user: dict = Depends(require_permission("view_financials")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """This month's sales, the same dates last year, the goal and the biggest changes."""
     _private(response)
     company_id = user["company_id"]
+    today = today or company_today(db, company_id)
     try:
         goal, goal_status = month_goal(goal_store.list_goals(db, company_id), today), "observed"
     except goal_store.GoalStoreUnavailable:
@@ -115,7 +114,7 @@ async def company_sales(
 
 @router.get("/my-customers")
 async def my_customers(
-    response: Response, today: date = Depends(viewer_today),
+    response: Response, today: date | None = Depends(viewer_today),
     user: dict = Depends(require_permission("view_own_accounts")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
@@ -124,6 +123,7 @@ async def my_customers(
     if not is_rep_scoped(user) or not user.get("sub"):
         raise HTTPException(403, "This view is for sales reps")
     company_id, me = user["company_id"], str(user["sub"])
+    today = today or company_today(db, company_id)
     # Read before the cache, so a customer given to someone else disappears at once.
     assigned = sorted({str(r["qb_customer_id"]) for r in db_rows(
         lambda: db.table("accounts").select("qb_customer_id,assigned_rep_id")
@@ -145,21 +145,29 @@ async def my_customers(
 
 # ── money ─────────────────────────────────────────────────────────────────────
 
-async def _finance(what: str, response: Response, user: dict, db, scopes: tuple[str, ...],
-                   build: Callable[[str, dict], Awaitable[dict]]) -> dict:
+class _CurrencyNeeded(Exception):
+    """Neither the company nor QuickBooks says which currency; never cached."""
+
+
+async def _finance(what: str, response: Response, user: dict, db, adapter, scopes: tuple[str, ...],
+                   build: Callable[[str, dict, date], Awaitable[dict]]) -> dict:
     _private(response)
     planning.authorize(db, user, *scopes)
     settings = planning.load_settings(db, user["company_id"])
     if not settings["settings_available"]:
         raise HTTPException(503, "Finance settings could not be read")
-    currency = settings["currency"]
-    if not currency:
-        return {"state": "currency_needed", "read_at": datetime.now(timezone.utc).isoformat()}
+    today = company_today(db, user["company_id"])  # the same day Finance Planning uses
     stamp = json.dumps(settings, default=str, sort_keys=True)
 
     async def answer() -> dict:
-        return {"state": "observed", "currency": currency, **await build(currency, settings)}
-    return await _cached(what, user["company_id"], date.today().isoformat(), stamp, build=answer)
+        currency = await planning._resolve_currency(None, settings, adapter)
+        if not currency:
+            raise _CurrencyNeeded
+        return {"state": "observed", "currency": currency, **await build(currency, settings, today)}
+    try:
+        return await _cached(what, user["company_id"], today.isoformat(), stamp, build=answer)
+    except _CurrencyNeeded:
+        return {"state": "currency_needed", "read_at": datetime.now(timezone.utc).isoformat()}
 
 
 def _cents(value: Any) -> str:
@@ -172,9 +180,9 @@ async def receivables(
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """What customers owe past the due date, and whom to contact first."""
-    async def build(currency: str, _settings: dict) -> dict:
+    async def build(currency: str, _settings: dict, today: date) -> dict:
         data = await planning.compute_collections(
-            adapter, tenant_id=user["company_id"], currency=currency, today=date.today())
+            adapter, tenant_id=user["company_id"], currency=currency, today=today)
         result, buckets = data["result"], data["buckets"]
         if result["totals"] is None or buckets is None:
             raise HTTPException(503, "Customer invoices could not be read")
@@ -196,7 +204,7 @@ async def receivables(
             # Counted, never hidden: these invoices are not in the figures above.
             "left_out": data["skipped"] + data["foreign"],
         }
-    return await _finance("receivables", response, user, db, ("ar",), build)
+    return await _finance("receivables", response, user, db, adapter, ("ar",), build)
 
 
 @router.get("/payables", dependencies=_FINANCE)
@@ -205,9 +213,9 @@ async def payables(
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """Bills due in the next 7 days and bills already late."""
-    async def build(currency: str, settings: dict) -> dict:
+    async def build(currency: str, settings: dict, today: date) -> dict:
         report = await planning.compute_payables(
-            adapter, currency=currency, vendor_categories=settings["vendor_categories"], today=date.today())
+            adapter, currency=currency, vendor_categories=settings["vendor_categories"], today=today)
 
         def short(row: dict) -> dict:
             return {"bill_id": row["source_bill_id"], "name": row["vendor_name"], "due_date": row["due_date"],
@@ -218,7 +226,7 @@ async def payables(
             "first": [short(r) for r in [*report["overdue"], *report["due_this_week"]][:TOP]],
             "left_out": len(report["skipped"]) + len(report["foreign_currency_excluded"]),
         }
-    return await _finance("payables", response, user, db, ("ap",), build)
+    return await _finance("payables", response, user, db, adapter, ("ap",), build)
 
 
 @router.get("/cash", dependencies=_FINANCE)
@@ -227,9 +235,9 @@ async def cash(
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """Cash in the bank now and the lowest point of the 13-week forecast."""
-    async def build(currency: str, settings: dict) -> dict:
+    async def build(currency: str, settings: dict, today: date) -> dict:
         forecast = await planning.compute_cash_forecast(
-            adapter, currency=currency, threshold=settings["low_cash_threshold"], today=date.today())
+            adapter, currency=currency, threshold=settings["low_cash_threshold"], today=today)
         lowest = forecast["lowest_week"]
         if forecast["opening_cash"] is None or lowest is None:
             raise HTTPException(503, "No bank balance could be read")
@@ -242,7 +250,7 @@ async def cash(
             "partial": forecast["forecast_status"] == "partial",
             "orders_missing": "purchase_orders_not_read" in forecast["exceptions"],
         }
-    return await _finance("cash", response, user, db, ("ledger",), build)
+    return await _finance("cash", response, user, db, adapter, ("ledger",), build)
 
 
 @router.get("/margin", dependencies=_FINANCE)
@@ -251,10 +259,9 @@ async def margin(
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """This month's gross margin, and how much of sales has a known product cost."""
-    async def build(currency: str, _settings: dict) -> dict:
-        today = date.today()
+    async def build(currency: str, _settings: dict, today: date) -> dict:
         totals = (await planning.compute_margins(
             adapter, db, user["company_id"], dimension="brand", start=today.replace(day=1), end=today,
             currency=currency))["totals"]
         return {"margin_pct": totals["gross_margin_pct"], "cost_coverage_pct": totals["cost_coverage_pct"]}
-    return await _finance("margin", response, user, db, ("ledger", "pricing"), build)
+    return await _finance("margin", response, user, db, adapter, ("ledger", "pricing"), build)

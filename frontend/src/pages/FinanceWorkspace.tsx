@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
+import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
 import { localeFor, tl, useT } from '../lib/i18n';
+import { isQuickBooksNotConnected } from '../lib/quickbooks';
 
 type Summary = {
   status: 'observed' | 'unavailable' | 'not_assessed';
@@ -25,52 +29,143 @@ const titles: Record<string, [string, string]> = {
   ledger: ['Financial Reporting', 'Informes financieros'], pricing: ['Pricing & Billbacks', 'Precios y bill-backs'],
 };
 
+
+type MoneyScope = 'ar' | 'ap';
+type Figures = { currency: string; asOf: string; partial: boolean; rows: Array<[[string, string], string]> };
+type Read = 'loading' | 'failed' | 'hidden' | 'no-currency' | Figures;
+
+const PATHS: Record<MoneyScope, string> = {
+  ar: '/api/finance/planning/ar/collections', ap: '/api/finance/planning/ap',
+};
+const LINKS: Record<string, { to: string; label: [string, string]; about: [string, string] }> = {
+  ar: { to: '/finance/planning?tab=collections', label: ['See who owes you', 'Ver quién le debe'], about: ['', ''] },
+  ap: { to: '/finance/planning?tab=ap', label: ['See bills to pay', 'Ver facturas por pagar'], about: ['', ''] },
+  ledger: { to: '/finance/planning?tab=cash', label: ['See cash forecast', 'Ver pronóstico de efectivo'],
+    about: ['Cash for the next 13 weeks, and results by brand.', 'Efectivo de las próximas 13 semanas y resultados por marca.'] },
+  pricing: { to: '/finance/planning?tab=margins', label: ['See margins', 'Ver márgenes'],
+    about: ['What you earn by brand, product, customer and rep.', 'Lo que gana por marca, producto, cliente y vendedor.'] },
+};
+
+/** Reasons the server gives when a record was left out of the totals. */
+const LEFT_OUT = ['bills_skipped_invalid', 'foreign_currency_bills_excluded', 'invoice_rows_skipped', 'foreign_currency_invoices_excluded'];
+
+/** Adds thousands separators to an exact decimal string without float math. */
+export function groupDigits(amount: string): string {
+  const [whole, cents] = amount.split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return cents === undefined ? grouped : `${grouped}.${cents}`;
+}
+
+/** Anything missing or malformed is a failed read, never a zero. */
+function figuresFrom(scope: MoneyScope, raw: Record<string, unknown>): Read {
+  if (raw?.report_status === 'unavailable') return 'no-currency';
+  const from = (scope === 'ar' ? raw?.totals : raw) as Record<string, unknown> | undefined;
+  const wanted: Array<[[string, string], string]> = scope === 'ar'
+    ? [[['Customers owe you', 'Le deben sus clientes'], 'total_open'], [['Late', 'Vencido'], 'total_overdue'],
+      [['You can collect now', 'Puede cobrar ahora'], 'total_collectible_overdue']]
+    : [[['You owe vendors', 'Usted debe a proveedores'], 'open_total'], [['Late', 'Vencido'], 'overdue_total'],
+      [['Due this week', 'Vence esta semana'], 'due_this_week_total']];
+  const rows = wanted.map(([label, key]) => [label, from?.[key]] as const);
+  if (typeof raw?.currency !== 'string' || rows.some(([, v]) => typeof v !== 'string')) return 'failed';
+  const partial = Array.isArray(raw.exceptions) && raw.exceptions.some((e) => LEFT_OUT.includes(String(e)));
+  return { currency: raw.currency, partial, asOf: String(raw.as_of ?? ''), rows: rows as Figures['rows'] };
+}
+
 export function FinanceWorkspace() {
   const { lang } = useT();
+  // Accounting staff may see these totals but not the Finance Planning page.
+  const canPlan = useAuth().role !== 'accounting';
   const [data, setData] = useState<FinanceWorkspaceData | null>(null);
-  const [error, setError] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [money, setMoney] = useState<Record<MoneyScope, Read>>({ ar: 'loading', ap: 'loading' });
+  const [notConnected, setNotConnected] = useState(false);
+
   useEffect(() => {
     let active = true;
-    api.get<FinanceWorkspaceData>('/api/finance/workspace')
-      .then((result) => { if (active) setData(result); })
-      .catch(() => { if (active) setError(true); });
+    const readMoney = (scope: MoneyScope) => {
+      api.get<Record<string, unknown>>(PATHS[scope])
+        .then((raw) => { if (active) setMoney((m) => ({ ...m, [scope]: figuresFrom(scope, raw) })); })
+        .catch((e) => {
+          if (!active) return;
+          if (isQuickBooksNotConnected(e)) setNotConnected(true);
+          const denied = (e as { status?: number } | null)?.status === 403;
+          setMoney((m) => ({ ...m, [scope]: denied ? 'hidden' : 'failed' }));
+        });
+    };
+    (async () => {
+      // The nightly summary says which departments this person may see. Before
+      // the first one exists, ask for both: the server still checks each role.
+      let scopes: string[] = ['ar', 'ap'];
+      try {
+        const result = await api.get<FinanceWorkspaceData>('/api/finance/workspace');
+        if (!active) return;
+        setData(result);
+        scopes = result.authorized_scopes;
+      } catch (e) {
+        if (!active) return;
+        if ((e as { status?: number } | null)?.status === 403) scopes = [];
+      }
+      setChecked(true);
+      (['ar', 'ap'] as const).forEach((scope) => {
+        if (scopes.includes(scope)) readMoney(scope);
+        else setMoney((m) => ({ ...m, [scope]: 'hidden' }));
+      });
+    })();
     return () => { active = false; };
   }, []);
+
+  const loading = !checked || (!data && (money.ar === 'loading' || money.ap === 'loading'));
+  const usable = (r: Read) => typeof r === 'object' || r === 'no-currency';
+  const nothing = checked && !loading && !data && !usable(money.ar) && !usable(money.ap);
+  const scopes: string[] = data ? data.authorized_scopes : (['ar', 'ap'] as const).filter((s) => money[s] !== 'hidden');
 
   return <div className="h-full overflow-y-auto bg-canvas p-5 text-ink md:p-8">
     <div className="mx-auto max-w-6xl space-y-7">
       <header>
         <h1 className="text-2xl font-semibold tracking-[-0.035em] text-ink">{tl('Lola · Finance Workspace', 'Lola · Área de finanzas')}</h1>
-        <p className="mt-2 text-sm text-muted">{tl('Secure, department-scoped financial intelligence · Read-only.', 'Información financiera segura por departamento · Solo lectura.')}</p>
+        <p className="mt-2 text-sm text-muted">{tl('Your money at a glance, read from QuickBooks. You only see the areas your role allows.', 'Su dinero de un vistazo, leído de QuickBooks. Solo ve las áreas que su puesto permite.')}</p>
       </header>
-      {error && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
-        {tl('Finance evidence is unavailable or your current access could not be verified. No zero balances are implied.', 'La información financiera no está disponible o no se pudo verificar su acceso. No significa que los saldos sean cero.')}
+      {notConnected && <ConnectQuickBooks />}
+      {loading && !notConnected && <p role="status">{tl('Loading your numbers…', 'Cargando sus números…')}</p>}
+      {nothing && !notConnected && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+        {tl('Your finance numbers are unavailable right now, or are not part of your role. This does not mean your balances are zero. Please try again in a few minutes.', 'Sus números financieros no están disponibles en este momento, o no son parte de su puesto. No significa que sus saldos sean cero. Intente de nuevo en unos minutos.')}
       </div>}
-      {!error && !data && <p role="status">{tl('Checking your authorized finance summaries…', 'Revisando sus resúmenes financieros…')}</p>}
-      {data && <>
-        <p className="text-xs text-muted">{tl('Snapshot', 'Datos del')} {new Date(data.snapshot_generated_at).toLocaleString(localeFor(lang))} · {tl('Evidence is partial; currency and ledger reconciliation are not certified.', 'La información es parcial; la moneda y la conciliación contable no están certificadas.')}</p>
+      {!loading && !nothing && !notConnected && <>
         <div className="grid gap-4 md:grid-cols-2">
-          {data.authorized_scopes.map((scope) => {
-            const summary = data.sections[scope];
-            if (!summary) return null;
+          {scopes.map((scope) => {
+            const summary = data?.sections[scope as MoneyScope];
+            const read = scope === 'ar' || scope === 'ap' ? money[scope] : null;
+            const link = LINKS[scope];
+            if (!link || (data && !summary)) return null;
             return <section key={scope} className="rounded-2xl border border-line bg-white p-6" aria-label={tl(...titles[scope])}>
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-semibold text-ink">{tl(...titles[scope])}</h2>
-                <span className="rounded-full border border-line bg-hover px-3 py-1 text-xs font-medium text-muted">{summary.status === 'observed' ? tl('observed', 'leído') : summary.status === 'unavailable' ? tl('unavailable', 'no disponible') : tl('not assessed', 'sin evaluar')}</span>
-              </div>
-              {summary.status === 'observed' && (scope === 'ar' || scope === 'ap') && <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-                <div><dt className="text-muted">{tl('Open', 'Abiertas')}</dt><dd className="text-xl font-semibold text-ink">{summary.open_count}</dd></div>
-                <div><dt className="text-muted">{tl('Overdue', 'Vencidas')}</dt><dd className="text-xl font-semibold text-ink">{summary.overdue_count}</dd></div>
-                <div><dt className="text-muted">{tl('Missing due date', 'Sin fecha de vencimiento')}</dt><dd className="text-xl font-semibold text-ink">{summary.due_date_missing_count}</dd></div>
-                <div><dt className="text-muted">{tl('Examined', 'Revisadas')}</dt><dd className="text-xl font-semibold text-ink">{summary.headers_examined}</dd></div>
-              </dl>}
-              {summary.status === 'observed' && scope === 'ledger' && <p className="mt-4 text-sm text-ink">{summary.variance_detected ? tl('Unreconciled variance detected', 'Se detectó una diferencia sin conciliar') : tl('No variance detected in this limited comparison', 'No se detectaron diferencias en esta comparación limitada')}</p>}
-              <p className="mt-4 text-sm leading-6 text-muted">{summary.note}</p>
+              <h2 className="font-semibold text-ink">{tl(...titles[scope])}</h2>
+              {read === 'loading' && <p role="status" className="mt-4 text-sm text-muted">{tl('Loading your numbers…', 'Cargando sus números…')}</p>}
+              {read === 'failed' && <p role="status" className="mt-4 text-sm text-amber-800">{tl('These amounts could not be read right now. This does not mean they are zero.', 'Estos montos no se pudieron leer en este momento. No significa que sean cero.')}</p>}
+              {read === 'no-currency' && <p role="status" className="mt-4 text-sm text-muted">{canPlan
+                ? tl('Choose your currency on the next page to see amounts.', 'Elija su moneda en la página siguiente para ver los montos.')
+                : tl('Ask the owner to set the company currency to see amounts.', 'Pida al dueño que configure la moneda de la empresa para ver los montos.')}</p>}
+              {read && typeof read === 'object' && <>
+                <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                  {read.rows.map(([label, amount]) => <div key={label[0]}><dt className="text-muted">{tl(...label)}</dt>
+                    <dd className="text-xl font-semibold text-ink">{read.currency} {groupDigits(amount)}</dd></div>)}
+                </dl>
+                {read.partial && <p role="status" className="mt-3 text-sm text-amber-800">{tl(
+                  'Some records could not be included, so the real amounts may be higher.',
+                  'Algunos registros no se pudieron incluir, así que los montos reales pueden ser mayores.')}</p>}
+                <p className="mt-3 text-xs text-muted">{tl('As of', 'Al')} {read.asOf} · {tl('from QuickBooks, not reconciled', 'según QuickBooks, sin conciliar')}</p>
+              </>}
+              {summary?.status === 'observed' && read && <p className="mt-3 text-sm text-muted">{tl(
+                `Open invoices: ${summary.open_count} · Late: ${summary.overdue_count} · No due date: ${summary.due_date_missing_count}`,
+                `Facturas abiertas: ${summary.open_count} · Vencidas: ${summary.overdue_count} · Sin fecha de vencimiento: ${summary.due_date_missing_count}`)}</p>}
+              {summary?.status === 'observed' && scope === 'ledger' && <p className="mt-4 text-sm text-ink">{summary.variance_detected ? tl('Unreconciled variance detected', 'Se detectó una diferencia sin conciliar') : tl('No variance detected in this limited comparison', 'No se detectaron diferencias en esta comparación limitada')}</p>}
+              {link.about[0] && <p className="mt-4 text-sm leading-6 text-muted">{tl(...link.about)}</p>}
+              {canPlan && <Link to={link.to} className="mt-4 inline-flex min-h-6 items-center text-sm font-semibold underline">{tl(...link.label)}</Link>}
             </section>;
           })}
         </div>
-        <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
-          {tl('This workspace cannot post payments, approve bills, change prices or send customer statements. Those workflows require separate controls and acceptance tests.', 'Desde aquí no se registran pagos, no se aprueban facturas, no se cambian precios ni se envían estados de cuenta.')}
+        {data && (data.sections.ar?.status === 'observed' || data.sections.ap?.status === 'observed') && <p className="text-xs text-muted">{tl('Invoice counts from', 'Conteo de facturas del')} {new Date(data.snapshot_generated_at).toLocaleString(localeFor(lang))}</p>}
+        <p className="rounded-xl border border-line bg-hover p-4 text-sm leading-6 text-muted">
+          {tl('This page only shows information. It cannot pay bills, record payments, change prices or send statements.', 'Esta página solo muestra información. Desde aquí no se registran pagos, no se aprueban facturas, no se cambian precios ni se envían estados de cuenta.')}
         </p>
       </>}
     </div>

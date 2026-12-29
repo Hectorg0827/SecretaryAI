@@ -19,6 +19,8 @@ from app.api.deps import get_adapter, get_current_user, get_db
 from app.intelligence.sales_ops import order_check, order_queue as oq
 from app.intelligence.sales_ops.common import dec
 
+from app.utils.company_date import company_today
+
 from ._shared import db_rows, first_row, is_rep_scoped, perms, rep_owns_account, rows
 
 log = logging.getLogger(__name__)
@@ -322,7 +324,7 @@ async def run_check(row: dict, user: dict, adapter, db) -> dict:
         licenses = []
     result = order_check.check_order(row, available=available, price_entries=price_entries,
                                      customer_licenses=licenses, registry=_load_registry(db, company_id),
-                                     today=date.today())
+                                     today=company_today(db, company_id))
     result["sources"] = {"stock": stock_source, "price_book": "pricing_price_book (approved rows)",
                          "customer_license": "customer_licenses",
                          "brand_registration": "compliance registry records"}

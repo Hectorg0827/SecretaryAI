@@ -25,7 +25,13 @@ app.lionbi.app with a test company in QuickBooks Online.
 - Live check after deployment (2026-12-28, app.lionbi.app): stock, dates,
   Finance and currency PASS. Lola still added unrequested risk notes to simple
   answers; her instructions now make short the default (separate change,
-  compared on claude-sonnet-4-6 with made-up data; live check NOT RUN).
+  compared on claude-sonnet-4-6 with made-up data). Live check: simple
+  questions PASS; "What needs my attention?" FAIL, it read an old snapshot.
+- Follow-up: that answer reads stock live (`leadership/health.py`), the
+  overnight and 6-hour checks use reorder points, Home has "Refresh now", and
+  Lola no longer suggests a bank feed. Live check: NOT RUN.
+- Known gap, not changed: `tasks/inventory_alerts.py` never attaches the
+  database, so sales rates read as 0 there and it cannot find "critical" items.
 
 ## Calmer web layout: short menu, All tools, light look (2026-12-28)
 

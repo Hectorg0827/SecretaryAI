@@ -12,7 +12,9 @@ async def check_and_alert_inventory(company_id: str, adapter, action_engine, use
     """
     Pull current inventory, evaluate status, fire alerts for critical items.
     """
-    from app.intelligence.inventory_monitor import count_needs_checking, evaluate_inventory
+    from app.intelligence.inventory_monitor import (
+        at_or_below_reorder_point, count_needs_checking, evaluate_inventory,
+    )
 
     results = {"critical": [], "low": [], "alerts_fired": 0}
 
@@ -41,7 +43,9 @@ async def check_and_alert_inventory(company_id: str, adapter, action_engine, use
 
         if status.status == "critical":
             results["critical"].append(item["product_name"])
-        elif status.status == "low":
+        elif status.status == "low" or (
+                status.status != "out_of_stock"
+                and at_or_below_reorder_point(item.get("total_qty"), item.get("reorder_point"))):
             results["low"].append(item["product_name"])
 
     # Fire a single consolidated alert if any critical items

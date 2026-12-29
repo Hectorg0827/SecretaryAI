@@ -1,7 +1,7 @@
 """Sales-ops API: RBAC, rep scoping, tenant isolation, approvals and drafts."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -10,10 +10,11 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_adapter, get_db
 from app.auth.jwt import create_access_token
 from app.main import app
+from app.utils.company_date import company_today
 
 from .fakes import FakeAdapter, FakeDB
 
-TODAY = date.today()
+TODAY = company_today(None, None)  # the day the app uses, not the server's UTC day
 A, B = "tenant-a", "tenant-b"
 
 

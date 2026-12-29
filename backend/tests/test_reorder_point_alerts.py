@@ -71,6 +71,19 @@ def test_lola_is_told_to_look_up_and_answer_briefly():
     assert "Never pad a list or table with empty rows" in prompt
 
 
+def test_short_is_the_default_and_the_wide_view_is_for_broad_questions():
+    from app.industry_modules.wholesale_distribution import WholesaleDistributionModule
+    prompt = build_secretary_prompt({"company_name": "Test"}, WholesaleDistributionModule())
+    assert "For a simple lookup it does not apply" in prompt
+    assert "no closing question or offer" in prompt
+    assert "Keep it under 200 words" in prompt
+    # The old instruction that made every answer cover every department.
+    assert "never in a single silo" not in prompt
+    # Being brief never hides a source problem or invents a figure.
+    assert "a source was unavailable or records are missing" in prompt
+    assert "Never write a placeholder" in prompt
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("intent", ["inventory_check", "general_question"])
 async def test_reorder_points_reach_lola_on_the_first_read(intent):

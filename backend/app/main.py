@@ -247,10 +247,12 @@ async def custom_docs(request: Request):
 # limiter builds its key — otherwise every tenant shared one "anonymous" bucket
 # and a single client could 429 the whole user base.
 from app.middleware.timeout import TimeoutMiddleware
+from app.middleware.report_only_boundary import ReportOnlyBoundaryMiddleware
 
 # Staging-only live DB/JTI validation runs after rate limiting and before
 # legacy route handlers; floods cannot perform an unbounded DB lookup first.
 app.add_middleware(ActiveSessionBoundaryMiddleware)
+app.add_middleware(ReportOnlyBoundaryMiddleware, enabled=settings.secretaryai_report_only_acceptance_enabled)
 app.add_middleware(RateLimitMiddleware, redis_url=settings.redis_url)
 app.add_middleware(TenantMiddleware)
 app.add_middleware(FinanceRoleBoundaryMiddleware)

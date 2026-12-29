@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     # Disabled until explicitly enabled on an isolated staging deployment;
     # the AR preview performs only authorized read-side sandbox comparisons.
     secretaryai_ar_payment_preview_enabled: bool = False
+    # Report-only acceptance mode; never set on the shared or live app.
+    secretaryai_report_only_acceptance_enabled: bool = False
     # Explicit opt-in; staging acceptance must not contact customer devices.
     secretaryai_push_delivery_enabled: bool = False
     secretaryai_email_delivery_mode: str = "disabled"
@@ -262,6 +264,16 @@ class Settings(BaseSettings):
             errors.append("ENCRYPTION_KEY must be different from SECRET_KEY")
         if self.encryption_key_previous and not self.encryption_key:
             errors.append("ENCRYPTION_KEY_PREVIOUS requires ENCRYPTION_KEY")
+
+        if self.secretaryai_report_only_acceptance_enabled:
+            ref = self.secretaryai_expected_supabase_project_ref.strip()
+            forbidden = {"xerktvdgjvjozvckjyfp", "gpeytsazlsopipmplixe", "toujmmvlgktprabjbccq",
+                         "djfcginvavwuyfxxlyjv", "keopiqwmcrftydjvztev"}
+            if (self.secretaryai_deployment_env.strip().lower() != "staging"
+                    or self.intuit_environment != "sandbox" or not re.fullmatch(r"[a-z0-9]{20}", ref)
+                    or ref in forbidden or urlsplit(self.supabase_url).scheme != "https"
+                    or urlsplit(self.supabase_url).hostname != f"{ref}.supabase.co"):
+                errors.append("Report-only acceptance requires an isolated staging Supabase project and QuickBooks sandbox")
 
         if self.secretaryai_restricted_registrar_enabled:
             deploy_env = self.secretaryai_deployment_env.strip().lower()

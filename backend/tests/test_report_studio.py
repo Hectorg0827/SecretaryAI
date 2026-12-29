@@ -74,3 +74,56 @@ def test_invalid_definition_and_export_formula_guard():
     workbook=load_workbook(BytesIO(base64.b64decode(export_report(data,"xlsx")["content_base64"])))
     assert workbook["Report"]["A2"].data_type == "s"
     assert workbook["Report"]["A2"].value == "=1+1"
+
+
+def test_verified_overview_filters_before_every_aggregate_and_hides_company_goal():
+    from app.reporting.overview import overview_values, confirmed_target, periods
+    today = date(2026, 12, 28)
+    y, q, qend = periods(today)
+    assert (y, q, qend) == (date(2026,1,1), date(2026,10,1), date(2026,12,31))
+    data = {"quality":{"lines_skipped":0,"invoices_duplicate":0,"invoices_outside_period":0},
+            "customers":[{"id":"allowed","name":"Allowed"},{"id":"restricted","name":"SECRET"}],
+            "facts":[[0,0,0,0,0,10000,1,0],[0,1,0,0,0,20000,1,(q-y).days],
+                     [0,2,0,0,0,30000,1,(today-y).days],[0,3,1,0,0,99999999,1,(today-y).days],
+                     [1,4,0,0,0,40000,1,0],[1,5,1,0,0,99999999,1,0]]}
+    out = overview_values(data, grant(), today)
+    assert (out["ytd"],out["qtd"],out["mtd"],out["prior_ytd"],out["orders_ytd"]) == ("600.00","500.00","300.00","400.00",3)
+    assert out["monthly"][11]["sales"] == "300.00"
+    restricted = replace(grant(), fields=frozenset({"net_sales","goal_target"}))
+    out2 = overview_values(data, restricted, today)
+    assert out2["prior_ytd"] is None and out2["orders_ytd"] is None
+    goal = {"company_id":"c1","period_start":y.isoformat(),"deadline":"2026-12-31","metric":"net_sales",
+            "goal_type":"sales_target","currency":"USD","status":"active","confirmed_at":"2026-01-01",
+            "brands":[],"states":[],"target_value":"1000.00"}
+    assert confirmed_target([goal], restricted, y,date(2026,12,31),"600.00")["target"] is None
+    whole = replace(restricted,scope="company",entity_ids=frozenset())
+    assert confirmed_target([goal], whole, y,date(2026,12,31),"600.00") == {
+        "target":"1000.00","remaining":"400.00","attainment_pct":"60.0","status":"confirmed"}
+    assert confirmed_target([goal,goal], whole, y,date(2026,12,31),"600.00")["target"] is None
+
+
+def test_pdf_html_contains_data_only_and_no_external_resources():
+    from app.reporting.exports import pdf_html
+    raw = pdf_html({"columns":["customer","net_sales"],"rows":[['<img src="https://example.invalid/x">','12.00']],
+                    "source":"quickbooks_online","currency":"USD","scope":"customers","as_of":"2026-12-28"})
+    assert "&lt;img" in raw and '<img src=' not in raw
+    assert "Content-Security-Policy" in raw and "default-src" in raw
+    assert "Not reconciled to general ledger" in raw
+
+
+@pytest.mark.asyncio
+async def test_overview_does_not_construct_provider_without_grant(monkeypatch):
+    from fastapi import Response, HTTPException
+    from app.api import report_studio as route
+    async def check(_user):
+        return None
+    async def deny(*_args):
+        raise HTTPException(403, "Denied")
+    def unexpected(*_args):
+        pytest.fail("Provider initialized before grant")
+    monkeypatch.setattr(route,"_check",check)
+    monkeypatch.setattr(route,"_grant",deny)
+    monkeypatch.setattr(route,"_adapter",unexpected)
+    with pytest.raises(HTTPException) as exc:
+        await route.overview(Response(), user=USER,db=None)
+    assert exc.value.status_code == 403

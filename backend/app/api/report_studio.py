@@ -6,7 +6,7 @@ Saved report definitions contain no records or credentials.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -20,7 +20,8 @@ from app.config import get_settings
 from app.middleware.active_session_boundary import _session_check
 from app.reporting.access import DATASETS, ReportAccessDenied, ReportGrant, assert_unchanged, load_grant
 from app.reporting.engine import ReportDefinition, allow, envelope, sales_rows, snapshot_rows
-from app.reporting.exports import export_report
+from app.reporting.exports import export_report, export_pdf
+from app.reporting.overview import confirmed_target, overview_values, periods
 from app.intelligence.sales_report import build_sales_facts, prior_period
 from app.utils.encryption import decrypt
 
@@ -37,7 +38,7 @@ class SavedReport(BaseModel):
 class ExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     definition: ReportDefinition
-    format: Literal["csv", "xlsx"]
+    format: Literal["csv", "xlsx", "pdf"]
 
 
 def _deny():
@@ -101,6 +102,26 @@ def _adapter(db, grant: ReportGrant):
     return UnifiedDataAdapter(cfg)
 
 
+async def _sales_facts(adapter, grant, period):
+    prior = prior_period(*period)
+    inputs = await adapter.get_sales_report_inputs(current=period, prior=prior)
+    for k in ("current_invoices", "current_receipts", "current_credits",
+              "prior_invoices", "prior_receipts", "prior_credits"):
+        for doc in inputs[k]:
+            currency = doc.get("currency") if isinstance(doc, dict) else getattr(doc, "currency", None)
+            if currency is not None and currency != grant.currency:
+                raise ValueError("Mixed source currency")
+    # Company brand edits are deliberately not used: only source
+    # categorization is shown in this provider-scoped path.
+    data = await run_in_threadpool(
+        build_sales_facts, **{k: inputs[k] for k in (
+            "current_invoices", "current_receipts", "current_credits",
+            "prior_invoices", "prior_receipts", "prior_credits")},
+        current=period, prior=prior, items=inputs["items"], brand_overrides={})
+    data["rep_field"] = inputs.get("rep_field")
+    return data
+
+
 async def _execute(db, user, definition):
     await _check(user)
     grant = await _grant(db, user, definition.dataset)
@@ -108,23 +129,7 @@ async def _execute(db, user, definition):
         allow(definition, grant)
         adapter = await run_in_threadpool(_adapter, db, grant)
         if definition.dataset == "sales":
-            period = (definition.start, definition.end)
-            prior = prior_period(*period)
-            inputs = await adapter.get_sales_report_inputs(current=period, prior=prior)
-            for k in ("current_invoices", "current_receipts", "current_credits",
-                      "prior_invoices", "prior_receipts", "prior_credits"):
-                for doc in inputs[k]:
-                    currency = doc.get("currency") if isinstance(doc, dict) else getattr(doc, "currency", None)
-                    if currency is not None and currency != grant.currency:
-                        raise ValueError("Mixed source currency")
-            # Company brand edits are deliberately not used: only source
-            # categorization is shown in this provider-scoped path.
-            data = await run_in_threadpool(
-                build_sales_facts, **{k: inputs[k] for k in (
-                    "current_invoices", "current_receipts", "current_credits",
-                    "prior_invoices", "prior_receipts", "prior_credits")},
-                current=period, prior=prior, items=inputs["items"], brand_overrides={})
-            data["rep_field"] = inputs.get("rep_field")
+            data = await _sales_facts(adapter, grant, (definition.start, definition.end))
             rows = await run_in_threadpool(sales_rows, data, definition, grant)
         else:
             source = await (adapter.get_inventory_qb() if definition.dataset == "inventory" else adapter.get_all_customers())
@@ -154,6 +159,45 @@ async def catalog(response: Response, user=Depends(get_current_user), db=Depends
     return {"datasets": datasets}
 
 
+@router.get("/overview")
+async def overview(response: Response, user=Depends(get_current_user), db=Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    await _check(user)
+    grant = await _grant(db, user, "sales")
+    if not grant.permits({"net_sales"}):
+        raise _deny()
+    today = date.today()
+    ystart, qstart, qend = periods(today)
+    try:
+        adapter = await run_in_threadpool(_adapter, db, grant)
+        data = await _sales_facts(adapter, grant, (ystart, today))
+        values = await run_in_threadpool(overview_values, data, grant, today)
+        goals = []
+        if grant.scope == "company" and grant.permits({"goal_target"}):
+            # Bounded scan: a truncated/ambiguous goal set must not look unique.
+            try:
+                rows = await run_in_threadpool(lambda: db.table("owner_goals").select(
+                    "company_id,period_start,deadline,metric,goal_type,currency,status,confirmed_at,brands,states,target_value"
+                ).eq("company_id", grant.company_id).eq("metric", "net_sales")
+                    .in_("period_start", [ystart.isoformat(), qstart.isoformat()]).limit(201).execute().data)
+                if isinstance(rows, list) and len(rows) <= 200 and all(isinstance(r, dict) for r in rows):
+                    goals = rows
+            except Exception:
+                log.warning("Report goal storage unavailable")
+        values["goals"] = {
+            "ytd": confirmed_target(goals, grant, ystart, date(today.year, 12, 31), values["ytd"]),
+            "qtd": confirmed_target(goals, grant, qstart, qend, values["qtd"]),
+        }
+    except ReportAccessDenied:
+        raise _deny() from None
+    except Exception as exc:
+        log.warning("Report overview source unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, "Complete verified report data unavailable") from None
+    await _recheck(db, user, grant)
+    return {**values, "scope": grant.scope, "currency": grant.currency, "source": "quickbooks_online",
+            "as_of": datetime.now(timezone.utc).isoformat(), "accounting_reconciled": False}
+
+
 @router.post("/preview")
 async def preview(definition: ReportDefinition, response: Response,
                   user=Depends(get_current_user), db=Depends(get_db)):
@@ -167,7 +211,15 @@ async def export(body: ExportRequest, response: Response,
                  user=Depends(get_current_user), db=Depends(get_db)):
     response.headers["Cache-Control"] = "no-store"
     result, grant = await _execute(db, user, body.definition)
-    file = await run_in_threadpool(export_report, result, body.format)
+    if body.format == "pdf":
+        if len(result["rows"]) > 1000:
+            raise HTTPException(422, "PDF limited to 1000 rows; choose CSV or Excel")
+        try:
+            file = await export_pdf(result)
+        except Exception:
+            raise HTTPException(503, "PDF rendering unavailable") from None
+    else:
+        file = await run_in_threadpool(export_report, result, body.format)
     await _recheck(db, user, grant)
     return file
 

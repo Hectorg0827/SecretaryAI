@@ -48,3 +48,53 @@ def export_report(result: dict, kind: str) -> dict:
         raise ValueError("Unsupported export")
     return {"filename": "lionbi-report." + kind, "mime": mime,
             "content_base64": base64.b64encode(raw).decode("ascii")}
+
+
+def pdf_html(result: dict) -> str:
+    """Local-only printable table. All provider/customer text is escaped."""
+    from html import escape
+
+    def safe(value):
+        return escape("—" if value is None else str(value), quote=True)
+
+    headers = "".join("<th>" + safe(c.replace("_", " ").title()) + "</th>" for c in result["columns"])
+    body = "".join("<tr>" + "".join("<td>" + safe(v) + "</td>" for v in row) + "</tr>" for row in result["rows"])
+    source = " · ".join(safe(result.get(k)) for k in ("source", "as_of", "currency", "scope"))
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+        '<style>@page{size:A4 landscape;margin:14mm}body{font:11px Arial,sans-serif;color:#17243a}'
+        'h1{font-size:22px;color:#142740;margin:0 0 8px}p{margin:0 0 12px;color:#53647a}'
+        'table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}'
+        'th{text-align:left;background:#e9eff6;border-bottom:2px solid #243e64;padding:7px}'
+        'td{padding:6px;border-bottom:1px solid #dce3eb;overflow-wrap:anywhere}'
+        'tr{break-inside:avoid}tr:nth-child(even){background:#f6f8fa}</style></head>'
+        '<body><h1>Lion BI | Business report</h1><p>' + source +
+        ' · Not reconciled to general ledger</p><table><thead><tr>' + headers +
+        '</tr></thead><tbody>' + body + '</tbody></table></body></html>'
+    )
+
+
+async def export_pdf(result: dict) -> dict:
+    """Render a bounded, permission-scoped PDF; no remote resources or scripts."""
+    from playwright.async_api import async_playwright
+
+    if len(result["rows"]) > 1000:
+        raise ValueError("Too many PDF rows")
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        try:
+            context = await browser.new_context(java_script_enabled=False, offline=True)
+            try:
+                page = await context.new_page()
+                async def deny_request(route):
+                    await route.abort()
+                await page.route("**/*", deny_request)
+                await page.set_content(pdf_html(result), wait_until="domcontentloaded", timeout=15000)
+                raw = await page.pdf(print_background=True, prefer_css_page_size=True)
+            finally:
+                await context.close()
+        finally:
+            await browser.close()
+    return {"filename": "lionbi-report.pdf", "mime": "application/pdf",
+            "content_base64": base64.b64encode(raw).decode("ascii")}

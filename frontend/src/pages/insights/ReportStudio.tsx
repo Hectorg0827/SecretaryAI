@@ -71,7 +71,7 @@ export function ReportStudio() {
   const c = catalog.find(x => x.dataset === draft?.dataset);
   const valid = validated(draft,catalog);
   const reloadSaved = async () => { const s = await api.get<{reports:Saved[]}>('/api/report-studio/saved'); if (active()) setSaved(s.reports); };
-  const run = async (kind: 'preview' | 'csv' | 'xlsx') => {
+  const run = async (kind: 'preview' | 'csv' | 'xlsx' | 'pdf') => {
     if (!valid || busy) return;
     const ticket = ++generation.current;
     setBusy(true); setMessage(''); setResult(null);
@@ -96,14 +96,14 @@ export function ReportStudio() {
     setBusy(true);
     try {
       const body = { name:name.trim(), definition:valid };
-      const r = id ? await api.put<{id:string}>('/api/report-studio/saved/'+id,body) : await api.post<{id:string}>('/api/report-studio/saved',body);
+      const r = id ? await api.put<{id:string}>(`/api/report-studio/saved/${id}`,body) : await api.post<{id:string}>('/api/report-studio/saved',body);
       if (active()) { setId(r.id); await reloadSaved(); setMessage(tl('Report definition saved to your account.', 'Configuración guardada en tu cuenta.')); }
     } catch { if (active()) setMessage(tl('Report could not be saved.', 'No se pudo guardar.')); }
     finally { if (mounted.current) setBusy(false); }
   };
   const remove = async (report: Saved) => {
     setBusy(true);
-    try { await api.delete('/api/report-studio/saved/'+report.id); if (active()) { if (id===report.id) { setId(null); setName(''); } await reloadSaved(); } }
+    try { await api.delete(`/api/report-studio/saved/${report.id}`); if (active()) { if (id===report.id) { setId(null); setName(''); } await reloadSaved(); } }
     catch { if (active()) setMessage(tl('Report could not be deleted.', 'No se pudo eliminar.')); }
     finally { if (mounted.current) setBusy(false); }
   };
@@ -112,7 +112,7 @@ export function ReportStudio() {
   const bars = result && metric >= 0 ? result.rows.slice(0,12).map(row=>({label:String(row[0]??''),value:Number(row[metric])})).filter(r=>Number.isFinite(r.value)) : [];
   const max = Math.max(1,...bars.map(x=>Math.abs(x.value)));
   return <main className="mx-auto max-w-screen-xl space-y-4 p-4 sm:p-6">
-    <header><Link to="/insights" className="text-sm text-blue-700">{tl('← Command center','← Centro de control')}</Link><h1 className="mt-2 text-2xl font-semibold text-slate-900">{tl('Report Studio','Estudio de informes')}</h1></header>
+    <header><Link to="/insights/secure-overview" className="mr-3 text-sm text-blue-700">{tl('Verified overview', 'Resumen verificado')}</Link><Link to="/insights" className="text-sm text-blue-700">{tl('← Command center','← Centro de control')}</Link><h1 className="mt-2 text-2xl font-semibold text-slate-900">{tl('Report Studio','Estudio de informes')}</h1></header>
     {loading && <p role="status">{tl('Checking source permissions…','Verificando permisos…')}</p>}
     {message && <p role="status" className="rounded-lg border border-slate-200 bg-white p-3 text-sm">{message}</p>}
     {!loading && !catalog.length && <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm">{tl('No verified QuickBooks reporting grants are available for your account. Contact your QuickBooks administrator.','No hay permisos de informes de QuickBooks verificados para tu cuenta. Contacta al administrador.')}</p>}
@@ -135,6 +135,7 @@ export function ReportStudio() {
           <button type="button" className={control} disabled={!valid||!name.trim()} onClick={()=>void save()}>{tl('Save report','Guardar')}</button>
           <button type="button" className={control} disabled={!valid} onClick={()=>void run('csv')}>CSV</button>
           <button type="button" className={control} disabled={!valid} onClick={()=>void run('xlsx')}>Excel</button>
+          <button type="button" className={control} disabled={!valid} onClick={()=>void run('pdf')}>PDF</button>
           <button type="button" className={control} disabled={!link} onClick={()=>{void navigator.clipboard.writeText(link).then(()=>setMessage(tl('Template link copied. Recipient permissions apply.','Enlace copiado. Se aplican los permisos del destinatario.'))).catch(()=>setMessage(tl('Could not copy link.','No se pudo copiar.')));}}>{tl('Share template','Compartir plantilla')}</button>
           {link && <a className={control} href={'mailto:?subject=Lion%20BI%20report&body='+encodeURIComponent(link)}>{tl('Email link','Enviar enlace')}</a>}
         </div>

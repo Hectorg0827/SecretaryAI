@@ -161,6 +161,7 @@ export function ReportCommandCenter({ modules, role }: { modules: InsightModule[
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={control + ' inline-flex items-center gap-2'} onClick={() => setRevision(r => r + 1)}><RefreshCw size={15} aria-hidden="true" />{tl('Reload', 'Recargar')}</button>
         <button type="button" className={control + ' inline-flex items-center gap-2'} aria-expanded={editing} onClick={() => setEditing(v => !v)}><SlidersHorizontal size={15} aria-hidden="true" />{tl('Customize', 'Personalizar')}</button>
+        <Link to="/insights/secure-overview" className={control}>{tl('Verified overview', 'Resumen verificado')}</Link>
         <Link to="/insights/report-studio" className={control}>{tl('Report Studio', 'Estudio de informes')}</Link>
         <Link to="/insights/my-reports" className={control}>{tl('My reports', 'Mis informes')}</Link>
         <button type="button" className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-medium text-white" aria-expanded={library} onClick={() => setLibrary(v => !v)}>{tl('All reports', 'Todos los informes')}</button>

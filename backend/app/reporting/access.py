@@ -14,7 +14,7 @@ from app.auth.rbac import ROLE_PERMISSIONS
 
 DATASETS = {
     "sales": {"permission": "view_financials", "scopes": {"company", "customers"},
-              "fields": {"customer", "product", "brand", "rep", "net_sales", "prior_sales", "change", "orders", "prior_orders"}},
+              "fields": {"customer", "product", "brand", "rep", "net_sales", "prior_sales", "change", "orders", "prior_orders", "goal_target"}},
     "inventory": {"permission": "view_inventory", "scopes": {"company", "items"},
                   "fields": {"name", "sku", "quantity_on_hand", "reorder_point"}},
     "customers": {"permission": "view_customers", "scopes": {"company", "customers"},

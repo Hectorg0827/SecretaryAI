@@ -102,6 +102,7 @@ export function Dashboard() {
       {/* Top bar */}
       <TopBar />
 
+      <div className="flex-1 min-h-0 overflow-y-auto">
       <header className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 pt-5 sm:px-6">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
@@ -143,13 +144,13 @@ export function Dashboard() {
           <div className="h-20 bg-white rounded-xl border border-slate-100 animate-pulse" />
         </div>
       ) : statItems.length > 0 ? (
-        <div className="px-6 pt-4">
+        <div className="mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6">
           <StatStrip stats={statItems} />
         </div>
       ) : null}
 
       {/* Main grid */}
-      <div className="mx-auto w-full max-w-[1440px] flex-1 min-h-0 overflow-y-auto px-4 pb-6 pt-4 sm:px-6">
+      <div className="mx-auto w-full max-w-[1440px] px-4 pb-6 pt-4 sm:px-6">
         {needsQuickBooks && <ConnectQuickBooks />}
         {loadError && !needsQuickBooks && <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           {t('dash.loadError')}
@@ -205,6 +206,7 @@ export function Dashboard() {
             </div>
           </details>
         )}
+      </div>
       </div>
 
     </div>

@@ -11,4 +11,9 @@ describe('localIsoDate', () => {
     expect(evening.toISOString().slice(0, 10)).toBe('2026-12-29');
     expect(localIsoDate(evening)).toBe('2026-12-28');
   });
+
+  it('never gives a day the server would refuse as the future', () => {
+    process.env.TZ = 'Asia/Tokyo';
+    expect(localIsoDate(new Date('2026-12-28T18:00:00Z'))).toBe('2026-12-28'); // already the 29th in Tokyo
+  });
 });

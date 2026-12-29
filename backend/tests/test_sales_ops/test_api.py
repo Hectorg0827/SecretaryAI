@@ -1,7 +1,7 @@
 """Sales-ops API: RBAC, rep scoping, tenant isolation, approvals and drafts."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -86,7 +86,7 @@ def test_sales_report_group_by_state_and_rbac(env):
     assert {row["key"]: row["revenue"] for row in r.json()["rows"]} == {"NY": "100.00", "FL": "50.00"}
     assert client.get("/api/sales-ops/reports/sales", params=period(), headers=auth("viewer")).status_code == 403
     assert client.get("/api/sales-ops/reports/sales", params=period(), headers=auth("back_office")).status_code == 403
-    bad = {"start": TODAY.isoformat(), "end": (TODAY + timedelta(days=1)).isoformat()}
+    bad = {"start": TODAY.isoformat(), "end": (date.today() + timedelta(days=1)).isoformat()}
     assert client.get("/api/sales-ops/reports/sales", params=bad, headers=auth("owner")).status_code == 422
 
 

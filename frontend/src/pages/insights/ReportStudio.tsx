@@ -37,14 +37,22 @@ function allowedColumns(c: Catalog, group: string | null) {
   if (c.dataset === 'profitability') return [group,...usableProfit(c.fields)].filter((x): x is string=>Boolean(x));
   return c.dataset === 'sales' ? [group, ...measures.filter(x => c.fields.includes(x) && (x !== 'change' || ['net_sales','prior_sales'].every(y => c.fields.includes(y))))].filter((x): x is string => Boolean(x)) : c.fields;
 }
+function calendarDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 function validated(raw: unknown, catalog: Catalog[]): Definition | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = raw as Definition;
   const c = catalog.find(x => x.dataset === d.dataset);
   if (!c || !Array.isArray(d.columns) || !d.columns.length || d.columns.length>8 || !d.columns.every(x => c.fields.includes(x)) || new Set(d.columns).size !== d.columns.length) return null;
+  if (dated(d.dataset) && (!calendarDate(d.start) || !calendarDate(d.end)
+      || d.start > d.end || d.end > new Date().toISOString().slice(0, 10)
+      || Date.parse(d.end) - Date.parse(d.start) > 365 * 86400000)) return null;
   if (!d.columns.every(x => allowedColumns(c,d.group_by).includes(x))) return null;
-  if (d.dataset === 'sales' && (!d.group_by || !dimensions.includes(d.group_by) || !d.columns.includes(d.group_by) || !d.columns.some(x => measures.includes(x)) || !d.start || !d.end || d.start > d.end)) return null;
-  if (d.dataset === 'profitability' && (!d.group_by || !dimensions.includes(d.group_by) || !d.columns.includes(d.group_by) || !d.columns.some(x=>usableProfit(c.fields).includes(x)) || !d.start || !d.end || d.start > d.end)) return null;
+  if (d.dataset === 'sales' && (!d.group_by || !dimensions.includes(d.group_by) || !d.columns.includes(d.group_by) || !d.columns.some(x => measures.includes(x)))) return null;
+  if (d.dataset === 'profitability' && (!d.group_by || !dimensions.includes(d.group_by) || !d.columns.includes(d.group_by) || !d.columns.some(x=>usableProfit(c.fields).includes(x)))) return null;
   if (d.dataset==='inventory_movement' && (!d.columns.includes('name') || d.columns.length<2)) return null;
   if (d.dataset==='inventory_valuation' && (!d.group_by || !valuationGroups.includes(d.group_by)||!d.columns.includes(d.group_by)||d.columns.length<2||d.start!==null||d.end!==null)) return null;
   if (!dated(d.dataset) && d.dataset!=='inventory_valuation' && (d.group_by !== null || d.start !== null || d.end !== null)) return null;
@@ -53,8 +61,15 @@ function validated(raw: unknown, catalog: Catalog[]): Definition | null {
   return { dataset:d.dataset, columns:d.columns, group_by:d.group_by, start:d.start, end:d.end, chart:d.chart === 'bar' ? 'bar' : 'table' };
 }
 export function ReportStudio() {
-  useT();
   const [params] = useSearchParams();
+  const links = params.getAll('template');
+  const template = links.length > 1 ? '' : links[0] ?? null;
+  // Remount on link changes so a previous preview or pending download cannot follow the new link.
+  return <StudioEditor key={template === null ? 'new' : 'link:' + template} template={template} />;
+}
+
+function StudioEditor({ template }: { template: string | null }) {
+  useT();
   const [catalog,setCatalog] = useState<Catalog[]>([]);
   const [saved,setSaved] = useState<Saved[]>([]);
   const [draft,setDraft] = useState<Definition | null>(null);
@@ -67,30 +82,44 @@ export function ReportStudio() {
   const generation = useRef(0);
   const mounted = useRef(false);
   const identity = useRef(localStorage.getItem('secretary_token'));
+  const [sessionChanged, setSessionChanged] = useState(false);
   const active = () => mounted.current && localStorage.getItem('secretary_token') === identity.current;
   useEffect(() => {
     mounted.current = true;
+    let cancelled = false;
+    const current = () => !cancelled && localStorage.getItem('secretary_token') === identity.current;
     const run = async () => {
       try {
         const c = await api.get<{datasets:Catalog[]}>('/api/report-studio/catalog');
-        if (!mounted.current) return;
+        if (!current()) return;
         setCatalog(c.datasets);
-        let input: unknown = null;
-        try { input = JSON.parse(params.get('template') ?? 'null'); } catch { /* invalid template */ }
-        setDraft(validated(input,c.datasets) ?? (c.datasets[0] ? defaultDefinition(c.datasets[0]) : null));
+        if (template === null) {
+          setDraft(c.datasets[0] ? defaultDefinition(c.datasets[0]) : null);
+        } else {
+          let input: unknown = null;
+          try { input = JSON.parse(template); } catch { /* show unavailable below */ }
+          const shared = validated(input, c.datasets);
+          if (shared) setDraft(shared);
+          else setMessage(tl('This shared report is invalid or unavailable for your account.', 'Este informe compartido no es válido o no está disponible para tu cuenta.'));
+        }
         const s = await api.get<{reports:Saved[]}>('/api/report-studio/saved');
-        if (mounted.current) setSaved(s.reports);
-      } catch { if (mounted.current) setMessage(tl('Report Studio access or storage is unavailable. No report data was requested.', 'Acceso o almacenamiento no disponible. No se solicitaron datos.')); }
-      finally { if (mounted.current) setLoading(false); }
+        if (current()) setSaved(s.reports);
+      } catch { if (current()) setMessage(previous => previous || tl('Report Studio access or storage is unavailable.', 'Acceso o almacenamiento no disponible.')); }
+      finally {
+        if (!cancelled) {
+          if (!current()) setSessionChanged(true);
+          setLoading(false);
+        }
+      }
     };
     void run();
-    return () => { mounted.current = false; generation.current++; };
-  }, [params]);
+    return () => { cancelled = true; mounted.current = false; };
+  }, [template]);
   // Never keep a preview across tab/session changes, or indefinitely after a grant may have changed.
   useEffect(()=>{
     const clear=()=>{generation.current++;setResult(null);};
     const visibility=()=>{if(document.visibilityState==='hidden')clear();};
-    const storage=(e:StorageEvent)=>{if(e.key==='secretary_token')clear();};
+    const storage=(e:StorageEvent)=>{if(e.key===null || e.key==='secretary_token'){clear();setSessionChanged(true);}};
     document.addEventListener('visibilitychange',visibility);
     window.addEventListener('storage',storage);
     return ()=>{document.removeEventListener('visibilitychange',visibility);window.removeEventListener('storage',storage);};
@@ -144,11 +173,17 @@ export function ReportStudio() {
   const metric = result?.columns.findIndex(x=> draft?.dataset==='inventory_movement'?x==='cover_days':draft?.dataset==='inventory_valuation'?x==='estimated_stock_value':measures.includes(x) || profitMeasures.includes(x) || aging.includes(x) || billAging.includes(x) || x === 'quantity_on_hand') ?? -1;
   const bars = result && metric >= 0 ? result.rows.filter(row=>row[metric]!==null).slice(0,12).map(row=>({label:String(row[Math.max(0,result.columns.indexOf(draft?.group_by ?? (draft?.dataset==='payables'?'vendor':draft?.dataset==='inventory_movement'?'name':'customer')))]??''),value:Number(row[metric])})).filter(r=>Number.isFinite(r.value)) : [];
   const max = Math.max(1,...bars.map(x=>Math.abs(x.value)));
+  if (sessionChanged || localStorage.getItem('secretary_token') !== identity.current) {
+    return <main className="p-6"><p role="status">{tl('Your session changed. Reload to verify access.', 'Tu sesión cambió. Vuelve a cargar para verificar el acceso.')}</p>
+      <button type="button" className={control} onClick={()=>window.location.reload()}>{tl('Reload','Volver a cargar')}</button>
+    </main>;
+  }
   return <main className="mx-auto max-w-screen-xl space-y-4 p-4 sm:p-6">
     <header><Link to="/insights/secure-overview" className="mr-3 text-sm text-blue-700">{tl('Verified overview', 'Resumen verificado')}</Link><Link to="/insights" className="text-sm text-blue-700">{tl('← Command center','← Centro de control')}</Link><h1 className="mt-2 text-2xl font-semibold text-slate-900">{tl('Report Studio','Estudio de informes')}</h1></header>
     {loading && <p role="status">{tl('Checking source permissions…','Verificando permisos…')}</p>}
     {message && <p role="status" className="rounded-lg border border-slate-200 bg-white p-3 text-sm">{message}</p>}
     {!loading && !catalog.length && <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm">{tl('No verified QuickBooks reporting grants are available for your account. Contact your QuickBooks administrator.','No hay permisos de informes de QuickBooks verificados para tu cuenta. Contacta al administrador.')}</p>}
+    {!loading && !draft && catalog.length > 0 && <Link className={control} to="/insights/report-studio">{tl('Start a new report','Crear un informe')}</Link>}
     {draft && c && <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap justify-between gap-3"><h2 className="font-semibold">{tl('Build your report','Crea tu informe')}</h2><span className="text-xs text-slate-600">{tl('Verified source scope','Alcance verificado')}: {c.scope}</span></div>
       <fieldset disabled={busy} className="space-y-3">
@@ -174,7 +209,7 @@ export function ReportStudio() {
           <button type="button" className={control} disabled={!valid} onClick={()=>void run('csv')}>CSV</button>
           <button type="button" className={control} disabled={!valid} onClick={()=>void run('xlsx')}>Excel</button>
           <button type="button" className={control} disabled={!valid} onClick={()=>void run('pdf')}>PDF</button>
-          <button type="button" className={control} disabled={!link} onClick={()=>{void navigator.clipboard.writeText(link).then(()=>setMessage(tl('Template link copied. Recipient permissions apply.','Enlace copiado. Se aplican los permisos del destinatario.'))).catch(()=>setMessage(tl('Could not copy link.','No se pudo copiar.')));}}>{tl('Share template','Compartir plantilla')}</button>
+          <button type="button" className={control} disabled={!link} onClick={()=>{if(!navigator.clipboard){setMessage(tl('Clipboard unavailable. Use Email link.','Portapapeles no disponible. Usa Enviar enlace.'));return;}void navigator.clipboard.writeText(link).then(()=>setMessage(tl('Template link copied. Recipient permissions apply.','Enlace copiado. Se aplican los permisos del destinatario.'))).catch(()=>setMessage(tl('Could not copy link.','No se pudo copiar.')));}}>{tl('Share template','Compartir plantilla')}</button>
           {link && <a className={control} href={'mailto:?subject=Lion%20BI%20report&body='+encodeURIComponent(link)}>{tl('Email link','Enviar enlace')}</a>}
         </div>
       </fieldset>

@@ -621,6 +621,9 @@ class QBOnlineAdapter(QuickBooksAdapter):
             result.append({
                 "id": str(item["Id"]), "txn_date": item.get("TxnDate"), "customer_id": customer_id,
                 "customer_name": customer_name, "total": total,
+                # Preserve explicitly reported currency, including an invalid
+                # reference so single-currency reports can reject it.
+                **({"currency": self._currency(item) or ""} if "CurrencyRef" in item else {}),
                 "status": self._invoice_status(item, total, Decimal("0")), **self._tax_and_rate(item),
                 "sales_rep": _invoice_sales_rep(item), "line_items": self._product_lines(item),
             })

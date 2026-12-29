@@ -107,18 +107,30 @@ def _adapter(db, grant: ReportGrant):
 async def _sales_facts(adapter, grant, period):
     prior = prior_period(*period)
     inputs = await adapter.get_sales_report_inputs(current=period, prior=prior)
+    # Check opaque provider IDs BEFORE detailed_sales infers representatives
+    # or build_sales_facts cleans labels. Never bucket a restricted document
+    # with an allowed customer by whitespace folding or length truncation.
+    scoped = {}
     for k in ("current_invoices", "current_receipts", "current_credits",
               "prior_invoices", "prior_receipts", "prior_credits"):
+        scoped[k] = []
         for doc in inputs[k]:
+            cid = doc.get("customer_id") if isinstance(doc, dict) else getattr(doc, "customer_id", None)
+            if grant.scope == "customers":
+                if not isinstance(cid, str) or not cid.strip() or not grant.permits_id(cid):
+                    continue
+                # Fact keys must round-trip unchanged for the second scope check.
+                if (len(cid) > 64 or not cid.isprintable() or " ".join(cid.split()) != cid
+                        or cid == "(blank)"):
+                    raise ValueError("Invalid scoped sales identity")
             currency = doc.get("currency") if isinstance(doc, dict) else getattr(doc, "currency", None)
             if currency is not None and currency != grant.currency:
                 raise ValueError("Mixed source currency")
+            scoped[k].append(doc)
     # Company brand edits are deliberately not used: only source
     # categorization is shown in this provider-scoped path.
     data = await run_in_threadpool(
-        build_sales_facts, **{k: inputs[k] for k in (
-            "current_invoices", "current_receipts", "current_credits",
-            "prior_invoices", "prior_receipts", "prior_credits")},
+        build_sales_facts, **scoped,
         current=period, prior=prior, items=inputs["items"], brand_overrides={})
     data["rep_field"] = inputs.get("rep_field")
     return data
@@ -290,22 +302,31 @@ async def saved(response: Response, user=Depends(get_current_user), db=Depends(g
     if not isinstance(rows, list):
         raise HTTPException(503, "Saved reports unavailable")
     output = []
+    # Cache only for this request. Revalidate every grant used before delivery.
+    grants: dict[str, ReportGrant] = {}
+    denied: set[str] = set()
     for row in rows:
         if row.get("company_id") != user["company_id"] or row.get("user_id") != user["sub"]:
             raise _deny()
         try:
             definition = ReportDefinition.model_validate(row["definition"])
-            grant = await _grant(db, user, definition.dataset)
-            allow(definition, grant)
+            if definition.dataset in denied:
+                continue
+            if definition.dataset not in grants:
+                grants[definition.dataset] = await _grant(db, user, definition.dataset)
+            allow(definition, grants[definition.dataset])
         except ReportAccessDenied:
             continue
         except HTTPException as exc:
             if exc.status_code == 403:
+                denied.add(definition.dataset)
                 continue
             raise
         except ValueError:
             continue
         output.append({"id": row["id"], "name": row["name"], "definition": definition})
+    for grant in grants.values():
+        await _recheck(db, user, grant)
     await _check(user)
     return {"reports": output}
 

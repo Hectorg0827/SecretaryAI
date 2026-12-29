@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.intelligence.account_health import score_account
-from app.intelligence.inventory_monitor import evaluate_inventory
+from app.intelligence.inventory_monitor import at_or_below_reorder_point, evaluate_inventory
 from app.intelligence.net_sales import EXCLUDED
 
 
@@ -82,6 +82,7 @@ async def run_overnight_scan(company_id: str, adapter) -> dict:
         results["inventory_rows"].append(row)
         if item.quantity_on_hand < 0:
             continue  # below zero: the count is wrong, so no stock alert
+        reorder_point = getattr(item, "reorder_point", None)
         status = evaluate_inventory(
             item_id=item.id,
             product_name=item.name,
@@ -89,9 +90,13 @@ async def run_overnight_scan(company_id: str, adapter) -> dict:
             warehouse_2_qty=0,
             weekly_sell_rate=weekly_rate,
         )
+        if status.status == "healthy" and at_or_below_reorder_point(item.quantity_on_hand, reorder_point):
+            status.status = "low"
+            status.message = "At or below the reorder point set in QuickBooks."
         row["stock_status"] = status.status
 
-        if status.status in ("critical", "out_of_stock"):
+        if status.status in ("critical", "out_of_stock") or (
+                status.status == "low" and at_or_below_reorder_point(item.quantity_on_hand, reorder_point)):
             results["inventory_alerts"].append(
                 {
                     "item_id": item.id,

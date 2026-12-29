@@ -6,13 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   summary: vi.fn(),
+  refresh: vi.fn(),
   sendMessage: vi.fn(),
   beginContext: vi.fn(),
   role: 'owner',
 }));
 
 vi.mock('../lib/api', () => ({
-  api: { get: mocks.get, dashboard: { summary: mocks.summary } },
+  api: { get: mocks.get, dashboard: { summary: mocks.summary, refresh: mocks.refresh } },
 }));
 vi.mock('../hooks/useAuth', () => ({
   useAuth: () => ({
@@ -68,6 +69,46 @@ afterEach(async () => {
 });
 
 describe('Lola-first homepage (synthetic data only)', () => {
+  const button = (node: HTMLElement, text: string) =>
+    Array.from(node.querySelectorAll('button')).find((b) => b.textContent === text) as HTMLButtonElement | undefined;
+  const snapshot = (generated_at: string, alerts: number) => ({
+    accounts: null, inventory_unassessed: 0, pending_actions: 0, unread_emails: null, snapshot_stale: false, cached: true,
+    generated_at, inventory_alerts: Array.from({ length: alerts }, (_, i) => ({ item_id: String(i), product_name: `P${i}`,
+      total_qty: 1, weeks_remaining: null, stock_status: 'low', needs_po: false })),
+  });
+
+  it('refreshes the numbers on request and waits for the new ones', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.refresh.mockResolvedValue({ status: 'refresh_queued' });
+      mocks.summary.mockResolvedValue(snapshot('2026-12-29T01:55:00Z', 0));
+      const node = await renderHome();
+      await act(async () => { button(node, 'Refresh now')?.click(); });
+      expect(button(node, 'Updating…')?.disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); }); // still the old summary
+      expect(node.textContent).not.toContain('Updated just now');
+      mocks.summary.mockResolvedValue(snapshot('2026-12-29T04:50:00Z', 29));
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(node.textContent).toContain('Updated just now');
+      expect(node.querySelector('a[href="/inventory"] strong')?.textContent).toBe('29');
+      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('says so when the refresh fails, and keeps the old numbers', async () => {
+    mocks.refresh.mockRejectedValue(new Error('503'));
+    mocks.summary.mockResolvedValue(snapshot('2026-12-29T01:55:00Z', 4));
+    const node = await renderHome();
+    await act(async () => { button(node, 'Refresh now')?.click(); });
+    expect(node.textContent).toContain('could not be updated');
+    expect(node.querySelector('a[href="/inventory"] strong')?.textContent).toBe('4');
+  });
+
+  it('does not offer a refresh to a role the server would refuse', async () => {
+    mocks.role = 'viewer';
+    expect(button(await renderHome(), 'Refresh now')).toBeUndefined();
+  });
+
   it('opens with an off-by-default voice greeting and a central Lola assistant', async () => {
     const node = await renderHome();
     const orb = node.querySelector<HTMLButtonElement>('button[aria-label="Open Lola conversation"]');

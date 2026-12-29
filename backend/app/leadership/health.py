@@ -58,6 +58,31 @@ def _snapshot_figures(db, company_id: str, now: datetime) -> tuple[dict, dict, d
     return sales, stock, accounts
 
 
+async def _live_stock(adapter, now: datetime) -> Optional[dict]:
+    """Stock read from QuickBooks now, or None so the saved snapshot is used instead."""
+    from app.api.inventory import _inventory_status
+
+    try:
+        counts = dict.fromkeys(("out_of_stock", "critical", "low", "healthy", "unassessed"), 0)
+        short: list[tuple[Decimal, str]] = []
+        for item in await adapter.get_inventory_merged():
+            status = _inventory_status(item).status
+            counts[status] += 1
+            if status in ("out_of_stock", "critical", "low"):
+                point = _dec(item.get("reorder_point")) or Decimal("0")
+                qty = Decimal(str(item["total_qty"]))
+                # Emptiest against its own reorder point first.
+                short.append((qty / point if point > 0 else Decimal("0"),
+                              f"{item.get('product_name') or 'Unnamed product'} "
+                              f"({qty.normalize():f} left" + (f", reorder point {point.normalize():f})" if point > 0 else ")")))
+    except Exception as exc:
+        log.warning("Live stock unavailable for business health (%s)", type(exc).__name__)
+        return None
+    return {"status": "ok", "source": "QuickBooks, read now", "as_of": now.isoformat(), "stale": False,
+            "out_of_stock": counts["out_of_stock"], "critical": counts["critical"], "low": counts["low"],
+            "not_assessed": counts["unassessed"], "shortest": [name for _, name in sorted(short)[:5]]}
+
+
 async def _margin(adapter, db, company_id: str, today: date, now: datetime) -> dict:
     try:
         products, warnings = await load_economics(adapter, db, company_id, today=today)
@@ -99,6 +124,8 @@ async def _receivables(adapter, now: datetime) -> dict:
 async def business_health(db, adapter, company_id: str, *, now: Optional[datetime] = None) -> dict:
     now = now or datetime.now(timezone.utc)
     sales, stock, accounts = _snapshot_figures(db, company_id, now)
+    if adapter is not None:
+        stock = await _live_stock(adapter, now) or stock
     margin = await _margin(adapter, db, company_id, now.date(), now) if adapter is not None else \
         _unavailable("QuickBooks is not connected.")
     receivables = await _receivables(adapter, now) if adapter is not None else \
@@ -108,8 +135,10 @@ async def business_health(db, adapter, company_id: str, *, now: Optional[datetim
     except Exception:
         bottlenecks = {"ranked": [], "unavailable": [{"label": "all"}]}
     risks = []
-    if stock.get("status") == "ok" and (stock["out_of_stock"] or stock["critical"]):
-        risks.append({"risk": f"{stock['out_of_stock']} out of stock, {stock['critical']} critical products",
+    if stock.get("status") == "ok" and (stock["out_of_stock"] or stock["critical"] or stock["low"]):
+        names = f"; shortest: {'; '.join(stock['shortest'])}" if stock.get("shortest") else ""
+        risks.append({"risk": f"{stock['out_of_stock']} out of stock, {stock['critical']} critical, "
+                              f"{stock['low']} low (at or below reorder point, or running out){names}",
                       "source": stock["source"], "as_of": stock["as_of"]})
     if accounts.get("status") == "ok" and accounts["at_risk"]:
         risks.append({"risk": f"{accounts['at_risk']} accounts at risk of being lost",

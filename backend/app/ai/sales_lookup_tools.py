@@ -189,6 +189,10 @@ async def _sales(params: Mapping[str, Any], reader: SalesReader, today: date) ->
         out["no_records"] = ("QuickBooks has no sales at all dated in this period. The records may simply start "
                              "later. Say there is no data for it; do not say sales were zero.")
         return out
+    if compare and not earlier:
+        out["comparison_no_records"] = (f"QuickBooks has no sales at all dated {compare[0]} to {compare[1]}. Say there "
+                                        "is nothing to compare with; do not say those sales were zero.")
+        compare = earlier = None
     everything = lines + (earlier or [])
     known = {
         "customer": [l.account_name for l in everything],

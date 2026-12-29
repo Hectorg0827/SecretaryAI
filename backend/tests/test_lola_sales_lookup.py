@@ -126,6 +126,9 @@ async def test_split_and_filter_by_everything_a_person_names():
 async def test_nothing_on_record_is_never_reported_as_zero_sales():
     rt = runtime(two_years())
     assert "no_records" in await ask(rt, "look_up_sales", start_date="2024-01-01", end_date="2024-12-31")
+    compared = await ask(rt, "look_up_sales", **YEAR, compare_start_date="2024-01-01", compare_end_date="2024-12-31")
+    assert "comparison_no_records" in compared and "earlier_total" not in compared
+    assert compared["total"]["net_sales"] == "650.00"
     nobody = await ask(rt, "look_up_sales", **YEAR, customer="Bodega Sool")
     assert nobody["no_match"]["similar_names"] == ["Bodega Sol"] and "total" not in nobody
     quiet = await ask(rt, "look_up_sales", **YEAR, customer="Quiet Bar")
@@ -229,6 +232,16 @@ def test_open_orders_say_when_bills_could_not_be_checked():
     found = lookup.open_supplier_orders([{"source_po_id": "1", "expected_date": "2026-12-01", "total": Decimal("5")}],
                                         None, TODAY)
     assert found["late"][0]["days_late"] == 28 and found["bills_checked"] is False
+
+
+def test_a_linked_part_bill_does_not_hide_a_late_order():
+    line = {"item_id": "1", "name": "Isla Rum", "unit_price": 10}
+    order = {"source_po_id": "1", "vendor_id": "v", "order_date": "2026-11-01", "expected_date": "2026-12-01",
+             "total": Decimal("1000"), "billed": True, "lines": [{**line, "quantity": 100}]}
+    part = {"vendor_id": "v", "date": "2026-11-20", "number": "B", "lines": [{**line, "quantity": 40}]}
+    for bills in ([part], None):
+        found = lookup.open_supplier_orders([order], bills, TODAY)
+        assert found["open_but_probably_arrived"] == [] and "part may have arrived" in found["late"][0]["note"]
 
 
 def test_health_scores_warn_that_they_do_not_show_who_stopped():

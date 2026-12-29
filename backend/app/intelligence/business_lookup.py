@@ -270,9 +270,10 @@ def open_supplier_orders(orders: Iterable[Mapping[str, Any]], bills: Optional[It
                          today: date) -> dict[str, Any]:
     """Late, probably arrived and expected orders. ``bills=None`` when bills could not be read.
 
-    An order counts as probably arrived when QuickBooks links a bill to it, or
-    when a later bill from the same supplier has every product on it in at
-    least the ordered quantity. One bill can only explain one order.
+    An order counts as probably arrived when a later bill from the same supplier
+    has every product on it in at least the ordered quantity. One bill can only
+    explain one order. A linked bill alone may be for a part delivery, so the
+    order stays open, with a note.
     """
     free = None if bills is None else [dict(b) for b in bills]
     late, arrived, coming, no_date, price_changes = [], [], [], [], []
@@ -302,9 +303,10 @@ def open_supplier_orders(orders: Iterable[Mapping[str, Any]], bills: Optional[It
                         "product": want["name"], "order_price": money(asked), "billed_price": money(charged),
                         "cases": qty_str(have[item]["qty"]),
                         "billed_too_much": money((charged - asked) * have[item]["qty"])})
-        if match is not None or order.get("billed"):
-            arrived.append({**row, "bill": match.get("number") if match else "linked in QuickBooks",
-                            "bill_date": match.get("date") if match else None})
+        if match is None and order.get("billed"):
+            row["note"] = "A bill is linked, but nothing shows the full quantity was billed; part may have arrived."
+        if match is not None:
+            arrived.append({**row, "bill": match.get("number"), "bill_date": match.get("date")})
         elif due is None:
             no_date.append(row)
         elif due < today:

@@ -103,7 +103,7 @@ class RecentReads:
         self._qb, self._pages = qb, pages or RedisPages()
         self._base = "lionbi:qbo-recent:v1:" + hashlib.sha256(scope.encode()).hexdigest()
         self._start: Optional[asyncio.Task] = None
-        self._reads: dict[tuple[str, str], asyncio.Task] = {}
+        self._reads: dict[tuple[str, str, Optional[int]], asyncio.Task] = {}
         self._limit = asyncio.Semaphore(AT_ONCE)
         self._one_at_a_time = asyncio.Semaphore(1)
 
@@ -132,7 +132,7 @@ class RecentReads:
             log.warning("QuickBooks changes could not be checked; reading everything (%s)", type(exc).__name__)
             return None
 
-    async def _part(self, entity: str, where: str) -> list[dict]:
+    async def _part(self, entity: str, where: str, limit: Optional[int]) -> list[dict]:
         if self._start is None:
             self._start = asyncio.ensure_future(self._find_generation())
         generation = await self._start
@@ -146,7 +146,7 @@ class RecentReads:
         async with (self._limit if generation else self._one_at_a_time):
             for wait in (1, 3, None):
                 try:
-                    rows = await self._qb._read_pages(entity, where)
+                    rows = await self._qb._read_pages(entity, where, record_limit=limit)
                     break
                 except httpx.HTTPStatusError as exc:
                     if exc.response.status_code != 429 or wait is None:
@@ -157,11 +157,13 @@ class RecentReads:
         return rows
 
     async def read(self, entity: str, where: str, record_limit: Optional[int]) -> list[dict]:
-        tasks = []
-        for part in split_dates(entity, where):
-            task = self._reads.get((entity, part))
+        tasks, parts = [], split_dates(entity, where)
+        # A calendar part can hold records outside the dates asked for, so there the limit is applied below.
+        limit = record_limit if parts == [where] else None
+        for part in parts:
+            task = self._reads.get((entity, part, limit))
             if task is None or (task.done() and (task.cancelled() or task.exception())):
-                task = self._reads[(entity, part)] = asyncio.ensure_future(self._part(entity, part))
+                task = self._reads[(entity, part, limit)] = asyncio.ensure_future(self._part(entity, part, limit))
             tasks.append(task)
         # Shielded: another reader in this question may be waiting for the same page.
         pages = await asyncio.gather(*(asyncio.shield(t) for t in tasks))

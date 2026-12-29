@@ -145,6 +145,23 @@ async def test_limits_and_moved_records_still_fail():
         await books._query_all("Invoice", SPAN)
 
 
+@pytest.mark.asyncio
+async def test_a_bounded_read_stops_downloading_at_its_limit():
+    qb, asked = QBOnlineAdapter("i", "s", "a", "r", "realm"), []
+
+    async def page(sql):
+        asked.append(sql)
+        return {"QueryResponse": {"Invoice": [{"Id": f"{len(asked)}-{n}"} for n in range(1000)]}}
+
+    async def unchanged(*_a):
+        return False, "2026-12-29T15:00:10.000-08:00"
+    qb._query, qb.changed_since = page, unchanged
+    qb._recent = qbo_recent.RecentReads(qb, "company-1", Pages())
+    with pytest.raises(ValueError, match="bounded"):
+        await qb._query_all("Invoice", record_limit=2000)
+    assert len(asked) == 3
+
+
 def test_parts_cover_every_day_once():
     parts = qbo_recent.split_dates("CreditMemo", "TxnDate >= '2025-12-30' AND TxnDate <= '2026-12-29'")
     assert parts[0] == "TxnDate >= '2025-10-01' AND TxnDate <= '2025-12-31'" and len(parts) == 5

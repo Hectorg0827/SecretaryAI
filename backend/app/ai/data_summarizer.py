@@ -44,7 +44,25 @@ def summarize_inventory(inventory_rows: list[dict], industry_module=None) -> str
     terms = _get_terminology(industry_module)
     unit = terms.get("unit_of_measure", "units")
 
+    from app.intelligence.inventory_monitor import at_or_below_reorder_point
+
+    def point_note(item: dict) -> str:
+        if "reorder_point" not in item:
+            return ""  # not supplied is not the same as not set
+        point = item["reorder_point"]
+        if not point:
+            return "; no reorder point set in QuickBooks"
+        reached = at_or_below_reorder_point(item.get("total_qty"), point)
+        return f"; QuickBooks reorder point {float(point):,.10g} ({'REACHED' if reached else 'not reached'})"
+
     lines = ["Current inventory levels:"]
+    with_point = [i for i in inventory_rows if i.get("reorder_point")]
+    reached = [i for i in with_point if at_or_below_reorder_point(i.get("total_qty"), i.get("reorder_point"))]
+    if any("reorder_point" in i for i in inventory_rows):
+        lines.append(
+            f"  QuickBooks reorder points: set on {len(with_point)} of these {len(inventory_rows)} product(s); "
+            f"{len(reached)} at or below their reorder point."
+        )
     critical = [i for i in inventory_rows if i.get("stock_status") in ("critical", "out_of_stock")]
     low = [i for i in inventory_rows if i.get("stock_status") == "low"]
     healthy = [i for i in inventory_rows if i.get("stock_status") == "healthy"]
@@ -54,20 +72,20 @@ def summarize_inventory(inventory_rows: list[dict], industry_module=None) -> str
         weeks = item.get("weeks_remaining")
         wks_str = f"~{float(weeks):.1f} wks" if weeks else "—"
         lines.append(
-            f"  [CRITICAL] {item['product_name']}: {item['total_qty']} {unit}, {wks_str} supply"
+            f"  [CRITICAL] {item['product_name']}: {item['total_qty']} {unit}, {wks_str} supply{point_note(item)}"
         )
 
     for item in low:
         weeks = item.get("weeks_remaining")
         wks_str = f"~{float(weeks):.1f} wks" if weeks else "—"
         lines.append(
-            f"  [LOW] {item['product_name']}: {item['total_qty']} {unit}, {wks_str} supply"
+            f"  [LOW] {item['product_name']}: {item['total_qty']} {unit}, {wks_str} supply{point_note(item)}"
         )
 
     for item in unassessed:
         lines.append(
             f"  [UNASSESSED] {item['product_name']}: {item['total_qty']} {unit}; "
-            "weekly sell-through was not verified, so stock coverage is unknown"
+            f"weekly sell-through was not verified, so stock coverage is unknown{point_note(item)}"
         )
     lines.append(f"  {len(healthy)} products at verified healthy stock levels.")
     if unassessed:

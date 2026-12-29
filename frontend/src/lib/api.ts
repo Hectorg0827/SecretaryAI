@@ -290,6 +290,8 @@ export interface InventoryAlert {
   weeks_remaining: number | null;
   stock_status: 'low' | 'critical' | 'out_of_stock';
   needs_po: boolean;
+  /** Reorder point set in QuickBooks; null when none is set. */
+  reorder_point?: number | null;
 }
 
 export interface PriorityEmail {

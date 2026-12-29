@@ -27,7 +27,8 @@ function isoDaysAgo(days: number): string {
 }
 
 export function pathFor(tab: Tab, currency: string, dimension: string): string {
-  const cur = currency ? `currency=${encodeURIComponent(currency)}` : '';
+  // Wait for all three letters: a half-typed code is not a currency.
+  const cur = currency.length === 3 ? `currency=${encodeURIComponent(currency)}` : '';
   const period = `start=${isoDaysAgo(89)}&end=${isoDaysAgo(0)}`;
   if (tab === 'ap') return `/api/finance/planning/ap?${cur}`;
   if (tab === 'cash') return `/api/finance/planning/cash-forecast?${cur}`;
@@ -56,7 +57,10 @@ function Stat({ label, value }: { label: string; value: unknown }) {
 
 export function FinancePlanning() {
   useT();
-  const [tab, setTab] = useState<Tab>('ap');
+  const [tab, setTab] = useState<Tab>(() => {
+    const asked = new URLSearchParams(window.location.search).get('tab');
+    return TABS.find((t) => t.id === asked)?.id ?? 'ap';
+  });
   const [currency, setCurrency] = useState('');
   const [dimension, setDimension] = useState<string>('brand');
   const [data, setData] = useState<Json | null>(null);
@@ -86,7 +90,7 @@ export function FinancePlanning() {
         {TABS.map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
           className={`rounded-full px-4 py-1.5 text-sm ${tab === t.id ? 'bg-accent text-white' : 'border border-line text-muted'}`}>{tl(t.label[0], t.label[1])}</button>)}
         <label className="ml-auto text-sm text-muted">{tl('Currency', 'Moneda')}{' '}
-          <input aria-label={tl('Currency', 'Moneda')} value={currency} maxLength={3} placeholder="USD"
+          <input aria-label={tl('Currency', 'Moneda')} value={currency} maxLength={3} placeholder={String(data?.currency ?? 'USD')}
             onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
             className="w-16 rounded border border-line bg-white px-2 py-1 text-ink" />
         </label>

@@ -19,6 +19,7 @@ a message or touches QuickBooks.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal, Optional
@@ -31,6 +32,7 @@ from app.api.finance_workspace import _current_role
 from app.api.insights._common import advisory_response, read_source, row_value
 from app.auth.rbac import require_permission
 from app.config import get_settings
+from app.connectors.errors import QuickBooksNotConnected
 from app.domain.finance_access import finance_scopes_for_role
 from app.intelligence.collections import prioritize_ar_collections
 from app.intelligence.finance._money import money, to_decimal
@@ -98,8 +100,24 @@ def load_settings(db, company_id: str) -> dict:
     }
 
 
-def _resolve_currency(requested: Optional[str], settings: dict) -> Optional[str]:
-    return requested or settings.get("currency")
+async def _resolve_currency(requested: Optional[str], settings: dict, adapter) -> Optional[str]:
+    """What the user typed, else the company setting, else QuickBooks' own home currency."""
+    return requested or settings.get("currency") or await quickbooks_home_currency(adapter)
+
+
+async def quickbooks_home_currency(adapter) -> Optional[str]:
+    """The home currency QuickBooks reports, or None so the user is still asked."""
+    reader = getattr(adapter, "get_home_currency_read_only", None)
+    if reader is None:
+        return None
+    try:
+        value = await reader()
+    except QuickBooksNotConnected:
+        raise
+    except Exception:
+        log.warning("QuickBooks home currency could not be read")
+        return None
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Z]{3}", value) else None
 
 
 def _unavailable(reason: str, **extra) -> dict:
@@ -204,7 +222,7 @@ async def accounts_payable(
     _no_store(response)
     authorize(db, user, "ap")
     settings = load_settings(db, user["company_id"])
-    currency = _resolve_currency(currency, settings)
+    currency = await _resolve_currency(currency, settings, adapter)
     if not currency:
         return _unavailable("currency_unverified")
     report = await compute_payables(adapter, currency=currency,
@@ -284,7 +302,7 @@ async def cash_forecast(
     _no_store(response)
     authorize(db, user, "ledger")
     settings = load_settings(db, user["company_id"])
-    currency = _resolve_currency(currency, settings)
+    currency = await _resolve_currency(currency, settings, adapter)
     if not currency:
         return _unavailable("currency_unverified")
     forecast = await compute_cash_forecast(adapter, currency=currency,
@@ -354,7 +372,7 @@ async def margins(
     authorize(db, user, "ledger", "pricing")
     _period(start, end, date.today())
     settings = load_settings(db, user["company_id"])
-    currency = _resolve_currency(currency, settings)
+    currency = await _resolve_currency(currency, settings, adapter)
     if not currency:
         return _unavailable("currency_unverified")
     assert dimension in DIMENSIONS
@@ -379,7 +397,7 @@ async def brand_pnl(
     authorize(db, user, "ledger")
     _period(start, end, date.today())
     settings = load_settings(db, user["company_id"])
-    currency = _resolve_currency(currency, settings)
+    currency = await _resolve_currency(currency, settings, adapter)
     if not currency:
         return _unavailable("currency_unverified")
     report = await compute_margins(adapter, db, user["company_id"], dimension="brand",
@@ -472,7 +490,7 @@ async def ar_collections(
     _no_store(response)
     authorize(db, user, "ar")
     settings = load_settings(db, user["company_id"])
-    currency = _resolve_currency(currency, settings)
+    currency = await _resolve_currency(currency, settings, adapter)
     if not currency:
         return _unavailable("currency_unverified")
     data = await compute_collections(adapter, tenant_id=user["company_id"], currency=currency,
@@ -519,7 +537,7 @@ async def create_reminder_drafts(
     authorize(db, user, "ar")
     assert body.language in LANGUAGES
     settings = load_settings(db, user["company_id"])
-    currency = _resolve_currency(body.currency, settings)
+    currency = await _resolve_currency(body.currency, settings, adapter)
     if not currency:
         raise HTTPException(status_code=422, detail="Confirm the currency before drafting reminders")
     data = await compute_collections(adapter, tenant_id=user["company_id"], currency=currency,

@@ -7,6 +7,23 @@
 
 ---
 
+## Fixes from testing with a real QuickBooks company (2026-12-28)
+
+Three independent pull requests against the default branch, found by using
+app.lionbi.app with a test company in QuickBooks Online.
+
+- Stock: a product at or below its QuickBooks reorder point is now "low" on
+  Home, Logistics and for Lola, even with no sales rate. Screens say how many
+  products could not be checked. Lola looks things up without asking first and
+  answers simple questions briefly.
+- Dates: Finance planning and Sales Desk use the company's time zone
+  (`app/utils/company_date.py`), not the server's UTC day. Other modules still
+  call `date.today()` (insights, snapshot, chat): not changed.
+- Finance: `/finance` shows amounts from the finance planning reads. Currency
+  comes from QuickBooks Online preferences when multicurrency is off;
+  otherwise, and on QuickBooks Desktop, the user still confirms it.
+- Live check after deployment: NOT RUN.
+
 ## Calmer web layout: short menu, All tools, light look (2026-12-28)
 
 - `frontend/src/lib/navigation.ts` is the single list of screens. The sidebar

@@ -32,6 +32,7 @@ describe('FinancePlanning', () => {
   it('builds read-only planning paths', () => {
     expect(pathFor('ap', 'USD', 'brand')).toBe('/api/finance/planning/ap?currency=USD');
     expect(pathFor('cash', '', 'brand')).toBe('/api/finance/planning/cash-forecast?');
+    expect(pathFor('ap', 'US', 'brand')).toBe('/api/finance/planning/ap?'); // still typing
     expect(pathFor('margins', 'USD', 'rep')).toContain('dimension=rep');
     expect(pathFor('brand', 'USD', 'brand')).toContain('/api/finance/planning/brand-pnl?start=');
   });

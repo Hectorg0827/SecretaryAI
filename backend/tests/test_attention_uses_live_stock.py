@@ -53,6 +53,13 @@ async def test_failed_live_read_falls_back_to_the_dated_snapshot():
     assert out["stock"]["low"] == 1
 
 
+async def test_missing_sales_rates_fall_back_too():
+    rows = [_row("Mango", 1, None, weekly_sell_rate_observed=False, weekly_sell_rate_source_status="unavailable")]
+    out = await h.business_health(_db(), Live(rows), CO, now=NOW)
+    assert out["stock"]["source"] == "QuickBooks via daily dashboard snapshot"
+    assert any("1 out of stock" in r["risk"] for r in out["open_risks"])
+
+
 async def test_nothing_low_is_not_a_risk():
     out = await h.business_health(_db(), Live([_row("Water", 565, 470)]), CO, now=NOW)
     assert not any("out of stock" in r["risk"] for r in out["open_risks"])

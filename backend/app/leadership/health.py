@@ -66,6 +66,9 @@ async def _live_stock(adapter, now: datetime) -> Optional[dict]:
         counts = dict.fromkeys(("out_of_stock", "critical", "low", "healthy", "unassessed"), 0)
         short: list[tuple[Decimal, str]] = []
         for item in await adapter.get_inventory_merged():
+            if item.get("weekly_sell_rate_source_status") == "unavailable":
+                # Fast sellers would look fine; the dated snapshot is more honest.
+                raise RuntimeError("sales rates unavailable")
             status = _inventory_status(item).status
             counts[status] += 1
             if status in ("out_of_stock", "critical", "low"):

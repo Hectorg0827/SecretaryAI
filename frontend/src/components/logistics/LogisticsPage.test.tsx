@@ -75,7 +75,7 @@ describe('logistics reorder queue', () => {
     expect(rows[1].textContent).toContain('~0.8 wks');
     expect(rows[2].textContent).toContain('Not yet');
     expect(container.textContent).toContain('Products to reorder');
-    expect(container.textContent).toContain('Products without a recorded sales rate only appear here once they run out.');
+    expect(container.textContent).toContain('Products at or below the reorder point set in QuickBooks');
     // The tab badge and header count come from the loaded list.
     expect(button(container, 'Reorder Queue3')).toBeDefined();
   });
@@ -99,11 +99,29 @@ describe('logistics reorder queue', () => {
 
   it('says plainly when nothing needs reordering, with what that is based on', async () => {
     setRole('owner');
-    mockApi({ '/api/inventory/alerts': { alerts: [], count: 0 } });
+    mockApi({ '/api/inventory/alerts': { alerts: [], count: 0, unassessed_count: 0 } });
     const container = await render(<Logistics />);
     expect(container.textContent).toContain('No products are low or out of stock right now.');
-    expect(container.textContent).toContain('Based on QuickBooks stock levels and recorded sales rates.');
+    expect(container.textContent).toContain('reorder point set in QuickBooks');
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('never says nothing is low when some products could not be checked', async () => {
+    setRole('owner');
+    mockApi({ '/api/inventory/alerts': { alerts: [], count: 0, unassessed_count: 81 } });
+    const container = await render(<Logistics />);
+    expect(container.textContent).not.toContain('No products are low');
+    expect(container.textContent).toContain('81 other products have no sales rate yet');
+  });
+
+  it('shows a product that reached its QuickBooks reorder point', async () => {
+    setRole('owner');
+    mockApi({ '/api/inventory/alerts': { alerts: [{ item_id: '95', product_name: 'Synthetic Mojito', total_qty: 28,
+      weeks_remaining: null, stock_status: 'low', needs_po: false, reorder_point: 78 }], count: 1, unassessed_count: 0 } });
+    const container = await render(<Logistics />);
+    const row = container.querySelector('tbody tr')?.textContent;
+    expect(row).toContain('78');
+    expect(row).toContain('Time to order');
   });
 
   it('reloads the list on refresh', async () => {

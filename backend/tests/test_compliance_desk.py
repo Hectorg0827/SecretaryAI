@@ -15,7 +15,7 @@ from app.api import compliance_department as dept
 from app.api import compliance_desk as desk
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user
-from app.connectors.qb_online import _delivered_to
+from app.connectors.delivery_address import delivered_to
 from app.intelligence.compliance.department import confirmed, excise, new_brand, official, seeds, tax_sales, workflows
 from app.intelligence.compliance.department.rulebook import Rule
 from app.intelligence.pricing.rate_library import SUGGESTED
@@ -268,7 +268,7 @@ def test_unfinished_period_is_refused(env):
     ({}, (None, None)),
 ])
 def test_delivery_state_is_read_or_left_unknown(raw, expected):
-    assert _delivered_to(raw) == expected
+    assert delivered_to(raw) == expected
 
 
 def test_new_york_city_zip_codes():

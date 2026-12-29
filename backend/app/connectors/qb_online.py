@@ -2,7 +2,6 @@
 QuickBooks Online connector via Intuit REST API + OAuth 2.0.
 No desktop app required — all cloud-to-cloud.
 """
-import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -18,6 +17,7 @@ from app.connectors.base import (
     QuickBooksAdapter,
 )
 from app.utils.qbo_token_store import QBOReconnectRequired
+from app.connectors.delivery_address import delivered_to
 from app.connectors.invoice_integrity import (
     decimal_field,
     invoice_balance,
@@ -113,34 +113,6 @@ def item_brand_hint(raw: dict) -> str | None:
         name = " ".join(name.split())[:80]
         return name or None
     return None
-
-
-_STATE_ZIP = re.compile(r"\b([A-Z]{2})[ ,]+(\d{5})(?:-\d{4})?\s*(?:US|USA|United States)?\s*$")
-
-
-def _delivered_to(raw: dict) -> tuple[str | None, str | None]:
-    """(state, ZIP) the goods went to.
-
-    The billing address stands in only when a sale has no shipping address. A
-    shipping address that cannot be read stays unknown: guessing the billing
-    state could report the sale to the wrong state.
-    """
-    for name in ("ShipAddr", "BillAddr"):
-        address = raw.get(name)
-        if not isinstance(address, dict):
-            continue
-        state, postal = address.get("CountrySubDivisionCode"), address.get("PostalCode")
-        if state:
-            return state, postal
-        # QuickBooks often keeps the whole address as printed lines.
-        printed = [str(address[f"Line{i}"]).strip() for i in range(1, 6) if address.get(f"Line{i}")]
-        for line in reversed(printed):
-            found = _STATE_ZIP.search(line)
-            if found:
-                return found[1], found[2]
-        if printed or postal or address.get("City"):
-            return None, postal
-    return None, None
 
 
 class QBOnlineAdapter(QuickBooksAdapter):
@@ -678,7 +650,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 balance = decimal_field(item.get("Balance") or 0, f"QBO {entity} Balance")
                 if self._invoice_status(item, total, balance) == "void":
                     continue
-                state, postal = _delivered_to(item)
+                state, postal = delivered_to(item)
                 lines = [ln for ln in item.get("Line") or [] if isinstance(ln, dict)]
                 for bundle in [ln for ln in lines if ln.get("DetailType") == "GroupLineDetail"]:
                     lines.extend(ln for ln in (bundle.get("GroupLineDetail") or {}).get("Line") or [] if isinstance(ln, dict))

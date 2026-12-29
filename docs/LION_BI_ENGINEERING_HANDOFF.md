@@ -22,7 +22,10 @@ app.lionbi.app with a test company in QuickBooks Online.
 - Finance: `/finance` shows amounts from the finance planning reads. Currency
   comes from QuickBooks Online preferences when multicurrency is off;
   otherwise, and on QuickBooks Desktop, the user still confirms it.
-- Live check after deployment: NOT RUN.
+- Live check after deployment (2026-12-28, app.lionbi.app): stock, dates,
+  Finance and currency PASS. Lola still added unrequested risk notes to simple
+  answers; her instructions now make short the default (separate change,
+  compared on claude-sonnet-4-6 with made-up data; live check NOT RUN).
 
 ## Calmer web layout: short menu, All tools, light look (2026-12-28)
 

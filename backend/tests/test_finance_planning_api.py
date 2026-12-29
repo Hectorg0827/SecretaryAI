@@ -1,5 +1,5 @@
 """Finance planning HTTP API: scopes, live-role check, outages, settings, reminder drafts."""
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -10,8 +10,9 @@ from app.api import finance_planning
 from app.auth.jwt import create_access_token
 from app.connectors.base import Customer, Invoice
 from app.main import app
+from app.utils.company_date import company_today
 
-TODAY = date.today()
+TODAY = company_today(None, None)  # the day the app uses, not the server's UTC day
 D = Decimal
 
 

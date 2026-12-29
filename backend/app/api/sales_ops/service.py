@@ -14,6 +14,8 @@ from app.api.insights._common import advisory_response
 from app.intelligence.sales_ops import service as engine
 from app.intelligence.sales_ops.common import ZERO, dec
 
+from app.utils.company_date import company_today
+
 from ._shared import (
     db_rows, enqueue_customer_draft, full_view, is_rep_scoped, load_sales_lines, perms,
     rep_owns_account, rows,
@@ -69,7 +71,8 @@ async def log_return(body: ReturnIn, user: dict = Depends(get_current_user), db=
 async def returns_analytics(days: int = Query(180, ge=7, le=366), user: dict = Depends(get_current_user),
                             adapter=Depends(get_adapter), db=Depends(get_db)):
     _desk(user)
-    since = date.today() - timedelta(days=days - 1)
+    today = company_today(db, user["company_id"])
+    since = today - timedelta(days=days - 1)
     returns = db_rows(lambda: db.table("sales_return_records").select("*").eq("company_id", user["company_id"])
                       .gte("return_date", since.isoformat()).execute(), "Returns")
     sold_sku: dict[str, Decimal] = {}
@@ -77,7 +80,7 @@ async def returns_analytics(days: int = Query(180, ge=7, le=366), user: dict = D
     volume = "quickbooks_invoices"
     if full_view(user):
         try:
-            lines, _ = await load_sales_lines(adapter, db, user, since, date.today())
+            lines, _ = await load_sales_lines(adapter, db, user, since, today)
             items = await adapter.get_inventory_merged()
             sku_of = {str(i.get("qb_id")): str(i.get("sku") or "") for i in items}
             for line in lines:

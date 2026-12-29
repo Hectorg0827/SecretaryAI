@@ -42,6 +42,7 @@ from app.intelligence.finance.collection_reminders import (
 from app.intelligence.finance.margins import DIMENSIONS, build_margin_report
 from app.intelligence.finance.payables import CATEGORIES, build_payables_report
 from app.intelligence.receivables import age_invoice_balances
+from app.utils.company_date import company_today
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -208,7 +209,7 @@ async def accounts_payable(
     if not currency:
         return _unavailable("currency_unverified")
     report = await compute_payables(adapter, currency=currency,
-                                    vendor_categories=settings["vendor_categories"], today=date.today())
+                                    vendor_categories=settings["vendor_categories"], today=company_today(db, user["company_id"]))
     return advisory_response({"report_status": "available_unreconciled", **report},
                              source="connected_data")
 
@@ -288,7 +289,7 @@ async def cash_forecast(
     if not currency:
         return _unavailable("currency_unverified")
     forecast = await compute_cash_forecast(adapter, currency=currency,
-                                           threshold=settings["low_cash_threshold"], today=date.today())
+                                           threshold=settings["low_cash_threshold"], today=company_today(db, user["company_id"]))
     forecast["alert_stored_for_briefing"] = store_cash_alert(db, user["company_id"], forecast)
     return advisory_response({"report_status": forecast["forecast_status"], **forecast},
                              source="connected_data")
@@ -476,7 +477,7 @@ async def ar_collections(
     if not currency:
         return _unavailable("currency_unverified")
     data = await compute_collections(adapter, tenant_id=user["company_id"], currency=currency,
-                                     today=date.today())
+                                     today=company_today(db, user["company_id"]))
     result = data["result"]
     return advisory_response({
         "report_status": result["status"], "as_of": result["as_of"], "currency": currency,
@@ -523,7 +524,7 @@ async def create_reminder_drafts(
     if not currency:
         raise HTTPException(status_code=422, detail="Confirm the currency before drafting reminders")
     data = await compute_collections(adapter, tenant_id=user["company_id"], currency=currency,
-                                     today=date.today())
+                                     today=company_today(db, user["company_id"]))
     try:
         already = _pending_reminder_customers(db, user["company_id"])
         company_rows = (db.table("companies").select("name").eq("id", user["company_id"])

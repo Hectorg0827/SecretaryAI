@@ -7,7 +7,7 @@ untrusted tool data by app.ai.secretary before reaching the model.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Any, Mapping, Optional
 
 from app.domain.finance_access import finance_scopes_for_role
@@ -102,7 +102,8 @@ async def execute_finance_tool(name: str, params: Mapping[str, Any], *, user: di
     if not currency:
         return ("[CURRENCY NOT CONFIRMED] Ask the user which currency their QuickBooks uses "
                 "(or to set it in Finance settings). Do not state any amounts.")
-    today = date.today()
+    from app.utils.company_date import company_today
+    today = company_today(db, company_id)
     settings = fp.load_settings(db, company_id) if db is not None else {
         "vendor_categories": {}, "low_cash_threshold": None, "allocation_model": None}
 

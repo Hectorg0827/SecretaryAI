@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { localIsoDate } from '../lib/localDate';
 import { CollectionsPanel } from './CollectionsPanel';
 import { tl, useT } from '../lib/i18n';
 
@@ -23,7 +24,7 @@ const DIMENSIONS: Record<string, [string, string]> = {
 function isoDaysAgo(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
+  return localIsoDate(d); // not UTC, which is already tomorrow in the evening
 }
 
 export function pathFor(tab: Tab, currency: string, dimension: string): string {

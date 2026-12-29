@@ -141,7 +141,11 @@ SUGGESTED: tuple[SuggestedRate, ...] = (
             note="New York City adds its own tax on beer and on liquor over 24%."),
     _excise("US-NY", "spirits", "New York excise tax: liquor over 2% to 24%", "0.67", "USD_per_liter", NY, "2", "24"),
     _excise("US-NY", "wine", "New York excise tax: cider", "0.0379", "USD_per_wine_gallon", NY, suffix=".cider"),
+    # Added on top of the state tax for sales delivered in New York City (used by the tax report).
+    _excise("US-NY", "spirits", "New York City extra tax: liquor over 24%", "0.264", "USD_per_liter", NY, "24", None, suffix="_nyc"),
+    _excise("US-NY", "beer", "New York City extra tax: beer", "0.12", "USD_per_wine_gallon", NY, suffix="_nyc"),
     # New Jersey
+    _excise("US-NJ", "wine", "New Jersey excise tax: apple cider, 3.2% to 7%", "0.15", "USD_per_wine_gallon", NJ, "3.199", "7", suffix=".cider"),
     _excise("US-NJ", "wine", "New Jersey excise tax: wine", "0.875", "USD_per_wine_gallon", NJ),
     _excise("US-NJ", "beer", "New Jersey excise tax: beer", "0.12", "USD_per_wine_gallon", NJ),
     _excise("US-NJ", "spirits", "New Jersey excise tax: liquor", "5.50", "USD_per_wine_gallon", NJ),

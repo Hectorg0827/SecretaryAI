@@ -509,6 +509,10 @@ class UnifiedDataAdapter:
     async def get_item_costs_read_only(self) -> dict[str, dict]:
         return await self._finance_read("get_item_costs_read_only")
 
+    async def get_tax_sales_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        """Sales and returns with quantities and delivery state, for tax reports."""
+        return await self._finance_read("get_tax_sales_read_only", date_from, date_to)
+
     async def get_product_items(self) -> list[dict]:
         """Products as QuickBooks holds them, for the pricing desk sync."""
         return await self._finance_read("get_product_items")

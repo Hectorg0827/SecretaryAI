@@ -638,6 +638,6 @@ class WholesaleDistributionModule(IndustryModule):
             "customs_status": "asking about shipments, container status, or customs clearance",
             "alert_check": "asking about alerts, warnings, or issues flagged by the system",
             "action_request": "asking the AI to DO something (draft email, create PO, generate report)",
-            "compliance_check": "asking about licenses, TTB, permits, or regulatory status",
+            "compliance_check": "asking about licenses, TTB, FDA, permits, label or brand registration, organic or hemp products, alcohol tax rates or filing dates, gifts and discounts to retailers, or regulatory status",
             "general_question": "general business questions, advice, or anything else",
         }

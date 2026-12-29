@@ -10,6 +10,19 @@ from datetime import datetime, timezone
 log = logging.getLogger(__name__)
 
 
+def _desk_alerts(db, company_id: str) -> tuple[list[dict], bool]:
+    """Tracker expirations and confirmed tax-return dates, plus whether any date is confirmed."""
+    from app.intelligence.compliance.department import confirmed
+    from app.intelligence.pricing.sources import read_all
+
+    today = datetime.now(timezone.utc).date()
+    items = read_all(db, confirmed.JOURNEY, "*", company_id, order="id")
+    rules = confirmed.deadline_rules(confirmed.read_own_rules(db, company_id), company_id)
+    drafts = read_all(db, "compliance_excise_drafts", "id,company_id,jurisdiction_code,period_end,status", company_id, order="id")
+    filed = {(d["jurisdiction_code"], str(d["period_end"])[:10]) for d in drafts if d["status"] == "filed_externally"}
+    return confirmed.tracker_alerts(items, today) + confirmed.filing_alerts(rules, today, filed), bool(rules)
+
+
 async def check_compliance_alerts(company_id: str, db) -> dict:
     """
     Run the compliance alert engine for one company and upsert the result
@@ -48,8 +61,9 @@ async def check_compliance_alerts(company_id: str, db) -> dict:
 
         # Regulatory filing and price-posting dates in the legacy state_matrix
         # are NOT human-verified. Do not turn those estimates into reminders.
-        # The verified-rulebook workstream will supply these deadlines later.
+        # Return dates come only from deadline rules a person confirmed.
         deadlines = []
+        desk_alerts, confirmed_deadlines = _desk_alerts(db, company_id)
 
         for alert in alerts:
             priority = getattr(alert, "priority", None)
@@ -60,6 +74,8 @@ async def check_compliance_alerts(company_id: str, db) -> dict:
                 result["warning"] += 1
             else:
                 result["info"] += 1
+        for alert in desk_alerts:
+            result[alert["priority"]] += 1
         result["deadlines"] = len(deadlines)
 
         # Serialise for storage
@@ -91,9 +107,9 @@ async def check_compliance_alerts(company_id: str, db) -> dict:
             "warning_count": result["warning"],
             "info_count": result["info"],
             "deadline_count": result["deadlines"],
-            "alerts": [_serialise_alert(a) for a in alerts],
+            "alerts": [_serialise_alert(a) for a in alerts] + desk_alerts,
             "deadlines": [_serialise_deadline(d) for d in deadlines],
-            "regulatory_deadlines_status": "verification_required",
+            "regulatory_deadlines_status": "confirmed" if confirmed_deadlines else "verification_required",
         }
 
         # Upsert to report_snapshots — one row per (company, report_type)

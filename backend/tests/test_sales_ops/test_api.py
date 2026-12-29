@@ -1,7 +1,7 @@
 """Sales-ops API: RBAC, rep scoping, tenant isolation, approvals and drafts."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -260,6 +260,15 @@ def test_full_check_ok_then_approve_and_route(env):
                                             "state_label_approval_number": "L"}],
     })
     oid = client.post("/api/sales-ops/orders", json=ORDER, headers=auth("back_office")).json()["id"]
+    # Complete records are not enough while nobody confirmed the state's rule.
+    r = client.post(f"/api/sales-ops/orders/{oid}/check", headers=auth("back_office")).json()
+    assert r["check_result"]["verdict"] == "unknown" and r["status"] == "on_hold"
+    db.tables["compliance_rulebook_rules"] = [{
+        "company_id": A, "id": "r1", "rule_key": "brand_registration.required", "rule_kind": "brand_registration",
+        "jurisdiction_code": "US-NY", "product_category": "all", "direction": "any", "title": "NY registration", "value_json": {"required": True},
+        "status": "verified", "source_url": "https://sla.ny.gov", "checked_by": "u1", "version": 2,
+        "last_checked_at": datetime.now(timezone.utc).isoformat()}]
+    assert client.post(f"/api/sales-ops/orders/{oid}/status", json={"status": "new"}, headers=auth("back_office")).status_code == 200
     r = client.post(f"/api/sales-ops/orders/{oid}/check", headers=auth("back_office")).json()
     assert r["check_result"]["verdict"] == "ok", r["check_result"]
     assert r["status"] == "checked"

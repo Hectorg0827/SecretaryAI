@@ -71,6 +71,7 @@ async def test_scheduled_scan_uses_tenant_source_and_serializes_priority(monkeyp
         assert isinstance(db, SnapshotDB)
         return module
     monkeypatch.setattr(compliance_api, "_get_compliance_module", load)
+    monkeypatch.setattr(scheduler, "_desk_alerts", lambda _db, company_id: ([], False))
     db = SnapshotDB()
 
     result = await scheduler.check_compliance_alerts("tenant-a", db)

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import clsx from 'clsx';
-import { Package, CheckCircle2, XCircle, AlertTriangle, Info, Loader2 } from 'lucide-react';
+import { Package, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
 import { api, ComplianceCheckResult, ComplianceIssue } from '../../lib/api';
 
 interface ShipmentCheckerProps {
@@ -60,7 +60,7 @@ export function ShipmentChecker({ loading: _parentLoading }: ShipmentCheckerProp
 
         <div className="grid grid-cols-3 gap-4">
           <div className="col-span-1">
-            <label className="block text-xs font-medium text-slate-500 mb-1">Product ID</label>
+            <label className="block text-xs font-medium text-slate-500 mb-1">Product code (SKU)</label>
             <input
               type="text"
               value={productId}
@@ -131,7 +131,9 @@ export function ShipmentChecker({ loading: _parentLoading }: ShipmentCheckerProp
           {/* Banner */}
           <div className={clsx(
             'flex items-center gap-3 px-5 py-4 rounded-xl border text-base font-bold',
-            result.approved
+            result.approved && result.rules_confirmed === false
+              ? 'bg-amber-50 border-amber-200 text-amber-800'
+              : result.approved
               ? 'bg-green-50 border-green-200 text-green-700'
               : 'bg-red-50 border-red-200 text-red-700',
           )}>
@@ -140,7 +142,9 @@ export function ShipmentChecker({ loading: _parentLoading }: ShipmentCheckerProp
             ) : (
               <XCircle size={20} />
             )}
-            {result.approved ? 'APPROVED — Shipment is compliant' : 'BLOCKED — Compliance issues detected'}
+            {!result.approved ? 'Do not ship yet. Fix the items below'
+              : result.rules_confirmed === false ? 'Your records look complete, but the state rule is not confirmed yet'
+              : 'Your records and the confirmed rules allow this shipment'}
           </div>
 
           {/* Issues */}

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Download, Link2, Mail, Pencil, Plus, Trash2 } from 'lucide-react';
+import { api } from '../../lib/api';
 import { tl, useT } from '../../lib/i18n';
 import { preferenceKey } from './ReportCommandCenter';
-import { PRESET_LABELS, presetRange, type GroupBy, type Preset, type View } from './salesReport';
+import { EMPTY_FILTERS, groupRows, PRESET_LABELS, presetRange, rowView, toCsv, type GroupBy, type Preset, type ReportData, type View } from './salesReport';
 import type { InsightModule } from './registry';
 const groups: GroupBy[] = ['customer', 'brand', 'product', 'rep'];
 const views: View[] = ['all', 'growing', 'down', 'new', 'stopped'];
@@ -41,6 +42,16 @@ export function reportHref(r: Config) {
   for (const f of groups) if (r.filters[f]) params.set(f, r.filters[f]!);
   return '/insights/sales-report?' + params.toString();
 }
+/** A share link contains configuration only, never data, token, tenant ID, name, or entity filters. */
+export function sharedReportHref(r: Config) { return reportHref({ ...r, filters: {} }); }
+type ExportData = ReportData & { source?: string; quality?: { lines_skipped?: number }; rep_field?: string };
+export function reportCsv(data: ExportData, r: Config, start: string, end: string) {
+  if (r.slug !== 'sales-report' || data.source !== 'connected_data' || data.quality?.lines_skipped !== 0
+    || data.period?.start !== start || data.period?.end !== end || !Array.isArray(data.facts)
+    || ((r.by === 'rep' || r.filters.rep) && data.rep_field !== 'configured')) return null;
+  const rows = groupRows(data, r.by, { ...EMPTY_FILTERS, ...r.filters }).filter(row => r.show === 'all' || rowView(row) === r.show);
+  return toCsv(rows, r.by);
+}
 function read(key: string | null, allowed: string[]) {
   try { return cleanReports(key ? JSON.parse(localStorage.getItem(key) ?? '[]') : [], allowed); } catch { return []; }
 }
@@ -55,6 +66,34 @@ export function MyReports({ modules }: { modules: InsightModule[] }) {
     ? normalize({ slug: 'sales-report', period: params.get('period'), by: params.get('by'), show: params.get('show'),
         from: params.get('from'), to: params.get('to'), filters: Object.fromEntries(groups.map(f => [f, params.get(f)])) }, allowed) : null);
   const [message, setMessage] = useState('');
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const share = (r: Config) => new URL(sharedReportHref(r), window.location.origin).toString();
+  const copy = async (r: Config) => {
+    try { await navigator.clipboard.writeText(share(r)); setMessage(tl('Report template link copied. Recipient must sign in.', 'Enlace de plantilla copiado. El destinatario debe iniciar sesión.')); }
+    catch { setMessage(tl('Could not copy the link; use Email link.', 'No se pudo copiar el enlace; usa Enviar enlace.')); }
+  };
+  const emailLink = (r: Config) => 'mailto:?subject=' + encodeURIComponent('Lion BI report') + '&body=' + encodeURIComponent(tl('Open this report template in Lion BI using your own account and permissions: ', 'Abre esta plantilla en Lion BI con tu propia cuenta y permisos: ') + share(r));
+  const download = async (r: Config) => {
+    if (r.slug !== 'sales-report' || !allowed.includes(r.slug) || downloading) return;
+    const token = localStorage.getItem('secretary_token');
+    if (!token || !savedReportKey(token)) return;
+    const [start, end] = r.period === 'custom' ? [r.from, r.to] : presetRange(r.period);
+    if (!validDate(start) || !validDate(end) || start > end) return;
+    setDownloading(r.id); setMessage('');
+    try {
+      const data = await api.get<ExportData>('/api/insights/sales-report?' + new URLSearchParams({ start, end, refresh: 'true' }));
+      if (!mounted.current || localStorage.getItem('secretary_token') !== token) return;
+      const csv = reportCsv(data, r, start, end);
+      if (csv === null) throw new Error('Unavailable');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      try { const a = document.createElement('a'); a.href = url; a.download = 'lionbi-sales-' + start + '-to-' + end + '.csv'; a.click(); }
+      finally { URL.revokeObjectURL(url); }
+      setMessage(tl('Download requested.', 'Descarga solicitada.'));
+    } catch { if (mounted.current) setMessage(tl('Report unavailable or incomplete. No file was generated.', 'Informe no disponible o incompleto. No se generó ningún archivo.')); }
+    finally { if (mounted.current) setDownloading(null); }
+  };
   const visible = cleanReports(saved, allowed);
   const change = (patch: Partial<Config>) => setDraft(d => d ? { ...d, ...patch } : d);
   const persist = (next: Config[]) => {
@@ -99,7 +138,13 @@ export function MyReports({ modules }: { modules: InsightModule[] }) {
       {visible.map(r => <article key={r.id} className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-4">
         <Link to={reportHref(r)} className="block break-words font-semibold text-slate-900 hover:text-blue-700">{r.name}</Link>
         <p className="text-xs text-slate-600">{modules.find(m => m.meta.slug === r.slug)?.meta.title}{r.slug === 'sales-report' && (' · ' + PRESET_LABELS[r.period] + ' · ' + groupName(r.by) + ' · ' + viewName(r.show))}</p>
-        <div className="flex items-center gap-2"><Link to={reportHref(r)} className="mr-auto text-sm font-medium text-blue-700">{tl('Open', 'Abrir')}</Link><button type="button" className={control} aria-label={tl('Edit', 'Editar') + ' ' + r.name} onClick={() => setDraft(r)}><Pencil size={15} /></button><button type="button" className={control} aria-label={tl('Delete', 'Eliminar') + ' ' + r.name} onClick={() => { if (draft?.id === r.id) setDraft(null); persist(visible.filter(x => x.id !== r.id)); }}><Trash2 size={15} /></button></div>
+        <div className="flex flex-wrap items-center gap-2"><Link to={reportHref(r)} className="mr-auto text-sm font-medium text-blue-700">{tl('Open', 'Abrir')}</Link><button type="button" className={control} aria-label={tl('Edit', 'Editar') + ' ' + r.name} onClick={() => setDraft(r)}><Pencil size={15} /></button><button type="button" className={control} aria-label={tl('Delete', 'Eliminar') + ' ' + r.name} onClick={() => { if (draft?.id === r.id) setDraft(null); persist(visible.filter(x => x.id !== r.id)); }}><Trash2 size={15} /></button></div>
+        <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-2">
+          {r.slug === 'sales-report' && <button type="button" className={control + ' inline-flex items-center gap-1'} disabled={downloading !== null || !key} onClick={() => void download(r)}><Download size={14} />{downloading === r.id ? tl('Preparing…', 'Preparando…') : tl('Download CSV', 'Descargar CSV')}</button>}
+          <button type="button" className={control + ' inline-flex items-center gap-1'} onClick={() => void copy(r)}><Link2 size={14} />{tl('Share template', 'Compartir plantilla')}</button>
+          <a className={control + ' inline-flex items-center gap-1'} href={emailLink(r)}><Mail size={14} />{tl('Email link', 'Enviar enlace')}</a>
+        </div>
+        {groups.some(f => r.filters[f]) && <p className="text-xs text-slate-600">{tl('Shared templates omit entity filters; the CSV retains your filters.', 'Las plantillas compartidas omiten filtros de entidades; el CSV conserva tus filtros.')}</p>}
       </article>)}
       {!visible.length && <p className="text-sm text-slate-600">{tl('No saved reports yet. Create one from your available reports.', 'Aún no hay informes guardados. Crea uno de los informes disponibles.')}</p>}
     </section>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { goalAmounts, goalCents, goalPeriods, matchingGoals, type PeriodGoal } from './GoalScorecard';
-import { cleanReports, reportHref, savedReportKey } from './MyReports';
+import { cleanReports, reportCsv, reportHref, savedReportKey, sharedReportHref } from './MyReports';
 
 const period = { start: '2026-10-01', deadline: '2026-12-31' };
 const goal = { id: 'g', title: 'Quarter', status: 'active', goal_type: 'sales_target', metric: 'net_sales',
@@ -35,6 +35,23 @@ describe('personal report definitions', () => {
     expect(saved).toHaveLength(1);
     expect(reportHref(saved[0])).toBe('/insights/sales-report?period=qtd&by=brand&show=down&brand=A+%26+B');
     expect(cleanReports([{...config,period:'custom',from:'2026-12-31',to:'2026-01-01'}],['sales-report'])).toEqual([]);
+  });
+  it('shares only a clean template, without company, entity filter or report-name data', () => {
+    const saved = cleanReports([config], ['sales-report'])[0];
+    expect(sharedReportHref(saved)).toBe('/insights/sales-report?period=qtd&by=brand&show=down');
+  });
+  it('downloads only the selected rows from a complete, current source', () => {
+    const saved = cleanReports([{...config,show:'all'}], ['sales-report'])[0];
+    const data = { source:'connected_data', quality:{lines_skipped:0},
+      period:{start:'2026-10-01',end:'2026-12-28'}, prior_period:{start:'2025-10-01',end:'2025-12-28'},
+      facts:[[0,0,0,0,0,10000,1,0],[0,1,0,1,0,50000,1,0]] as import('./salesReport').Fact[],
+      customers:[{id:'c',name:'Customer'}], reps:[''],
+      products:[{id:'p',name:'One',sku:'',brand:'A & B',brand_source:'none' as const,auto_brand:null},{id:'x',name:'Two',sku:'',brand:'Private unrelated',brand_source:'none' as const,auto_brand:null}] };
+    const csv = reportCsv(data,saved,'2026-10-01','2026-12-28');
+    expect(csv).toContain('A & B,100.00');
+    expect(csv).not.toContain('Private unrelated');
+    expect(reportCsv({...data,quality:{lines_skipped:1}},saved,'2026-10-01','2026-12-28')).toBeNull();
+    expect(reportCsv(data,saved,'2026-01-01','2026-12-28')).toBeNull();
   });
   it('scopes definitions by user, company and role; fails closed on malformed identity', () => {
     const token = (sub:string,company_id:string,role:string) => 'x.'+btoa(JSON.stringify({sub,company_id,role}))+'.x';

@@ -70,7 +70,7 @@ def _shown(totals: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def sales_summary(lines: Sequence[SalesLine], *, group_by: str = "", sort: str = "net_sales", limit: int = 25,
-                  codes: Mapping[str, str] | None = None,
+                  codes: Mapping[str, str] | None = None, names_only: bool = False,
                   earlier: Sequence[SalesLine] | None = None) -> dict[str, Any]:
     """Totals for ``lines``, optionally split by one GROUPS key and set beside ``earlier``."""
     totals = _totals(lines)
@@ -99,6 +99,11 @@ def sales_summary(lines: Sequence[SalesLine], *, group_by: str = "", sort: str =
     else:
         field = "cases_sold" if sort == "cases" else "net_sales"
         order = sorted(groups, key=lambda g: (-groups[g][field], labels[g]))
+    out["groups_total"], out["groups_not_shown"] = len(order), max(len(order) - limit, 0)
+    if names_only:
+        out["groups"] = [[(codes or {}).get(g) or g, labels[g]] if group_by == "product" else labels[g]
+                         for g in order[:limit]]
+        return out
     out["groups"] = []
     for group in order[:limit]:
         row = {"name": labels[group], **_shown(groups[group])}
@@ -108,7 +113,6 @@ def sales_summary(lines: Sequence[SalesLine], *, group_by: str = "", sort: str =
             was = _totals(then.get(group, []))["net_sales"]
             row.update(earlier_net_sales=money(was), change_pct=pct(groups[group]["net_sales"] - was, was))
         out["groups"].append(row)
-    out["groups_total"], out["groups_not_shown"] = len(order), max(len(order) - limit, 0)
     return out
 
 
@@ -163,7 +167,7 @@ def customer_changes(lines: Sequence[SalesLine], today: date, *, limit: int = 15
         sales = money_by[account]
         row = {"customer": names[account], "last_order": days[-1].isoformat(), "days_since_order": silent,
                "usual_days_between_orders": usual, "orders_on_record": len(days)}
-        if silent > limit_days:
+        if silent > min(limit_days, LOST_DAYS):
             if silent > LOST_DAYS:
                 lost.append(row)
             elif _paused_last_year(days, days[-1], today):

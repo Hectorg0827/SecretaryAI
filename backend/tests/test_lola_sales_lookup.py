@@ -118,6 +118,9 @@ async def test_split_and_filter_by_everything_a_person_names():
     assert beer["total"]["net_sales"] == "200.00" and beer["codes_without_sales"] == ["B-GONE"]
     top = await ask(rt, "look_up_sales", **YEAR, group_by="product", limit=1)
     assert top["groups"][0]["code"] == "S-RUM" and top["groups_not_shown"] == 2
+    names = await ask(rt, "look_up_sales", **YEAR, group_by="product", names_only=True, limit=1)
+    assert names["groups"] == [["S-RUM", "Isla Rum"], ["B-LAG", "Costa Lager"], ["N-COL", "Costa Cola"]]
+    assert names["groups_not_shown"] == 0
     compared = await ask(rt, "look_up_sales", **YEAR, compare_start_date="2025-01-01", compare_end_date="2025-12-31")
     assert (compared["earlier_total"]["net_sales"], compared["change_pct"]) == ("200.00", "225.0")
 
@@ -196,6 +199,13 @@ async def test_stopped_lost_seasonal_and_shrinking_customers_are_told_apart():
     assert names == {"stopped_ordering": ["Stopped"], "no_order_in_over_a_year": ["Lost"],
                      "seasonal_pause_not_stopped": ["Beach Bar"], "buying_less": ["Shrinking"]}
     assert found["stopped_ordering"]["customers"][0]["usual_days_between_orders"] == 27
+
+
+@pytest.mark.asyncio
+async def test_a_year_of_silence_counts_even_for_a_rare_buyer():
+    rows = [sale(str(n), (TODAY - timedelta(days=n)).isoformat(), "Rare Buyer", [("1", 1, 200)]) for n in (700, 400)]
+    found = await ask(runtime(Books(Invoice=rows)), "find_customer_order_changes")
+    assert found["no_order_in_over_a_year"]["count"] == 1
 
 
 @pytest.mark.asyncio

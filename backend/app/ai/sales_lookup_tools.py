@@ -35,8 +35,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "them. Use it for every 'how much did we sell/buy', 'top N', 'last order' or 'compare with last year' "
             "question. net_sales = invoices + sales receipts - credits and refunds, before tax. "
             "Product type (beer, wine, spirits, soft drinks, coffee) is not a QuickBooks field: first call with "
-            "group_by='product' and limit 100, decide which products are that type, then call again with their "
-            "'code' values in product_codes and use that total. If a product could belong to two types (a canned "
+            "group_by='product' and names_only=true to get every product as [code, name], decide which are that "
+            "type, then call again with those codes in product_codes and use that total. If groups_not_shown is "
+            "above 0, the list is incomplete: say the type total cannot be given in full. If a product could belong to two types (a canned "
             "cocktail, a wine cooler, a ginger beer), say in one short sentence whether you counted it. Never add "
             "rows up yourself."
         ),
@@ -46,6 +47,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "group_by": {"type": "string", "enum": sorted(lookup.GROUPS)},
             "sort": {"type": "string", "enum": ["net_sales", "cases"]},
             "limit": {"type": "integer", "description": "Rows to return, 1-100, default 25."},
+            "names_only": {"type": "boolean", "description": "List names only, up to 1000 rows."},
             "customer": {"type": "string"}, "product": {"type": "string"}, "brand": {"type": "string"},
             "state": {"type": "string", "description": "Two-letter state of the customer."},
             "sales_rep": {"type": "string"},
@@ -221,9 +223,12 @@ async def _sales(params: Mapping[str, Any], reader: SalesReader, today: date) ->
             out["codes_without_sales"] = missing[:30]
     limit = params.get("limit")
     limit = max(1, min(int(limit), 100)) if isinstance(limit, (int, float)) and not isinstance(limit, bool) else 25
+    names_only = params.get("names_only") is True
+    if names_only:
+        limit = 1000
     out.update(lookup.sales_summary(
         _narrow(lines, params, codes, used), group_by=str(params.get("group_by") or ""),
-        sort=str(params.get("sort") or "net_sales"), limit=limit, codes=codes,
+        sort=str(params.get("sort") or "net_sales"), limit=limit, codes=codes, names_only=names_only,
         earlier=None if earlier is None else _narrow(earlier, params, codes, used)))
     if params.get("group_by") == "rep" and not any(l.rep_key for l in lines):
         out["rep_note"] = "No sale here carries a sales rep name Lion BI could read. Say so; do not rank reps."

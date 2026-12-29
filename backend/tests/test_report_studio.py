@@ -127,3 +127,84 @@ async def test_overview_does_not_construct_provider_without_grant(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await route.overview(Response(), user=USER,db=None)
     assert exc.value.status_code == 403
+
+
+def ar_grant(**patch):
+    fields = ["customer", "open_invoice_balance", "not_due", "overdue_1_30",
+              "overdue_31_60", "overdue_61_90", "overdue_91_plus", "unaged"]
+    return validate_grant(USER, COMPANY, {**ROW, "dataset": "receivables",
+                          "fields": fields, **patch}, "receivables", now=NOW, environment="sandbox")
+
+
+def ar_invoice(ident, days, amount="10.00", customer="allowed", **patch):
+    from types import SimpleNamespace
+    from decimal import Decimal
+    return SimpleNamespace(**{"qb_id": ident, "customer_id": customer, "customer_name": "Allowed",
+                              "date": NOW.date()-timedelta(days=200),
+                              "due_date": NOW.date()-timedelta(days=days) if days is not None else None,
+                              "balance": Decimal(amount), "currency": "USD", **patch})
+
+
+def test_open_invoice_aging_boundaries_scoped_before_aggregation():
+    from app.reporting.engine import receivables_rows, AGING_BUCKETS
+    d = ReportDefinition(dataset="receivables", columns=["customer", "open_invoice_balance", *AGING_BUCKETS])
+    invoices = [ar_invoice(str(i), day) for i, day in enumerate([-1,0,1,30,31,60,61,90,91,None])]
+    invoices.append(ar_invoice("secret", 91, "999999.99", "restricted", customer_name="SECRET"))
+    assert receivables_rows(invoices, d, ar_grant(), NOW.date()) == [
+        ["Allowed", "100.00", "20.00", "20.00", "20.00", "20.00", "10.00", "10.00"]]
+    assert receivables_rows(invoices[-1:], d, ar_grant(), NOW.date()) == []
+
+
+def test_open_invoice_aging_rejects_invalid_source_and_permissions():
+    from app.reporting.engine import receivables_rows
+    d = ReportDefinition(dataset="receivables", columns=["customer","open_invoice_balance"])
+    for source in ([ar_invoice("a",1),ar_invoice("a",2)], [ar_invoice("a",1,currency="EUR")],
+                   [ar_invoice("a",1,amount="1.001")], [ar_invoice("a",1,amount="0")],
+                   [ar_invoice("a",1,date=NOW.date()+timedelta(days=1))],
+                   [ar_invoice("a",1,customer_name="")]):
+        with pytest.raises(ValueError):
+            receivables_rows(source,d,ar_grant(),NOW.date())
+    with pytest.raises(ReportAccessDenied):
+        ar_grant(single_currency_verified=False)
+    with pytest.raises(ReportAccessDenied):
+        receivables_rows([],d,ar_grant(fields=["customer","not_due"]),NOW.date())
+    with pytest.raises(ValidationError):
+        ReportDefinition(dataset="receivables",columns=["open_invoice_balance"])
+    with pytest.raises(ValidationError):
+        ReportDefinition(dataset="receivables",columns=["customer","not_due"],start=NOW.date())
+
+
+def test_open_invoice_aging_export_basis():
+    from app.reporting.exports import pdf_html
+    from app.reporting.engine import envelope
+    d = ReportDefinition(dataset="receivables",columns=["customer","open_invoice_balance"])
+    result = envelope(d,ar_grant(),[["Allowed","10.00"]])
+    result["aging_date"] = NOW.date().isoformat()
+    assert "not-ledger-ar" in export_report(result,"csv")["filename"]
+    assert "not ledger AR" in pdf_html(result)
+    file = export_report(result,"xlsx")
+    book = load_workbook(BytesIO(base64.b64decode(file["content_base64"])))
+    assert ["basis", "open_invoices_only_not_ledger_ar"] in [list(r) for r in book["Source"].values]
+
+
+@pytest.mark.asyncio
+async def test_receivables_execute_rechecks_grant_after_read(monkeypatch):
+    from fastapi import HTTPException
+    from app.api import report_studio as route
+    class Source:
+        async def get_open_invoice_summaries(self):
+            return [ar_invoice("a",1)]
+    async def check(_user):
+        return None
+    async def load(*_args):
+        return ar_grant()
+    async def revoked(*_args):
+        raise HTTPException(403,"Revoked")
+    monkeypatch.setattr(route,"_check",check)
+    monkeypatch.setattr(route,"_grant",load)
+    monkeypatch.setattr(route,"_adapter",lambda *_: Source())
+    monkeypatch.setattr(route,"_recheck",revoked)
+    d = ReportDefinition(dataset="receivables",columns=["customer","open_invoice_balance"])
+    with pytest.raises(HTTPException) as exc:
+        await route._execute(None, USER, d)
+    assert exc.value.status_code == 403

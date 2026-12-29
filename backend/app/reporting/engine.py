@@ -17,7 +17,7 @@ MAX_ROWS = 5000
 
 class ReportDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    dataset: Literal["sales", "inventory", "customers"]
+    dataset: Literal["sales", "inventory", "customers", "receivables"]
     columns: list[str] = Field(min_length=1, max_length=8)
     group_by: str | None = None
     start: date | None = None
@@ -36,6 +36,8 @@ class ReportDefinition(BaseModel):
             validate_period(self.start, self.end, today=date.today())
         elif self.group_by is not None or self.start is not None or self.end is not None:
             raise ValueError("Snapshot datasets do not support a historical period or grouping")
+        if self.dataset == "receivables" and ("customer" not in self.columns or len(self.columns) < 2):
+            raise ValueError("Select customer and at least one open invoice measure")
         return self
 
 
@@ -124,8 +126,62 @@ def snapshot_rows(source: list, definition: ReportDefinition, grant: ReportGrant
     return rows
 
 
+AGING_BUCKETS = ("not_due", "overdue_1_30", "overdue_31_60", "overdue_61_90", "overdue_91_plus", "unaged")
+
+
+def receivables_rows(source: list, definition: ReportDefinition, grant: ReportGrant, as_of: date) -> list[list]:
+    """Current open invoices only, not ledger AR. Scope before sums or labels."""
+    allow(definition, grant)
+    if definition.dataset != "receivables" or not grant.currency or not isinstance(source, list):
+        raise ValueError("Invalid invoice source")
+    seen: set[str] = set()
+    groups: dict[str, dict] = {}
+    for invoice in source:
+        customer = getattr(invoice, "customer_id", None)
+        if not isinstance(customer, str) or not customer.strip():
+            raise ValueError("Source customer identity unavailable")
+        if not grant.permits_id(customer):
+            continue
+        ident = getattr(invoice, "qb_id", None)
+        name = getattr(invoice, "customer_name", None)
+        balance = getattr(invoice, "balance", None)
+        currency = getattr(invoice, "currency", None)
+        issued = getattr(invoice, "date", None)
+        due = getattr(invoice, "due_date", None)
+        if (not isinstance(ident, str) or not ident.strip() or ident in seen
+                or not isinstance(name, str) or not name.strip()
+                or not isinstance(balance, Decimal) or not balance.is_finite()
+                or balance <= 0 or balance > Decimal("1000000000000000")
+                or (currency is not None and currency != grant.currency)
+                or type(issued) is not date or issued > as_of
+                or (due is not None and type(due) is not date)):
+            raise ValueError("Invalid open invoice facts")
+        cents = balance * 100
+        if cents != cents.to_integral_value():
+            raise ValueError("Unsupported amount precision")
+        seen.add(ident)
+        row = groups.setdefault(customer, {"customer": name, "open_invoice_balance": 0,
+                                            **dict.fromkeys(AGING_BUCKETS, 0)})
+        if row["customer"] != name:
+            raise ValueError("Inconsistent customer label")
+        if due is None:
+            bucket = "unaged"
+        else:
+            days = (as_of - due).days
+            bucket = ("not_due" if days <= 0 else "overdue_1_30" if days <= 30
+                      else "overdue_31_60" if days <= 60 else "overdue_61_90" if days <= 90
+                      else "overdue_91_plus")
+        row["open_invoice_balance"] += int(cents)
+        row[bucket] += int(cents)
+        if len(groups) > MAX_ROWS:
+            raise ValueError("Too many customer groups")
+    return [[row[k] if k == "customer" else _amount(row[k]) for k in definition.columns]
+            for row in sorted(groups.values(), key=lambda r: r["customer"].casefold())]
+
+
 def envelope(definition: ReportDefinition, grant: ReportGrant, rows: list[list]) -> dict:
     return {"columns": definition.columns, "rows": rows, "source": "quickbooks_online",
             "as_of": datetime.now(timezone.utc).isoformat(), "currency": grant.currency,
             "accounting_reconciled": False, "scope": grant.scope,
+            "basis": "open_invoices_only_not_ledger_ar" if definition.dataset == "receivables" else None,
             "start": definition.start, "end": definition.end}

@@ -19,7 +19,7 @@ from app.auth.rbac import get_current_user
 from app.config import get_settings
 from app.middleware.active_session_boundary import _session_check
 from app.reporting.access import DATASETS, ReportAccessDenied, ReportGrant, assert_unchanged, load_grant
-from app.reporting.engine import ReportDefinition, allow, envelope, sales_rows, snapshot_rows
+from app.reporting.engine import ReportDefinition, allow, envelope, sales_rows, snapshot_rows, receivables_rows
 from app.reporting.exports import export_report, export_pdf
 from app.reporting.overview import confirmed_target, overview_values, periods
 from app.intelligence.sales_report import build_sales_facts, prior_period
@@ -131,6 +131,10 @@ async def _execute(db, user, definition):
         if definition.dataset == "sales":
             data = await _sales_facts(adapter, grant, (definition.start, definition.end))
             rows = await run_in_threadpool(sales_rows, data, definition, grant)
+        elif definition.dataset == "receivables":
+            as_of = datetime.now(timezone.utc).date()
+            source = await adapter.get_open_invoice_summaries()
+            rows = await run_in_threadpool(receivables_rows, source, definition, grant, as_of)
         else:
             source = await (adapter.get_inventory_qb() if definition.dataset == "inventory" else adapter.get_all_customers())
             rows = await run_in_threadpool(snapshot_rows, source, definition, grant)
@@ -140,7 +144,10 @@ async def _execute(db, user, definition):
         log.warning("Report source unavailable (%s)", type(exc).__name__)
         raise HTTPException(503, "Complete verified report data unavailable") from None
     await _recheck(db, user, grant)
-    return envelope(definition, grant, rows), grant
+    result = envelope(definition, grant, rows)
+    if definition.dataset == "receivables":
+        result["aging_date"] = as_of.isoformat()
+    return result, grant
 
 
 @router.get("/catalog")
@@ -155,6 +162,8 @@ async def catalog(response: Response, user=Depends(get_current_user), db=Depends
             if exc.status_code == 403:
                 continue
             raise
+        if dataset == "receivables" and ("customer" not in g.fields or len(g.fields) < 2):
+            continue
         datasets.append({"dataset": dataset, "fields": sorted(g.fields), "scope": g.scope})
     return {"datasets": datasets}
 

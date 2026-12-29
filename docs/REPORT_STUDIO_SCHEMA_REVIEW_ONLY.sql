@@ -6,7 +6,7 @@ CREATE TABLE public.report_source_grants (
   company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
   user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   lion_role text NOT NULL,
-  dataset text NOT NULL CHECK (dataset IN ('sales','inventory','customers')),
+  dataset text NOT NULL CHECK (dataset IN ('sales','inventory','customers','receivables')),
   provider text NOT NULL CHECK (provider = 'qbo'),
   provider_environment text NOT NULL CHECK (provider_environment IN ('sandbox','production')),
   provider_identity text NOT NULL,

@@ -91,7 +91,7 @@ class ReportHTTP(TestCase):
         for company in (A, B):
             self.tables["companies"].append(dict(id=company, qb_type="online", qb_connection_status="connected",
                 qbo_realm_id="realm-"+company, qbo_connected_at=self.stamp))
-        self.settings = SimpleNamespace(intuit_environment="sandbox", secretaryai_deployment_env="staging",
+        self.settings = SimpleNamespace(secret_key=uuid4().hex, intuit_environment="sandbox", secretaryai_deployment_env="staging",
             secretaryai_report_only_acceptance_enabled=False, secretaryai_report_cutover_company_ids=A+","+B)
         for module in (dept, finance, sessions, route, __import__("app.config", fromlist=["get_settings"])):
             self.replace(module, "get_settings", lambda: self.settings)
@@ -197,6 +197,10 @@ class ReportHTTP(TestCase):
         data = self.client.post(ROOT+"/preview", headers=worker.headers,
             json=dict(dataset="inventory", columns=["name","quantity_on_hand"]))
         self.assertEqual(data.json()["rows"], [["Crate","12"]])
+        access = self.client.post(ROOT+"/access-status", headers=worker.headers, json={"dataset":"inventory"})
+        self.assertEqual(access.json(), data.json()["access"])
+        self.assertEqual(self.client.post(ROOT+"/access-status", headers=worker.headers,
+                                          json={"dataset":"sales"}).status_code, 403)
         for user in (worker, self.session("owner")):
             for method, path in [("GET","/api/dashboard/summary"),("POST","/api/chat/message"),
                                  ("GET","/api/insights/sales-report"),("GET","/api/finance/workspace")]:
@@ -379,3 +383,46 @@ class ReportHTTP(TestCase):
                     self.assertNotIn("content_base64", download.text)
         currency = ""
         self.assertEqual(self.preview(user).status_code, 503)
+
+    def test_display_checks_track_scope_without_reading_quickbooks(self):
+        user = self.session()
+        grant = self.grant(user, fields=["product", "net_sales", "customer"])
+        overview = self.client.get(ROOT+"/overview", headers=user.headers).json()
+        self.assertEqual(overview["as_of_date"], self.day)
+        self.assertEqual(overview["sales_dimension"], "customer")
+        access = overview["access"]
+        self.assertEqual(set(access), {"revision", "dataset", "ttl_ms"})
+        self.assertEqual(access["ttl_ms"], 40000)
+        self.assertEqual(self.preview(user).json()["access"], access)
+        self.reads.clear()
+
+        def status(**extra):
+            return self.client.post(ROOT+"/access-status", headers=user.headers,
+                                    json={"dataset": "sales", **extra})
+
+        grant["fields"].reverse()
+        fresh = status()
+        self.assertEqual(fresh.headers["cache-control"], "no-store")
+        self.assertEqual(fresh.json(), access)
+        self.assertEqual(status(company_id=B).status_code, 422)
+        self.assertEqual(status(dataset="unsupported").status_code, 403)
+        grant["entity_ids"] = ["c2"]
+        self.assertNotEqual(status().json()["revision"], access["revision"])
+        grant.update(entity_ids=["c1"], fields=["net_sales"])
+        self.assertNotEqual(status().json()["revision"], access["revision"])
+        grant.update(expires_at=(datetime.now(timezone.utc)+timedelta(seconds=10)).isoformat())
+        self.assertTrue(0 < status().json()["ttl_ms"] <= 10000)
+        grant.update(revoked_at=self.stamp)
+        self.assertEqual(status().status_code, 403)
+        grant.update(revoked_at=None)
+        self.revoked.add(user.jti)
+        self.assertEqual(status().status_code, 401)
+        self.assertFalse(self.reads)
+
+    def test_summary_only_grant_cannot_open_customer_details(self):
+        user = self.session()
+        self.grant(user, fields=["net_sales"])
+        response = self.client.get(ROOT+"/overview", headers=user.headers).json()
+        self.assertIsNone(response["sales_dimension"])
+        self.assertIsNone(response["prior_ytd"])
+        self.assertEqual(self.preview(user).status_code, 403)

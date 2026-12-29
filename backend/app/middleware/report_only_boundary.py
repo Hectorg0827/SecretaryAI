@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse
 _EXACT = frozenset({
     ("GET", "/api/report-studio/catalog"),
     ("GET", "/api/report-studio/overview"),
+    ("POST", "/api/report-studio/access-status"),
     ("POST", "/api/report-studio/preview"),
     ("POST", "/api/report-studio/export"),
     ("GET", "/api/report-studio/saved"),

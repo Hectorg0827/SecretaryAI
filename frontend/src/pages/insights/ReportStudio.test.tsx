@@ -30,6 +30,7 @@ afterEach(() => {
   router.dispose();
   host.remove();
   localStorage.removeItem('secretary_token');
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
@@ -109,4 +110,19 @@ it.each([['CSV', 'csv'], ['Excel', 'xlsx'], ['PDF', 'pdf']])('suppresses late %s
   await act(async () => { resolve({ filename: 'fixture.' + format, mime: 'application/octet-stream', content_base64: 'YWJj' }); });
   expect(click).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain('Download requested');
+});
+
+it('removes a visible preview when the access recheck fails', async () => {
+  vi.useFakeTimers();
+  await openPage(link(definition));
+  api.post.mockResolvedValueOnce({
+    columns: ['customer','net_sales'], rows: [['Private customer','100.00']],
+    access: { dataset: 'sales', revision: 'a'.repeat(64), ttl_ms: 40000 },
+  }).mockRejectedValueOnce(new Error('Verification unavailable'));
+  await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Run report')!.click(); });
+  expect(host.textContent).toContain('Private customer');
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(api.post).toHaveBeenLastCalledWith('/api/report-studio/access-status', { dataset: 'sales' });
+  expect(host.textContent).not.toContain('Private customer');
+  expect(host.textContent).toContain('Access changed');
 });

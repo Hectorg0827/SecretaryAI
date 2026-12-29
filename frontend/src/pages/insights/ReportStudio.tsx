@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { tl, useT } from '../../lib/i18n';
+import { checkedAccess, useReportAccess, type DisplayAccess, type ReportAccess } from './useReportAccess';
 import { presetRange } from './salesReport';
 type Dataset = 'sales' | 'inventory' | 'customers' | 'receivables' | 'payables' | 'profitability' | 'inventory_movement' | 'inventory_valuation';
 type Definition = { dataset: Dataset; columns: string[]; group_by: string | null; start: string | null; end: string | null; chart: 'table' | 'bar' };
 type Catalog = { dataset: Dataset; fields: string[]; scope: string };
 type Saved = { id: string; name: string; definition: Definition };
-type Result = { columns: string[]; rows: (string | number | null)[][]; source: string; as_of: string; currency: string | null; accounting_reconciled: boolean; scope: string; basis?: string; aging_date?: string; start?: string; end?: string };
+type Result = { access: DisplayAccess; columns: string[]; rows: (string | number | null)[][]; source: string; as_of: string; currency: string | null; accounting_reconciled: boolean; scope: string; basis?: string; aging_date?: string; start?: string; end?: string };
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
 const dimensions = ['customer','product','brand','rep'];
 const measures = ['net_sales','prior_sales','change','orders','prior_orders'];
@@ -129,6 +130,11 @@ function StudioEditor({ template }: { template: string | null }) {
     const timer=window.setTimeout(()=>{generation.current++;setResult(null);setMessage(tl('Preview expired. Run the report again to verify current permissions.','La vista previa venció. Ejecuta el informe para verificar permisos actuales.'));},120000);
     return ()=>window.clearTimeout(timer);
   },[result]);
+  useReportAccess(result?.access, () => {
+    generation.current++;
+    setResult(null);
+    setMessage(tl('Access changed or could not be verified. Run the report again.', 'El acceso cambió o no se pudo verificar. Vuelve a ejecutar el informe.'));
+  });
   const change = (next: Definition) => { generation.current++; setDraft(next); setResult(null); setMessage(''); };
   const c = catalog.find(x => x.dataset === draft?.dataset);
   const valid = validated(draft,catalog);
@@ -139,8 +145,11 @@ function StudioEditor({ template }: { template: string | null }) {
     setBusy(true); setMessage(''); setResult(null);
     try {
       if (kind === 'preview') {
-        const r = await api.post<Result>('/api/report-studio/preview',valid);
-        if (active() && ticket === generation.current) setResult(r);
+        const sent = Date.now();
+        const r = await api.post<Omit<Result, 'access'> & { access: ReportAccess }>('/api/report-studio/preview',valid);
+        if (active() && ticket === generation.current) {
+          setResult({ ...r, access: checkedAccess(r.access, valid.dataset, sent) });
+        }
       } else {
         const f = await api.post<{filename:string;mime:string;content_base64:string}>('/api/report-studio/export',{definition:valid,format:kind});
         if (!active() || ticket !== generation.current) return;

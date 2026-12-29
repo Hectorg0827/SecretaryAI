@@ -5,7 +5,10 @@ Saved report definitions contain no records or credentials.
 """
 from __future__ import annotations
 
+import hmac
+import json
 import logging
+from dataclasses import fields
 from datetime import date, datetime, timezone, timedelta
 from typing import Literal
 from uuid import UUID
@@ -41,6 +44,11 @@ class ExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     definition: ReportDefinition
     format: Literal["csv", "xlsx", "pdf"]
+
+
+class AccessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dataset: str = Field(min_length=1, max_length=32)
 
 
 def _deny():
@@ -183,6 +191,39 @@ async def _execute(db, user, definition):
     return result, grant
 
 
+def _display_access(grant: ReportGrant) -> dict:
+    """Opaque comparison value only. Never accepted as authorization or a session."""
+    # Include the entire verified grant, including entity restrictions and the
+    # connection generation. Sorting makes it stable across worker processes.
+    values = {}
+    for field in fields(grant):
+        value = getattr(grant, field.name)
+        if isinstance(value, frozenset):
+            value = sorted(value)
+        if isinstance(value, datetime):
+            value = value.isoformat()
+        values[field.name] = value
+    payload = json.dumps(values, separators=(",", ":"), sort_keys=True).encode()
+    stamp = hmac.digest(get_settings().secret_key.encode(), b"report-display-v1:" + payload, "sha256")
+    remaining = grant.expires_at - datetime.now(timezone.utc)
+    ttl_ms = min(40_000, remaining // timedelta(milliseconds=1))
+    if ttl_ms <= 0:
+        raise _deny()
+    return {"dataset": grant.dataset, "revision": stamp.hex(), "ttl_ms": ttl_ms}
+
+
+@router.post("/access-status")
+async def access_status(body: AccessRequest, response: Response,
+                        user=Depends(get_current_user), db=Depends(get_db)):
+    """Revalidate an open view without querying financial records again."""
+    response.headers["Cache-Control"] = "no-store"
+    if body.dataset not in DATASETS:
+        raise _deny()
+    await _check(user)
+    grant = await _grant(db, user, body.dataset)
+    return _display_access(grant)
+
+
 @router.get("/catalog")
 async def catalog(response: Response, user=Depends(get_current_user), db=Depends(get_db)):
     response.headers["Cache-Control"] = "no-store"
@@ -258,7 +299,12 @@ async def overview(response: Response, user=Depends(get_current_user), db=Depend
         log.warning("Report overview source unavailable (%s)", type(exc).__name__)
         raise HTTPException(503, "Complete verified report data unavailable") from None
     await _recheck(db, user, grant)
-    return {**values, "scope": grant.scope, "currency": grant.currency, "source": "quickbooks_online",
+    # Only offer drill-downs for an authorized dimension. The destination
+    # revalidates its definition against the recipient's current permissions.
+    group = next((d for d in ("customer", "product", "brand", "rep")
+                  if d in grant.fields and (d != "rep" or data.get("rep_field") == "configured")), None)
+    return {**values, "access": _display_access(grant), "as_of_date": today.isoformat(),
+            "sales_dimension": group, "scope": grant.scope, "currency": grant.currency, "source": "quickbooks_online",
             "as_of": datetime.now(timezone.utc).isoformat(), "accounting_reconciled": False}
 
 
@@ -266,8 +312,8 @@ async def overview(response: Response, user=Depends(get_current_user), db=Depend
 async def preview(definition: ReportDefinition, response: Response,
                   user=Depends(get_current_user), db=Depends(get_db)):
     response.headers["Cache-Control"] = "no-store"
-    result, _ = await _execute(db, user, definition)
-    return result
+    result, grant = await _execute(db, user, definition)
+    return {**result, "access": _display_access(grant)}
 
 
 @router.post("/export")

@@ -369,6 +369,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     "total_qty": i.get("total_qty", 0),
                     "stock_status": _qty_to_status(i),
                     "weeks_remaining": _weeks_remaining(i),
+                    "reorder_point": i.get("reorder_point"),
                 }
                 for i in items
             ]
@@ -490,6 +491,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                                 "total_qty": i.get("total_qty", 0),
                                 "stock_status": _qty_to_status(i),
                                 "weeks_remaining": _weeks_remaining(i),
+                                "reorder_point": i.get("reorder_point"),
                             }
                             for i in items
                         ]

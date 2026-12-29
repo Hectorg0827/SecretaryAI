@@ -69,3 +69,20 @@ def test_lola_is_told_to_look_up_and_answer_briefly():
     prompt = build_secretary_prompt({"company_name": "Test"}, WholesaleDistributionModule())
     assert "Reading never needs permission" in prompt
     assert "Never pad a list or table with empty rows" in prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intent", ["inventory_check", "general_question"])
+async def test_reorder_points_reach_lola_on_the_first_read(intent):
+    from app.api.chat import _fetch_data_for_intent
+
+    reader = CompleteReader()
+    reader.inventory = [_item(28, 78), _item(9, None)]
+    rows = (await _fetch_data_for_intent(intent, "What is low?", reader))["inventory"]
+    assert [(r["stock_status"], r["reorder_point"]) for r in rows] == [("low", 78), ("unassessed", None)]
+    assert "set on 1 of these 2" in summarize_inventory(rows)
+
+
+def test_a_missing_field_is_never_reported_as_no_reorder_point():
+    text = summarize_inventory([{"product_name": "X", "total_qty": 5, "stock_status": "low"}])
+    assert "reorder point" not in text

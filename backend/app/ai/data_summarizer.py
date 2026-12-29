@@ -47,19 +47,22 @@ def summarize_inventory(inventory_rows: list[dict], industry_module=None) -> str
     from app.intelligence.inventory_monitor import at_or_below_reorder_point
 
     def point_note(item: dict) -> str:
-        point = item.get("reorder_point")
+        if "reorder_point" not in item:
+            return ""  # not supplied is not the same as not set
+        point = item["reorder_point"]
         if not point:
             return "; no reorder point set in QuickBooks"
         reached = at_or_below_reorder_point(item.get("total_qty"), point)
-        return f"; QuickBooks reorder point {point:g} ({'REACHED' if reached else 'not reached'})"
+        return f"; QuickBooks reorder point {float(point):,.10g} ({'REACHED' if reached else 'not reached'})"
 
     lines = ["Current inventory levels:"]
     with_point = [i for i in inventory_rows if i.get("reorder_point")]
     reached = [i for i in with_point if at_or_below_reorder_point(i.get("total_qty"), i.get("reorder_point"))]
-    lines.append(
-        f"  QuickBooks reorder points: set on {len(with_point)} of these {len(inventory_rows)} product(s); "
-        f"{len(reached)} at or below their reorder point."
-    )
+    if any("reorder_point" in i for i in inventory_rows):
+        lines.append(
+            f"  QuickBooks reorder points: set on {len(with_point)} of these {len(inventory_rows)} product(s); "
+            f"{len(reached)} at or below their reorder point."
+        )
     critical = [i for i in inventory_rows if i.get("stock_status") in ("critical", "out_of_stock")]
     low = [i for i in inventory_rows if i.get("stock_status") == "low"]
     healthy = [i for i in inventory_rows if i.get("stock_status") == "healthy"]

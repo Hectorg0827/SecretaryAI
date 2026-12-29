@@ -220,6 +220,7 @@ def low_margin_sales(lines: Sequence[SalesLine], *, margin_pct: Decimal, numbers
     pairs: dict[tuple[str, str], list[SalesLine]] = defaultdict(list)
     prices: dict[str, list[Decimal]] = defaultdict(list)
     below, no_cost = [], 0
+    discounted = {l.invoice_id for l in lines if l.is_order and l.item_id == OTHER_ITEM_ID and l.revenue < 0}
     for line in lines:
         if not line.is_order or line.item_id == OTHER_ITEM_ID or not line.qty or line.qty <= 0:
             continue
@@ -252,7 +253,10 @@ def low_margin_sales(lines: Sequence[SalesLine], *, margin_pct: Decimal, numbers
             "price": money(l.revenue / l.qty), "purchase_cost": money(l.cost / l.qty),
             "loss": money(l.cost - l.revenue)} for l in below[:limit]],
         "below_cost_total": len(below), "lines_without_a_cost": no_cost,
-        "basis": "Cost is today's QuickBooks purchase cost, before freight, duty and excise tax.",
+        "invoices_with_a_discount_not_counted": len(discounted),
+        "basis": ("Cost is today's QuickBooks purchase cost, before freight, duty and excise tax. Prices are the "
+                  "product lines: a discount on the whole invoice is not spread over them, so if any invoice has "
+                  "one, say real margins there are lower and this list may be incomplete."),
     }
 
 
@@ -327,5 +331,6 @@ def open_supplier_orders(orders: Iterable[Mapping[str, Any]], bills: Optional[It
         "billed_above_order_price": price_changes,
         "bills_checked": free is not None,
         "basis": ("Open QuickBooks purchase orders. 'Probably arrived' means a later bill from that supplier covers "
-                  "the same products and quantities; ask the user to confirm and close the order."),
+                  "the same products and quantities; ask the user to confirm and close the order. Prices are compared "
+                  "only for those fully billed orders, so say part deliveries were not checked for overcharges."),
     }

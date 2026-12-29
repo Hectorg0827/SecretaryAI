@@ -223,6 +223,10 @@ async def test_almost_no_margin_and_below_cost_sales():
     assert [(r["customer"], r["product"]) for r in found["low_margin"]] == [
         ("Bodega Sol", "Costa Cola"), ("Vino Norte", "Isla Rum")]
     assert [(r["invoice"], r["loss"]) for r in found["below_cost_lines"]] == [("13433", "240.00")]
+    assert found["invoices_with_a_discount_not_counted"] == 0
+    discounted = {**sale("2", "2026-12-03", "Bodega Sol", [("1", 1, 110)]), "TotalAmt": 90}
+    found = await ask(runtime(Books(Invoice=[discounted])), "find_low_margin_sales")
+    assert found["invoices_with_a_discount_not_counted"] == 1 and "may be incomplete" in found["basis"]
 
 
 @pytest.mark.asyncio

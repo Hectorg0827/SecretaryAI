@@ -12,12 +12,13 @@ from app.intelligence.sales_report import validate_period
 
 DIMENSIONS = {"customer", "product", "brand", "rep"}
 METRICS = {"net_sales", "prior_sales", "change", "orders", "prior_orders"}
+PROFIT_METRICS = {"product_line_sales", "estimated_cost", "estimated_profit", "estimated_margin_pct", "uncosted_lines"}
 MAX_ROWS = 5000
 
 
 class ReportDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    dataset: Literal["sales", "inventory", "customers", "receivables", "payables"]
+    dataset: Literal["sales", "inventory", "customers", "receivables", "payables", "profitability"]
     columns: list[str] = Field(min_length=1, max_length=8)
     group_by: str | None = None
     start: date | None = None
@@ -34,6 +35,13 @@ class ReportDefinition(BaseModel):
             if not set(self.columns) & METRICS or self.start is None or self.end is None:
                 raise ValueError("Sales measures and dates required")
             validate_period(self.start, self.end, today=date.today())
+        elif self.dataset == "profitability":
+            if (self.group_by not in DIMENSIONS or self.group_by not in self.columns
+                    or not set(self.columns) & PROFIT_METRICS
+                    or not set(self.columns) - {self.group_by} <= PROFIT_METRICS
+                    or self.start is None or self.end is None):
+                raise ValueError("Select one profitability dimension, measures and dates")
+            validate_period(self.start, self.end, today=date.today())
         elif self.group_by is not None or self.start is not None or self.end is not None:
             raise ValueError("Snapshot datasets do not support a historical period or grouping")
         if self.dataset == "receivables" and ("customer" not in self.columns or len(self.columns) < 2):
@@ -45,6 +53,8 @@ class ReportDefinition(BaseModel):
 
 def allow(definition: ReportDefinition, grant: ReportGrant) -> None:
     if definition.dataset != grant.dataset or not grant.permits(set(definition.columns)):
+        raise ReportAccessDenied()
+    if set(definition.columns) & {"estimated_profit", "estimated_margin_pct"} and not grant.permits({"product_line_sales", "estimated_cost", "estimated_profit"}):
         raise ReportAccessDenied()
     # Derived change reveals both underlying measures. Require both explicitly.
     if "change" in definition.columns and not grant.permits({"net_sales", "prior_sales", "change"}):
@@ -203,5 +213,6 @@ def envelope(definition: ReportDefinition, grant: ReportGrant, rows: list[list])
             "as_of": datetime.now(timezone.utc).isoformat(), "currency": grant.currency,
             "accounting_reconciled": False, "scope": grant.scope,
             "basis": {"receivables": "open_invoices_only_not_ledger_ar",
-                      "payables": "open_bills_only_not_ledger_ap"}.get(definition.dataset),
+                      "payables": "open_bills_only_not_ledger_ap",
+                      "profitability": "product_lines_current_purchase_cost_estimate"}.get(definition.dataset),
             "start": definition.start, "end": definition.end}

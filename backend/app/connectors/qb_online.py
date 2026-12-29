@@ -977,6 +977,28 @@ class QBOnlineAdapter(QuickBooksAdapter):
             })
         return result
 
+    async def get_profitability_inputs_read_only(self, start: date, end: date) -> dict:
+        """Strict bounded current-period raw QBO inputs, for server-side estimates only."""
+        from app.intelligence.sales_report import validate_period
+        validate_period(start, end, today=date.today())
+        where = f"TxnDate >= '{start.isoformat()}' AND TxnDate <= '{end.isoformat()}'"
+        documents = {}
+        for kind in ("Invoice", "SalesReceipt", "CreditMemo", "RefundReceipt"):
+            documents[kind] = await self._query_all(kind, where, record_limit=20000)
+        catalog = await self._query_all("Item", record_limit=20000)
+        items = {}
+        for item in catalog:
+            ident = item.get("Id")
+            if not isinstance(ident, str) or not ident.strip() or ident in items:
+                raise ValueError("Invalid profitability item identity")
+            items[ident] = {"name": item.get("Name"), "brand": item_brand_hint(item),
+                            "type": item.get("Type"), "cost": item.get("PurchaseCost")}
+        try:
+            rep_field = await self.get_sales_rep_field_status()
+        except Exception:
+            rep_field = "unknown"
+        return {"documents": documents, "items": items, "rep_field": rep_field}
+
     async def get_item_costs_read_only(self) -> dict[str, dict]:
         """Item name/SKU/brand hint and current PurchaseCost (None when unset)."""
         raw = await self._query_all("Item", record_limit=20000)

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { tl, useT } from '../../lib/i18n';
 import { presetRange } from './salesReport';
-type Dataset = 'sales' | 'inventory' | 'customers' | 'receivables' | 'payables';
+type Dataset = 'sales' | 'inventory' | 'customers' | 'receivables' | 'payables' | 'profitability';
 type Definition = { dataset: Dataset; columns: string[]; group_by: string | null; start: string | null; end: string | null; chart: 'table' | 'bar' };
 type Catalog = { dataset: Dataset; fields: string[]; scope: string };
 type Saved = { id: string; name: string; definition: Definition };
@@ -11,18 +11,22 @@ type Result = { columns: string[]; rows: (string | number | null)[][]; source: s
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
 const dimensions = ['customer','product','brand','rep'];
 const measures = ['net_sales','prior_sales','change','orders','prior_orders'];
+const profitMeasures = ['product_line_sales','estimated_cost','estimated_profit','estimated_margin_pct','uncosted_lines'];
+const dated = (dataset: Dataset) => dataset === 'sales' || dataset === 'profitability';
+const usableProfit = (fields: string[]) => profitMeasures.filter(x=>fields.includes(x) && (!['estimated_profit','estimated_margin_pct'].includes(x) || ['product_line_sales','estimated_cost','estimated_profit'].every(y=>fields.includes(y))));
 const aging = ['open_invoice_balance','not_due','overdue_1_30','overdue_31_60','overdue_61_90','overdue_91_plus','unaged'];
 const billAging = ['open_bill_balance',...aging.slice(1)];
-const names: Record<string,string> = { sales:'Sales',inventory:'Inventory',customers:'Customers',receivables:'Open invoice aging',payables:'Open bill aging',vendor:'Supplier',open_bill_balance:'Open bill balance',open_invoice_balance:'Open invoice balance',not_due:'Not due',overdue_1_30:'1–30 days overdue',overdue_31_60:'31–60 days overdue',overdue_61_90:'61–90 days overdue',overdue_91_plus:'91+ days overdue',unaged:'No due date',customer:'Customer',product:'Product',brand:'Brand',rep:'Representative',net_sales:'Net sales',prior_sales:'Prior-year sales',change:'Change',orders:'Orders',prior_orders:'Prior-year orders',name:'Name',sku:'SKU',quantity_on_hand:'Quantity on hand',reorder_point:'Reorder point',state:'State' };
+const names: Record<string,string> = { sales:'Sales',inventory:'Inventory',customers:'Customers',receivables:'Open invoice aging',payables:'Open bill aging',profitability:'Estimated profitability',product_line_sales:'Product-line sales',estimated_cost:'Estimated cost',estimated_profit:'Estimated profit',estimated_margin_pct:'Estimated margin %',uncosted_lines:'Lines without cost',vendor:'Supplier',open_bill_balance:'Open bill balance',open_invoice_balance:'Open invoice balance',not_due:'Not due',overdue_1_30:'1–30 days overdue',overdue_31_60:'31–60 days overdue',overdue_61_90:'61–90 days overdue',overdue_91_plus:'91+ days overdue',unaged:'No due date',customer:'Customer',product:'Product',brand:'Brand',rep:'Representative',net_sales:'Net sales',prior_sales:'Prior-year sales',change:'Change',orders:'Orders',prior_orders:'Prior-year orders',name:'Name',sku:'SKU',quantity_on_hand:'Quantity on hand',reorder_point:'Reorder point',state:'State' };
 const label = (x: string) => names[x] ?? x;
 function defaultDefinition(c: Catalog): Definition {
   const [start,end] = presetRange('mtd');
   const group = dimensions.find(x => c.fields.includes(x)) ?? null;
   const metric = measures.find(x => c.fields.includes(x) && (x !== 'change' || ['net_sales','prior_sales'].every(y => c.fields.includes(y))));
-  return { dataset:c.dataset, columns:c.dataset === 'sales' ? [group,metric].filter((x): x is string => Boolean(x)) : c.dataset === 'receivables' ? ['customer',...aging].filter(x=>c.fields.includes(x)) : c.dataset === 'payables' ? ['vendor',...billAging].filter(x=>c.fields.includes(x)) : c.fields,
-    group_by:c.dataset === 'sales' ? group : null, start:c.dataset === 'sales' ? start : null, end:c.dataset === 'sales' ? end : null, chart:'table' };
+  return { dataset:c.dataset, columns:c.dataset === 'sales' ? [group,metric].filter((x): x is string => Boolean(x)) : c.dataset === 'profitability' ? [group,...usableProfit(c.fields)].filter((x): x is string => Boolean(x)) : c.dataset === 'receivables' ? ['customer',...aging].filter(x=>c.fields.includes(x)) : c.dataset === 'payables' ? ['vendor',...billAging].filter(x=>c.fields.includes(x)) : c.fields,
+    group_by:dated(c.dataset) ? group : null, start:dated(c.dataset) ? start : null, end:dated(c.dataset) ? end : null, chart:'table' };
 }
 function allowedColumns(c: Catalog, group: string | null) {
+  if (c.dataset === 'profitability') return [group,...usableProfit(c.fields)].filter((x): x is string=>Boolean(x));
   return c.dataset === 'sales' ? [group, ...measures.filter(x => c.fields.includes(x) && (x !== 'change' || ['net_sales','prior_sales'].every(y => c.fields.includes(y))))].filter((x): x is string => Boolean(x)) : c.fields;
 }
 function validated(raw: unknown, catalog: Catalog[]): Definition | null {
@@ -32,7 +36,8 @@ function validated(raw: unknown, catalog: Catalog[]): Definition | null {
   if (!c || !Array.isArray(d.columns) || !d.columns.length || !d.columns.every(x => c.fields.includes(x)) || new Set(d.columns).size !== d.columns.length) return null;
   if (!d.columns.every(x => allowedColumns(c,d.group_by).includes(x))) return null;
   if (d.dataset === 'sales' && (!d.group_by || !dimensions.includes(d.group_by) || !d.columns.includes(d.group_by) || !d.columns.some(x => measures.includes(x)) || !d.start || !d.end || d.start > d.end)) return null;
-  if (d.dataset !== 'sales' && (d.group_by !== null || d.start !== null || d.end !== null)) return null;
+  if (d.dataset === 'profitability' && (!d.group_by || !dimensions.includes(d.group_by) || !d.columns.includes(d.group_by) || !d.columns.some(x=>usableProfit(c.fields).includes(x)) || !d.start || !d.end || d.start > d.end)) return null;
+  if (!dated(d.dataset) && (d.group_by !== null || d.start !== null || d.end !== null)) return null;
   if (d.dataset === 'receivables' && (!d.columns.includes('customer') || !d.columns.some(x=>aging.includes(x)))) return null;
   if (d.dataset === 'payables' && (!d.columns.includes('vendor') || !d.columns.some(x=>billAging.includes(x)))) return null;
   return { dataset:d.dataset, columns:d.columns, group_by:d.group_by, start:d.start, end:d.end, chart:d.chart === 'bar' ? 'bar' : 'table' };
@@ -112,8 +117,8 @@ export function ReportStudio() {
     finally { if (mounted.current) setBusy(false); }
   };
   const link = valid ? new URL('/insights/report-studio?template='+encodeURIComponent(JSON.stringify(valid)),window.location.origin).toString() : '';
-  const metric = result?.columns.findIndex(x=>measures.includes(x) || aging.includes(x) || billAging.includes(x) || x === 'quantity_on_hand') ?? -1;
-  const bars = result && metric >= 0 ? result.rows.slice(0,12).map(row=>({label:String(row[Math.max(0,result.columns.indexOf(draft?.dataset==='payables'?'vendor':'customer'))]??''),value:Number(row[metric])})).filter(r=>Number.isFinite(r.value)) : [];
+  const metric = result?.columns.findIndex(x=>measures.includes(x) || profitMeasures.includes(x) || aging.includes(x) || billAging.includes(x) || x === 'quantity_on_hand') ?? -1;
+  const bars = result && metric >= 0 ? result.rows.filter(row=>row[metric]!==null).slice(0,12).map(row=>({label:String(row[Math.max(0,result.columns.indexOf(draft?.group_by ?? (draft?.dataset==='payables'?'vendor':'customer')))]??''),value:Number(row[metric])})).filter(r=>Number.isFinite(r.value)) : [];
   const max = Math.max(1,...bars.map(x=>Math.abs(x.value)));
   return <main className="mx-auto max-w-screen-xl space-y-4 p-4 sm:p-6">
     <header><Link to="/insights/secure-overview" className="mr-3 text-sm text-blue-700">{tl('Verified overview', 'Resumen verificado')}</Link><Link to="/insights" className="text-sm text-blue-700">{tl('← Command center','← Centro de control')}</Link><h1 className="mt-2 text-2xl font-semibold text-slate-900">{tl('Report Studio','Estudio de informes')}</h1></header>
@@ -127,13 +132,14 @@ export function ReportStudio() {
           <label className="grid gap-1 text-sm">{tl('Dataset','Datos')}<select className={control} value={draft.dataset} onChange={e=>{ const selected=catalog.find(x=>x.dataset===e.target.value); if(selected){setId(null);setName('');change(defaultDefinition(selected));} }}>{catalog.map(x=><option key={x.dataset} value={x.dataset}>{label(x.dataset)}</option>)}</select></label>
           <label className="grid gap-1 text-sm">{tl('Report name','Nombre')}<input className={control} maxLength={100} value={name} onChange={e=>setName(e.target.value)} /></label>
         </div>
-        {draft.dataset==='sales' && <div className="grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1 text-sm">{tl('Group by','Agrupar por')}<select className={control} value={draft.group_by??''} onChange={e=>change({...draft,group_by:e.target.value,columns:[e.target.value,...draft.columns.filter(x=>measures.includes(x))]})}>{dimensions.filter(x=>c.fields.includes(x)).map(x=><option key={x} value={x}>{label(x)}</option>)}</select></label>
+        {dated(draft.dataset) && <div className="grid gap-3 sm:grid-cols-3">
+          <label className="grid gap-1 text-sm">{tl('Group by','Agrupar por')}<select className={control} value={draft.group_by??''} onChange={e=>change({...draft,group_by:e.target.value,columns:[e.target.value,...draft.columns.filter(x=>(draft.dataset==='profitability'?profitMeasures:measures).includes(x))]})}>{dimensions.filter(x=>c.fields.includes(x)).map(x=><option key={x} value={x}>{label(x)}</option>)}</select></label>
           <label className="grid gap-1 text-sm">{tl('Start','Inicio')}<input type="date" className={control} value={draft.start??''} onChange={e=>change({...draft,start:e.target.value})}/></label>
           <label className="grid gap-1 text-sm">{tl('End','Fin')}<input type="date" className={control} value={draft.end??''} onChange={e=>change({...draft,end:e.target.value})}/></label>
         </div>}
         {draft.dataset==='receivables' && <p className="text-xs text-slate-600">{tl('Current unpaid invoices only. Excludes unapplied credits and other ledger receivables; missing due dates appear under No due date.','Solo facturas impagas actuales. Excluye créditos no aplicados y otras cuentas por cobrar; sin fecha de vencimiento se indica por separado.')}</p>}
         {draft.dataset==='payables' && <p className="text-xs text-slate-600">{tl('Current unpaid supplier bills only. Excludes unapplied vendor credits and other ledger payables; missing due dates appear separately.','Solo facturas de proveedores impagas. Excluye créditos no aplicados y otras cuentas por pagar; sin fecha de vencimiento se indica por separado.')}</p>}
+        {draft.dataset==='profitability' && <p className="text-xs text-slate-600">{tl('Estimated product-line profit using current purchase cost, not historical COGS. Excludes document discounts, freight and other adjustments. Credits assume a cost reversal for observed quantities. Missing cost or quantity leaves estimates blank.','Utilidad estimada por línea con costo de compra actual, no costo histórico. Excluye descuentos generales, flete y otros ajustes. Los créditos asumen reversión de costo según cantidad observada. Sin costo o cantidad no hay estimación.')}</p>}
         <div><h3 className="mb-2 text-sm font-medium">{tl('Columns','Columnas')}</h3><div className="flex flex-wrap gap-3">{allowedColumns(c,draft.group_by).map(x=><label key={x} className="inline-flex items-center gap-1 text-sm"><input type="checkbox" disabled={x===draft.group_by || (draft.dataset==='receivables' && x==='customer') || (draft.dataset==='payables' && x==='vendor')} checked={draft.columns.includes(x)} onChange={e=>change({...draft,columns:e.target.checked?[...draft.columns,x]:draft.columns.filter(y=>y!==x)})}/>{label(x)}</label>)}</div></div>
         <label className="inline-flex items-center gap-2 text-sm">{tl('Display','Vista')}<select className={control} value={draft.chart} onChange={e=>change({...draft,chart:e.target.value as Definition['chart']})}><option value="table">{tl('Table','Tabla')}</option><option value="bar">{tl('Table + chart','Tabla y gráfico')}</option></select></label>
         <div className="flex flex-wrap gap-2">
@@ -151,6 +157,7 @@ export function ReportStudio() {
       <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">{tl('Report results','Resultados')}</h2><span className="text-xs text-slate-600">{result.source} · {result.as_of} · {result.currency??''} · {tl('Not GL-reconciled','Sin conciliación contable')}</span></div>
       {result.basis==='open_invoices_only_not_ledger_ar' && <p className="text-xs text-slate-600">{tl('Open invoices only, not ledger accounts receivable. Aging date:','Solo facturas abiertas, no cuentas por cobrar del libro mayor. Fecha:')} {result.aging_date}</p>}
       {result.basis==='open_bills_only_not_ledger_ap' && <p className="text-xs text-slate-600">{tl('Open bills only, not ledger accounts payable. Aging date:','Solo facturas de proveedores abiertas, no cuentas por pagar del libro mayor. Fecha:')} {result.aging_date}</p>}
+      {result.basis==='product_lines_current_purchase_cost_estimate' && <p className="text-xs text-slate-600">{tl('Estimated using current purchase cost; not ledger COGS. Product lines only.','Estimado con costo de compra actual, no costo contable. Solo líneas de productos.')}</p>}
       {draft?.chart==='bar' && bars.length>0 && <div className="space-y-2">{bars.map((b,i)=><div key={i} className="flex items-center gap-2 text-xs"><span className="w-28 truncate" title={b.label}>{b.label}</span><div className="min-w-0 flex-1 rounded bg-slate-100"><div className={b.value<0?'h-3 rounded bg-red-600':'h-3 rounded bg-blue-700'} style={{width:Math.abs(b.value)/max*100+'%'}} /></div><span className="tabular-nums">{b.value.toLocaleString()}</span></div>)}</div>}
       <div className="max-h-[480px] overflow-auto"><table className="w-full text-sm"><thead className="sticky top-0 bg-slate-50"><tr>{result.columns.map(x=><th key={x} className="p-2 text-left">{label(x)}</th>)}</tr></thead><tbody>{result.rows.map((row,i)=><tr key={i} className="border-t border-slate-100">{row.map((v,j)=><td key={j} className="p-2">{v??'—'}</td>)}</tr>)}</tbody></table>{!result.rows.length && <p className="p-3 text-sm">{tl('No matching records.','No hay registros.')}</p>}</div>
     </section>}

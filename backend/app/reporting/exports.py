@@ -21,7 +21,8 @@ def _numeric(v: str) -> bool:
 
 def _filename(result: dict, kind: str) -> str:
     stem = {"open_invoices_only_not_ledger_ar": "lionbi-open-invoice-aging-not-ledger-ar",
-            "open_bills_only_not_ledger_ap": "lionbi-open-bill-aging-not-ledger-ap"}.get(result.get("basis"), "lionbi-report")
+            "open_bills_only_not_ledger_ap": "lionbi-open-bill-aging-not-ledger-ap",
+            "product_lines_current_purchase_cost_estimate": "lionbi-estimated-product-line-profit-not-ledger"}.get(result.get("basis"), "lionbi-report")
     return stem + "." + kind
 
 
@@ -70,6 +71,8 @@ def pdf_html(result: dict) -> str:
         source += " · Open invoices only, not ledger AR · Aging date: " + safe(result.get("aging_date"))
     if result.get("basis") == "open_bills_only_not_ledger_ap":
         source += " · Open bills only, not ledger AP · Aging date: " + safe(result.get("aging_date"))
+    if result.get("basis") == "product_lines_current_purchase_cost_estimate":
+        source += " · Product lines only; current purchase cost estimate; excludes document adjustments; not ledger COGS"
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'

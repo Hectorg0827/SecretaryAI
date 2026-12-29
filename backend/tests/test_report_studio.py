@@ -315,3 +315,111 @@ def test_payables_export_basis():
     assert "not ledger AP" in pdf_html(result)
     book = load_workbook(BytesIO(base64.b64decode(export_report(result,"xlsx")["content_base64"])))
     assert ("basis","open_bills_only_not_ledger_ap") in list(book["Source"].values)
+
+
+def profit_grant(**patch):
+    return validate_grant(USER, COMPANY, {**ROW,"dataset":"profitability",
+        "fields":["customer","product","brand","rep","product_line_sales","estimated_cost",
+                  "estimated_profit","estimated_margin_pct","uncosted_lines"],
+        "cost_basis_verified":True, **patch}, "profitability", now=NOW, environment="sandbox")
+
+
+def profit_definition(group="customer", columns=None):
+    return ReportDefinition(dataset="profitability",group_by=group,
+        columns=columns or [group,"product_line_sales","estimated_cost","estimated_profit",
+                            "estimated_margin_pct","uncosted_lines"],
+        start=date(2025,1,1),end=date(2025,1,31))
+
+
+def profit_doc(ident, customer="allowed", quantity="2", amount="100.00", **patch):
+    return {"Id":ident,"CustomerRef":{"value":customer,"name":customer},"TxnDate":"2025-01-10",
+            "TotalAmt":amount,"CurrencyRef":{"value":"USD"},"Line":[
+            {"Id":"l1","DetailType":"SalesItemLineDetail","Amount":amount,
+             "SalesItemLineDetail":{"ItemRef":{"value":"p","name":"Product"},"Qty":quantity}}],**patch}
+
+
+def profit_source(*invoices, credits=()):
+    return {"documents":{"Invoice":list(invoices),"CreditMemo":list(credits),"SalesReceipt":[],"RefundReceipt":[]},
+            "items":{"p":{"name":"Product","brand":"Brand","type":"Inventory","cost":"20.00"}},
+            "rep_field":"configured"}
+
+
+def test_profitability_is_scoped_and_exact_with_returns():
+    from app.reporting.profitability import profitability_rows
+    src = profit_source(profit_doc("1"),profit_doc("secret","restricted",amount="999999.00"),
+                        credits=[profit_doc("2",quantity="1",amount="40.00")])
+    assert profitability_rows(src,profit_definition(),profit_grant()) == [
+        ["allowed","60.00","20.00","40.00","66.67",0]]
+    assert profitability_rows(src,profit_definition("brand"),profit_grant()) == [
+        ["Brand","60.00","20.00","40.00","66.67",0]]
+    assert profitability_rows(src,profit_definition("product"),profit_grant()) == [
+        ["Product","60.00","20.00","40.00","66.67",0]]
+
+
+def test_profitability_missing_cost_is_not_zero_and_negative_sales_no_margin():
+    from app.reporting.profitability import profitability_rows
+    src = profit_source(profit_doc("1"),profit_doc("2",quantity=None,amount="50.00"))
+    assert profitability_rows(src,profit_definition(),profit_grant()) == [
+        ["allowed","150.00",None,None,None,1]]
+    src = profit_source(credits=[profit_doc("2",quantity="1",amount="40.00")])
+    assert profitability_rows(src,profit_definition(),profit_grant()) == [
+        ["allowed","-40.00","-20.00","-20.00",None,0]]
+    src = profit_source(profit_doc("1"))
+    src["items"]["p"]["cost"]="0"
+    assert profitability_rows(src,profit_definition(),profit_grant()) == [
+        ["allowed","100.00",None,None,None,1]]
+
+
+def test_profitability_denies_incomplete_or_unverified_input():
+    from app.reporting.profitability import profitability_rows
+    for patch in ({"cost_basis_verified":False},{"single_currency_verified":False},{"scope":"vendors"}):
+        with pytest.raises(ReportAccessDenied):
+            profit_grant(**patch)
+    with pytest.raises(ReportAccessDenied):
+        profitability_rows(profit_source(profit_doc("1")),
+          profit_definition(columns=["customer","estimated_margin_pct"]),
+          profit_grant(fields=["customer","estimated_margin_pct"]))
+    for docs in ([profit_doc("1"),profit_doc("1")],
+                 [profit_doc("1",CurrencyRef={"value":"EUR"})],
+                 [profit_doc("1",GlobalTaxCalculation="TaxInclusive")],
+                 [profit_doc("1",TxnDate="2025-02-01")],
+                 [profit_doc("1",Line=[{"DetailType":"Unsupported"}])]):
+        with pytest.raises(ValueError):
+            profitability_rows(profit_source(*docs),profit_definition(),profit_grant())
+    src=profit_source(profit_doc("1"))
+    src["rep_field"]="unknown"
+    with pytest.raises(ValueError):
+        profitability_rows(src,profit_definition("rep"),profit_grant())
+
+
+def test_profitability_export_preserves_estimate_label():
+    from app.reporting.engine import envelope
+    from app.reporting.exports import pdf_html
+    d=profit_definition()
+    result=envelope(d,profit_grant(),[["allowed","100.00","40.00","60.00","60.00",0]])
+    assert "estimated-product-line-profit-not-ledger" in export_report(result,"csv")["filename"]
+    assert "not ledger COGS" in pdf_html(result)
+    book=load_workbook(BytesIO(base64.b64decode(export_report(result,"xlsx")["content_base64"])))
+    assert ("basis","product_lines_current_purchase_cost_estimate") in list(book["Source"].values)
+
+
+@pytest.mark.asyncio
+async def test_profitability_revoked_after_source_read(monkeypatch):
+    from fastapi import HTTPException
+    from app.api import report_studio as route
+    class Source:
+        async def get_profitability_inputs_read_only(self,*_):
+            return profit_source(profit_doc("1"))
+    async def check(_):
+        return None
+    async def grant_load(*_):
+        return profit_grant()
+    async def revoked(*_):
+        raise HTTPException(403,"Revoked")
+    monkeypatch.setattr(route,"_check",check)
+    monkeypatch.setattr(route,"_grant",grant_load)
+    monkeypatch.setattr(route,"_adapter",lambda *_:Source())
+    monkeypatch.setattr(route,"_recheck",revoked)
+    with pytest.raises(HTTPException) as exc:
+        await route._execute(None,USER,profit_definition())
+    assert exc.value.status_code == 403

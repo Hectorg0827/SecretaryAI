@@ -375,6 +375,12 @@ jobs:
           echo "::warning::Staging Compliance release remains NO-GO. Historical evidence is a point-in-time read-only snapshot, not a live clearance."
       - name: Validate schema applies cleanly
         run: bash scripts/validate_schema.sh
+      - name: Verify report grants and saved-report isolation (disposable PostgreSQL only)
+        env:
+          PGOPTIONS: "-c lionbi.disposable_ci=yes"
+        run: |
+          test "$PGHOST" = localhost
+          psql -X -v ON_ERROR_STOP=1 -f scripts/test_report_studio_schema.sql
       - name: Team Link schema, RLS and append-only checks (fresh disposable database)
         run: |
           createdb team_link_test

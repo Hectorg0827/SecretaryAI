@@ -294,6 +294,8 @@ def open_supplier_orders(orders: Iterable[Mapping[str, Any]], bills: Optional[It
         row = {"order": order.get("number") or order.get("source_po_id"), "supplier": order.get("vendor_name"),
                "total": money(dec(order.get("total"))), "order_date": order.get("order_date"),
                "expected": order.get("expected_date"),
+               "days_since_ordered": (today - placed).days if placed else None,
+               "memo": clean(order.get("memo"), 200) or None,
                "products": [f"{qty_str(i['qty'])} x {i['name']}" for i in wanted.values()][:10]}
         match = None
         if wanted and free:
@@ -332,5 +334,8 @@ def open_supplier_orders(orders: Iterable[Mapping[str, Any]], bills: Optional[It
         "bills_checked": free is not None,
         "basis": ("Open QuickBooks purchase orders. 'Probably arrived' means a later bill from that supplier covers "
                   "the same products and quantities; ask the user to confirm and close the order. Prices are compared "
-                  "only for those fully billed orders, so say part deliveries were not checked for overcharges."),
+                  "only for those fully billed orders, so say part deliveries were not checked for overcharges. "
+                  "QuickBooks Online has no expected-date box on purchase orders. For orders without a date, give the "
+                  "days since ordered and what the memo says; if a memo names a past date or says late, report the "
+                  "order as late according to its memo."),
     }

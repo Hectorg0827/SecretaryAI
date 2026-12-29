@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../lib/api';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -34,7 +35,9 @@ async function render(path: string) {
   return container;
 }
 
+beforeEach(() => { vi.spyOn(api, 'get').mockRejectedValue(new Error('Source not configured in registry test')); });
 afterEach(async () => {
+  vi.restoreAllMocks();
   if (root) await act(async () => root?.unmount());
   root = undefined;
   container?.remove();
@@ -63,9 +66,16 @@ describe('insights page', () => {
   it.each(ROUTE_ROLES)('lists exactly the modules allowed for %s', async (role) => {
     setTestRole(role);
     const page = await render('/insights');
-    const links = [...page.querySelectorAll('a[href^="/insights/"]')].map((a) => a.getAttribute('href'));
+    if (!page.querySelector('[aria-label="Report library"]')) {
+      const open = [...page.querySelectorAll('button')].find(b => b.textContent === 'All reports');
+      expect(open).toBeDefined();
+      await act(async () => open!.click());
+    }
+    const library = page.querySelector('[aria-label="Report library"]');
+    expect(library).not.toBeNull();
+    const links = [...library!.querySelectorAll('a[href^="/insights/"]')].map((a) => a.getAttribute('href'));
     expect(links.sort()).toEqual(insightsForRole(role).map((mod) => `/insights/${mod.meta.slug}`).sort());
-    expect(page.textContent).toContain('nothing here sends, orders or changes anything');
+    expect(page.textContent).toContain('Read only');
   });
 
   it('refuses an unknown or disallowed insight instead of rendering it', async () => {

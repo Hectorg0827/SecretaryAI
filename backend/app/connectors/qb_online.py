@@ -830,6 +830,35 @@ class QBOnlineAdapter(QuickBooksAdapter):
             "line_accounts": accounts[:20], "line_descriptions": descriptions[:20],
         }
 
+    async def get_open_bill_summaries_read_only(self) -> list[dict]:
+        """Bounded complete bill read, strict provider identity and header facts only."""
+        raw = await self._query_all("Bill", record_limit=20000)
+        result = []
+        for item in raw:
+            total = decimal_field(item.get("TotalAmt"), "QBO Bill TotalAmt")
+            balance = decimal_field(item.get("Balance"), "QBO Bill Balance")
+            invoice_balance(total, balance, "QBO Bill Balance")
+            if balance == 0:
+                continue
+            ident = item.get("Id")
+            vendor = item.get("VendorRef")
+            vendor_id = vendor.get("value") if isinstance(vendor, dict) else None
+            name = vendor.get("name") if isinstance(vendor, dict) else None
+            if not all(isinstance(v, str) and v.strip() for v in (ident, vendor_id, name)):
+                raise ValueError("QBO bill identity unavailable")
+            currency = None
+            if "CurrencyRef" in item:
+                ref = item["CurrencyRef"]
+                currency = ref.get("value") if isinstance(ref, dict) else None
+                if (not isinstance(currency, str) or len(currency) != 3
+                        or not currency.isascii() or not currency.isalpha() or currency != currency.upper()):
+                    raise ValueError("QBO bill currency invalid")
+            issued = date.fromisoformat(item["TxnDate"])
+            due = date.fromisoformat(item["DueDate"]) if item.get("DueDate") is not None else None
+            result.append({"qb_id": ident, "vendor_id": vendor_id, "vendor_name": name,
+                           "date": issued, "due_date": due, "balance": balance, "currency": currency})
+        return result
+
     async def get_open_bills_read_only(self) -> list[dict]:
         """Every bill with an open balance, normalized; bounded GET-only read."""
         raw = await self._query_all("Bill", record_limit=20000)

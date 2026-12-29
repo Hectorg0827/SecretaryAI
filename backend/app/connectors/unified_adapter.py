@@ -485,6 +485,11 @@ class UnifiedDataAdapter:
             raise RuntimeError("This QuickBooks connection cannot provide that finance data")
         return await reader(*args)
 
+    async def get_open_bill_summaries_read_only(self) -> list[dict]:
+        if not isinstance(self._qb, QBOnlineAdapter):
+            raise RuntimeError("QuickBooks Online connection unavailable")
+        return await self._qb.get_open_bill_summaries_read_only()
+
     async def get_open_bills_read_only(self) -> list[dict]:
         return await self._finance_read("get_open_bills_read_only")
 

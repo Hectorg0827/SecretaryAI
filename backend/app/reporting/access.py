@@ -20,6 +20,9 @@ DATASETS = {
     "receivables": {"permission": "view_financials", "scopes": {"company", "customers"},
                     "fields": {"customer", "open_invoice_balance", "not_due", "overdue_1_30", "overdue_31_60",
                                "overdue_61_90", "overdue_91_plus", "unaged"}},
+    "payables": {"permission": "view_financials", "scopes": {"company", "vendors"},
+                  "fields": {"vendor", "open_bill_balance", "not_due", "overdue_1_30", "overdue_31_60",
+                             "overdue_61_90", "overdue_91_plus", "unaged"}},
     "customers": {"permission": "view_customers", "scopes": {"company", "customers"},
                   "fields": {"name", "state"}},
 }
@@ -108,13 +111,13 @@ def validate_grant(user: dict, company: dict, row: dict, dataset: str, *, now: d
     # A grant for monetary reports attests verified two-decimal single-currency coverage.
     # Refuse multi-currency or uncertified reports rather than silently sum them.
     currency = row.get("currency")
-    if dataset in ("sales", "receivables") and (row.get("single_currency_verified") is not True
+    if dataset in ("sales", "receivables", "payables") and (row.get("single_currency_verified") is not True
             or not isinstance(currency, str) or len(currency) != 3 or not currency.isascii()
             or not currency.isalpha() or currency != currency.upper()):
         raise ReportAccessDenied()
     return ReportGrant(row["id"], company_id, user_id, role, dataset,
                        company["qbo_realm_id"], environment, connected, row["scope"], ids, fields,
-                       currency if dataset in ("sales", "receivables") else None, verified, expires,
+                       currency if dataset in ("sales", "receivables", "payables") else None, verified, expires,
                        row["evidence_ref"], row["verified_by"])
 
 

@@ -208,3 +208,110 @@ async def test_receivables_execute_rechecks_grant_after_read(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await route._execute(None, USER, d)
     assert exc.value.status_code == 403
+
+
+def ap_grant(**patch):
+    from app.reporting.engine import AGING_BUCKETS
+    return validate_grant(USER, COMPANY, {**ROW, "dataset": "payables",
+                          "scope": "vendors", "fields": ["vendor","open_bill_balance",*AGING_BUCKETS],
+                          **patch}, "payables", now=NOW, environment="sandbox")
+
+
+def ap_bill(ident, days, amount="10.00", vendor="allowed", **patch):
+    from decimal import Decimal
+    return {"qb_id": ident, "vendor_id": vendor, "vendor_name": "Allowed supplier",
+            "date": NOW.date()-timedelta(days=200),
+            "due_date": NOW.date()-timedelta(days=days) if days is not None else None,
+            "balance": Decimal(amount), "currency":"USD", **patch}
+
+
+def test_payables_scope_and_aging():
+    from app.reporting.engine import payables_rows, AGING_BUCKETS
+    d = ReportDefinition(dataset="payables",columns=["vendor","open_bill_balance",*AGING_BUCKETS])
+    bills = [ap_bill(str(i), day) for i, day in enumerate([-1,0,1,30,31,60,61,90,91,None])]
+    bills.append(ap_bill("hidden",91,"999999.99","restricted",vendor_name="SECRET"))
+    assert payables_rows(bills,d,ap_grant(),NOW.date()) == [
+        ["Allowed supplier","100.00","20.00","20.00","20.00","20.00","10.00","10.00"]]
+    assert payables_rows(bills[-1:],d,ap_grant(),NOW.date()) == []
+    with pytest.raises(ReportAccessDenied):
+        payables_rows(bills,d,ar_grant(),NOW.date())
+
+
+def test_payables_grant_and_source_fail_closed():
+    from app.reporting.engine import payables_rows
+    d = ReportDefinition(dataset="payables",columns=["vendor","open_bill_balance"])
+    for patch in ({"scope":"customers"},{"scope":"vendors","entity_ids":[]},
+                  {"single_currency_verified":False},{"fields":["vendor","net_sales"]},
+                  {"user_id":"other"},{"revoked_at":NOW.isoformat()}):
+        with pytest.raises(ReportAccessDenied):
+            ap_grant(**patch)
+    with pytest.raises(ReportAccessDenied):
+        payables_rows([],d,ap_grant(fields=["vendor","not_due"]),NOW.date())
+    for source in ([ap_bill("a",1),ap_bill("a",2)], [ap_bill("a",1,currency="EUR")],
+                   [ap_bill("a",1,amount="1.001")], [ap_bill("a",1,amount="0")],
+                   [ap_bill("a",1,vendor_name="")], [ap_bill("a",1,vendor_id=123)],
+                   [ap_bill("a",1,date=NOW.date()+timedelta(days=1))]):
+        with pytest.raises(ValueError):
+            payables_rows(source,d,ap_grant(),NOW.date())
+    for cols in (["open_bill_balance"],["vendor"],["customer","open_bill_balance"]):
+        with pytest.raises(ValidationError):
+            ReportDefinition(dataset="payables",columns=cols)
+
+
+@pytest.mark.asyncio
+async def test_qbo_open_bill_summary_strict_header_source():
+    from app.connectors.qb_online import QBOnlineAdapter
+    bill = {"Id":"1","VendorRef":{"value":"v1","name":"Supplier"},
+            "TxnDate":"2025-01-01","DueDate":"2025-01-31",
+            "TotalAmt":"50.00","Balance":"20.00","CurrencyRef":{"value":"USD"},
+            "PrivateNote":"SECRET","Line":[{"Description":"SECRET"}]}
+    class FakeQuery:
+        def __init__(self, rows):
+            self.rows = rows
+        async def _query_all(self, entity, *, record_limit):
+            assert entity == "Bill" and record_limit == 20000
+            return self.rows
+    source = FakeQuery([bill,{**bill,"Id":"2","Balance":"0.00"}])
+    rows = await QBOnlineAdapter.get_open_bill_summaries_read_only(source)
+    assert len(rows) == 1 and rows[0]["vendor_id"] == "v1"
+    assert rows[0]["due_date"] == date(2025,1,31)
+    assert "SECRET" not in str(rows)
+    for patch in ({"VendorRef":{"value":123,"name":"Supplier"}},
+                  {"CurrencyRef":{"value":"???"}},{"Balance":None},{"TxnDate":"unknown"}):
+        with pytest.raises((ValueError,TypeError)):
+            await QBOnlineAdapter.get_open_bill_summaries_read_only(FakeQuery([{**bill,**patch}]))
+
+
+@pytest.mark.asyncio
+async def test_payables_execute_rechecks_permission(monkeypatch):
+    from fastapi import HTTPException
+    from app.api import report_studio as route
+    class Source:
+        async def get_open_bill_summaries_read_only(self):
+            return [ap_bill("a",1,date=date.today()-timedelta(days=10))]
+    async def check(_):
+        return None
+    async def load(*_):
+        return ap_grant()
+    async def revoked(*_):
+        raise HTTPException(403,"Revoked")
+    monkeypatch.setattr(route,"_check",check)
+    monkeypatch.setattr(route,"_grant",load)
+    monkeypatch.setattr(route,"_adapter",lambda *_: Source())
+    monkeypatch.setattr(route,"_recheck",revoked)
+    d = ReportDefinition(dataset="payables",columns=["vendor","open_bill_balance"])
+    with pytest.raises(HTTPException) as exc:
+        await route._execute(None,USER,d)
+    assert exc.value.status_code == 403
+
+
+def test_payables_export_basis():
+    from app.reporting.engine import envelope
+    from app.reporting.exports import pdf_html
+    d = ReportDefinition(dataset="payables",columns=["vendor","open_bill_balance"])
+    result = envelope(d,ap_grant(),[["Allowed supplier","10.00"]])
+    result["aging_date"] = NOW.date().isoformat()
+    assert "not-ledger-ap" in export_report(result,"csv")["filename"]
+    assert "not ledger AP" in pdf_html(result)
+    book = load_workbook(BytesIO(base64.b64decode(export_report(result,"xlsx")["content_base64"])))
+    assert ("basis","open_bills_only_not_ledger_ap") in list(book["Source"].values)

@@ -256,3 +256,9 @@ and schema checks as one tree.
 - New tests for scoped period arithmetic, target ambiguity, denied source acquisition, PDF HTML escaping and route isolation; local/CI status pending.
 
 - Local synthetic Python syntax, scoped overview totals, goal ambiguity/visibility, PDF HTML escaping and containment middleware HTTP checks PASS. Local PDF render BLOCKED: installed Chromium wrapper points to missing executable, so added real non-root offline PDF smoke to the existing backend container CI job. Full new CI pending.
+
+
+## Open invoice and supplier bill aging (2026-12-28)
+- PR #328: adds individually granted receivables and payables Report Studio datasets with exact customer/vendor scopes and current positive-balance aging. Shared deterministic minor-unit arithmetic; unaged amounts for absent due dates. UI, scoped templates, preview, and exports preserve grant boundaries; no accounting writes. Open balances are not ledger-reconciled AR/AP, exclude unapplied credits and other ledger entries, and are not historical snapshots.
+- Dedicated read-only QBO bill summary validates IDs, currency and dates and bounds source coverage; existing finance endpoints unchanged. New vendor scope requires approved grant schema and independent evidence. No grants or migrations applied; provider integration and normal-mode legacy authorization acceptance still **BLOCKED**.
+- All 13 CI jobs at e20c12f PASS, including offline Chromium PDF. Receivables commit 269152bf web/build/browser and PDF smoke PASS; latest backend/native check status pending at cycle start. AP tests added; current CI pending. No merge/deploy authorization; **NO-GO** remains.

@@ -19,6 +19,12 @@ def _numeric(v: str) -> bool:
     return bool(re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", v))
 
 
+def _filename(result: dict, kind: str) -> str:
+    stem = {"open_invoices_only_not_ledger_ar": "lionbi-open-invoice-aging-not-ledger-ar",
+            "open_bills_only_not_ledger_ap": "lionbi-open-bill-aging-not-ledger-ap"}.get(result.get("basis"), "lionbi-report")
+    return stem + "." + kind
+
+
 def export_report(result: dict, kind: str) -> dict:
     rows = [result["columns"], *result["rows"]]
     if kind == "csv":
@@ -46,7 +52,7 @@ def export_report(result: dict, kind: str) -> dict:
         mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     else:
         raise ValueError("Unsupported export")
-    return {"filename": ("lionbi-open-invoice-aging-not-ledger-ar." if result.get("basis") == "open_invoices_only_not_ledger_ar" else "lionbi-report.") + kind, "mime": mime,
+    return {"filename": _filename(result, kind), "mime": mime,
             "content_base64": base64.b64encode(raw).decode("ascii")}
 
 
@@ -62,6 +68,8 @@ def pdf_html(result: dict) -> str:
     source = " · ".join(safe(result.get(k)) for k in ("source", "as_of", "currency", "scope"))
     if result.get("basis") == "open_invoices_only_not_ledger_ar":
         source += " · Open invoices only, not ledger AR · Aging date: " + safe(result.get("aging_date"))
+    if result.get("basis") == "open_bills_only_not_ledger_ap":
+        source += " · Open bills only, not ledger AP · Aging date: " + safe(result.get("aging_date"))
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
@@ -98,5 +106,5 @@ async def export_pdf(result: dict) -> dict:
                 await context.close()
         finally:
             await browser.close()
-    return {"filename": ("lionbi-open-invoice-aging-not-ledger-ar.pdf" if result.get("basis") == "open_invoices_only_not_ledger_ar" else "lionbi-report.pdf"), "mime": "application/pdf",
+    return {"filename": _filename(result, "pdf"), "mime": "application/pdf",
             "content_base64": base64.b64encode(raw).decode("ascii")}

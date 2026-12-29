@@ -71,6 +71,23 @@ def _mock_internal_api(context, modules=None):
         path = route.request.url.split("?", 1)[0]
         if path.endswith("/api/settings/modules"):
             payload = module_switches
+        elif path.endswith("/api/dashboard/summary"):
+            payload = {
+                "accounts": {"healthy": 12, "slowing": 3, "at_risk": 1, "dormant": 1, "unknown": 2},
+                "inventory_alerts": [], "inventory_unassessed": 2, "inventory_count_errors": 0,
+                "pending_actions": 2, "unread_emails": 4,
+                "generated_at": "2026-12-29T12:00:00Z", "snapshot_stale": False,
+            }
+        elif path.endswith("/api/dashboard/sales"):
+            payload = {
+                "total_revenue": 15000, "order_count": 30, "avg_order_value": 500,
+                "vs_prior_period_pct": 8, "top_account": "Synthetic example account",
+                "chart_data": [
+                    {"date": "2026-12-01", "revenue": 3000, "order_count": 6},
+                    {"date": "2026-12-02", "revenue": 5000, "order_count": 10},
+                    {"date": "2026-12-03", "revenue": 7000, "order_count": 14},
+                ],
+            }
         elif path.endswith("/api/compliance/setup-status"):
             payload = {
                 "is_setup": False, "missing": ["federal_permit", "state_license"],
@@ -291,6 +308,71 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
     context.close()
 
 
+def _reports_layout(browser, engine: str, base: str, artifacts: Path, width: int, height: int):
+    """Exercise the actual compiled command center, role-filtered report links and search."""
+    context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
+    context.add_init_script(
+        "localStorage.setItem('secretary_token', " + json.dumps(_fake_user_role("owner")) + ");"
+    )
+    _mock_internal_api(context, modules=MODULES_OFF)
+    try:
+        page = context.new_page()
+        page.goto(base + "/dashboard", wait_until="networkidle")
+        assert page.get_by_role("heading", name="Command center", exact=True).is_visible()
+        assert page.locator("#secretaryai-sidebar a[href='/dashboard']").count() == 1
+        sales = page.get_by_role("region", name="Sales performance")
+        assert sales.get_by_text("Synthetic example account", exact=True).is_visible()
+        assert sales.locator(".recharts-surface").count() >= 1
+        assert page.get_by_role("navigation", name="Quick reports").get_by_role(
+            "link", name="Sales detail", exact=True
+        ).get_attribute("href") == "/insights/sales-report"
+        briefing = page.get_by_text("Morning briefing & weekly report", exact=True)
+        disclosure = briefing.locator("xpath=ancestor::details")
+        assert disclosure.evaluate("(element) => !element.open")
+        assert sales.evaluate(
+            "(element) => element.compareDocumentPosition(document.querySelector('main details')) & Node.DOCUMENT_POSITION_FOLLOWING"
+        )
+        _measure(page, "command center " + str(width))
+        page.screenshot(path=str(artifacts / (engine + "-command-center-" + str(width) + ".png")))
+        briefing.click()
+        assert disclosure.evaluate("(element) => element.open")
+        briefing.click()
+        # Navigate via the visible Report library button, not a direct URL.
+        page.locator("main header a[href='/insights']").click()
+        page.get_by_role("heading", name="Report library", exact=True).wait_for()
+        search = page.get_by_role("searchbox", name="Find a report")
+        search.fill("no-match-for-this-report-98765")
+        assert page.get_by_text("No matching reports.", exact=True).is_visible()
+        assert page.locator("main a[href^='/insights/']").count() == 0
+        search.fill("")
+        assert page.locator("main a[href='/insights/sales-report']").count() == 1
+        page.get_by_role("combobox", name="Category").select_option("Finance")
+        assert page.locator("main section[aria-label='Finance']").count() == 1
+        page.get_by_role("combobox", name="Category").select_option("")
+        _measure(page, "report library " + str(width))
+        page.screenshot(path=str(artifacts / (engine + "-report-library-" + str(width) + ".png")))
+    finally:
+        context.close()
+
+    # Existing viewer UI may open the dashboard, but cannot display the owner
+    # chart, owner-only quick links or report-library links.
+    context = browser.new_context(viewport={"width": width, "height": height})
+    context.add_init_script(
+        "localStorage.setItem('secretary_token', " + json.dumps(_fake_user_role("viewer")) + ");"
+    )
+    _mock_internal_api(context, modules=MODULES_OFF)
+    try:
+        page = context.new_page()
+        page.goto(base + "/dashboard", wait_until="networkidle")
+        assert page.get_by_role("heading", name="Command center", exact=True).is_visible()
+        assert page.get_by_role("region", name="Sales performance").count() == 0
+        assert page.get_by_role("navigation", name="Quick reports").count() == 0
+        assert page.locator("main a[href='/insights']").count() == 0
+        _measure(page, "viewer command center " + str(width))
+    finally:
+        context.close()
+
+
 def _switched_off_modules_are_hidden(browser, base: str, width: int, height: int):
     """v1 default: Logistics and Compliance are hidden and old bookmarks go home."""
     context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
@@ -335,12 +417,13 @@ def main():
                     _login_and_register(browser, engine, base, artifacts, width, height)
                     _authenticated_navigation(browser, engine, base, artifacts, width, height)
                     _switched_off_modules_are_hidden(browser, base, width, height)
+                    _reports_layout(browser, engine, base, artifacts, width, height)
                 print("PASS: " + engine + " mobile/desktop, keyboard and layout checks")
             finally:
                 browser.close()
     print("PASS: local Chromium, Firefox and WebKit browser acceptance (6 viewports), "
           "login/register, modal keyboard focus, protected navigation, switched-off module hiding, "
-          "CSS and overflow")
+          "CSS and overflow, command center and report library")
     print("Screenshots are evidence for manual comparison, NOT approved visual baselines")
 
 

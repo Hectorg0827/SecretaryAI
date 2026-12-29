@@ -255,3 +255,10 @@ and schema checks as one tree.
   See `STAGING_MIGRATION_RECONCILIATION.md` before repairing it.
 - NOT RUN: real QuickBooks data, Firefox, WebKit, the desktop app after
   sign-in, the phone app.
+
+## Reports visual phase 1 (2026-12-29, separate frontend-only candidate)
+
+- Reports opens the existing dashboard first for roles already offered it, otherwise the existing report library. The sales chart moves to the top; existing health widgets and counters remain; briefing and operational detail are expandable. Existing report routes, authorization checks, source freshness messages, and API contracts are unchanged.
+- Role-filtered shortcuts to existing sales, goals, and receivables reports; searchable and filterable report library; responsive stat/summary chart layouts. No financial computation changed. No schema, database, QuickBooks or deployment change.
+- Local targeted UI tests: PASS (47 tests against the available frontend source subset; mocked dashboard data, not live provider access); TypeScript: PASS. Initial local build: PASS; full exact-head CI and independent live browser/permission acceptance: NOT RUN. Existing legacy endpoint permissions are not equivalent to verified individual QuickBooks grants.
+- This is independent of the unmerged secure Report Studio stack (#328). Personal report definitions, individualized QuickBooks permissions, and verified YTD/quarterly goals remain outside this phase. Overall production clearance #206 remains NO-GO; no merge or production deployment performed as part of this candidate.

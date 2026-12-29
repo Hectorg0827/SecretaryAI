@@ -235,3 +235,8 @@ and schema checks as one tree.
 - Draft replaces /insights report catalog with role-filtered performance widgets, period selector, sales chart, drill-through breakdown, account and inventory snapshot tiles, finance links/confirmed AR, and a searchable report library. Per-device layout choices store widget IDs only and are scoped to tenant, user and role.
 - Existing Lion BI report authorization unchanged; company-credential model does not prove individual QuickBooks entitlement. See `docs/REPORT_COMMAND_CENTER_ACCESS_GATE.md`. **NO-GO for production** until verified provider permission mapping, server-side row/field scopes, cache/export/Lola enforcement and security negatives pass. No migrations or deployments authorized in this cycle.
 - Synthetic regression tests added; CI/provider acceptance and latency measurement pending.
+
+## Goals and My reports extension (2026-12-28)
+- Added calendar YTD and current-quarter goal cards (confirmed target, actual, remaining, attainment); explicit start date in existing goal form. Goals are not added together or fabricated; unavailable sales leave the actual and gap blank.
+- Separate My reports page supports named sales configurations, relative/custom dates, grouping, row view, saved detail filters, preview, rename/edit/delete. Other role-approved report modules can be saved as shortcuts. No database changes; definitions are device-local only. Arbitrary datasets, configurable columns and cross-device persistence remain future work.
+- Added synthetic goal and definition validation tests. Verification pending; direct provider-permission enforcement and authenticated QBO/QBD acceptance remain BLOCKED. **NO-GO** for production.

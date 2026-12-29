@@ -26,3 +26,8 @@ Existing role checks remain a minimum guard; owners/managers may view already-au
 - Source timestamps and coverage visible. No fabricated zero, total, margin, or currency.
 - Responsive desktop/phone acceptance; user-specific layout persistence and keyboard accessible controls.
 - Authorization tests and independent security review PASS; staging provider verification PASS; explicit environment-scoped promotion authorization. No production rollout until all pass.
+
+## Personal reports and period goals (2026-12-28)
+- Separate `/insights/my-reports` saves named sales-report date presets, custom ranges, groupings, row views and existing drill filters. Other currently allowed templates can be saved as shortcuts; these are not arbitrary SQL or unrestricted joins. Storage is per-device, tenant/user/role scoped; no report results are persisted. Every reopen uses the current catalog and existing API checks. Source filters in a definition are not permission enforcement. Cross-device sync and configurable columns/metrics for all datasets are pending.
+- The goal scorecards reuse confirmed company-wide net-sales goals for explicitly matching calendar-year and current-quarter windows; no overlap summing, unconfirmed target, invented budget, or gap on unavailable progress. Quarterly targets use their full quarter dates; actual is through today. Existing goal API access is unchanged; this is not a verified source authorization path.
+- The release gate above applies to saved definitions, goal metadata/progress, all report previews, drilldowns and CSV exports. Source roles are still unverified: **NO-GO**. Do not deploy this UI candidate with the shared company credentials as a substitute for individual authorization.

@@ -8,16 +8,18 @@ import type { Role } from '../../hooks/useAuth';
 import type { InsightModule } from './registry';
 import { EMPTY_FILTERS, groupRows, highlights, presetRange, trend, type GroupBy, type ReportData } from './salesReport';
 import { SalesTrend } from './SalesTrend';
+import { GoalScorecard, type PeriodGoal } from './GoalScorecard';
 import type { ReceivablesResponse } from './modules/receivables';
 
-export type Widget = 'sales' | 'trend' | 'breakdown' | 'customers' | 'inventory' | 'finance';
-const WIDGETS: Widget[] = ['sales', 'trend', 'breakdown', 'customers', 'inventory', 'finance'];
+export type Widget = 'sales' | 'goals' | 'trend' | 'breakdown' | 'customers' | 'inventory' | 'finance';
+const WIDGETS: Widget[] = ['sales', 'goals', 'trend', 'breakdown', 'customers', 'inventory', 'finance'];
 type Period = 'mtd' | 'qtd' | 'ytd' | 'last_month';
 const periods: Period[] = ['mtd', 'qtd', 'ytd', 'last_month'];
 const card = 'min-w-0 rounded-xl border border-slate-200 bg-white p-4';
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 hover:bg-slate-50';
 const widgetLabel = (w: Widget) => ({
   sales: tl('Performance indicators', 'Indicadores de ventas'),
+  goals: tl('Sales goals', 'Metas de ventas'),
   trend: tl('Sales trend', 'Tendencia de ventas'),
   breakdown: tl('Sales breakdown', 'Desglose de ventas'),
   customers: tl('Account health', 'Salud de cuentas'),
@@ -39,6 +41,7 @@ export function allowedWidgets(role: Role, modules: InsightModule[]): Widget[] {
   const executive = role === 'owner' || role === 'manager';
   return WIDGETS.filter(w => {
     if (w === 'sales' || w === 'trend' || w === 'breakdown') return executive && has('sales-report');
+    if (w === 'goals') return executive && has('goals-and-watch') && has('sales-report');
     if (w === 'finance') return executive && has('receivables');
     if (w === 'customers') return executive || role === 'back_office';
     return executive || role === 'back_office'; // rep inventory alerts are not established as territory-scoped
@@ -121,6 +124,7 @@ export function ReportCommandCenter({ modules, role }: { modules: InsightModule[
   const wantsSales = layout.some(w => w === 'sales' || w === 'trend' || w === 'breakdown');
   const wantsSnapshot = layout.some(w => w === 'customers' || w === 'inventory');
   const sales = useResource<SalesData>(wantsSales ? '/api/insights/sales-report?start=' + start + '&end=' + end : null, revision);
+  const goals = useResource<{ goals: PeriodGoal[] }>(layout.includes('goals') ? '/api/leadership/goals' : null, revision);
   const snapshot = useResource<DashboardSummary>(wantsSnapshot ? '/api/dashboard/summary' : null, revision);
   // Unknown, partial, or stale source coverage must never produce an all-clear KPI.
   const snap = verifiedDashboardSummary(snapshot.value);
@@ -157,6 +161,7 @@ export function ReportCommandCenter({ modules, role }: { modules: InsightModule[
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={control + ' inline-flex items-center gap-2'} onClick={() => setRevision(r => r + 1)}><RefreshCw size={15} aria-hidden="true" />{tl('Reload', 'Recargar')}</button>
         <button type="button" className={control + ' inline-flex items-center gap-2'} aria-expanded={editing} onClick={() => setEditing(v => !v)}><SlidersHorizontal size={15} aria-hidden="true" />{tl('Customize', 'Personalizar')}</button>
+        <Link to="/insights/my-reports" className={control}>{tl('My reports', 'Mis informes')}</Link>
         <button type="button" className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-medium text-white" aria-expanded={library} onClick={() => setLibrary(v => !v)}>{tl('All reports', 'Todos los informes')}</button>
       </div>
     </header>
@@ -187,6 +192,7 @@ export function ReportCommandCenter({ modules, role }: { modules: InsightModule[
             <Metric label={tl('Buying customers', 'Clientes compradores')} value={formatNumber(lang, hl.customers)} note={tl('Last year', 'Año anterior') + ' ' + formatNumber(lang, hl.priorCustomers)} to={salesLink('customer')} />
           </div>}
         </section>;
+        if (w === 'goals') return <div key={w} className="lg:col-span-2"><GoalScorecard goals={Array.isArray(goals.value?.goals) ? goals.value.goals : null} loading={goals.loading} /></div>;
         if (w === 'trend') return <section key={w} className="min-w-0">
           {points && points.points.length > 1 ? <><SalesTrend {...points} /><Link className="mt-1 inline-flex text-xs text-blue-700" to={salesLink()}>{tl('Drill into sales', 'Ver detalle de ventas')} →</Link></> : <Empty loading={sales.loading}>{data ? tl('Not enough periods to chart.', 'Períodos insuficientes para graficar.') : unavailable}</Empty>}
         </section>;

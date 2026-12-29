@@ -86,6 +86,20 @@ export function ReportStudio() {
     void run();
     return () => { mounted.current = false; generation.current++; };
   }, [params]);
+  // Never keep a preview across tab/session changes, or indefinitely after a grant may have changed.
+  useEffect(()=>{
+    const clear=()=>{generation.current++;setResult(null);};
+    const visibility=()=>{if(document.visibilityState==='hidden')clear();};
+    const storage=(e:StorageEvent)=>{if(e.key==='secretary_token')clear();};
+    document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('storage',storage);
+    return ()=>{document.removeEventListener('visibilitychange',visibility);window.removeEventListener('storage',storage);};
+  },[]);
+  useEffect(()=>{
+    if(!result)return;
+    const timer=window.setTimeout(()=>{generation.current++;setResult(null);setMessage(tl('Preview expired. Run the report again to verify current permissions.','La vista previa venció. Ejecuta el informe para verificar permisos actuales.'));},120000);
+    return ()=>window.clearTimeout(timer);
+  },[result]);
   const change = (next: Definition) => { generation.current++; setDraft(next); setResult(null); setMessage(''); };
   const c = catalog.find(x => x.dataset === draft?.dataset);
   const valid = validated(draft,catalog);

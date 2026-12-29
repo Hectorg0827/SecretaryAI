@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LionUIIcon } from './components/lola/LionUIIcon';
 import './lion-workspace.css';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { Sidebar } from './components/layout/Sidebar';
 import { LionBrand } from './components/lola/LionBrand';
@@ -41,8 +41,13 @@ import { PricingDesk } from './pages/PricingDesk';
 import { RateChanges } from './pages/RateChanges';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
 import { CompanySetup } from './pages/CompanySetup';
-import { useT } from './lib/i18n';
-import { syncLanguageWithServer } from './lib/i18n/sync';
+import { useT, tl } from './lib/i18n';
+import { api } from './lib/api';
+import { useAuth } from './hooks/useAuth';
+import { VerifiedOverview } from './pages/insights/VerifiedOverview';
+import { ReportStudio } from './pages/insights/ReportStudio';
+import { preferenceKey } from './pages/insights/ReportCommandCenter';
+import { syncLanguageWithServer, clearPendingLanguage } from './lib/i18n/sync';
 
 function RoleHome() {
   // The new Lion BI entry point is Lola. Sensitive data remains guarded by
@@ -294,6 +299,55 @@ function AppShell() {
   );
 }
 
+/** No legacy panels, sidebar, cached reports, or Lola mounted in the pilot shell. */
+function VerifiedReportShell() {
+  useT();
+  const { canViewFinancials } = useAuth();
+  const identity = preferenceKey(localStorage.getItem('secretary_token') ?? '');
+  const landing = canViewFinancials ? '/insights/secure-overview' : '/insights/report-studio';
+  const [signingOut,setSigningOut] = useState(false);
+  return <div className="flex min-h-dvh flex-col bg-canvas">
+    <header className="flex flex-wrap items-center gap-3 border-b border-line bg-white px-4 py-3">
+      <div className="w-36"><LionBrand /></div>
+      <nav className="flex flex-wrap gap-3 text-sm font-medium">
+        {canViewFinancials && <Link to="/insights/secure-overview">{tl('Command center','Centro de control')}</Link>}
+        <Link to="/insights/report-studio">{tl('Report Studio','Estudio de informes')}</Link>
+        <Link to="/account-security">{tl('Account security','Seguridad de cuenta')}</Link>
+      </nav>
+      <button type="button" disabled={signingOut} className="ml-auto rounded border border-line px-3 py-2 text-sm" onClick={()=>{setSigningOut(true);void api.auth.logout().catch(()=>false).finally(()=>{localStorage.removeItem('secretary_token');localStorage.removeItem('secretary_company_id');localStorage.removeItem('secretary_role');clearPendingLanguage();window.location.assign('/login');});}}>{tl('Sign out','Cerrar sesión')}</button>
+    </header>
+    <Routes>
+      <Route path="/insights/secure-overview" element={canViewFinancials?<VerifiedOverview identity={identity}/>:<Navigate to={landing} replace/>}/>
+      <Route path="/insights/report-studio" element={<ReportStudio key={identity??'report-pilot'}/>}/>
+      <Route path="/account-security" element={<ChangePassword/>}/>
+      <Route path="*" element={<Navigate to={landing} replace/>}/>
+    </Routes>
+  </div>;
+}
+
+/** Read mode from the server before mounting any business-data components. */
+function AppAccessGate() {
+  useT();
+  const [mode,setMode]=useState<'checking'|'standard'|'verified_reports_only'|'unavailable'>('checking');
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    let generation=0;
+    const run=()=>{const ticket=++generation;setMode('checking');void api.get<{report_access_mode?:string}>('/auth/me').then(profile=>{
+      if(active&&ticket===generation) setMode(profile.report_access_mode==='verified_reports_only'?'verified_reports_only':
+        profile.report_access_mode===undefined||profile.report_access_mode==='standard'?'standard':'unavailable');
+    }).catch(()=>{if(active&&ticket===generation)setMode('unavailable');});};
+    run();
+    // Another tab changing the session requires a fresh server decision.
+    const invalidate=(event:StorageEvent)=>{if(event.key==='secretary_token')run();};
+    window.addEventListener('storage',invalidate);
+    return ()=>{active=false;window.removeEventListener('storage',invalidate);};
+  },[attempt]);
+  if(mode==='checking')return <p role="status" className="p-6 text-sm">{tl('Checking reporting access…','Verificando acceso…')}</p>;
+  if(mode==='unavailable')return <div className="p-6 space-y-3"><p>{tl('Access verification unavailable. No business data loaded.','No se pudo verificar el acceso. No se cargaron datos.')}</p><button type="button" className="rounded border px-3 py-2" onClick={()=>setAttempt(x=>x+1)}>{tl('Retry','Reintentar')}</button></div>;
+  return mode==='verified_reports_only'?<VerifiedReportShell/>:<AppShell/>;
+}
+
 export function App() {
   return (
     <BrowserRouter>
@@ -311,7 +365,7 @@ export function App() {
           path="/*"
           element={
             <PrivateRoute>
-              <AppShell />
+              <AppAccessGate />
             </PrivateRoute>
           }
         />

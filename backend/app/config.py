@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     secretaryai_ar_payment_preview_enabled: bool = False
     # Report-only acceptance mode; never set on the shared or live app.
     secretaryai_report_only_acceptance_enabled: bool = False
+    # Comma-separated canonical tenant UUIDs, isolated staging only.
+    secretaryai_report_cutover_company_ids: str = ""
     # Explicit opt-in; staging acceptance must not contact customer devices.
     secretaryai_push_delivery_enabled: bool = False
     secretaryai_email_delivery_mode: str = "disabled"
@@ -265,7 +267,13 @@ class Settings(BaseSettings):
         if self.encryption_key_previous and not self.encryption_key:
             errors.append("ENCRYPTION_KEY_PREVIOUS requires ENCRYPTION_KEY")
 
-        if self.secretaryai_report_only_acceptance_enabled:
+        from app.reporting.cutover import parse_company_ids
+        try:
+            cutover_companies = parse_company_ids(self.secretaryai_report_cutover_company_ids)
+        except ValueError:
+            errors.append("Invalid REPORT_CUTOVER_COMPANY_IDS: canonical UUIDs required")
+            cutover_companies = frozenset()
+        if self.secretaryai_report_only_acceptance_enabled or cutover_companies:
             ref = self.secretaryai_expected_supabase_project_ref.strip()
             forbidden = _NON_PRODUCTION_SUPABASE_REFS
             if (self.secretaryai_deployment_env.strip().lower() != "staging"
@@ -274,6 +282,10 @@ class Settings(BaseSettings):
                     or self.secretaryai_push_delivery_enabled or urlsplit(self.supabase_url).scheme != "https"
                     or urlsplit(self.supabase_url).hostname != f"{ref}.supabase.co"):
                 errors.append("Report-only acceptance requires an isolated staging Supabase project and QuickBooks sandbox")
+
+        if cutover_companies and (self.secretaryai_email_delivery_mode.strip().lower() != "disabled"
+                or self.secretaryai_live_email_delivery_approved or self.secretaryai_staging_email_pilot_enabled):
+            errors.append("Report tenant cutover requires outbound email disabled")
 
         if self.secretaryai_restricted_registrar_enabled:
             deploy_env = self.secretaryai_deployment_env.strip().lower()

@@ -16,6 +16,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.auth.jwt import decode_access_token
+from app.config import get_settings
+from app.middleware.report_only_boundary import verified_report_endpoint
+from app.reporting.cutover import reporting_only
 
 DEPARTMENT_ROLES = frozenset({"warehouse", "compliance", "accounting"})
 
@@ -79,6 +82,13 @@ class DepartmentRoleBoundaryMiddleware(BaseHTTPMiddleware):
         )
         if scheme.lower() == "bearer" and bearer:
             payload = decode_access_token(bearer)
+            # Only the isolated pilot may open Report Studio through these role
+            # boundaries. Its own active-session, role, field and source grants
+            # remain authoritative; this does not grant financial access.
+            if (payload and payload.get('scope', 'access') == 'access'
+                    and verified_report_endpoint(request.method, request.url.path)
+                    and reporting_only(get_settings(), payload.get('company_id'))):
+                return await call_next(request)
             role = payload.get("role") if payload else None
             if (payload and payload.get("scope", "access") == "access"
                     and role in DEPARTMENT_ROLES

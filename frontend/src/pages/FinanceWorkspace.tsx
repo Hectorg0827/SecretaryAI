@@ -151,7 +151,7 @@ export function FinanceWorkspace() {
             </section>;
           })}
         </div>
-        {data && <p className="text-xs text-muted">{tl('Invoice counts from', 'Conteo de facturas del')} {new Date(data.snapshot_generated_at).toLocaleString(localeFor(lang))}</p>}
+        {data && (data.sections.ar?.status === 'observed' || data.sections.ap?.status === 'observed') && <p className="text-xs text-muted">{tl('Invoice counts from', 'Conteo de facturas del')} {new Date(data.snapshot_generated_at).toLocaleString(localeFor(lang))}</p>}
         <p className="rounded-xl border border-line bg-hover p-4 text-sm leading-6 text-muted">
           {tl('This page only shows information. It cannot pay bills, record payments, change prices or send statements.', 'Esta página solo muestra información. Desde aquí no se registran pagos, no se aprueban facturas, no se cambian precios ni se envían estados de cuenta.')}
         </p>

@@ -229,3 +229,9 @@ and schema checks as one tree.
   See `STAGING_MIGRATION_RECONCILIATION.md` before repairing it.
 - NOT RUN: real QuickBooks data, Firefox, WebKit, the desktop app after
   sign-in, the phone app.
+
+
+## Reports command center UI candidate (2026-12-28)
+- Draft replaces /insights report catalog with role-filtered performance widgets, period selector, sales chart, drill-through breakdown, account and inventory snapshot tiles, finance links/confirmed AR, and a searchable report library. Per-device layout choices store widget IDs only and are scoped to tenant, user and role.
+- Existing Lion BI report authorization unchanged; company-credential model does not prove individual QuickBooks entitlement. See `docs/REPORT_COMMAND_CENTER_ACCESS_GATE.md`. **NO-GO for production** until verified provider permission mapping, server-side row/field scopes, cache/export/Lola enforcement and security negatives pass. No migrations or deployments authorized in this cycle.
+- Synthetic regression tests added; CI/provider acceptance and latency measurement pending.

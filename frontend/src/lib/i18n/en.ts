@@ -80,7 +80,7 @@ export const en = {
   'nav.pricingDesk': 'Pricing Desk',
   'nav.rateChanges': 'Rate Changes',
   'nav.inventory': 'Inventory',
-  'nav.insights': 'Insights',
+  'nav.insights': 'Command center',
   'nav.logistics': 'Logistics',
   'nav.compliance': 'Compliance',
   'nav.connectors': 'Connectors',

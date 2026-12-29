@@ -1,0 +1,28 @@
+# Reports command center — release gate
+
+## Status
+Draft UI candidate only. NO-GO for production promotion until individual QuickBooks access is enforced and verified. No production or shared database changes. Existing APIs and their RBAC are unchanged by this UI PR. They are not proof of parity with each employee's QuickBooks access.
+
+## Observed architecture
+- `get_adapter` in `backend/app/api/deps.py` uses a tenant/company-level accounting connection, not a per-employee QuickBooks connection.
+- `sales_report.py` / `receivables.py` authorize Lion BI `view_financials` (owner, manager) and sales facts include multiple accounts. Frontend permissions or cached layout preferences cannot establish provider authorization.
+- `ActiveSessionBoundaryMiddleware` rejects changed user roles at the server; preserve that check.
+- Intuit OAuth scopes apply to the app's accounting entities, not an attestation of a specific employee's row-level QuickBooks access. Source: https://static.developer.intuit.com/output_html/qbo/docs/learn/scopes.html
+- Intuit company Entitlements is a company feature list, not a per-user permission map: https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/entitlements
+
+## Required security contract before rollout
+1. Resolve authenticated user, active company, connected source identity (QBO realm / QBD company identity), and current Lion BI role from authoritative server records. Never trust client-supplied roles or tenant filters.
+2. Record per-user source permission evidence with scope, approver, verification time, expiry/revision and connection identity. Prefer source-supported permission lookup. Where provider per-user roles cannot be retrieved, require an authorized QuickBooks administrator to verify the exact access in QuickBooks; explicit manual evidence is not automatic synchronization. Unknown, stale, revoked, mismatched, or disconnected access => deny. No implicit owner/manager bypass.
+3. Effective permission = active Lion BI capability ∩ verified QuickBooks capability ∩ tenant scope ∩ account/territory/transaction and field restrictions. If the source cannot prove a subset, withhold it rather than display a company total.
+4. Apply the policy centrally to report catalog, metric APIs, existing /api/insights/**, dashboard financial summaries, underlying report queries, drilldowns, exports, Lola, and caches. Filter rows and fields before aggregation, never send broad facts to browsers for filtering. Bind cache to tenant, source, entitlement version, and permitted scope; never reuse company-wide data under a narrower scope. Recheck after provider calls before response; return no-store and clear stale views after revocation.
+5. Customization only stores widget identifiers/order; remove unauthorized widgets on each layout load. Preference sync may later use a user-scoped RLS table; no metrics in browser storage. No custom report may introduce unauthorized joins or derived leak paths.
+6. Repeat negative tests across QBO and QBD: sales rep vs another rep, owner without verified QuickBooks grant, manager with only AR, warehouse without margin, company switch, tampered URL/localStorage, old JWT, revocation during query, reconnect to another realm, cache poisoning, direct URL, export, aggregate inference, and Lola. Test positive permitted data against actual authorized provider records in isolated sandbox. No live data copied into fixtures.
+
+## UI candidate
+Existing role checks remain a minimum guard; owners/managers may view already-authorized Lion BI sales reports, back office may view existing account/inventory reports, sales reps and pricing roles see only role-admitted report links. This is not QuickBooks permission parity. The PR must stay draft until the missing server grant and row/field scoping are addressed. No claim of measured five-second load time. Client layout uses existing net sales definition, labels missing/partial data, preserves drilldowns and retains the old dashboard as a secondary page. AR needs a confirmed invoice currency and complete aging coverage; P&L/cash/AP figures need authoritative verified source contracts before inclusion.
+
+## Release acceptance
+- First usable real-data view p95 under 5 s measured with representative connected tenants, cold and warm; chart/filter drill p95 under 1 s when already loaded.
+- Source timestamps and coverage visible. No fabricated zero, total, margin, or currency.
+- Responsive desktop/phone acceptance; user-specific layout persistence and keyboard accessible controls.
+- Authorization tests and independent security review PASS; staging provider verification PASS; explicit environment-scoped promotion authorization. No production rollout until all pass.

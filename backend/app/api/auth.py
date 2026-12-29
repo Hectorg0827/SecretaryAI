@@ -732,8 +732,13 @@ async def get_me(user: dict = Depends(get_current_user)):
     if not result.data:
         raise HTTPException(status_code=404, detail="User not found")
 
-    from app.reporting.cutover import reporting_only
-    return {**result.data[0], "report_access_mode": "verified_reports_only" if reporting_only(settings, user["company_id"]) else "standard"}
+    # A profile without a tenant has no report mode. Deployed session
+    # validation requires a company before any reporting data can be read.
+    company_id = user.get("company_id")
+    if not isinstance(company_id, str) or not company_id.strip():
+        return result.data[0]
+    from app.reporting.cutover import report_access_mode
+    return {**result.data[0], "report_access_mode": report_access_mode(settings, company_id)}
 
 
 # ─── Registration ─────────────────────────────────────────────────────────────

@@ -75,3 +75,9 @@ The separately granted profitability dataset requires financial role, exact cust
 The authenticated web shell reads the signed-session mode from /auth/me before loading business components; pilot mounts only verified overview, Report Studio and account security, including legacy bookmark redirection, without legacy navigation or Lola. Backend remains the security boundary even for older clients. This does not migrate autonomous worker/scheduled delivery, direct storage/database access, connector or non-user machine routes; staging outbound delivery must remain disabled and those paths must be separately verified before production. No activation, deployment, or tenant IDs were added to environment settings.
 
 Report Studio also clears displayed previews when the tab is hidden or session changes and expires displayed data after two minutes. This does not revoke exported files or already observed information; every fresh run and export rechecks source grants.
+
+### Production routing candidate (2026-12-29)
+
+When the server is configured for production, /auth/me selects verified_reports inside the existing web shell. No production tenant needs or may use the staging pilot flags. The normal Reports entry and direct report bookmarks mount only the verified overview or the scoped builder. The old sales report and receivables API reads are denied in production. The isolated staging shell still provides separately testable containment. This change does not activate or validate QuickBooks access, extend support to Desktop, or retire company-wide data paths elsewhere in the application.
+
+The release decision is NO-GO until reviewed database setup, administrator-verified per-user evidence, live provider acceptance, companion surface checks and release clearance are complete. Never use the staging acceptance configuration on the production database.

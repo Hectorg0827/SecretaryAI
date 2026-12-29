@@ -453,3 +453,29 @@ class ReportingIsolation(TestCase):
                 self.assertEqual(settings_for("a"*20, mode).secretaryai_deployment_env, "staging")
                 with self.assertRaisesRegex(ValidationError, "Report-only acceptance requires"):
                     settings_for("fbozcejrrfgnufstadli", mode)
+
+    def test_standard_production_app_uses_verified_reports_and_retires_broad_reads(self):
+        from app.reporting.cutover import report_access_mode
+
+        settings = SimpleNamespace(secretaryai_deployment_env="production")
+        self.assertEqual(report_access_mode(settings, A), "verified_reports")
+        settings.secretaryai_deployment_env = "staging"
+        self.assertEqual(report_access_mode(settings, A), "standard")
+        settings.secretaryai_report_cutover_company_ids = A
+        self.assertEqual(report_access_mode(settings, A), "verified_reports_only")
+        app = FastAPI()
+        app.add_middleware(ReportOnlyBoundaryMiddleware, verified_reports=True)
+
+        @app.get("/{path:path}")
+        def existing(path: str):
+            return {"route": path}
+
+        with TestClient(app) as client:
+            for slug in ("sales-report", "receivables"):
+                for suffix in ("", "/", "?company=other"):
+                    response = client.get("/api/insights/"+slug+suffix)
+                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+            for path in ("/api/report-studio/catalog", "/api/report-studio/overview",
+                         "/api/insights/price-book", "/auth/me", "/api/settings/modules"):
+                self.assertEqual(client.get(path).status_code, 200)

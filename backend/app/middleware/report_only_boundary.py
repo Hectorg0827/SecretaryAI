@@ -1,4 +1,4 @@
-"""Strict report-only sandbox acceptance boundary.
+"""Verified report routing and strict report-only sandbox acceptance.
 
 This is NOT a production role system. In an isolated opt-in sandbox, every
 unmigrated API is refused, including legacy insight, finance, cached summary
@@ -63,12 +63,20 @@ def report_only_allowed(method: str, path: str) -> bool:
 
 
 class ReportOnlyBoundaryMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, enabled: bool = False, company_ids: str = ""):
+    def __init__(self, app, enabled: bool = False, company_ids: str = "", verified_reports: bool = False):
         super().__init__(app)
         self.enabled = enabled
+        self.verified_reports = verified_reports
         self.company_ids = parse_company_ids(company_ids)
 
     async def dispatch(self, request: Request, call_next):
+        # Retire the old company-wide sales fact and AR reads in production.
+        # Do not intercept unrelated pricing, setup or account security routes.
+        if self.verified_reports and request.method != "OPTIONS":
+            path = request.scope["path"].rstrip("/")
+            if path in {"/api/insights/sales-report", "/api/insights/receivables"}:
+                return JSONResponse({"detail": "Use verified Report Studio for this report."},
+                                    status_code=403, headers={"Cache-Control": "no-store"})
         if self.company_ids and request.method != "OPTIONS":
             scheme, token = get_authorization_scheme_param(request.headers.get("authorization", ""))
             if scheme.lower() == "bearer" and token:

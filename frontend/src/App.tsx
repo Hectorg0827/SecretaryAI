@@ -56,7 +56,7 @@ function RoleHome() {
 }
 
 /** Shell with sidebar + main area — only shown for authenticated routes. */
-function AppShell() {
+function AppShell({ verifiedReports }: { verifiedReports: boolean }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { t } = useT();
 
@@ -284,7 +284,7 @@ function AppShell() {
               path={path}
               element={
                 <RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks']}>
-                  <Insights />
+                  <Insights verified={verifiedReports} />
                 </RoleGuard>
               }
             />
@@ -328,14 +328,15 @@ function VerifiedReportShell() {
 /** Read mode from the server before mounting any business-data components. */
 function AppAccessGate() {
   useT();
-  const [mode,setMode]=useState<'checking'|'standard'|'verified_reports_only'|'unavailable'>('checking');
+  const [mode,setMode]=useState<'checking'|'standard'|'verified_reports'|'verified_reports_only'|'unavailable'>('checking');
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let active=true;
     let generation=0;
     const run=()=>{const ticket=++generation;setMode('checking');void api.get<{report_access_mode?:string}>('/auth/me').then(profile=>{
       if(active&&ticket===generation) setMode(profile.report_access_mode==='verified_reports_only'?'verified_reports_only':
-        profile.report_access_mode===undefined||profile.report_access_mode==='standard'?'standard':'unavailable');
+        profile.report_access_mode==='standard'?'standard':
+        profile.report_access_mode==='verified_reports'||profile.report_access_mode===undefined?'verified_reports':'unavailable');
     }).catch(()=>{if(active&&ticket===generation)setMode('unavailable');});};
     run();
     // Another tab changing the session requires a fresh server decision.
@@ -345,7 +346,7 @@ function AppAccessGate() {
   },[attempt]);
   if(mode==='checking')return <p role="status" className="p-6 text-sm">{tl('Checking reporting access…','Verificando acceso…')}</p>;
   if(mode==='unavailable')return <div className="p-6 space-y-3"><p>{tl('Access verification unavailable. No business data loaded.','No se pudo verificar el acceso. No se cargaron datos.')}</p><button type="button" className="rounded border px-3 py-2" onClick={()=>setAttempt(x=>x+1)}>{tl('Retry','Reintentar')}</button></div>;
-  return mode==='verified_reports_only'?<VerifiedReportShell/>:<AppShell/>;
+  return mode==='verified_reports_only'?<VerifiedReportShell/>:<AppShell verifiedReports={mode==='verified_reports'}/>;
 }
 
 export function App() {

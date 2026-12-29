@@ -7,10 +7,19 @@ import { MyReports } from './insights/MyReports';
 import { preferenceKey, ReportCommandCenter } from './insights/ReportCommandCenter';
 import { tl, useT } from '../lib/i18n';
 
-export function Insights() {
+export function Insights({verified = false}: {verified?: boolean}) {
   useT();
   const { slug } = useParams();
-  const { role } = useAuth();
+  const { role, canViewFinancials } = useAuth();
+  // Never mount the company-wide library or its data hooks for a verified session.
+  // Existing bookmarks open the current user's scoped builder without old filters.
+  if (verified) {
+    const identity = preferenceKey(localStorage.getItem('secretary_token') ?? '');
+    if (canViewFinancials && (!slug || slug === 'secure-overview')) {
+      return <VerifiedOverview key={identity ?? role} identity={identity} />;
+    }
+    return <ReportStudio key={identity ?? role} />;
+  }
   if (!slug) return <ReportCommandCenter key={preferenceKey(localStorage.getItem('secretary_token') ?? '') ?? role} modules={insightsForRole(role)} role={role} />;
 
   if (slug === 'secure-overview') { const identity=preferenceKey(localStorage.getItem('secretary_token') ?? ''); return <VerifiedOverview key={identity ?? role} identity={identity} />; }

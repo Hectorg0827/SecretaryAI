@@ -26,3 +26,13 @@ def reporting_only(settings, company_id: str) -> bool:
     return bool(getattr(settings, "secretaryai_report_only_acceptance_enabled", False) or
                 (isinstance(company_id, str) and company_id in parse_company_ids(
                     getattr(settings, "secretaryai_report_cutover_company_ids", ""))))
+
+
+def report_access_mode(settings, company_id: str) -> str:
+    """Use verified reporting inside the normal production app shell."""
+    from app.utils.deployment import deployed_environment
+    if reporting_only(settings, company_id):
+        return "verified_reports_only"
+    if deployed_environment(settings) == "production":
+        return "verified_reports"
+    return "standard"

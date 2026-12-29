@@ -151,6 +151,7 @@ async def test_bad_dates_are_explained_and_each_period_is_read_once():
     for start, end in (("soon", "2026-01-01"), ("2026-02-01", "2026-01-01"), ("2020-01-01", "2026-01-01"),
                        ("2027-01-01", "2027-02-01")):
         assert (await rt.execute("look_up_sales", {"start_date": start, "end_date": end})).startswith("[NEEDS INPUT]")
+    assert (await rt.execute("look_up_sales", {**YEAR, "product_codes": []})).startswith("[NEEDS INPUT]")
     assert books.reads == []
     await ask(rt, "look_up_sales", **YEAR)
     await ask(rt, "look_up_sales", **YEAR, group_by="brand")
@@ -242,6 +243,16 @@ def test_open_orders_say_when_bills_could_not_be_checked():
     found = lookup.open_supplier_orders([{"source_po_id": "1", "expected_date": "2026-12-01", "total": Decimal("5")}],
                                         None, TODAY)
     assert found["late"][0]["days_late"] == 28 and found["bills_checked"] is False
+
+
+@pytest.mark.parametrize("prices", [(10, 12), (12, 10)])
+def test_a_product_billed_on_two_lines_is_compared_at_its_average_price(prices):
+    def doc(lines, **extra):
+        return {"vendor_id": "v", "lines": [{"item_id": "1", "quantity": q, "unit_price": p} for q, p in lines], **extra}
+    found = lookup.open_supplier_orders(
+        [doc([(100, 10)], source_po_id="1", total=Decimal("1000"))],
+        [doc([(50, p) for p in prices], number="B", date="2026-12-01")], TODAY)
+    assert found["billed_above_order_price"][0]["billed_too_much"] == "100.00"
 
 
 def test_a_linked_part_bill_does_not_hide_a_late_order():

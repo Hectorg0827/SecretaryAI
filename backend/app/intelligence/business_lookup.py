@@ -259,14 +259,18 @@ def low_margin_sales(lines: Sequence[SalesLine], *, margin_pct: Decimal, numbers
 # ─── Open supplier orders ────────────────────────────────────────────────────
 
 def _items(rows: Any) -> dict[str, dict[str, Any]]:
+    """Item id -> name, quantity and average price (None when any line has no price)."""
     out: dict[str, dict[str, Any]] = {}
     for row in rows or []:
         item, qty = clean(row.get("item_id"), 64), dec(row.get("quantity"))
         if not item or qty is None or qty <= 0:
             continue
-        entry = out.setdefault(item, {"name": clean(row.get("name"), 120) or item, "qty": ZERO, "price": None})
+        entry = out.setdefault(item, {"name": clean(row.get("name"), 120) or item, "qty": ZERO, "value": ZERO})
+        price = dec(row.get("unit_price"))
         entry["qty"] += qty
-        entry["price"] = dec(row.get("unit_price")) if row.get("unit_price") is not None else entry["price"]
+        entry["value"] = None if price is None or entry["value"] is None else entry["value"] + qty * price
+    for entry in out.values():
+        entry["price"] = None if entry["value"] is None else entry["value"] / entry["qty"]
     return out
 
 
@@ -300,7 +304,7 @@ def open_supplier_orders(orders: Iterable[Mapping[str, Any]], bills: Optional[It
             free.remove(match)
             have = _items(match.get("lines"))
             for item, want in wanted.items():
-                asked, charged = want["price"], have[item]["price"]
+                asked, charged = want["price"], have[item]["price"]  # averages when a product has several lines
                 if asked is not None and charged is not None and charged > asked:
                     price_changes.append({
                         "order": row["order"], "bill": match.get("number"), "supplier": row["supplier"],

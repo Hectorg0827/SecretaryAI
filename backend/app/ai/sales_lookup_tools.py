@@ -182,6 +182,10 @@ async def _sales(params: Mapping[str, Any], reader: SalesReader, today: date) ->
     period = _period(params, "", today)
     if period is None:
         raise BadRequest("Give start_date and end_date.")
+    codes_asked = params.get("product_codes")
+    if codes_asked is not None and not (isinstance(codes_asked, list) and codes_asked):
+        raise BadRequest("product_codes is empty, so no product was chosen. Leave it out for all products; if no "
+                         "product is of the type asked about, say the company has no sales of that type on record.")
     compare = _period(params, "compare_", today)
     lines, _ = await reader.lines(*period)
     earlier = (await reader.lines(*compare))[0] if compare else None

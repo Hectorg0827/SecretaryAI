@@ -37,6 +37,15 @@ describe('Lion BI platform / Lola assistant brand hierarchy', () => {
     expect(read('src/App.tsx')).toContain('<LolaFloatingAssistant />');
   });
 
+  it('uses the official transparent brand in the shared web lockup and browser icon', () => {
+    const brand = read('src/components/lola/LionBrand.tsx');
+    expect(brand).toContain('/brand/lion-bi-official.webp');
+    expect(brand).toContain('aria-label="Lion BI home"');
+    expect(read('src/App.tsx')).toContain('<LionBrand />');
+    expect(read('index.html')).toContain('/brand/lion-bi-official-icon.webp');
+    expect(read('public/manifest.json')).toContain('/brand/lion-bi-official-icon.webp');
+  });
+
   it('uses a bespoke orbital assistant mark rather than a stock sparkle for identity', () => {
     const svg = renderToStaticMarkup(<LolaGlyph size={18} />);
     expect(svg).toContain('<svg');

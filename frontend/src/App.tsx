@@ -4,6 +4,7 @@ import './lion-workspace.css';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { Sidebar } from './components/layout/Sidebar';
+import { LionBrand } from './components/lola/LionBrand';
 import { AutomationPausedIndicator } from './components/safety/AutomationPausedIndicator';
 import { AccountNotices } from './components/layout/AccountNotices';
 import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
@@ -126,7 +127,7 @@ function AppShell() {
         >
           <LionUIIcon kind="menu" size={20} />
         </button>
-        <span className="font-semibold tracking-wide text-ink">LION BI</span>
+        <div className="w-[108px] min-w-0"><LionBrand /></div>
       </header>
       <Sidebar mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} />
       <main className="lion-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

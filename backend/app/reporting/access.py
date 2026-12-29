@@ -17,6 +17,10 @@ DATASETS = {
               "fields": {"customer", "product", "brand", "rep", "net_sales", "prior_sales", "change", "orders", "prior_orders", "goal_target"}},
     "inventory": {"permission": "view_inventory", "scopes": {"company", "items"},
                   "fields": {"name", "sku", "quantity_on_hand", "reorder_point"}},
+    "inventory_movement": {"permission": "view_inventory", "scopes": {"company", "items"},
+                           "fields": {"name", "sku", "brand", "quantity_on_hand", "reorder_point", "billed_units_30d", "cover_days", "movement_status", "reorder_status"}},
+    "inventory_valuation": {"permission": "view_financials", "scopes": {"company", "items"},
+                            "fields": {"name", "sku", "brand", "supplier", "quantity_on_hand", "unit_purchase_cost", "estimated_stock_value", "uncosted_items"}},
     "receivables": {"permission": "view_financials", "scopes": {"company", "customers"},
                     "fields": {"customer", "open_invoice_balance", "not_due", "overdue_1_30", "overdue_31_60",
                                "overdue_61_90", "overdue_91_plus", "unaged"}},
@@ -114,15 +118,19 @@ def validate_grant(user: dict, company: dict, row: dict, dataset: str, *, now: d
     # A grant for monetary reports attests verified two-decimal single-currency coverage.
     # Refuse multi-currency or uncertified reports rather than silently sum them.
     currency = row.get("currency")
-    if dataset in ("sales", "receivables", "payables", "profitability") and (row.get("single_currency_verified") is not True
+    if dataset in ("sales", "receivables", "payables", "profitability", "inventory_valuation") and (row.get("single_currency_verified") is not True
             or not isinstance(currency, str) or len(currency) != 3 or not currency.isascii()
             or not currency.isalpha() or currency != currency.upper()):
         raise ReportAccessDenied()
-    if dataset == "profitability" and row.get("cost_basis_verified") is not True:
+    if dataset in ("profitability", "inventory_valuation") and row.get("cost_basis_verified") is not True:
+        raise ReportAccessDenied()
+    if dataset == "inventory_valuation" and "view_inventory" not in ROLE_PERMISSIONS.get(role, set()):
+        raise ReportAccessDenied()
+    if dataset == "inventory_movement" and row.get("stock_unit_basis_verified") is not True:
         raise ReportAccessDenied()
     return ReportGrant(row["id"], company_id, user_id, role, dataset,
                        company["qbo_realm_id"], environment, connected, row["scope"], ids, fields,
-                       currency if dataset in ("sales", "receivables", "payables", "profitability") else None, verified, expires,
+                       currency if dataset in ("sales", "receivables", "payables", "profitability", "inventory_valuation") else None, verified, expires,
                        row["evidence_ref"], row["verified_by"])
 
 
@@ -143,7 +151,7 @@ def load_grant(db, user: dict, dataset: str) -> ReportGrant:
     ).eq("id", cid).limit(2).execute())
     row = _one(db.table("report_source_grants").select(
         "id,company_id,user_id,lion_role,dataset,provider,provider_environment,provider_identity,connection_stamp,"
-        "scope,entity_ids,fields,currency,single_currency_verified,cost_basis_verified,verified_at,expires_at,"
+        "scope,entity_ids,fields,currency,single_currency_verified,cost_basis_verified,stock_unit_basis_verified,verified_at,expires_at,"
         "revoked_at,evidence_ref,verified_by"
     ).eq("company_id", cid).eq("user_id", uid).eq("dataset", dataset).limit(2).execute())
     from app.config import get_settings

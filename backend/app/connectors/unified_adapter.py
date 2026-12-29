@@ -505,6 +505,16 @@ class UnifiedDataAdapter:
     async def get_credit_memos_read_only(self, date_from: date, date_to: date) -> list[dict]:
         return await self._finance_read("get_credit_memos_read_only", date_from, date_to)
 
+    async def get_inventory_movement_inputs_read_only(self, start: date, end: date) -> dict:
+        if not isinstance(self._qb, QBOnlineAdapter):
+            raise RuntimeError("QuickBooks Online connection unavailable")
+        return await self._qb.get_inventory_movement_inputs_read_only(start, end)
+
+    async def get_inventory_valuation_inputs_read_only(self) -> list[dict]:
+        if not isinstance(self._qb, QBOnlineAdapter):
+            raise RuntimeError("QuickBooks Online connection unavailable")
+        return await self._qb.get_inventory_valuation_inputs_read_only()
+
     async def get_profitability_inputs_read_only(self, start: date, end: date) -> dict:
         if not isinstance(self._qb, QBOnlineAdapter):
             raise RuntimeError("QuickBooks Online connection unavailable")

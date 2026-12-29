@@ -977,6 +977,31 @@ class QBOnlineAdapter(QuickBooksAdapter):
             })
         return result
 
+    async def get_inventory_movement_inputs_read_only(self, start: date, end: date) -> dict:
+        """Active inventory and bounded gross billed quantity sources only."""
+        if (end - start).days != 29 or end >= datetime.utcnow().date():
+            raise ValueError("Expected 30 completed UTC days")
+        items = await self._query_all("Item", "Type = 'Inventory' AND Active = True", record_limit=20000)
+        where = f"TxnDate >= '{start.isoformat()}' AND TxnDate <= '{end.isoformat()}'"
+        documents = {kind: await self._query_all(kind, where, record_limit=20000)
+                     for kind in ("Invoice", "SalesReceipt")}
+        return {"items": [{"id": i.get("Id"), "name": i.get("Name"), "sku": i.get("Sku"),
+                           "brand": item_brand_hint(i), "qty": i.get("QtyOnHand"), "reorder": i.get("ReorderPoint"),
+                           "active": i.get("Active"), "type": i.get("Type")} for i in items],
+                "documents": documents}
+
+    async def get_inventory_valuation_inputs_read_only(self) -> list[dict]:
+        items = await self._query_all("Item", "Type = 'Inventory' AND Active = True", record_limit=20000)
+        result = []
+        for item in items:
+            vendor = item.get("PrefVendorRef")
+            result.append({"id": item.get("Id"), "name": item.get("Name"), "sku": item.get("Sku"),
+                           "brand": item_brand_hint(item), "supplier": vendor.get("name") if isinstance(vendor, dict) else None,
+                           "supplier_id": vendor.get("value") if isinstance(vendor, dict) else None,
+                           "qty": item.get("QtyOnHand"), "cost": item.get("PurchaseCost"),
+                           "active": item.get("Active"), "type": item.get("Type")})
+        return result
+
     async def get_profitability_inputs_read_only(self, start: date, end: date) -> dict:
         """Strict bounded current-period raw QBO inputs, for server-side estimates only."""
         from app.intelligence.sales_report import validate_period

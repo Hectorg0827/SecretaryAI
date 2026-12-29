@@ -22,7 +22,9 @@ def _numeric(v: str) -> bool:
 def _filename(result: dict, kind: str) -> str:
     stem = {"open_invoices_only_not_ledger_ar": "lionbi-open-invoice-aging-not-ledger-ar",
             "open_bills_only_not_ledger_ap": "lionbi-open-bill-aging-not-ledger-ap",
-            "product_lines_current_purchase_cost_estimate": "lionbi-estimated-product-line-profit-not-ledger"}.get(result.get("basis"), "lionbi-report")
+            "product_lines_current_purchase_cost_estimate": "lionbi-estimated-product-line-profit-not-ledger",
+            "active_items_gross_billed_units_30_completed_days": "lionbi-billed-stock-cover-estimate",
+            "active_items_current_purchase_cost_estimate": "lionbi-estimated-inventory-value-not-ledger"}.get(result.get("basis"), "lionbi-report")
     return stem + "." + kind
 
 
@@ -45,7 +47,7 @@ def export_report(result: dict, kind: str) -> dict:
                 if isinstance(cell.value, str):
                     cell.data_type = "s"  # Never evaluate a customer/product label as a formula.
         metadata = book.create_sheet("Source")
-        for key in ("source", "as_of", "currency", "scope", "accounting_reconciled", "basis", "aging_date"):
+        for key in ("source", "as_of", "currency", "scope", "accounting_reconciled", "basis", "aging_date", "start", "end", "uom"):
             metadata.append([key, result.get(key)])
         out = io.BytesIO()
         book.save(out)
@@ -73,6 +75,10 @@ def pdf_html(result: dict) -> str:
         source += " · Open bills only, not ledger AP · Aging date: " + safe(result.get("aging_date"))
     if result.get("basis") == "product_lines_current_purchase_cost_estimate":
         source += " · Product lines only; current purchase cost estimate; excludes document adjustments; not ledger COGS"
+    if result.get("basis") == "active_items_gross_billed_units_30_completed_days":
+        source += " · Gross billed units, not shipments · " + safe(result.get("start")) + " to " + safe(result.get("end")) + " · " + safe(result.get("uom"))
+    if result.get("basis") == "active_items_current_purchase_cost_estimate":
+        source += " · Current purchase cost estimate, not ledger inventory value · " + safe(result.get("uom"))
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'

@@ -423,3 +423,113 @@ async def test_profitability_revoked_after_source_read(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await route._execute(None,USER,profit_definition())
     assert exc.value.status_code == 403
+
+
+def movement_grant(**patch):
+    return validate_grant(USER,COMPANY,{**ROW,"dataset":"inventory_movement","scope":"items",
+        "stock_unit_basis_verified":True,"fields":["name","sku","brand","quantity_on_hand","billed_units_30d",
+        "cover_days","movement_status","reorder_status","reorder_point"],**patch},
+        "inventory_movement",now=NOW,environment="sandbox")
+
+
+def valuation_grant(**patch):
+    return validate_grant(USER,COMPANY,{**ROW,"dataset":"inventory_valuation","scope":"items",
+        "cost_basis_verified":True,"fields":["name","brand","supplier","sku","quantity_on_hand",
+        "unit_purchase_cost","estimated_stock_value","uncosted_items"],**patch},
+        "inventory_valuation",now=NOW,environment="sandbox")
+
+
+def stock_item(ident="allowed",**patch):
+    return {"id":ident,"name":"Product","sku":"P1","brand":"Brand","qty":"10.5","reorder":"12",
+            "cost":"2.50","supplier":"Vendor","supplier_id":"v1","active":True,"type":"Inventory",**patch}
+
+
+def billed_doc(ident="1", item="allowed", qty="21", **patch):
+    return {"Id":ident,"TxnDate":"2025-01-10","TotalAmt":"100.00","Line":[
+        {"Id":"l1","DetailType":"SalesItemLineDetail","SalesItemLineDetail":{"ItemRef":{"value":item},"Qty":qty}}],
+        **patch}
+
+
+def movement_def():
+    return ReportDefinition(dataset="inventory_movement",columns=["name","quantity_on_hand","billed_units_30d",
+        "cover_days","movement_status","reorder_status"])
+
+
+def test_stock_movement_scopes_before_aggregation():
+    from app.reporting.inventory import movement_rows
+    source={"items":[stock_item(),stock_item("restricted",name="SECRET",qty="90000")],
+            "documents":{"Invoice":[billed_doc(),billed_doc("2","restricted","9999")],"SalesReceipt":[]}}
+    assert movement_rows(source,movement_def(),movement_grant(),date(2025,1,1),date(2025,1,30)) == [
+        ["Product","10.5","21","15.00","Low cover (≤30d)","At or below reorder point"]]
+    source["documents"]["Invoice"]=[]
+    assert movement_rows(source,movement_def(),movement_grant(),date(2025,1,1),date(2025,1,30))[0][2:5] == [
+        "0",None,"No billed units"]
+
+
+def test_stock_movement_unknown_quantity_and_permission_guards():
+    from app.reporting.inventory import movement_rows
+    source={"items":[stock_item()],"documents":{"Invoice":[billed_doc(qty=None)],"SalesReceipt":[]}}
+    assert movement_rows(source,movement_def(),movement_grant(),date(2025,1,1),date(2025,1,30))[0][2:5] == [
+        None,None,"Unknown"]
+    with pytest.raises(ReportAccessDenied):
+        movement_grant(stock_unit_basis_verified=False)
+    with pytest.raises(ReportAccessDenied):
+        d=ReportDefinition(dataset="inventory_movement",columns=["name","cover_days"])
+        movement_rows(source,d,movement_grant(fields=["name","cover_days"]),date(2025,1,1),date(2025,1,30))
+    source["documents"]["Invoice"]=[billed_doc(),billed_doc()]
+    with pytest.raises(ValueError):
+        movement_rows(source,movement_def(),movement_grant(),date(2025,1,1),date(2025,1,30))
+
+
+def test_stock_valuation_scoped_and_grouped_no_quantity_sum():
+    from app.reporting.inventory import valuation_rows
+    d=ReportDefinition(dataset="inventory_valuation",group_by="brand",columns=["brand","estimated_stock_value","uncosted_items"])
+    items=[stock_item(),stock_item("restricted",cost="99999",qty="99999")]
+    assert valuation_rows(items,d,valuation_grant()) == [["Brand","26.25",0]]
+    s=ReportDefinition(dataset="inventory_valuation",group_by="supplier",columns=["supplier","estimated_stock_value"])
+    assert valuation_rows(items,s,valuation_grant()) == [["Vendor","26.25"]]
+    with pytest.raises(ValidationError):
+        ReportDefinition(dataset="inventory_valuation",group_by="brand",columns=["brand","quantity_on_hand"])
+    for patch in ({"cost":None},{"cost":"0"},{"qty":"-1"}):
+        assert valuation_rows([stock_item(**patch)],d,valuation_grant()) == [["Brand",None,1]]
+    with pytest.raises(ReportAccessDenied):
+        valuation_grant(cost_basis_verified=False)
+    with pytest.raises(ReportAccessDenied):
+        valuation_rows(items,d,valuation_grant(fields=["brand","estimated_stock_value","uncosted_items"]))
+    with pytest.raises(ReportAccessDenied):
+        validate_grant({**USER,"role":"sales_rep"},COMPANY,{**ROW,"lion_role":"sales_rep",
+            "dataset":"inventory_valuation","scope":"items","cost_basis_verified":True,
+            "fields":["name","quantity_on_hand"]},"inventory_valuation",now=NOW,environment="sandbox")
+
+
+def test_inventory_estimate_exports_label_basis():
+    from app.reporting.engine import envelope
+    from app.reporting.exports import pdf_html
+    d=ReportDefinition(dataset="inventory_valuation",group_by="name",columns=["name","estimated_stock_value"])
+    result=envelope(d,valuation_grant(),[["Product","26.25"]])
+    assert "not-ledger" in export_report(result,"csv")["filename"]
+    assert "not ledger inventory value" in pdf_html(result)
+    assert "Gross billed units, not shipments" in pdf_html(envelope(movement_def(),movement_grant(),[]))
+
+
+@pytest.mark.asyncio
+async def test_stock_valuation_revoked_after_provider_read(monkeypatch):
+    from fastapi import HTTPException
+    from app.api import report_studio as route
+    class Source:
+        async def get_inventory_valuation_inputs_read_only(self):
+            return [stock_item()]
+    async def check(_):
+        return None
+    async def load(*_):
+        return valuation_grant()
+    async def revoke(*_):
+        raise HTTPException(403,"Revoked")
+    monkeypatch.setattr(route,"_check",check)
+    monkeypatch.setattr(route,"_grant",load)
+    monkeypatch.setattr(route,"_adapter",lambda *_:Source())
+    monkeypatch.setattr(route,"_recheck",revoke)
+    d=ReportDefinition(dataset="inventory_valuation",group_by="name",columns=["name","estimated_stock_value"])
+    with pytest.raises(HTTPException) as exc:
+        await route._execute(None,USER,d)
+    assert exc.value.status_code == 403

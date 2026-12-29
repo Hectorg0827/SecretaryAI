@@ -6,7 +6,7 @@ Saved report definitions contain no records or credentials.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -20,6 +20,7 @@ from app.config import get_settings
 from app.middleware.active_session_boundary import _session_check
 from app.reporting.access import DATASETS, ReportAccessDenied, ReportGrant, assert_unchanged, load_grant
 from app.reporting.engine import ReportDefinition, allow, envelope, sales_rows, snapshot_rows, receivables_rows, payables_rows
+from app.reporting.inventory import movement_rows, valuation_rows
 from app.reporting.profitability import profitability_rows
 from app.reporting.exports import export_report, export_pdf
 from app.reporting.overview import confirmed_target, overview_values, periods
@@ -132,6 +133,14 @@ async def _execute(db, user, definition):
         if definition.dataset == "sales":
             data = await _sales_facts(adapter, grant, (definition.start, definition.end))
             rows = await run_in_threadpool(sales_rows, data, definition, grant)
+        elif definition.dataset == "inventory_movement":
+            end = datetime.now(timezone.utc).date() - timedelta(days=1)
+            start = end - timedelta(days=29)
+            source = await adapter.get_inventory_movement_inputs_read_only(start, end)
+            rows = await run_in_threadpool(movement_rows, source, definition, grant, start, end)
+        elif definition.dataset == "inventory_valuation":
+            source = await adapter.get_inventory_valuation_inputs_read_only()
+            rows = await run_in_threadpool(valuation_rows, source, definition, grant)
         elif definition.dataset == "profitability":
             source = await adapter.get_profitability_inputs_read_only(definition.start, definition.end)
             rows = await run_in_threadpool(profitability_rows, source, definition, grant)
@@ -155,6 +164,10 @@ async def _execute(db, user, definition):
     result = envelope(definition, grant, rows)
     if definition.dataset in ("receivables", "payables"):
         result["aging_date"] = as_of.isoformat()
+    if definition.dataset == "inventory_movement":
+        result.update(start=start.isoformat(), end=end.isoformat(), uom="QBO native item units")
+    if definition.dataset == "inventory_valuation":
+        result["uom"] = "QBO native item units"
     return result, grant
 
 
@@ -179,6 +192,20 @@ async def catalog(response: Response, user=Depends(get_current_user), db=Depends
             independent = g.fields & {"product_line_sales", "estimated_cost", "uncosted_lines"}
             derived = g.fields & {"estimated_profit", "estimated_margin_pct"} if g.permits({"product_line_sales", "estimated_cost", "estimated_profit"}) else set()
             if not dimensions or not (independent or derived):
+                continue
+        if dataset == "inventory_movement":
+            visible = g.fields & {"sku", "brand", "quantity_on_hand", "reorder_point", "billed_units_30d"}
+            if g.permits({"quantity_on_hand", "billed_units_30d"}):
+                visible |= g.fields & {"cover_days", "movement_status"}
+            if g.permits({"quantity_on_hand", "reorder_point"}):
+                visible |= g.fields & {"reorder_status"}
+            if "name" not in g.fields or not visible:
+                continue
+        if dataset == "inventory_valuation":
+            derived = g.fields & {"estimated_stock_value", "uncosted_items"} if g.permits({"quantity_on_hand", "unit_purchase_cost"}) else set()
+            item_view = "name" in g.fields and bool(g.fields & {"sku", "brand", "supplier", "quantity_on_hand", "unit_purchase_cost"} or derived)
+            grouped = bool(g.fields & {"brand", "supplier"} and derived)
+            if not item_view and not grouped:
                 continue
         datasets.append({"dataset": dataset, "fields": sorted(g.fields), "scope": g.scope})
     return {"datasets": datasets}

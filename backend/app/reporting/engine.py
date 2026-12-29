@@ -18,7 +18,7 @@ MAX_ROWS = 5000
 
 class ReportDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    dataset: Literal["sales", "inventory", "customers", "receivables", "payables", "profitability"]
+    dataset: Literal["sales", "inventory", "customers", "receivables", "payables", "profitability", "inventory_movement", "inventory_valuation"]
     columns: list[str] = Field(min_length=1, max_length=8)
     group_by: str | None = None
     start: date | None = None
@@ -42,12 +42,19 @@ class ReportDefinition(BaseModel):
                     or self.start is None or self.end is None):
                 raise ValueError("Select one profitability dimension, measures and dates")
             validate_period(self.start, self.end, today=date.today())
+        elif self.dataset == "inventory_valuation":
+            if self.group_by not in ("name", "brand", "supplier") or self.group_by not in self.columns or len(self.columns) < 2 or self.start is not None or self.end is not None:
+                raise ValueError("Select a valuation group and measures")
+            if self.group_by != "name" and not set(self.columns) - {self.group_by} <= {"estimated_stock_value", "uncosted_items"}:
+                raise ValueError("Grouped valuation must not sum item quantities or unit costs")
         elif self.group_by is not None or self.start is not None or self.end is not None:
             raise ValueError("Snapshot datasets do not support a historical period or grouping")
         if self.dataset == "receivables" and ("customer" not in self.columns or len(self.columns) < 2):
             raise ValueError("Select customer and at least one open invoice measure")
         if self.dataset == "payables" and ("vendor" not in self.columns or len(self.columns) < 2):
             raise ValueError("Select vendor and at least one open bill measure")
+        if self.dataset == "inventory_movement" and ("name" not in self.columns or len(self.columns) < 2):
+            raise ValueError("Select item name and at least one movement measure")
         return self
 
 
@@ -55,6 +62,13 @@ def allow(definition: ReportDefinition, grant: ReportGrant) -> None:
     if definition.dataset != grant.dataset or not grant.permits(set(definition.columns)):
         raise ReportAccessDenied()
     if set(definition.columns) & {"estimated_profit", "estimated_margin_pct"} and not grant.permits({"product_line_sales", "estimated_cost", "estimated_profit"}):
+        raise ReportAccessDenied()
+    selected = set(definition.columns)
+    if selected & {"cover_days", "movement_status"} and not grant.permits({"quantity_on_hand", "billed_units_30d"}):
+        raise ReportAccessDenied()
+    if "reorder_status" in selected and not grant.permits({"quantity_on_hand", "reorder_point"}):
+        raise ReportAccessDenied()
+    if selected & {"estimated_stock_value", "uncosted_items"} and not grant.permits({"quantity_on_hand", "unit_purchase_cost"}):
         raise ReportAccessDenied()
     # Derived change reveals both underlying measures. Require both explicitly.
     if "change" in definition.columns and not grant.permits({"net_sales", "prior_sales", "change"}):
@@ -214,5 +228,7 @@ def envelope(definition: ReportDefinition, grant: ReportGrant, rows: list[list])
             "accounting_reconciled": False, "scope": grant.scope,
             "basis": {"receivables": "open_invoices_only_not_ledger_ar",
                       "payables": "open_bills_only_not_ledger_ap",
-                      "profitability": "product_lines_current_purchase_cost_estimate"}.get(definition.dataset),
+                      "profitability": "product_lines_current_purchase_cost_estimate",
+                      "inventory_movement": "active_items_gross_billed_units_30_completed_days",
+                      "inventory_valuation": "active_items_current_purchase_cost_estimate"}.get(definition.dataset),
             "start": definition.start, "end": definition.end}

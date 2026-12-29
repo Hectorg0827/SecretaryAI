@@ -45,7 +45,7 @@ export type Payables = Money<{
 }>;
 export type Cash = Money<{
   in_bank: string; lowest: string; lowest_week_start: string; weeks: number; threshold: string | null;
-  below_threshold: boolean; doubtful_left_out: string; partial: boolean;
+  below_threshold: boolean; doubtful_left_out: string; partial: boolean; orders_missing: boolean;
 }>;
 export type Margin = Money<{ margin_pct: string | null; cost_coverage_pct: string | null }>;
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useT } from '../lib/i18n';
+import { localToday } from './home/figures';
 import {
   salesOps, checkBadge, ORDER_CHANNELS,
   type AccountExplain, type ChannelRow, type ChannelSummary, type Contest, type OrderChannel, type DeliveryPlan, type DormantAccount, type LeaderRow,
@@ -51,9 +52,10 @@ const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm';
 
 // ── Scorecards & reports ─────────────────────────────────────────────────────
 
-function ScorecardsTab() {
-  const [start, setStart] = useState(daysAgo(30));
-  const [end, setEnd] = useState(today());
+function ScorecardsTab({ thisMonth }: { thisMonth: boolean }) {
+  // From Home: the same dates as the figure that was clicked, on the viewer's own clock.
+  const [start, setStart] = useState(thisMonth ? `${localToday().slice(0, 8)}01` : daysAgo(30));
+  const [end, setEnd] = useState(thisMonth ? localToday() : today());
   const [groupBy, setGroupBy] = useState('brand');
   const [cards, setCards] = useState<ScorecardResponse | null>(null);
   const [report, setReport] = useState<SalesResponse | null>(null);
@@ -652,7 +654,7 @@ export function SalesDesk() {
         </div>
       </div>
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        {active === 'scorecards' && sales && <ScorecardsTab />}
+        {active === 'scorecards' && sales && <ScorecardsTab thisMonth={params.get('period') === 'mtd'} />}
         {active === 'contests' && sales && <ContestsTab canManage={hasPermission('approve_actions')} />}
         {active === 'orders' && <OrdersTab desk={desk} canApprove={hasPermission('approve_actions')} />}
         {active === 'delivery' && desk && <DeliveryTab />}

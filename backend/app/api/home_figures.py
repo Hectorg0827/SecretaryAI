@@ -240,6 +240,7 @@ async def cash(
             "threshold": forecast["low_cash_threshold"], "below_threshold": forecast["alert"] is not None,
             "doubtful_left_out": forecast["doubtful_total"],
             "partial": forecast["forecast_status"] == "partial",
+            "orders_missing": "purchase_orders_not_read" in forecast["exceptions"],
         }
     return await _finance("cash", response, user, db, ("ledger",), build)
 

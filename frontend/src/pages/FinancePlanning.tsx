@@ -27,9 +27,13 @@ function isoDaysAgo(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function pathFor(tab: Tab, currency: string, dimension: string): string {
+type Period = '90d' | 'mtd';
+
+export function pathFor(tab: Tab, currency: string, dimension: string, range: Period = '90d'): string {
   const cur = currency ? `currency=${encodeURIComponent(currency)}` : '';
-  const period = `start=${isoDaysAgo(89)}&end=${isoDaysAgo(0)}`;
+  // Dates are UTC, as on the server, so "this month" is the same month Home uses.
+  const end = isoDaysAgo(0);
+  const period = `start=${range === 'mtd' ? `${end.slice(0, 8)}01` : isoDaysAgo(89)}&end=${end}`;
   if (tab === 'ap') return `/api/finance/planning/ap?${cur}`;
   if (tab === 'cash') return `/api/finance/planning/cash-forecast?${cur}`;
   if (tab === 'margins') return `/api/finance/planning/margins?${period}&dimension=${dimension}&${cur}`;
@@ -60,7 +64,10 @@ export function FinancePlanning() {
   // The open tab is in the address, so Home and bookmarks can link to it.
   const [params, setParams] = useSearchParams();
   const tab = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'ap';
-  const setTab = (next: Tab) => setParams({ tab: next }, { replace: true });
+  const range: Period = params.get('period') === 'mtd' ? 'mtd' : '90d';
+  const open = (nextTab: Tab, nextRange: Period) => setParams(
+    { tab: nextTab, ...(nextRange === 'mtd' ? { period: 'mtd' } : {}) }, { replace: true });
+  const setTab = (next: Tab) => open(next, range);
   const [currency, setCurrency] = useState('');
   const [dimension, setDimension] = useState<string>('brand');
   const [data, setData] = useState<Json | null>(null);
@@ -71,11 +78,11 @@ export function FinancePlanning() {
     setData(null);
     setError(false);
     if (tab === 'collections') return undefined; // that view reads its own data
-    api.get<Json>(pathFor(tab, currency, dimension))
+    api.get<Json>(pathFor(tab, currency, dimension, range))
       .then((r) => { if (active) setData(r); })
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [tab, currency, dimension]);
+  }, [tab, currency, dimension, range]);
 
   const unavailable = data?.report_status === 'unavailable';
   const cur = String(data?.currency ?? '');
@@ -94,6 +101,9 @@ export function FinancePlanning() {
             onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
             className="w-16 rounded border border-line bg-white px-2 py-1 text-ink" />
         </label>
+        {(tab === 'margins' || tab === 'brand') && <select aria-label={tl('Period', 'Período')} value={range} onChange={(e) => open(tab, e.target.value as Period)}
+          className="rounded border border-line bg-white px-2 py-1 text-sm text-ink">
+          <option value="90d">{tl('Last 90 days', 'Últimos 90 días')}</option><option value="mtd">{tl('This month', 'Este mes')}</option></select>}
         {tab === 'margins' && <select aria-label={tl('Group by', 'Agrupar por')} value={dimension} onChange={(e) => setDimension(e.target.value)}
           className="rounded border border-line bg-white px-2 py-1 text-sm text-ink">
           {Object.entries(DIMENSIONS).map(([d, name]) => <option key={d} value={d}>{tl(name[0], name[1])}</option>)}</select>}
@@ -134,6 +144,12 @@ export function FinancePlanning() {
           <ul className="list-disc pl-5 text-xs text-muted">{((data.assumptions as string[]) ?? []).map((a) => <li key={a}>{a}</li>)}</ul>
         </>}
 
+        {tab === 'margins' && Boolean(data.totals) && <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`}>
+          <Stat label={tl('Net revenue', 'Ventas netas')} value={(data.totals as Json).net_revenue} />
+          <Stat label={tl('Gross margin', 'Margen bruto')} value={(data.totals as Json).gross_margin} />
+          <Stat label={tl('Margin %', 'Margen %')} value={(data.totals as Json).gross_margin_pct} />
+          <Stat label={tl('Cost coverage %', 'Cobertura de costo %')} value={(data.totals as Json).cost_coverage_pct} />
+        </dl>}
         {tab === 'margins' && <section className={card} aria-label={tl('Margins', 'Márgenes')}>
           <Table columns={[['label', tl(DIMENSIONS[dimension][0], DIMENSIONS[dimension][1])], ['net_revenue', tl('Net revenue', 'Ventas netas')], ['credits_and_returns', tl('Credits & returns', 'Créditos y devoluciones')], ['gross_margin', tl('Gross margin', 'Margen bruto')], ['gross_margin_pct', tl('Margin %', 'Margen %')], ['cost_coverage_pct', tl('Cost coverage %', 'Cobertura de costo %')]]} rows={(data.rows as Json[]) ?? []} />
         </section>}

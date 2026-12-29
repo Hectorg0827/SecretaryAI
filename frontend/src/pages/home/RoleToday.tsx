@@ -66,7 +66,9 @@ export function headline(kind: HomeKind, role: Role, figures: FigureSet, lang: L
     head: cash.below_threshold
       ? tl(`Cash may fall to ${whole(lang, cash.lowest, cash.currency)}, below your limit.`, `El efectivo podría bajar a ${whole(lang, cash.lowest, cash.currency)}, por debajo de su límite.`)
       : tl(`The lowest cash in the next ${cash.weeks} weeks is ${whole(lang, cash.lowest, cash.currency)}.`, `El efectivo más bajo en las próximas ${cash.weeks} semanas es ${whole(lang, cash.lowest, cash.currency)}.`),
-    sub: tl(`That is the week of ${day(lang, cash.lowest_week_start)}. It is an estimate; payroll, rent and taxes count only if entered as bills.`, `Es la semana del ${day(lang, cash.lowest_week_start)}. Es una estimación; nómina, renta e impuestos cuentan solo si están registrados como facturas.`) };
+    sub: tl(`That is the week of ${day(lang, cash.lowest_week_start)}. It is an estimate; payroll, rent and taxes count only if entered as bills.`, `Es la semana del ${day(lang, cash.lowest_week_start)}. Es una estimación; nómina, renta e impuestos cuentan solo si están registrados como facturas.`)
+      + (cash.orders_missing ? tl(' Open purchase orders could not be read, so they are not subtracted.', ' No se pudieron leer las órdenes de compra abiertas, así que no están restadas.')
+        : cash.partial ? tl(' Some accounts, invoices or bills could not be used, so it is incomplete.', ' Algunas cuentas o facturas no se pudieron usar, así que está incompleto.') : '') };
   const owed = role === 'ar_specialist' ? money(figures.receivables) : null;
   if (owed) return {
     head: tl(`Customers owe ${whole(lang, owed.past_due, owed.currency)} past the due date.`, `Los clientes deben ${whole(lang, owed.past_due, owed.currency)} ya vencidos.`),
@@ -139,14 +141,15 @@ export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang): Tile[] {
   const pastDue = () => moneyTile<{ past_due: string; over_60: string }>(figures.receivables as Figure<never>, tl('Past due to you', 'Vencido por cobrar'), '/finance/planning?tab=collections', kind, (d) => ({
     value: whole(lang, d.past_due, d.currency), tone: Number(d.over_60) > 0 ? 'bad' : undefined,
     detail: tl(`${whole(lang, d.over_60, d.currency)} over 60 days`, `${whole(lang, d.over_60, d.currency)} con más de 60 días`) }));
-  type CashData = { in_bank: string; lowest: string; lowest_week_start: string };
-  const lowest = (d: { currency: string } & CashData) => tl(`Lowest ${whole(lang, d.lowest, d.currency)}, week of ${day(lang, d.lowest_week_start)}`, `Mínimo ${whole(lang, d.lowest, d.currency)}, semana del ${day(lang, d.lowest_week_start)}`);
+  type CashData = { in_bank: string; lowest: string; lowest_week_start: string; partial: boolean; orders_missing: boolean };
+  const lowest = (d: { currency: string } & CashData) => tl(`Lowest ${whole(lang, d.lowest, d.currency)}, week of ${day(lang, d.lowest_week_start)}`, `Mínimo ${whole(lang, d.lowest, d.currency)}, semana del ${day(lang, d.lowest_week_start)}`)
+    + (d.orders_missing ? tl(', before purchase orders', ', sin órdenes de compra') : d.partial ? tl(' (incomplete)', ' (incompleto)') : '');
   if (kind === 'owner') {
     const f = figures.sales;
     if (f) out.push({ label: tl('Sales this month', 'Ventas de este mes'), to: '/insights/sales-report?period=mtd',
       ...(f.status === 'ready' ? { value: whole(lang, f.data.sales), ...changeDetail(lang, f.data.change_pct, f.data.last_year) }
         : { value: f.status === 'loading' ? '…' : '—', detail: waiting(f.status) }) });
-    out.push(moneyTile<{ margin_pct: string | null; cost_coverage_pct: string | null }>(figures.margin as Figure<never>, tl('Profit margin', 'Margen de ganancia'), '/finance/planning?tab=margins', kind, (d) => ({
+    out.push(moneyTile<{ margin_pct: string | null; cost_coverage_pct: string | null }>(figures.margin as Figure<never>, tl('Profit margin', 'Margen de ganancia'), '/finance/planning?tab=margins&period=mtd', kind, (d) => ({
       value: d.margin_pct == null ? '—' : `${Number(d.margin_pct).toLocaleString(lang === 'es' ? 'es-419' : 'en-US', { maximumFractionDigits: 1 })}%`,
       detail: d.margin_pct == null ? tl('No product costs this month', 'Sin costos de producto este mes')
         : tl(`Cost known for ${pct(lang, d.cost_coverage_pct ?? '0')} of sales`, `Costo conocido en ${pct(lang, d.cost_coverage_pct ?? '0')} de las ventas`) })));
@@ -158,7 +161,7 @@ export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang): Tile[] {
     const d = f?.status === 'ready' && f.data.state === 'observed' ? f.data : null;
     if (f && (d || f.status !== 'ready')) {
       const empty = { value: f.status === 'loading' ? '…' : '—', detail: waiting(f.status) };
-      out.push({ label: tl('My customers’ sales this month', 'Ventas de mis clientes este mes'), to: '/sales-desk',
+      out.push({ label: tl('My customers’ sales this month', 'Ventas de mis clientes este mes'), to: '/sales-desk?tab=scorecards&period=mtd',
         ...(d ? { value: whole(lang, d.sales), ...changeDetail(lang, d.change_pct, d.last_year) } : empty) });
       out.push({ label: tl('Customers who ordered', 'Clientes que pidieron'), to: '/sales-desk?tab=accounts',
         ...(d ? { value: tl(`${d.customers_ordered} of ${d.customers}`, `${d.customers_ordered} de ${d.customers}`),
@@ -349,7 +352,8 @@ export function TodayBody({ kind, figures, summary, summaryMissing, mail }: {
   const loading = sources.some((f) => f.status === 'loading') || tasks === undefined
     || (kind === 'owner' && (mail === undefined || (!summary && !summaryMissing)));
   // An all-clear is only honest when every source answered.
-  const broken = sources.some((f) => f.status === 'error' || f.status === 'no_quickbooks' || (f.status === 'ready' && (f.data as { state?: string }).state === 'currency_needed'))
+  const broken = sources.some((f) => f.status === 'error' || f.status === 'no_quickbooks' 
+    || (f.status === 'ready' && ((f.data as { state?: string }).state === 'currency_needed' || (f.data as { partial?: boolean }).partial === true)))
     || tasks === null || (kind === 'owner' && mail === null) || Boolean(summaryMissing);
   const month = kind === 'owner' ? ready(figures.sales) : ready(figures['my-customers']);
   const movers = month && 'movers' in month ? month.movers : [];

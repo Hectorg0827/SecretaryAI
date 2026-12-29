@@ -32,7 +32,7 @@ const receivables = { ...observed, past_due: '84300.00', over_60: '21400.00', cu
 const payables = { ...observed, due_this_week: '32100.00', due_this_week_count: 9, late: '0.00', late_count: 0, left_out: 0,
   first: [{ bill_id: 'b1', name: 'Castillo', due_date: '2026-12-29', balance: '18400.00', days_late: 0 }] };
 const cash = { ...observed, in_bank: '212600.00', lowest: '41200.00', lowest_week_start: '2027-02-02', weeks: 13, threshold: null,
-  below_threshold: false, doubtful_left_out: '0.00', partial: false };
+  below_threshold: false, doubtful_left_out: '0.00', partial: false, orders_missing: false };
 const tasks = { tasks: [], summary: { open: 0, overdue: 0, due_this_week: 0 } };
 const mine = { ...month, state: 'observed', customers: 47, customers_ordered: 38, late_count: 1,
   late: [{ id: 'c1', name: 'Bayside', last_order: '2026-12-05', days_since: 23, usual_days: 14, order_days: 9 }] };
@@ -121,6 +121,32 @@ describe('role Homes', () => {
     root = createRoot(node);
     mocks.answers.receivables = new Error('down');
     expect(await home('owner')).toContain('this list may be incomplete');
+  });
+
+  it('says when purchase orders are missing from the cash forecast, and gives no all-clear', async () => {
+    Object.assign(mocks.answers, { cash: { ...cash, partial: true, orders_missing: true }, receivables: { ...receivables, first: [] }, payables: { ...payables, first: [] } });
+    expect(await home('finance_controller')).toContain('Open purchase orders could not be read, so they are not subtracted.');
+    expect(node.textContent).toContain('this list may be incomplete');
+    await act(async () => root.unmount());
+    root = createRoot(node);
+    const text = await home('owner');
+    expect(text).toContain('before purchase orders');
+    expect(text).not.toContain('Nothing needs you right now');
+    await act(async () => root.unmount());
+    root = createRoot(node);
+    mocks.answers.cash = { ...cash, partial: true };
+    const other = await home('finance_controller');
+    expect(other).toContain('Some accounts, invoices or bills could not be used, so it is incomplete.');
+    expect(other).not.toContain('purchase orders');
+  });
+
+  it('opens each report on the same dates as the figure', async () => {
+    await home('owner');
+    expect(link('Profit margin')).toBe('/finance/planning?tab=margins&period=mtd');
+    await act(async () => root.unmount());
+    root = createRoot(node);
+    await home('sales_rep');
+    expect(link('sales this month')).toBe('/sales-desk?tab=scorecards&period=mtd');
   });
 
   it('gives a rep their own customers, and saves a reminder for the rep only', async () => {

@@ -260,3 +260,14 @@ def test_saved_answers_never_cross_companies_or_people(use, monkeypatch):
     assert get(company="tenant-b")["sales"] == "7000.00"    # another company, its own customer list
     db.tables["accounts"][0]["assigned_rep_id"] = "rep-2"   # given to someone else
     assert get()["state"] == "no_customers"
+
+
+def test_cash_says_when_purchase_orders_are_missing(client):
+    adapter = app.dependency_overrides[get_adapter]()
+    assert client.get("/api/home/cash", headers=auth("owner")).json()["orders_missing"] is False
+
+    async def down():
+        raise ConnectionError("purchase orders down")
+    adapter.get_open_purchase_orders_read_only = down
+    body = client.get("/api/home/cash", headers=auth("owner")).json()
+    assert body["partial"] is True and body["orders_missing"] is True and body["in_bank"] == "500.00"

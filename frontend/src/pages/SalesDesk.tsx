@@ -19,11 +19,16 @@ const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean }[] 
   { id: 'accounts', label: 'Account Intelligence', sales: true },
 ];
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
-const today = () => iso(new Date());
-const daysAgo = (n: number) => iso(new Date(Date.now() - n * 86400000));
+// The person's own calendar day. toISOString() is UTC: already tomorrow in the evening.
+const today = () => localIsoDate(new Date());
+const daysAgo = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return localIsoDate(d);
+};
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
+import { localIsoDate } from '../lib/localDate';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong; nothing was changed.');
 

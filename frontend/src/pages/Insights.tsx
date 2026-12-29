@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { findInsight, insightsForRole } from './insights/registry';
+import { ReportStudio } from './insights/ReportStudio';
 import { MyReports } from './insights/MyReports';
 import { preferenceKey, ReportCommandCenter } from './insights/ReportCommandCenter';
 import { tl, useT } from '../lib/i18n';
@@ -11,6 +12,7 @@ export function Insights() {
   const { role } = useAuth();
   if (!slug) return <ReportCommandCenter key={preferenceKey(localStorage.getItem('secretary_token') ?? '') ?? role} modules={insightsForRole(role)} role={role} />;
 
+  if (slug === 'report-studio') return <ReportStudio key={preferenceKey(localStorage.getItem('secretary_token') ?? '') ?? role} />;
   if (slug === 'my-reports') return <MyReports key={preferenceKey(localStorage.getItem('secretary_token') ?? '') ?? role} modules={insightsForRole(role)} />;
   const mod = findInsight(slug, role);
   if (!mod) {

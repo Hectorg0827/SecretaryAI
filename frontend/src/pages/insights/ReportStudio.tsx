@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { api } from '../../lib/api';
+import { tl, useT } from '../../lib/i18n';
+import { presetRange } from './salesReport';
+type Dataset = 'sales' | 'inventory' | 'customers';
+type Definition = { dataset: Dataset; columns: string[]; group_by: string | null; start: string | null; end: string | null; chart: 'table' | 'bar' };
+type Catalog = { dataset: Dataset; fields: string[]; scope: string };
+type Saved = { id: string; name: string; definition: Definition };
+type Result = { columns: string[]; rows: (string | number | null)[][]; source: string; as_of: string; currency: string | null; accounting_reconciled: boolean; scope: string };
+const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
+const dimensions = ['customer','product','brand','rep'];
+const measures = ['net_sales','prior_sales','change','orders','prior_orders'];
+const names: Record<string,string> = { sales:'Sales',inventory:'Inventory',customers:'Customers',customer:'Customer',product:'Product',brand:'Brand',rep:'Representative',net_sales:'Net sales',prior_sales:'Prior-year sales',change:'Change',orders:'Orders',prior_orders:'Prior-year orders',name:'Name',sku:'SKU',quantity_on_hand:'Quantity on hand',reorder_point:'Reorder point',state:'State' };
+const label = (x: string) => names[x] ?? x;
+function defaultDefinition(c: Catalog): Definition {
+  const [start,end] = presetRange('mtd');
+  const group = dimensions.find(x => c.fields.includes(x)) ?? null;
+  const metric = measures.find(x => c.fields.includes(x) && (x !== 'change' || ['net_sales','prior_sales'].every(y => c.fields.includes(y))));
+  return { dataset:c.dataset, columns:c.dataset === 'sales' ? [group,metric].filter((x): x is string => Boolean(x)) : c.fields,
+    group_by:c.dataset === 'sales' ? group : null, start:c.dataset === 'sales' ? start : null, end:c.dataset === 'sales' ? end : null, chart:'table' };
+}
+function allowedColumns(c: Catalog, group: string | null) {
+  return c.dataset === 'sales' ? [group, ...measures.filter(x => c.fields.includes(x) && (x !== 'change' || ['net_sales','prior_sales'].every(y => c.fields.includes(y))))].filter((x): x is string => Boolean(x)) : c.fields;
+}
+function validated(raw: unknown, catalog: Catalog[]): Definition | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = raw as Definition;
+  const c = catalog.find(x => x.dataset === d.dataset);
+  if (!c || !Array.isArray(d.columns) || !d.columns.length || !d.columns.every(x => c.fields.includes(x)) || new Set(d.columns).size !== d.columns.length) return null;
+  if (!d.columns.every(x => allowedColumns(c,d.group_by).includes(x))) return null;
+  if (d.dataset === 'sales' && (!d.group_by || !dimensions.includes(d.group_by) || !d.columns.includes(d.group_by) || !d.columns.some(x => measures.includes(x)) || !d.start || !d.end || d.start > d.end)) return null;
+  if (d.dataset !== 'sales' && (d.group_by !== null || d.start !== null || d.end !== null)) return null;
+  return { dataset:d.dataset, columns:d.columns, group_by:d.group_by, start:d.start, end:d.end, chart:d.chart === 'bar' ? 'bar' : 'table' };
+}
+export function ReportStudio() {
+  useT();
+  const [params] = useSearchParams();
+  const [catalog,setCatalog] = useState<Catalog[]>([]);
+  const [saved,setSaved] = useState<Saved[]>([]);
+  const [draft,setDraft] = useState<Definition | null>(null);
+  const [name,setName] = useState('');
+  const [id,setId] = useState<string | null>(null);
+  const [result,setResult] = useState<Result | null>(null);
+  const [message,setMessage] = useState('');
+  const [loading,setLoading] = useState(true);
+  const [busy,setBusy] = useState(false);
+  const generation = useRef(0);
+  const mounted = useRef(false);
+  const identity = useRef(localStorage.getItem('secretary_token'));
+  const active = () => mounted.current && localStorage.getItem('secretary_token') === identity.current;
+  useEffect(() => {
+    mounted.current = true;
+    const run = async () => {
+      try {
+        const c = await api.get<{datasets:Catalog[]}>('/api/report-studio/catalog');
+        if (!mounted.current) return;
+        setCatalog(c.datasets);
+        let input: unknown = null;
+        try { input = JSON.parse(params.get('template') ?? 'null'); } catch { /* invalid template */ }
+        setDraft(validated(input,c.datasets) ?? (c.datasets[0] ? defaultDefinition(c.datasets[0]) : null));
+        const s = await api.get<{reports:Saved[]}>('/api/report-studio/saved');
+        if (mounted.current) setSaved(s.reports);
+      } catch { if (mounted.current) setMessage(tl('Report Studio access or storage is unavailable. No report data was requested.', 'Acceso o almacenamiento no disponible. No se solicitaron datos.')); }
+      finally { if (mounted.current) setLoading(false); }
+    };
+    void run();
+    return () => { mounted.current = false; generation.current++; };
+  }, [params]);
+  const change = (next: Definition) => { generation.current++; setDraft(next); setResult(null); setMessage(''); };
+  const c = catalog.find(x => x.dataset === draft?.dataset);
+  const valid = validated(draft,catalog);
+  const reloadSaved = async () => { const s = await api.get<{reports:Saved[]}>('/api/report-studio/saved'); if (active()) setSaved(s.reports); };
+  const run = async (kind: 'preview' | 'csv' | 'xlsx') => {
+    if (!valid || busy) return;
+    const ticket = ++generation.current;
+    setBusy(true); setMessage(''); setResult(null);
+    try {
+      if (kind === 'preview') {
+        const r = await api.post<Result>('/api/report-studio/preview',valid);
+        if (active() && ticket === generation.current) setResult(r);
+      } else {
+        const f = await api.post<{filename:string;mime:string;content_base64:string}>('/api/report-studio/export',{definition:valid,format:kind});
+        if (!active() || ticket !== generation.current) return;
+        const bytes = Uint8Array.from(atob(f.content_base64), x => x.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes],{type:f.mime}));
+        try { const a = document.createElement('a'); a.href = url; a.download = f.filename; a.click(); }
+        finally { URL.revokeObjectURL(url); }
+        setMessage(tl('Download requested.', 'Descarga solicitada.'));
+      }
+    } catch { if (active() && ticket === generation.current) setMessage(tl('Report unavailable, incomplete, or permission changed. No results retained.', 'Informe incompleto, no disponible o permiso modificado. No se guardaron resultados.')); }
+    finally { if (mounted.current) setBusy(false); }
+  };
+  const save = async () => {
+    if (!valid || !name.trim() || busy) return;
+    setBusy(true);
+    try {
+      const body = { name:name.trim(), definition:valid };
+      const r = id ? await api.put<{id:string}>('/api/report-studio/saved/'+id,body) : await api.post<{id:string}>('/api/report-studio/saved',body);
+      if (active()) { setId(r.id); await reloadSaved(); setMessage(tl('Report definition saved to your account.', 'Configuración guardada en tu cuenta.')); }
+    } catch { if (active()) setMessage(tl('Report could not be saved.', 'No se pudo guardar.')); }
+    finally { if (mounted.current) setBusy(false); }
+  };
+  const remove = async (report: Saved) => {
+    setBusy(true);
+    try { await api.delete('/api/report-studio/saved/'+report.id); if (active()) { if (id===report.id) { setId(null); setName(''); } await reloadSaved(); } }
+    catch { if (active()) setMessage(tl('Report could not be deleted.', 'No se pudo eliminar.')); }
+    finally { if (mounted.current) setBusy(false); }
+  };
+  const link = valid ? new URL('/insights/report-studio?template='+encodeURIComponent(JSON.stringify(valid)),window.location.origin).toString() : '';
+  const metric = result?.columns.findIndex(x=>measures.includes(x) || x === 'quantity_on_hand') ?? -1;
+  const bars = result && metric >= 0 ? result.rows.slice(0,12).map(row=>({label:String(row[0]??''),value:Number(row[metric])})).filter(r=>Number.isFinite(r.value)) : [];
+  const max = Math.max(1,...bars.map(x=>Math.abs(x.value)));
+  return <main className="mx-auto max-w-screen-xl space-y-4 p-4 sm:p-6">
+    <header><Link to="/insights" className="text-sm text-blue-700">{tl('← Command center','← Centro de control')}</Link><h1 className="mt-2 text-2xl font-semibold text-slate-900">{tl('Report Studio','Estudio de informes')}</h1></header>
+    {loading && <p role="status">{tl('Checking source permissions…','Verificando permisos…')}</p>}
+    {message && <p role="status" className="rounded-lg border border-slate-200 bg-white p-3 text-sm">{message}</p>}
+    {!loading && !catalog.length && <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm">{tl('No verified QuickBooks reporting grants are available for your account. Contact your QuickBooks administrator.','No hay permisos de informes de QuickBooks verificados para tu cuenta. Contacta al administrador.')}</p>}
+    {draft && c && <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap justify-between gap-3"><h2 className="font-semibold">{tl('Build your report','Crea tu informe')}</h2><span className="text-xs text-slate-600">{tl('Verified source scope','Alcance verificado')}: {c.scope}</span></div>
+      <fieldset disabled={busy} className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm">{tl('Dataset','Datos')}<select className={control} value={draft.dataset} onChange={e=>{ const selected=catalog.find(x=>x.dataset===e.target.value); if(selected){setId(null);setName('');change(defaultDefinition(selected));} }}>{catalog.map(x=><option key={x.dataset} value={x.dataset}>{label(x.dataset)}</option>)}</select></label>
+          <label className="grid gap-1 text-sm">{tl('Report name','Nombre')}<input className={control} maxLength={100} value={name} onChange={e=>setName(e.target.value)} /></label>
+        </div>
+        {draft.dataset==='sales' && <div className="grid gap-3 sm:grid-cols-3">
+          <label className="grid gap-1 text-sm">{tl('Group by','Agrupar por')}<select className={control} value={draft.group_by??''} onChange={e=>change({...draft,group_by:e.target.value,columns:[e.target.value,...draft.columns.filter(x=>measures.includes(x))]})}>{dimensions.filter(x=>c.fields.includes(x)).map(x=><option key={x} value={x}>{label(x)}</option>)}</select></label>
+          <label className="grid gap-1 text-sm">{tl('Start','Inicio')}<input type="date" className={control} value={draft.start??''} onChange={e=>change({...draft,start:e.target.value})}/></label>
+          <label className="grid gap-1 text-sm">{tl('End','Fin')}<input type="date" className={control} value={draft.end??''} onChange={e=>change({...draft,end:e.target.value})}/></label>
+        </div>}
+        <div><h3 className="mb-2 text-sm font-medium">{tl('Columns','Columnas')}</h3><div className="flex flex-wrap gap-3">{allowedColumns(c,draft.group_by).map(x=><label key={x} className="inline-flex items-center gap-1 text-sm"><input type="checkbox" disabled={x===draft.group_by} checked={draft.columns.includes(x)} onChange={e=>change({...draft,columns:e.target.checked?[...draft.columns,x]:draft.columns.filter(y=>y!==x)})}/>{label(x)}</label>)}</div></div>
+        <label className="inline-flex items-center gap-2 text-sm">{tl('Display','Vista')}<select className={control} value={draft.chart} onChange={e=>change({...draft,chart:e.target.value as Definition['chart']})}><option value="table">{tl('Table','Tabla')}</option><option value="bar">{tl('Table + chart','Tabla y gráfico')}</option></select></label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={!valid} className="rounded-lg bg-blue-700 px-3 py-2 text-sm text-white disabled:opacity-50" onClick={()=>void run('preview')}>{tl('Run report','Ejecutar')}</button>
+          <button type="button" className={control} disabled={!valid||!name.trim()} onClick={()=>void save()}>{tl('Save report','Guardar')}</button>
+          <button type="button" className={control} disabled={!valid} onClick={()=>void run('csv')}>CSV</button>
+          <button type="button" className={control} disabled={!valid} onClick={()=>void run('xlsx')}>Excel</button>
+          <button type="button" className={control} disabled={!link} onClick={()=>{void navigator.clipboard.writeText(link).then(()=>setMessage(tl('Template link copied. Recipient permissions apply.','Enlace copiado. Se aplican los permisos del destinatario.'))).catch(()=>setMessage(tl('Could not copy link.','No se pudo copiar.')));}}>{tl('Share template','Compartir plantilla')}</button>
+          {link && <a className={control} href={'mailto:?subject=Lion%20BI%20report&body='+encodeURIComponent(link)}>{tl('Email link','Enviar enlace')}</a>}
+        </div>
+      </fieldset>
+    </section>}
+    {result && <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">{tl('Report results','Resultados')}</h2><span className="text-xs text-slate-600">{result.source} · {result.as_of} · {result.currency??''} · {tl('Not GL-reconciled','Sin conciliación contable')}</span></div>
+      {draft?.chart==='bar' && bars.length>0 && <div className="space-y-2">{bars.map((b,i)=><div key={i} className="flex items-center gap-2 text-xs"><span className="w-28 truncate" title={b.label}>{b.label}</span><div className="min-w-0 flex-1 rounded bg-slate-100"><div className={b.value<0?'h-3 rounded bg-red-600':'h-3 rounded bg-blue-700'} style={{width:Math.abs(b.value)/max*100+'%'}} /></div><span className="tabular-nums">{b.value.toLocaleString()}</span></div>)}</div>}
+      <div className="max-h-[480px] overflow-auto"><table className="w-full text-sm"><thead className="sticky top-0 bg-slate-50"><tr>{result.columns.map(x=><th key={x} className="p-2 text-left">{label(x)}</th>)}</tr></thead><tbody>{result.rows.map((row,i)=><tr key={i} className="border-t border-slate-100">{row.map((v,j)=><td key={j} className="p-2">{v??'—'}</td>)}</tr>)}</tbody></table>{!result.rows.length && <p className="p-3 text-sm">{tl('No matching records.','No hay registros.')}</p>}</div>
+    </section>}
+    <section className="space-y-2"><h2 className="font-semibold">{tl('My cloud-saved reports','Mis informes guardados en la nube')}</h2>{saved.map(r=><div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3"><button type="button" className="font-medium text-blue-700" disabled={busy} onClick={()=>{const d=validated(r.definition,catalog);if(d){setId(r.id);setName(r.name);change(d);}}}>{r.name}</button><button type="button" className="text-sm text-slate-600" disabled={busy} onClick={()=>void remove(r)}>{tl('Delete','Eliminar')}</button></div>)}</section>
+  </main>;
+}

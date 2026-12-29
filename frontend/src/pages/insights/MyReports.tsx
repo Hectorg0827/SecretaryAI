@@ -112,7 +112,7 @@ export function MyReports({ modules }: { modules: InsightModule[] }) {
   const viewName = (v: View) => ({ all: tl('All', 'Todos'), growing: tl('Growing', 'Suben'), down: tl('Declining', 'Bajan'), new: tl('New', 'Nuevos'), stopped: tl('Stopped ordering', 'Sin pedidos') }[v]);
   return <main className="mx-auto max-w-screen-xl space-y-4 p-4 sm:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><Link to="/insights" className="text-sm text-blue-700">{tl('← Command center', '← Centro de control')}</Link><h1 className="mt-2 text-2xl font-semibold text-slate-900">{tl('My reports', 'Mis informes')}</h1></div>
+      <div><Link to="/insights/report-studio" className="text-sm font-medium text-blue-700">{tl('Open Report Studio', 'Abrir estudio de informes')}</Link><br /><Link to="/insights" className="text-sm text-blue-700">{tl('← Command center', '← Centro de control')}</Link><h1 className="mt-2 text-2xl font-semibold text-slate-900">{tl('My reports', 'Mis informes')}</h1></div>
       <button type="button" disabled={!allowed.length} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50" onClick={() => { setMessage(''); setDraft(blank()); }}><Plus size={16} />{tl('Create report', 'Crear informe')}</button>
     </header>
     {message && <p role="status" className="text-sm text-slate-600">{message}</p>}

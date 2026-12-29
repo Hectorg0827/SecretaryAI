@@ -1,0 +1,131 @@
+"""Allowlisted Report Studio execution; no SQL, raw facts, or arbitrary joins."""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.reporting.access import DATASETS, ReportAccessDenied, ReportGrant
+from app.intelligence.sales_report import validate_period
+
+DIMENSIONS = {"customer", "product", "brand", "rep"}
+METRICS = {"net_sales", "prior_sales", "change", "orders", "prior_orders"}
+MAX_ROWS = 5000
+
+
+class ReportDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dataset: Literal["sales", "inventory", "customers"]
+    columns: list[str] = Field(min_length=1, max_length=8)
+    group_by: str | None = None
+    start: date | None = None
+    end: date | None = None
+    chart: Literal["table", "bar"] = "table"
+
+    @model_validator(mode="after")
+    def valid(self):
+        if len(set(self.columns)) != len(self.columns) or not set(self.columns) <= DATASETS[self.dataset]["fields"]:
+            raise ValueError("Invalid report columns")
+        if self.dataset == "sales":
+            if self.group_by not in DIMENSIONS or self.group_by not in self.columns or not set(self.columns) - {self.group_by} <= METRICS:
+                raise ValueError("Select one sales dimension and one or more measures")
+            if not set(self.columns) & METRICS or self.start is None or self.end is None:
+                raise ValueError("Sales measures and dates required")
+            validate_period(self.start, self.end, today=date.today())
+        elif self.group_by is not None or self.start is not None or self.end is not None:
+            raise ValueError("Snapshot datasets do not support a historical period or grouping")
+        return self
+
+
+def allow(definition: ReportDefinition, grant: ReportGrant) -> None:
+    if definition.dataset != grant.dataset or not grant.permits(set(definition.columns)):
+        raise ReportAccessDenied()
+    # Derived change reveals both underlying measures. Require both explicitly.
+    if "change" in definition.columns and not grant.permits({"net_sales", "prior_sales", "change"}):
+        raise ReportAccessDenied()
+
+
+def _amount(cents: int) -> str:
+    return format(Decimal(cents).scaleb(-2), ".2f")
+
+
+def sales_rows(data: dict, definition: ReportDefinition, grant: ReportGrant) -> list[list]:
+    """Intersect entity scope before grouping or computing any amount/count."""
+    allow(definition, grant)
+    quality = data.get("quality") or {}
+    if any(quality.get(k) != 0 for k in ("lines_skipped", "invoices_duplicate", "invoices_outside_period")):
+        raise ValueError("Source coverage unavailable")
+    if definition.group_by == "rep" and data.get("rep_field") != "configured":
+        raise ValueError("Sales representative field not verified")
+    selected = set(definition.columns)
+    periods = ({0} if selected & {"net_sales", "orders", "change"} else set()) | ({1} if selected & {"prior_sales", "prior_orders", "change"} else set())
+    groups: dict[str, dict] = {}
+    for period, invoice, customer, product, rep, cents, _qty, _day in data["facts"]:
+        if period not in periods:
+            continue
+        c = data["customers"][customer]
+        if not grant.permits_id(c["id"]):
+            continue
+        p = data["products"][product]
+        if definition.group_by == "customer":
+            key, label = c["id"], c["name"]
+        elif definition.group_by == "product":
+            key, label = p["id"], p["name"]
+        elif definition.group_by == "brand":
+            key = label = p["brand"] or "(unassigned)"
+        else:
+            key = label = data["reps"][rep] or "(unassigned)"
+        if period not in (0, 1) or type(cents) is not int:
+            raise ValueError("Invalid source facts")
+        row = groups.setdefault(key, {"label": label, "cents": [0, 0], "orders": [set(), set()]})
+        row["cents"][period] += cents
+        if invoice >= 0:
+            row["orders"][period].add(invoice)
+        if len(groups) > MAX_ROWS:
+            raise ValueError("Too many groups; use a smaller report")
+    result = []
+    for row in sorted(groups.values(), key=lambda r: str(r["label"]).casefold()):
+        current, prior = row["cents"]
+        values = {definition.group_by: row["label"], "net_sales": _amount(current),
+                  "prior_sales": _amount(prior), "change": _amount(current-prior),
+                  "orders": len(row["orders"][0]), "prior_orders": len(row["orders"][1])}
+        result.append([values[k] for k in definition.columns])
+    return result
+
+
+def snapshot_rows(source: list, definition: ReportDefinition, grant: ReportGrant) -> list[list]:
+    allow(definition, grant)
+    rows = []
+    seen: set[str] = set()
+    for item in source:
+        ident = getattr(item, "qb_id", None)
+        if not isinstance(ident, str) or not ident:
+            raise ValueError("Source identity unavailable")
+        if not grant.permits_id(ident):
+            continue
+        if ident in seen:
+            raise ValueError("Duplicate source identity")
+        seen.add(ident)
+        values = []
+        for name in definition.columns:
+            value = getattr(item, name)
+            if isinstance(value, Decimal):
+                if not value.is_finite():
+                    raise ValueError("Invalid source quantity")
+                value = format(value, "f")
+            if value is not None and not isinstance(value, str):
+                raise ValueError("Invalid source field")
+            values.append(value)
+        rows.append(values)
+        if len(rows) > MAX_ROWS:
+            raise ValueError("Too many source rows")
+    return rows
+
+
+def envelope(definition: ReportDefinition, grant: ReportGrant, rows: list[list]) -> dict:
+    return {"columns": definition.columns, "rows": rows, "source": "quickbooks_online",
+            "as_of": datetime.now(timezone.utc).isoformat(), "currency": grant.currency,
+            "accounting_reconciled": False, "scope": grant.scope,
+            "start": definition.start, "end": definition.end}

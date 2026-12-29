@@ -9,6 +9,7 @@ Decision logic:
   Google Sheets   → Sheets connector
   Portals/files   → AccessRouter selects least-fragile path automatically
 """
+import asyncio
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -267,6 +268,24 @@ class UnifiedDataAdapter:
                     else await self._qb.get_invoices(date_from, date_to))
         return (invoices, await self._qb.get_sales_receipts_read_only(date_from, date_to),
                 await self._qb.get_sales_credits_read_only(date_from, date_to))
+
+    async def get_detailed_sales_between(self, date_from: date, date_to: date) -> tuple[list, list, list]:
+        """The same documents with their product lines, read side by side."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        invoices, receipts, credits = await asyncio.gather(
+            self._qb.get_invoices(date_from, date_to),
+            self._qb.get_sales_receipts_read_only(date_from, date_to),
+            self._qb.get_sales_credits_read_only(date_from, date_to))
+        return invoices, receipts, credits
+
+    async def get_bill_lines_read_only(self, date_from: date) -> Optional[list[dict]]:
+        """Supplier bills since ``date_from`` with product lines; None when this source has none to give."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        if not isinstance(self._qb, QBOnlineAdapter):
+            return None
+        return await self._qb.get_bill_lines_read_only(date_from)
 
     async def get_open_invoice_summaries(self) -> list[Invoice]:
         """Every unpaid invoice, however old."""

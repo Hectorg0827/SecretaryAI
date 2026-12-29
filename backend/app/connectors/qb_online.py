@@ -765,6 +765,24 @@ class QBOnlineAdapter(QuickBooksAdapter):
             return "unknown"
         return sales_rep_field_status_from_preferences(records[0])
 
+    async def get_home_currency_read_only(self) -> str | None:
+        """The company's home currency, or None when QuickBooks does not say plainly.
+
+        With multicurrency on, balances may be in other currencies, so the
+        user still confirms which one to report.
+        """
+        response = await self._query("select * from Preferences")
+        envelope = response.get("QueryResponse") if isinstance(response, dict) else None
+        records = envelope.get("Preferences") if isinstance(envelope, dict) else None
+        if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], dict):
+            return None
+        prefs = records[0].get("CurrencyPrefs")
+        if not isinstance(prefs, dict) or prefs.get("MultiCurrencyEnabled") is not False:
+            return None
+        home = prefs.get("HomeCurrency")
+        value = home.get("value") if isinstance(home, dict) else None
+        return value if isinstance(value, str) and len(value) == 3 else None
+
     async def get_inventory(self) -> list[InventoryItem]:
         raw = await self._query_all("Item", "Type = 'Inventory'")
         return [self._normalize_inventory_item(i) for i in raw]

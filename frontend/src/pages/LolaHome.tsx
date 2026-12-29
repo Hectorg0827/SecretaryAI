@@ -17,8 +17,12 @@ import { api, type DashboardSummary } from '../lib/api';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
-import { currentLang, translate, useT, localeFor, type Lang } from '../lib/i18n';
+import { currentLang, tl, translate, useT, localeFor, type Lang } from '../lib/i18n';
 import './lola-home.css';
+
+/** Wait between checks, and how many: about 90 seconds in all. */
+const REFRESH_WAIT_MS = 3000;
+const REFRESH_ATTEMPTS = 30;
 
 function greeting(lang: Lang = currentLang()): string {
   const hour = new Date().getHours();
@@ -104,6 +108,39 @@ export function LolaHome() {
     return () => { cancelled = true; };
   }, []);
 
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  // The refresh runs in the background, so wait for a summary with a new time.
+  const refreshNow = async () => {
+    if (refreshing) return;
+    const before = summary?.generated_at ?? null;
+    setRefreshing(true);
+    setRefreshNote(null);
+    try {
+      await api.dashboard.refresh();
+      for (let attempt = 0; attempt < REFRESH_ATTEMPTS && mounted.current; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, REFRESH_WAIT_MS));
+        const next = await api.dashboard.summary().then(verifiedDashboardSummary).catch(() => null);
+        if (!mounted.current) return;
+        if (next?.generated_at && next.generated_at !== before) {
+          setSummary(next);
+          setRefreshNote(tl('Updated just now.', 'Actualizado ahora mismo.'));
+          return;
+        }
+      }
+      if (mounted.current) setRefreshNote(tl('Still updating. The new numbers will show here in a few minutes.',
+        'Todavía se está actualizando. Los números nuevos aparecerán aquí en unos minutos.'));
+    } catch {
+      if (mounted.current) setRefreshNote(tl('The numbers could not be updated. Please try again in a few minutes.',
+        'No se pudieron actualizar los números. Intente de nuevo en unos minutos.'));
+    } finally {
+      if (mounted.current) setRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     if (!canReadSnapshot) {
       setSnapshotLoading(false);
@@ -170,8 +207,14 @@ export function LolaHome() {
   });
   if (canSeeInventory && canReadSnapshot) tiles.push({
     label: t('home.tile.inventory'),
-    value: summary ? String(summary.inventory_alerts.length) : '—',
-    detail: summary ? t('home.fromSnapshot') : t('home.notVerified'),
+    // Zero alerts means nothing when the products were never checked.
+    value: summary && (summary.inventory_alerts.length > 0 || summary.inventory_unassessed === 0)
+      ? String(summary.inventory_alerts.length) : '—',
+    detail: !summary ? t('home.notVerified')
+      : summary.inventory_unassessed ? tl(
+        `${summary.inventory_unassessed} not checked yet: no sales rate`,
+        `${summary.inventory_unassessed} sin revisar: falta el ritmo de ventas`)
+        : summary.inventory_unassessed === null ? t('home.notVerified') : t('home.fromSnapshot'),
     link: '/inventory',
   });
   if (canSeeAccounts && canReadSnapshot) tiles.push({
@@ -257,6 +300,11 @@ export function LolaHome() {
               {snapshotLoading ? t('home.checkingSnapshot') : summary
                 ? `${t('home.snapshotLine', { time: freshness ?? t('home.timeUnavailable') })} ${stale ? t('home.staleNote') : t('home.currentNote')}`
                 : needsQuickBooks ? t('quickbooks.notConnectedTitle') : t('home.snapshotUnavailable')}
+              {!snapshotLoading && !needsQuickBooks && hasPermission('run_reports') && <>{' '}
+                <button type="button" className="lola-home__refresh" onClick={() => void refreshNow()} disabled={refreshing}>
+                  {refreshing ? tl('Updating…', 'Actualizando…') : tl('Refresh now', 'Actualizar ahora')}
+                </button></>}
+              {refreshNote && <span> {refreshNote}</span>}
             </div>
             {tiles.length > 0 && <div className="lola-home__stat-grid">
               {tiles.map((tile) => (

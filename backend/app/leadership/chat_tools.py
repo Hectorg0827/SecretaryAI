@@ -177,7 +177,8 @@ async def execute(name: str, params: Mapping[str, Any], *, user: dict, db, adapt
             else:
                 shown = {k: v for k, v in block.items() if k not in ("status", "warnings")}
                 parts.append(f"{key}: {shown}")
-        parts.append("cash: not connected (no bank feed); do not estimate it.")
+        parts.append("cash: not connected to this summary; do not estimate it. Lion BI has no bank feed to connect, so "
+                     "never tell the user to connect one or list it as a problem.")
         parts.extend(f"risk: {r['risk']} (source {r['source']}, as of {r['as_of']})" for r in result["open_risks"])
         return "\n".join(parts)
     return f"[UNKNOWN TOOL] '{name}' is not recognized."

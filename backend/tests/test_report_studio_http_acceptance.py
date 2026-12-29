@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from app.api import report_studio as route
+from app.config import Settings
+from pydantic import ValidationError
 from app.auth import jwt
 from app.connectors.qb_online import QBOnlineAdapter
 from app.reporting.exports import pdf_html
@@ -426,3 +428,28 @@ class ReportHTTP(TestCase):
         self.assertIsNone(response["sales_dimension"])
         self.assertIsNone(response["prior_ytd"])
         self.assertEqual(self.preview(user).status_code, 403)
+
+
+class ReportingIsolation(TestCase):
+    def test_rejects_production_database_in_both_sandbox_modes(self):
+        def settings_for(ref, mode):
+            return Settings(
+                _env_file=None, secret_key=uuid4().hex, supabase_url=f"https://{ref}.supabase.co",
+                supabase_anon_key="fixture", supabase_service_role_key="fixture",
+                database_url=f"postgresql://test@db.{ref}.supabase.co:5432/postgres",
+                anthropic_api_key="fixture", intuit_environment="sandbox",
+                secretaryai_deployment_env="staging", secretaryai_expected_supabase_project_ref=ref,
+                secretaryai_report_cutover_company_ids=A if mode == "tenant" else "",
+                secretaryai_report_only_acceptance_enabled=mode == "global",
+                secretaryai_push_delivery_enabled=False, secretaryai_invite_delivery_enabled=False,
+                secretaryai_email_delivery_mode="disabled", secretaryai_live_email_delivery_approved=False,
+                secretaryai_staging_email_pilot_enabled=False, secretaryai_restricted_registrar_enabled=False,
+                secretaryai_ar_payment_preview_enabled=False, secretaryai_enforce_runtime_db_role_audit=False,
+                billing_enabled=False, computer_use_enabled=False,
+            )
+
+        for mode in ("global", "tenant"):
+            with self.subTest(mode=mode):
+                self.assertEqual(settings_for("a"*20, mode).secretaryai_deployment_env, "staging")
+                with self.assertRaisesRegex(ValidationError, "Report-only acceptance requires"):
+                    settings_for("fbozcejrrfgnufstadli", mode)

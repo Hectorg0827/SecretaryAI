@@ -7,7 +7,7 @@ untrusted tool data by app.ai.secretary before reaching the model.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Any, Mapping, Optional
 
 from app.domain.finance_access import finance_scopes_for_role
@@ -75,14 +75,13 @@ def authorized_finance_tools(role: str, *, has_adapter: bool) -> list[str]:
     return [name for name, needed in _REQUIRED_SCOPES.items() if scopes & needed]
 
 
-def _currency(params: Mapping[str, Any], db, company_id: str) -> Optional[str]:
+async def _currency(params: Mapping[str, Any], db, company_id: str, adapter) -> Optional[str]:
     raw = params.get("confirmed_currency")
     if isinstance(raw, str) and len(raw.strip()) == 3 and raw.strip().isalpha():
         return raw.strip().upper()
-    if db is None:
-        return None
-    from app.api.finance_planning import load_settings
-    return load_settings(db, company_id).get("currency")
+    from app.api.finance_planning import load_settings, quickbooks_home_currency
+    saved = load_settings(db, company_id).get("currency") if db is not None else None
+    return saved or await quickbooks_home_currency(adapter)
 
 
 def _days(params: Mapping[str, Any]) -> int:
@@ -98,11 +97,12 @@ async def execute_finance_tool(name: str, params: Mapping[str, Any], *, user: di
     company_id = str(user.get("company_id") or "")
     if not company_id:
         return "[ACCESS DENIED] No company context."
-    currency = _currency(params, db, company_id)
+    currency = await _currency(params, db, company_id, adapter)
     if not currency:
         return ("[CURRENCY NOT CONFIRMED] Ask the user which currency their QuickBooks uses "
                 "(or to set it in Finance settings). Do not state any amounts.")
-    today = date.today()
+    from app.utils.company_date import company_today
+    today = company_today(db, company_id)
     settings = fp.load_settings(db, company_id) if db is not None else {
         "vendor_categories": {}, "low_cash_threshold": None, "allocation_model": None}
 

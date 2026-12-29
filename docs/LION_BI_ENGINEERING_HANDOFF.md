@@ -7,6 +7,32 @@
 
 ---
 
+## Fixes from testing with a real QuickBooks company (2026-12-28)
+
+Three independent pull requests against the default branch, found by using
+app.lionbi.app with a test company in QuickBooks Online.
+
+- Stock: a product at or below its QuickBooks reorder point is now "low" on
+  Home, Logistics and for Lola, even with no sales rate. Screens say how many
+  products could not be checked. Lola looks things up without asking first and
+  answers simple questions briefly.
+- Dates: Finance planning and Sales Desk use the company's time zone
+  (`app/utils/company_date.py`), not the server's UTC day. Other modules still
+  call `date.today()` (insights, snapshot, chat): not changed.
+- Finance: `/finance` shows amounts from the finance planning reads. Currency
+  comes from QuickBooks Online preferences when multicurrency is off;
+  otherwise, and on QuickBooks Desktop, the user still confirms it.
+- Live check after deployment (2026-12-28, app.lionbi.app): stock, dates,
+  Finance and currency PASS. Lola still added unrequested risk notes to simple
+  answers; her instructions now make short the default (separate change,
+  compared on claude-sonnet-4-6 with made-up data). Live check: simple
+  questions PASS; "What needs my attention?" FAIL, it read an old snapshot.
+- Follow-up: that answer reads stock live (`leadership/health.py`), the
+  overnight and 6-hour checks use reorder points, Home has "Refresh now", and
+  Lola no longer suggests a bank feed. Live check: NOT RUN.
+- Known gap, not changed: `tasks/inventory_alerts.py` never attaches the
+  database, so sales rates read as 0 there and it cannot find "critical" items.
+
 ## Calmer web layout: short menu, All tools, light look (2026-12-28)
 
 - `frontend/src/lib/navigation.ts` is the single list of screens. The sidebar
@@ -293,3 +319,10 @@ and schema checks as one tree.
 - Active overview and preview results now use a server-side comparison of the current session and verified Lion BI grant. The UI checks about every 30 seconds and clears results on mismatch, failed verification or a missed deadline (40 seconds maximum before renewal, shorter near expiry). A revision is an opaque comparison value only. It cannot authorize requests. Live session and grant checks on all data paths remain independent. Browser timers can be suspended, and previously downloaded files cannot be recalled.
 - PASS locally for 14 signed HTTP tests, 24 focused React tests, scoped TypeScript and ESLint. The February 2024 click-through exercised both screens with a mocked API. HTTP tests used in-memory persistence and synthetic provider data. Full application build and real browser PDF delivery NOT RUN. GitHub CI status unconfirmed.
 - BLOCKED for live sandbox acceptance. Railway isolated UAT has no deployments. Shared staging reports MIGRATIONS_FAILED. The access checks observe Lion BI grants, not automatic Intuit user permission changes. No DB, hosting, billing, or production changes. NO-GO until source permissions, isolated acceptance, worker and other release gates are verified.
+
+## 2026-12-29 • Production integration of reporting candidate
+
+- Resolved the branch conflict with production 0bd85889. The unified QuickBooks adapter retains the live home currency reader and the candidate open bill summary reader. The isolated reporting sandbox now also rejects the known production database reference when configured under a staging label.
+- PASS for the Vite production web bundle, TypeScript on the application import graph, 44 tests in the five frontend reporting suites and 15 backend reporting HTTP/configuration tests. Local cached tooling, synthetic sessions, in-memory fixtures and fixture QuickBooks responses were used. Full repository CI, packaged static asset verification, browser PDF and live QuickBooks user acceptance were NOT RUN.
+- Read-only checks confirmed the live web domain and production service revision. Neither production nor shared staging has report_source_grants or personal_report_definitions. The shared branch reports MIGRATIONS_FAILED. Isolated Railway UAT has no deployment. The normal command center still uses legacy company-level sources. The existing isolated report-only mode must remain restricted to testing.
+- Production activation BLOCKED. NO-GO until a reviewed migration and grants are verified, role and entity access is proven in an isolated QuickBooks sandbox and the standard reporting path respects the same bounds. No shared database writes, live rollout or settings changes.

@@ -82,7 +82,7 @@ async function responseError(response: Response): Promise<Error> {
     return Object.assign(new Error(tl('QuickBooks needs to be reconnected in Settings.', 'Hay que reconectar QuickBooks en Configuración.')),
       { code: 'qbo_reconnect_required', status: response.status });
   }
-  if (typeof detail === 'string') return new Error(detail);
+  if (typeof detail === 'string') return Object.assign(new Error(detail), { status: response.status });
   if (detail && typeof detail === 'object' && !Array.isArray(detail)
       && typeof (detail as { message?: unknown }).message === 'string') {
     // Structured refusals such as plan_upgrade_required keep their fields so
@@ -290,6 +290,8 @@ export interface InventoryAlert {
   weeks_remaining: number | null;
   stock_status: 'low' | 'critical' | 'out_of_stock';
   needs_po: boolean;
+  /** Reorder point set in QuickBooks; null when none is set. */
+  reorder_point?: number | null;
 }
 
 export interface PriorityEmail {

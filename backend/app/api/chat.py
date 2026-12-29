@@ -369,6 +369,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     "total_qty": i.get("total_qty", 0),
                     "stock_status": _qty_to_status(i),
                     "weeks_remaining": _weeks_remaining(i),
+                    "reorder_point": i.get("reorder_point"),
                 }
                 for i in items
             ]
@@ -490,6 +491,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                                 "total_qty": i.get("total_qty", 0),
                                 "stock_status": _qty_to_status(i),
                                 "weeks_remaining": _weeks_remaining(i),
+                                "reorder_point": i.get("reorder_point"),
                             }
                             for i in items
                         ]
@@ -673,6 +675,10 @@ def _switched_off(what: str) -> str:
             "Tell the user plainly that this part of Lion BI is not switched on yet. Do not guess any record or status.")
 
 
+def _part_of_day(hour: int) -> str:
+    return "morning" if 5 <= hour < 12 else "afternoon" if 12 <= hour < 17 else "evening" if 17 <= hour < 22 else "night"
+
+
 def _company_profile(db, company_id: str) -> dict:
     """Company name, time zone and today's date there. Never fails the chat."""
     from app.scheduler.briefing_schedule import company_zone
@@ -686,8 +692,9 @@ def _company_profile(db, company_id: str) -> dict:
         log.warning("Company profile lookup failed; using defaults")
     zone = company_zone(row)
     name = row.get("name")
+    local = datetime.now(zone)
     return {"name": name if isinstance(name, str) and name.strip() else "your company", "timezone": zone.key,
-            "today": datetime.now(zone).strftime("%A, %B %d, %Y")}
+            "today": f"{local:%A, %B %d, %Y} ({_part_of_day(local.hour)})"}
 
 
 def _start_conversation(db, conversation_id: str, company_id: str, user_id: str) -> None:

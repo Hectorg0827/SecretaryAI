@@ -275,7 +275,9 @@ class Settings(BaseSettings):
             cutover_companies = frozenset()
         if self.secretaryai_report_only_acceptance_enabled or cutover_companies:
             ref = self.secretaryai_expected_supabase_project_ref.strip()
-            forbidden = _NON_PRODUCTION_SUPABASE_REFS
+            # Isolated reporting tests must reject the live project even if
+            # the caller labels all three matching connection settings staging.
+            forbidden = _NON_PRODUCTION_SUPABASE_REFS | {"fbozcejrrfgnufstadli"}
             if (self.secretaryai_deployment_env.strip().lower() != "staging"
                     or self.intuit_environment != "sandbox" or not re.fullmatch(r"[a-z0-9]{20}", ref)
                     or ref in forbidden or self.secretaryai_invite_delivery_enabled

@@ -1001,8 +1001,34 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 "total": decimal_field(item.get("TotalAmt"), "QBO PurchaseOrder TotalAmt"),
                 "expected_date": item.get("DueDate"), "billed": billed,
                 "currency": self._currency(item),
+                "number": str(item.get("DocNumber") or "") or None, "order_date": item.get("TxnDate"),
+                "lines": self._purchase_lines(item),
             })
         return result
+
+    @staticmethod
+    def _purchase_lines(raw: dict) -> list[dict]:
+        """Products on a purchase order or bill; account-only lines are left out."""
+        result = []
+        for line in raw.get("Line") or []:
+            detail = line.get("ItemBasedExpenseLineDetail") if isinstance(line, dict) else None
+            ref = detail.get("ItemRef") if isinstance(detail, dict) else None
+            if not isinstance(ref, dict) or not ref.get("value"):
+                continue
+            result.append({
+                "item_id": str(ref["value"]), "name": ref.get("name") or "",
+                "quantity": optional_decimal_field(detail.get("Qty"), "QBO purchase line Qty"),
+                "unit_price": optional_decimal_field(detail.get("UnitPrice"), "QBO purchase line UnitPrice"),
+            })
+        return result
+
+    async def get_bill_lines_read_only(self, date_from: date) -> list[dict]:
+        """Supplier bills dated from ``date_from`` on, with their product lines."""
+        raw = await self._query_all("Bill", f"TxnDate >= '{date_from.isoformat()}'", record_limit=20000)
+        return [{
+            "number": str(item.get("DocNumber") or "") or None, "vendor_id": self._ref(item, "VendorRef")[0],
+            "date": item.get("TxnDate"), "lines": self._purchase_lines(item),
+        } for item in raw]
 
     async def test_connection(self) -> bool:
         try:

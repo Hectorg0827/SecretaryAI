@@ -80,7 +80,7 @@ def _company(db, company_id: str) -> str:
 def _public(request: dict, documents: list[dict], claims: list[dict]) -> dict:
     keep = ("id", "source", "sender_name", "sender_email", "subject", "raw_excerpt", "asked", "result", "warnings", "status", "documents_asked_at", "created_at")
     return {**{k: request.get(k) for k in keep}, "code": requests.code_of(request["id"]),
-            "documents": [{k: d[k] for k in ("id", "file_name", "kind", "size_bytes")} for d in documents],
+            "documents": [{k: d[k] for k in ("id", "file_name", "kind", "size_bytes")} | {"goes_to": d.get("goes_to") or ""} for d in documents],
             "claims": [{"id": c["id"], "claim_number": c["claim_number"], "supplier": c["supplier_ref"], "qb_state": c.get("qb_state") or "none",
                         "status": c["status"], "note": c.get("qb_note") or "", "invoice": c.get("qb_invoice_number")} for c in claims]}
 
@@ -307,14 +307,22 @@ def _document(db, user: dict, request_id: str, document_id: str) -> dict:
 
 class KindIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["request", "account_list", "invoice_list", "photos", "signed_form", "other"]
+    kind: Optional[Literal["request", "account_list", "invoice_list", "photos", "signed_form", "other"]] = None
+    goes_to: Optional[str] = Field(None, max_length=120)      # a supplier, "*" for all, "" for nobody
 
 
 @router.put("/requests/{request_id}/files/{document_id}")
 async def set_kind(request_id: str, document_id: str, body: KindIn, user: dict = Depends(editor), adapter=Depends(get_adapter), db=Depends(get_db)):
     request = _request(db, user, request_id)
     _document(db, user, request_id, document_id)
-    _read(lambda: requests.rows(db.table("bill_back_documents").update({"kind": body.kind}).eq("company_id", user["company_id"])
+    values = body.model_dump(exclude_none=True)
+    if "goes_to" in values:
+        values["goes_to"] = core.key(values["goes_to"])
+        if values["goes_to"] not in {"", "*", *(core.key(g["supplier"]) for g in (request.get("result") or {}).get("groups") or [])}:
+            raise HTTPException(422, "Choose a supplier on this request")
+    if not values:
+        raise HTTPException(422, "Nothing to change")
+    _read(lambda: requests.rows(db.table("bill_back_documents").update(values).eq("company_id", user["company_id"])
                                 .eq("request_id", request_id).eq("id", document_id).execute()), "It could not be saved")
     books = await _books(db, user, adapter)
     return _one(db, user["company_id"], _read(lambda: requests.refresh(db, user["company_id"], request, books)))

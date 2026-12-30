@@ -133,7 +133,11 @@ def _documents(db, company_id: str, claim: Mapping[str, Any]) -> list[dict]:
     out = [{"key": PROOF_LIST, "name": f"{claim['claim_number']} details.xlsx", "mime": files._SIGNATURES[".xlsx"][0], "data": lambda: proof_list(claim)}]
     if claim.get("request_id"):
         used = {out[0]["name"].casefold()}
+        request = requests.rows(db.table("bill_back_requests").select("id,result").eq("company_id", company_id).eq("id", claim["request_id"]).execute())[0]
+        several = len(request["result"]["groups"]) > 1
         for n, document in enumerate(requests.documents_of(db, company_id, claim["request_id"]), start=1):
+            if not requests.reaches(document, claim["supplier_ref"], several=several):
+                continue
             name = document["file_name"]
             if name.casefold() in used:
                 name = f"{n} {name}"

@@ -72,6 +72,7 @@ def parse_reply(reply: str, source: Optional[str]) -> dict:
         return found.isoformat() if found else ""
 
     lines = []
+    too_many = len(data.get("lines", [])) > MAX_LINES
     for raw in data.get("lines", [])[:MAX_LINES]:
         if isinstance(raw, dict) and (clean(raw.get("product"), 200) or clean(raw.get("item_number"), 120)):
             lines.append({"text": clean(raw.get("product"), 200), "sku": clean(raw.get("item_number"), 120), "cases": number(raw.get("cases")),
@@ -79,7 +80,7 @@ def parse_reply(reply: str, source: Optional[str]) -> dict:
                           "invoice": clean(raw.get("invoice"), 60), "date": day(raw.get("date"))})
     kind = data.get("kind") if data.get("kind") in KINDS else "other"
     return {"is_bill_back": data.get("is_bill_back") is True, "kind": kind, "program": clean(data.get("program"), 160), "account": clean(data.get("account"), 150),
-            "start": day(data.get("start")), "end": day(data.get("end")), "total": number(data.get("total")), "lines": lines,
+            "start": day(data.get("start")), "end": day(data.get("end")), "total": number(data.get("total")), "lines": lines, "incomplete": too_many,
             "warnings": ["Read from a picture: compare every line with the original"] if source is None and lines else []}
 
 
@@ -153,11 +154,12 @@ def guess_kind(name: str) -> str:
 
 
 async def read_text(text: str, ask: Optional[read.AICall]) -> dict:
-    text = text.strip()[:read.MAX_TEXT]
+    whole, text = text.strip(), text.strip()[:read.MAX_TEXT]
     if not text or ask is None:
         return _nothing("other")
     try:
-        return parse_reply(await ask([{"type": "text", "text": f"{_PROMPT}\n\n{fence('bill back', text, read.MAX_TEXT)}"}]), text)
+        found = parse_reply(await ask([{"type": "text", "text": f"{_PROMPT}\n\n{fence('bill back', text, read.MAX_TEXT)}"}]), text)
+        return {**found, "incomplete": found["incomplete"] or len(whole) > read.MAX_TEXT}
     except Exception as exc:
         log.warning("AI bill back reading failed (%s)", type(exc).__name__)
         return {**_nothing("other"), "warnings": ["Could not be read automatically: add the lines yourself"]}
@@ -215,8 +217,15 @@ def combine(body: dict, attached: Sequence[Mapping[str, Any]]) -> dict:
     totals = [_cents(f["found"]["total"]) for f in claims] if claims else [_cents(body["total"])]
     return {"asked": {"program": first("program"), "account": first("account"), "start": first("start"), "end": first("end"),
                       "total": str(sum(totals)) if totals and all(t is not None for t in totals) else "", "lines": lines[:MAX_LINES],
-                      "incomplete": any(f["found"].get("incomplete") for f in attached) or len(lines) > MAX_LINES},
+                      "incomplete": any(f["found"].get("incomplete") for f in attached) or bool(body.get("incomplete")) or len(lines) > MAX_LINES},
             "warnings": list(dict.fromkeys(warnings))}
+
+
+def reaches(document: Mapping[str, Any], supplier: str, *, several: bool) -> bool:
+    """Whether a file may go to a supplier. With several suppliers on one
+    request a file goes only where a person sent it: it can show another
+    supplier's amounts."""
+    return not several or (document.get("goes_to") or "") in ("*", core.key(supplier))
 
 
 # ── matching ─────────────────────────────────────────────────────────────────
@@ -315,16 +324,18 @@ def build(asked: Mapping[str, Any], *, catalog: Catalog, sources: Mapping[str, S
         problems.append(asked["repeat"])
     for line in live:
         problems += [f"{clean(line['text'], 60) or 'Line ' + str(line['n'] + 1)}: {x}" for x in line["issues"]]
-    have = {d["kind"] for d in documents if d["kind"] != "other"}
     groups = []
-    for supplier in dict.fromkeys(line["supplier"] for line in live if line["supplier"]):
+    suppliers = list(dict.fromkeys(line["supplier"] for line in live if line["supplier"]))
+    for supplier in suppliers:
+        theirs = [d for d in documents if reaches(d, supplier, several=len(suppliers) > 1)]
+        have = {d["kind"] for d in theirs if d["kind"] != "other"}
         mine = [line for line in live if line["supplier"] == supplier]
         arrangement, pick = known.get(core.key(supplier)) or {}, picked_groups.get(core.key(supplier)) or {}
         needed = [p for p in arrangement.get("proof_required") or [] if p not in have
                   # Lion BI makes these lists itself when every line has the detail.
                   and not (p == "account_list" and all(x["account"] for x in mine)) and not (p == "invoice_list" and all(x["invoice"] for x in mine))]
         missing = [core.PROOF[p] for p in needed]
-        if not (arrangement.get("proof_required") or []) and not documents:
+        if not (arrangement.get("proof_required") or []) and not theirs:
             missing = ["Any supporting document"]
         method = arrangement.get("settlement_method")
         questions = []

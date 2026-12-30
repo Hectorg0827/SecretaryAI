@@ -133,8 +133,13 @@ function Request({ request: r, sending, suppliers, reload, onDone }: {
               <button type="button" className="break-all text-left text-blue-700 underline" onClick={() => open(d.id, d.file_name)}>{d.file_name}</button>
               <select aria-label={`What ${d.file_name} is`} className={input} disabled={busy} value={d.kind} onChange={(e) => run(requests.setKind(r.id, d.id, e.target.value as DocumentKind))}>
                 {Object.entries(KINDS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select>
+              {x && x.groups.length > 1 && (
+                <select aria-label={`Who gets ${d.file_name}`} className={input} disabled={busy} value={d.goes_to ?? ''} onChange={(e) => run(requests.setGoesTo(r.id, d.id, e.target.value))}>
+                  <option value="">Send to nobody</option>{x.groups.map((g) => <option key={g.supplier} value={g.supplier.toLowerCase()}>Send to {g.supplier}</option>)}<option value="*">Send to all of them</option></select>
+              )}
             </div>
           ))}
+          {x && x.groups.length > 1 && r.documents.length > 0 && <p className="text-xs text-slate-600">This request has more than one supplier. A file can show another supplier’s amounts, so choose who gets each one.</p>}
           <div className="flex flex-wrap items-center gap-2">
             <select aria-label="What the new document is" className={input} value={kind} onChange={(e) => setKind(e.target.value as DocumentKind)}>{Object.entries(KINDS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select>
             <input ref={file} type="file" className="hidden" aria-label="Choose a document" accept=".pdf,.jpg,.jpeg,.png,.gif,.xlsx,.docx,.csv,.txt"

@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS public.bill_back_documents (
     sha256       text        NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
     kind         text        NOT NULL DEFAULT 'other' CHECK (kind IN ('request','account_list','invoice_list','photos','signed_form','other')),
     storage_key  text        NOT NULL CHECK (length(storage_key) <= 300),
+    -- When one request bills several suppliers: the supplier that may receive
+    -- this file, '*' for all of them, '' for nobody yet.
+    goes_to      text        NOT NULL DEFAULT '' CHECK (length(goes_to) <= 120),
     created_at   timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (company_id, request_id) REFERENCES public.bill_back_requests(company_id, id) ON DELETE CASCADE,
     UNIQUE (request_id, sha256)

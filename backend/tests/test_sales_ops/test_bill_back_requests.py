@@ -245,13 +245,31 @@ def test_after_one_supplier_is_billed_the_other_can_still_be_finished(desk):
     two = sheet(["Bill back"], ["Product", "Account", "Date", "Per case", "Cases"], ["La Fuerza 750", "D", "12/02/2026", 5, 10], ["Santo Faro Blanco", "D", "12/02/2026", 2, 10])
     gather(desk, email("m1", "x", attached=[("claim.xlsx", two), ("shelf.jpg", PHOTO)]))
     rid = rows(desk)[0]["id"]
+    # The sheet shows both suppliers' money, so it goes to nobody until a person says so.
+    assert rows(desk)[0]["result"]["groups"][0]["missing"] == ["Photos"]
+    photo = next(d["id"] for d in rows(desk, "bill_back_documents") if d["kind"] == "photos")
+    put = lambda who: desk.web.put(f"{URL}/requests/{rid}/files/{photo}", json={"goes_to": who}, headers=auth("owner"))  # noqa: E731
+    assert put("Zed").status_code == 422 and put("Vinicola Norte").status_code == 200
     assert approve(desk, rid, total="50.00").json()["sent"] is True and rows(desk)[0]["status"] == "review"
+    assert [n for _, n, _ in desk.qb.files][1:] == ["shelf.jpg"]
     say = lambda body: desk.web.post(f"{URL}/requests/{rid}/review", json=body, headers=auth("owner"))  # noqa: E731
     assert say({"lines": {"0": {"amount": "99"}}}).status_code == 409
     assert say({"documents_ok": "Vinicola Norte"}).status_code == 409
     assert say({"method": "credit", "method_for": "Ron Faro SA"}).status_code == 200
+    assert say({"documents_ok": "Ron Faro SA"}).status_code == 200
     assert approve(desk, rid, total="20.00", supplier="Ron Faro SA", to="pay@faro.example").json()["sent"] is True
     assert rows(desk)[0]["status"] == "billed" and [i["total"] for i in desk.qb.invoices] == [Decimal("50.00"), Decimal("20.00")]
+    assert len(desk.qb.files) == 3 and desk.qb.files[2][1].endswith("details.xlsx")
+
+
+def test_what_was_cut_off_is_never_called_complete():
+    many = json.dumps({"is_bill_back": True, "kind": "request", "lines": [{"product": "la fuerza", "amount": "5"}] * 201})
+    assert requests.parse_reply(many, "la fuerza 5")["incomplete"] is True
+
+    async def ask(_content): return json.dumps({"is_bill_back": True, "kind": "request", "lines": [{"product": "la fuerza", "amount": "5"}]})
+    long = asyncio.run(requests.read_text("la fuerza $5 " + "x " * 20_000, ask))
+    asked = requests.combine(long, [])["asked"]
+    assert asked["incomplete"] is True and "may be missing" in " ".join(build(asked["lines"], asked=asked)["problems"])
 
 
 def test_the_same_claim_file_twice_is_held(desk):

@@ -39,7 +39,7 @@ export interface RequestLine {
 export interface RequestGroup { supplier: string; amount: string; lines: number; missing: string[]; waived: string[]; questions: string[]; method: Method | null; send_to: string; ready: boolean }
 export interface BillBackRequest {
   id: string; code: string; source: 'email' | 'typed'; sender_name: string; sender_email: string; subject: string; raw_excerpt: string; warnings: string[]; status: 'review' | 'waiting';
-  documents_asked_at: string | null; created_at: string; documents: { id: string; file_name: string; kind: DocumentKind; size_bytes: number }[];
+  documents_asked_at: string | null; created_at: string; documents: { id: string; file_name: string; kind: DocumentKind; size_bytes: number; goes_to?: string }[];
   claims: { id: string; claim_number: string; supplier: string; qb_state: string; status: ClaimStatus; note: string; invoice: string | null }[];
   asked: { incomplete?: boolean; repeat?: string }; result: { lines: RequestLine[]; problems: string[]; groups: RequestGroup[]; start: string; end: string; total: string; program: string } | null;
 }
@@ -62,6 +62,7 @@ export const billBackRequests = {
   review: (id: string, body: RequestReview) => api.post<BillBackRequest>(`${base}/requests/${id}/review`, body),
   addFile: (id: string, file: File, kind: DocumentKind) => { const form = new FormData(); form.append('file', file); form.append('kind', kind); return api.upload<BillBackRequest>(`${base}/requests/${id}/files`, form); },
   setKind: (id: string, document: string, kind: DocumentKind) => api.put<BillBackRequest>(`${base}/requests/${id}/files/${document}`, { kind }),
+  setGoesTo: (id: string, document: string, goes_to: string) => api.put<BillBackRequest>(`${base}/requests/${id}/files/${document}`, { goes_to }),
   openFile: (id: string, document: string) => api.download(`${base}/requests/${id}/files/${document}`),
   ask: (id: string, supplier: string, to: string) => api.post<BillBackRequest>(`${base}/requests/${id}/ask-documents`, { supplier, ...(to ? { to } : {}) }),
   approve: (id: string, supplier: string, total: string, send_to: string | null) => api.post<SendResult>(`${base}/requests/${id}/approve`, { supplier, total, send_to }),

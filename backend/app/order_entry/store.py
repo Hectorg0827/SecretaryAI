@@ -16,6 +16,7 @@ DEFAULTS: dict[str, Any] = {
 }
 # If the servers were down at the set time, still gather until this much later.
 CATCH_UP = timedelta(hours=2)
+PAGE, MAX_OPEN = 500, 20_000
 OPEN_STATES = ("none", "failed", "sending")
 
 
@@ -85,12 +86,18 @@ def next_time(settings: Mapping[str, Any], company: Mapping[str, Any], now: date
 
 
 def open_orders(db, company_id: str, *, rep_id: Optional[str] = None) -> list[dict]:
-    """Orders still waiting to be entered, newest first."""
-    q = (db.table("order_queue").select("*").eq("company_id", company_id).in_("entry_state", OPEN_STATES)
-         .in_("status", ("needs_review", "new", "checked", "on_hold")))
-    if rep_id:
-        q = q.eq("assigned_rep_id", rep_id)
-    return rows(q.order("created_at", desc=True).limit(300).execute())
+    """Every order still waiting to be entered, newest first."""
+    found: list[dict] = []
+    for start in range(0, MAX_OPEN, PAGE):
+        q = (db.table("order_queue").select("*").eq("company_id", company_id).in_("entry_state", OPEN_STATES)
+             .in_("status", ("needs_review", "new", "checked", "on_hold")))
+        if rep_id:
+            q = q.eq("assigned_rep_id", rep_id)
+        page = rows(q.order("created_at", desc=True).order("id").range(start, start + PAGE - 1).execute())
+        found.extend(page)
+        if len(page) < PAGE:
+            return found
+    raise ValueError("Too many waiting orders to read at once")
 
 
 def is_rep_order(order: Mapping[str, Any]) -> bool:

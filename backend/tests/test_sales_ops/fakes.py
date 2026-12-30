@@ -126,7 +126,7 @@ class FakeAdapter:
     products: list = []
     customers: list = []
 
-    async def get_product_items(self):
+    async def get_order_catalog(self):
         if "quickbooks" in self.fail:
             raise ConnectionError("qb down")
         return self.products

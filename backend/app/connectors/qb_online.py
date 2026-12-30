@@ -1141,6 +1141,10 @@ class QBOnlineAdapter(QuickBooksAdapter):
         raw = await self._query_all("Item", record_limit=20000)
         return [self._product(i) for i in raw if i.get("Type") in ("Inventory", "NonInventory")]
 
+    async def get_order_catalog(self) -> list[dict]:
+        """Products for matching orders."""
+        return await self.get_product_items()
+
     async def create_product_item(self, values: dict, *, idempotency_key: str) -> dict:
         """Create a product set up like the company's existing ones.
 

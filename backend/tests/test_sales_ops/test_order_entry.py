@@ -141,6 +141,35 @@ def test_a_file_that_cannot_be_read_still_reaches_the_desk(desk, monkeypatch):
     assert any("po.pdf was not read" in w for w in orders[0]["intake_warnings"])
 
 
+def test_a_file_too_large_to_read_still_reaches_the_desk(desk, monkeypatch):
+    big = message("m1", "see attached", subject="Purchase order")
+    big.files.append(mail._file([], "po.pdf", mail.MAX_FILE + 1, None))
+    _, orders = gather(desk, monkeypatch, [big])
+    assert len(orders) == 1 and "larger than 8 MB" in orders[0]["intake_warnings"][0]
+
+
+def test_every_waiting_order_is_read_not_only_the_first_page(desk, monkeypatch):
+    _, db, _ = desk
+    monkeypatch.setattr(store, "PAGE", 3)
+    db.tables["order_queue"] = [{"id": str(n), "company_id": A, "status": "new", "entry_state": "none"} for n in range(7)]
+    assert len(store.open_orders(db, A)) == 7
+
+
+def test_quickbooks_desktop_orders_match_by_description():
+    from app.connectors.qb_desktop import QBDesktopAdapter
+    desktop = QBDesktopAdapter.__new__(QBDesktopAdapter)
+
+    async def pages(path, *_a):
+        return ([{"id": "9", "name": "ABC Liquors", "fullName": "ABC Liquors", "isActive": True, "email": None,
+                  "billingAddress": {"line1": "101-10 Liberty Ave", "city": "Queens", "state": "NY", "postalCode": "11417"}}]
+                if path.endswith("customers") else
+                [{"id": "4", "name": "LF750", "salesDescription": "La Fuerza Vermouth 12x750ml", "salesPrice": "120.00", "isActive": True}])
+    desktop._paginate = pages
+    assert run(desktop.get_customer_addresses())[0]["zip"] == "11417"
+    item = run(desktop.get_order_catalog())[0]
+    assert (item["sku"], item["name"], str(item["price"])) == ("LF750", "La Fuerza Vermouth 12x750ml", "120.00")
+
+
 def test_a_repeated_purchase_order_is_held(desk, monkeypatch):
     sheet = excel(["PO # 77-A"], ["SKU", "Qty"], ["MR-C", 6])
     _, orders = gather(desk, monkeypatch, [message("m1", "attached", files=[("po.xlsx", sheet)]), message("m2", "again", files=[("po.xlsx", sheet)])])

@@ -43,7 +43,7 @@ class Books:
     @classmethod
     async def load(cls, db, company_id: str, adapter: Any) -> "Books":
         customers = await adapter.get_customer_addresses()
-        items = await adapter.get_product_items()
+        items = await adapter.get_order_catalog()
         try:
             book = store.rows(db.table("pricing_price_book").select(
                 "sku,customer_ref,list_price_per_case,effective_from,effective_to,revision,status,currency,market_code,channel,"
@@ -98,6 +98,9 @@ async def _read_message(message: mail.Message, ask: Optional[read.AICall]) -> li
     problems, orders = [], []
     for file in message.files:
         kind = read.suffix(file.name)
+        if file.skipped:
+            problems.append(f"{clean(file.name, 80)} was not read: {file.skipped}")
+            continue
         if kind not in read.READABLE:
             problems.append(f"{clean(file.name, 80)} was not read: this kind of file cannot be read")
             continue

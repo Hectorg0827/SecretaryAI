@@ -25,6 +25,14 @@ class File:
     name: str
     size: int
     load: Callable[[], Awaitable[bytes]]
+    skipped: str = ""     # why it will not be downloaded; a person is told
+
+
+def _file(files: list, name: str, size: int, load: Callable[[], Awaitable[bytes]]) -> File:
+    """Keep every attachment by name, even one that is not downloaded."""
+    skipped = ("it is larger than 8 MB" if size > MAX_FILE else "there are too many files on this email" if len(files) >= MAX_FILES
+               else "it is empty" if size <= 0 else "")
+    return File(name[:255], size, load, skipped)
 
 
 @dataclass
@@ -52,14 +60,14 @@ def _gmail_message(api: Any, raw: dict) -> Message:
         body, name, kind = part.get("body") or {}, part.get("filename") or "", part.get("mimeType") or ""
         if name:
             size = int(body.get("size") or 0)
-            if 0 < size <= MAX_FILE and len(files) < MAX_FILES:
-                async def load(body=body) -> bytes:
-                    if body.get("data"):
-                        return _decode(body["data"])
-                    got = await asyncio.to_thread(lambda: api.attachments().get(
-                        userId="me", messageId=raw["id"], id=body["attachmentId"]).execute())
-                    return _decode(got.get("data"))
-                files.append(File(name[:255], size, load))
+
+            async def load(body=body) -> bytes:
+                if body.get("data"):
+                    return _decode(body["data"])
+                got = await asyncio.to_thread(lambda: api.attachments().get(
+                    userId="me", messageId=raw["id"], id=body["attachmentId"]).execute())
+                return _decode(got.get("data"))
+            files.append(_file(files, name, size, load))
         elif kind == "text/plain":
             plain.append(_decode(body.get("data")).decode("utf-8", errors="replace"))
         elif kind == "text/html":
@@ -110,13 +118,13 @@ async def _outlook(connector: Any, since: datetime) -> list[Message]:
                     listing = await get(client, base, {"$select": "id,name,size,isInline", "$top": 20})
                     for item in listing["value"]:
                         size = int(item.get("size") or 0)
-                        if item.get("isInline") or not item.get("name") or not 0 < size <= MAX_FILE or len(message.files) >= MAX_FILES:
+                        if item.get("isInline") or not item.get("name"):
                             continue
 
                         async def load(address=f"{base}/{quote(item['id'], safe='')}") -> bytes:
                             async with httpx.AsyncClient(headers=headers, timeout=60, follow_redirects=False) as fresh:
                                 return base64.b64decode((await get(fresh, address)).get("contentBytes") or "")
-                        message.files.append(File(item["name"][:255], size, load))
+                        message.files.append(_file(message.files, item["name"], size, load))
                 out.append(message)
             url, params = page.get("@odata.nextLink"), None
             if url and (urlsplit(url).scheme, urlsplit(url).netloc) != ("https", "graph.microsoft.com"):

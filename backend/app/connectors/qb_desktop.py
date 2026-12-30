@@ -464,6 +464,7 @@ class QBDesktopAdapter(QuickBooksAdapter):
                 "sku": " ".join(str(item.get("sku") or item.get("salesDescription") or "").split())[:60],
                 "brand": None,
                 "unit_cost": cost if cost else None,
+                "unit_price": optional_decimal_field(item.get("salesPrice"), "Conductor salesPrice") or None,
             }
         return result
 

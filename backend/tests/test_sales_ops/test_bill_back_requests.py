@@ -262,6 +262,15 @@ def test_after_one_supplier_is_billed_the_other_can_still_be_finished(desk):
     assert len(desk.qb.files) == 3 and desk.qb.files[2][1].endswith("details.xlsx")
 
 
+def test_a_sheet_total_that_does_not_match_and_an_unread_file_wait_for_a_person(desk):
+    wrong = sheet(["Bill back"], ["Product", "Date", "Per case", "Cases"], ["La Fuerza 750", "12/02/2026", 5, 10], ["Total", "", "", 100])
+    gather(desk, email("m1", "x", attached=[("claim.xlsx", wrong), ("shelf.jpg", PHOTO), ("more.zip", b"PK")]))
+    problems = " ".join(rows(desk)[0]["result"]["problems"])
+    assert "says $100.00 in total" in problems and "may be missing" in problems
+    say = desk.web.post(f"{URL}/requests/{rows(desk)[0]['id']}/review", json={"total_ok": True, "complete_ok": True}, headers=auth("owner")).json()
+    assert say["result"]["problems"] == []
+
+
 def test_what_was_cut_off_is_never_called_complete():
     many = json.dumps({"is_bill_back": True, "kind": "request", "lines": [{"product": "la fuerza", "amount": "5"}] * 201})
     assert requests.parse_reply(many, "la fuerza 5")["incomplete"] is True

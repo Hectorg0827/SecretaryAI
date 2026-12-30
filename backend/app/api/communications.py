@@ -40,6 +40,7 @@ from app.api.deps import get_adapter, get_db
 from app.auth.rbac import require_permission
 from app.communications import attachments as att
 from app.communications import drafting, followups, triage
+from app.connectors.google_access import failure_reason
 from app.domain.contracts import ActionClass, ActionProposal
 from app.domain.policy import PolicyEngine
 
@@ -188,6 +189,17 @@ def _existing_keys(db, company_id: str, emails: list[triage.IncomingEmail]) -> s
     return existing
 
 
+def _triaged_ids(db, company_id: str, provider: str) -> set[str]:
+    """The newest messages already sorted, so the mailbox need not send them again."""
+    try:
+        return {r["provider_message_id"] for r in _rows(
+            db.table("email_triage").select("provider_message_id").eq("company_id", company_id)
+            .eq("provider", provider).order("created_at", desc=True).limit(1000).execute())}
+    except Exception:
+        log.warning("communications: sorted-email list unavailable; reading everything")
+        return set()
+
+
 async def _store_triaged(db, company_id: str, emails: list[triage.IncomingEmail], use_ai: bool,
                          user_id: Optional[str] = None) -> dict:
     rules = _sender_rules(db, company_id)
@@ -238,12 +250,16 @@ async def sync_triage(body: SyncRequest, user: dict = Depends(_read), db=Depends
     # the read window (read-only) until it holds max_results messages that
     # are not triaged yet, the mailbox runs out, or the window cap is reached.
     window = body.max_results
+    already = _triaged_ids(db, user["company_id"], provider)
     while True:
         try:
             raw = await adapter.get_emails(query="is:unread" if body.unread_only else "in:inbox",
-                                           max_results=window)
-        except Exception:
+                                           max_results=window, known_ids=already)
+        except Exception as exc:
             log.warning("communications: mailbox read failed")
+            if "ratelimitexceeded" in failure_reason(exc).lower():
+                raise HTTPException(status_code=503, detail="Google asked Lion BI to slow down. "
+                                    "Wait a minute, then check again. Nothing was changed.") from None
             raise HTTPException(status_code=503, detail="Mailbox unavailable; nothing was triaged") from None
         emails = []
         for message in raw or []:
@@ -252,6 +268,8 @@ async def sync_triage(body: SyncRequest, user: dict = Depends(_read), db=Depends
             except ValueError:
                 log.warning("communications: skipped a malformed %s message", provider)
         known = _existing_keys(db, user["company_id"], emails)
+        # Messages we skipped came back empty, so they must never count as new.
+        known |= {(provider, e.provider_message_id) for e in emails if e.provider_message_id in already}
         new = [e for e in emails if (e.provider, e.provider_message_id) not in known]
         mailbox_exhausted = len(raw or []) < window
         if len(new) >= body.max_results or mailbox_exhausted or window >= SYNC_WINDOW_CAP:

@@ -68,14 +68,14 @@ def test_authorized_owner_still_builds_connector_for_live_counts():
     db = MagicMock()
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.count = 0
     adapter = AsyncMock()
-    adapter.get_emails.return_value = []
+    adapter.count_emails.return_value = 0
     with patch.object(dashboard, "get_adapter", return_value=adapter) as construct, \
          patch.object(dashboard, "read_snapshot", return_value=_snapshot()):
         with _client("owner", db) as client:
             response = client.get("/api/dashboard/summary")
     assert response.status_code == 200, response.text
     construct.assert_called_once()
-    adapter.get_emails.assert_awaited_once_with(query="is:unread", max_results=50)
+    adapter.count_emails.assert_awaited_once_with("is:unread", 50)
     assert response.json()["accounts"]["total"] == 1
     assert response.json()["unread_emails"] == 0
 

@@ -125,12 +125,17 @@ def lines_from_table(table: list[list[str]]) -> list[dict]:
             break
     else:
         return []
-    out = []
+    out, ended = [], False
     for row in table[start + 1:]:
         cell = lambda key: row[cols[key]].strip() if key in cols and cols[key] < len(row) else ""  # noqa: E731
         money = lambda key: str(v) if (v := dec(cell(key).replace("$", "").replace(",", ""))) is not None and v >= 0 else ""  # noqa: E731
         text = cell("text")
-        if not (text or cell("sku")) or re.match(r"(?:sub ?|grand )?total\b", text, re.I) or not (money("amount") or money("rate")):
+        if re.match(r"(?:sub ?|grand )?total\b", text, re.I):
+            ended = not text.lower().startswith("sub")
+            continue
+        # A charge without its amount is kept, so a person is asked for it.
+        # Below the total only lines with money count; the rest is small print.
+        if not (text or cell("sku")) or (ended and not (money("amount") or money("rate"))):
             continue
         out.append({"text": text[:200], "sku": cell("sku")[:120], "cases": money("cases"), "rate": money("rate"), "amount": money("amount"),
                     "account": cell("account")[:150], "invoice": cell("invoice")[:60], "date": _table_day(cell("date"))})
@@ -192,8 +197,11 @@ async def read_file(name: str, data: bytes, ask: Optional[read.AICall]) -> dict:
                 return {**_nothing(kind_of), "warnings": [f"{clean(name, 80)} has amounts that were read as proof, not as charges"]}
         if lines:
             warnings = ["The sheet has more lines than can be read at once"] if len(lines) > MAX_LINES or len(table) >= read.MAX_ROWS else []
+            if read.other_sheets(name, data):
+                warnings.append(f"{clean(name, 80)} has more than one sheet; only the first one was read")
             return {**_nothing("request"), "is_bill_back": True, "total": total_from_table(table), "lines": lines[:MAX_LINES], "warnings": warnings, "incomplete": bool(warnings)}
-        return await read_text(text, ask)
+        found = await read_text(text, ask)
+        return {**found, "incomplete": found.get("incomplete") or read.other_sheets(name, data)}
     if kind == ".txt":
         return await read_text(data.decode("utf-8", errors="replace"), ask)
     if kind == ".pdf":

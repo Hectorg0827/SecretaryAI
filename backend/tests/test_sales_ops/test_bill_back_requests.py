@@ -271,6 +271,27 @@ def test_a_sheet_total_that_does_not_match_and_an_unread_file_wait_for_a_person(
     assert say["result"]["problems"] == []
 
 
+def test_a_charge_without_its_amount_and_a_second_sheet_are_not_lost(desk):
+    book = load_workbook(io.BytesIO(sheet(["Bill back"], ["Product", "Date", "Per case", "Cases"], ["La Fuerza 750", "12/02/2026", 5, 10],
+                                          ["Tasting staff", "", "", ""], ["Total", "", "", ""], ["Thank you", "", "", ""])))
+    book.create_sheet("More").append(["Santo Faro Blanco", 80])
+    out = io.BytesIO()
+    book.save(out)
+    gather(desk, email("m1", "x", attached=[("claim.xlsx", out.getvalue()), ("shelf.jpg", PHOTO)]))
+    result = rows(desk)[0]["result"]
+    assert [x["text"] for x in result["lines"]] == ["La Fuerza 750", "Tasting staff"]
+    assert "Tasting staff: Enter the amount" in result["problems"] and "may be missing" in " ".join(result["problems"])
+
+
+def test_bill_back_staff_can_gather(desk):
+    from tasks import order_collection
+    started = []
+    rows(desk, "users").append({"company_id": A, "id": "user-pricing_billbacks", "email": "p@isla.example", "role": "pricing_billbacks", "is_active": True})
+    desk.patch.setattr(order_collection.run, "apply_async", lambda args, **_k: started.append(args[0]))
+    assert desk.web.post(f"{URL}/requests/gather", headers=auth("pricing_billbacks")).status_code == 200 and started == [A]
+    assert desk.web.post(f"{URL}/requests/gather", headers=auth("sales_rep")).status_code == 403
+
+
 def test_what_was_cut_off_is_never_called_complete():
     many = json.dumps({"is_bill_back": True, "kind": "request", "lines": [{"product": "la fuerza", "amount": "5"}] * 201})
     assert requests.parse_reply(many, "la fuerza 5")["incomplete"] is True

@@ -148,6 +148,17 @@ async def save_settings(body: SettingsIn, user: dict = Depends(admin), adapter=D
     return values
 
 
+@router.post("/requests/gather")
+async def gather_now(user: dict = Depends(editor)):
+    """Read new email now. It runs in the background."""
+    from tasks.order_collection import run
+    try:
+        run.apply_async(args=[user["company_id"]], expires=600)
+    except Exception as exc:
+        raise HTTPException(503, "The email could not be read right now. Try again in a minute") from exc
+    return {"started": True}
+
+
 class TypedIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=3, max_length=12000)

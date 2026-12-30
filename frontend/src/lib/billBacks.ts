@@ -67,7 +67,7 @@ export const billBackRequests = {
   ask: (id: string, supplier: string, to: string) => api.post<BillBackRequest>(`${base}/requests/${id}/ask-documents`, { supplier, ...(to ? { to } : {}) }),
   approve: (id: string, supplier: string, total: string, send_to: string | null) => api.post<SendResult>(`${base}/requests/${id}/approve`, { supplier, total, send_to }),
   cancel: (id: string) => api.post(`${base}/requests/${id}/cancel`, {}),
-  gather: () => api.post(`/api/sales-ops/order-entry/collect`, {}),
+  gather: () => api.post(`${base}/requests/gather`, {}),
 };
 
 export const billBacks = {

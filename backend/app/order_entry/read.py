@@ -130,6 +130,18 @@ def table_of(name: str, data: bytes) -> list[list[str]]:
         book.close()
 
 
+def other_sheets(name: str, data: bytes) -> bool:
+    """Whether a workbook has writing on a sheet after the first, which is the only one read."""
+    if suffix(name) != ".xlsx":
+        return False
+    from openpyxl import load_workbook
+    book = load_workbook(io.BytesIO(data), data_only=True, read_only=True, keep_links=False)
+    try:
+        return any(cell is not None for sheet in book.worksheets[1:] for row in sheet.iter_rows(max_row=200, max_col=40, values_only=True) for cell in row)
+    finally:
+        book.close()
+
+
 _COLUMNS = {
     "qty": ("order qty", "qty ordered", "quantity ordered", "cases ordered", "order quantity", "order cases", "order", "qty",
             "quantity", "cases", "cs", "cantidad", "cajas"),
@@ -312,10 +324,14 @@ async def read_file(name: str, data: bytes, ask: Optional[AICall]) -> dict:
         lines = lines_from_table(table)
         if lines:
             short = len(lines) > MAX_LINES or len(table) >= MAX_ROWS
+            more = f"{clean(name, 80)} has more than one sheet; only the first one was read" if other_sheets(name, data) else ""
             return {"is_order": True, "customer": "", "place": "", "po_number": po_number(text), "requested_date": None,
                     "lines": lines[:MAX_LINES], "warnings": [],
-                    "incomplete": f"{clean(name, 80)} has more products than can be read at once; only the first {MAX_LINES} are here" if short else ""}
-        return await read_text(text, ask, label="spreadsheet")
+                    "incomplete": f"{clean(name, 80)} has more products than can be read at once; only the first {MAX_LINES} are here" if short else more}
+        found = await read_text(text, ask, label="spreadsheet")
+        if found["is_order"] and not found.get("incomplete") and other_sheets(name, data):
+            found["incomplete"] = f"{clean(name, 80)} has more than one sheet; only the first one was read"
+        return found
     if kind == ".txt":
         return await read_text(data.decode("utf-8", errors="replace"), ask, label="file")
     if kind == ".pdf":

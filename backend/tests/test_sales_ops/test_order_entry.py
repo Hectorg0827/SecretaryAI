@@ -79,6 +79,15 @@ def test_purchase_order_numbers(text, number):
     assert read.po_number(text) == number
 
 
+def test_an_order_on_a_second_sheet_is_never_missed_silently():
+    book = load_workbook(io.BytesIO(excel(["SKU", "Qty"], ["MR-C", 6])))
+    book.create_sheet("More").append(["CN-GIN", 4])
+    out = io.BytesIO()
+    book.save(out)
+    assert "more than one sheet" in run(read.read_file("po.xlsx", out.getvalue(), None))["incomplete"]
+    assert run(read.read_file("po.xlsx", excel(["SKU", "Qty"], ["MR-C", 6]), None))["incomplete"] == ""
+
+
 def test_csv_and_broken_files():
     assert run(read.read_file("a.csv", b"sku,qty\nMR-C,4\n", None))["lines"][0]["sku"] == "MR-C"
     for name, data in (("a.xlsx", b"not a zip"), ("a.pdf", b"nope"), ("a.exe", b"x"), ("a.jpg", b"x" * 20)):

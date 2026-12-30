@@ -30,6 +30,7 @@ app = Celery(
         "tasks.workflow_runner",
         "tasks.proactive_insights",
         "tasks.compliance_alerts",
+        "tasks.compliance_desk",
         "tasks.qbo_token_refresh",
         "tasks.workflow_reaper",
         "tasks.connector_health",
@@ -132,6 +133,11 @@ app.conf.beat_schedule = {
     "compliance-alerts": {
         "task": "tasks.compliance_alerts.check_all",
         "schedule": crontab(hour=8, minute=15),
+    },
+    # Compliance desk: finished tax reports and new products — daily 12:50 PM UTC
+    "compliance-desk": {
+        "task": "tasks.compliance_desk.daily_all",
+        "schedule": crontab(hour=12, minute=50),
     },
     # QBO token refresh — every 50 minutes to keep access tokens fresh
     "qbo-token-refresh": {

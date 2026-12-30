@@ -2,21 +2,31 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   complianceDepartmentApi as dept,
   type ComplianceCalendar,
-  type ExciseDraft,
-  type JourneyItem,
   type RulebookList,
   type RulebookRule,
 } from '../../lib/complianceDepartmentApi';
 import { useAuth } from '../../hooks/useAuth';
+import { tl } from '../../lib/i18n';
+import { GiftCheck } from './GiftCheck';
+import { NewProducts } from './NewProducts';
+import { RulesToConfirm } from './RulesToConfirm';
+import { TaxReports } from './TaxReports';
+import { Tracker } from './Tracker';
 
-type View = 'rulebook' | 'calendar' | 'journey' | 'excise';
+type View = 'confirm' | 'taxes' | 'new' | 'journey' | 'calendar' | 'gifts' | 'rulebook';
 
-const VIEWS: { id: View; label: string }[] = [
-  { id: 'rulebook', label: 'Rulebook' },
-  { id: 'calendar', label: 'Calendar' },
-  { id: 'journey', label: 'Product journey' },
-  { id: 'excise', label: 'Excise drafts' },
+const views = (): { id: View; label: string }[] => [
+  { id: 'confirm', label: tl('Rules to confirm', 'Reglas por confirmar') },
+  { id: 'taxes', label: tl('Tax reports', 'Reportes de impuestos') },
+  { id: 'new', label: tl('New products', 'Productos nuevos') },
+  { id: 'journey', label: tl('Tracker', 'Seguimiento') },
+  { id: 'calendar', label: tl('Calendar', 'Calendario') },
+  { id: 'gifts', label: tl('Gifts & discounts', 'Regalos y descuentos') },
+  { id: 'rulebook', label: tl('All rules', 'Todas las reglas') },
 ];
+
+const STATE_CODES = ('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD '
+  + 'TN TX UT VT VA WA WV WI WY DC').split(' ');
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : 'Could not load this information';
@@ -95,7 +105,7 @@ function RulebookView({ canVerify }: { canVerify: boolean }) {
       <label className="text-sm">Place{' '}
         <select aria-label="Jurisdiction" value={jurisdiction} onChange={(e) => setJurisdiction(e.target.value)}
           className="border px-2 py-1">
-          {['US', 'US-NY', 'US-NJ', 'US-FL'].map((code) => <option key={code} value={code}>{code}</option>)}
+          {['US', ...STATE_CODES.map((c) => `US-${c}`)].map((code) => <option key={code} value={code}>{code}</option>)}
         </select>
       </label>
       {error && <p role="alert" className="text-red-700 mt-2">{error}</p>}
@@ -133,16 +143,30 @@ function RulebookView({ canVerify }: { canVerify: boolean }) {
   );
 }
 
-function CalendarView() {
+function CalendarView({ canEdit }: { canEdit: boolean }) {
   const [data, setData] = useState<ComplianceCalendar | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    dept.calendar(120).then(setData).catch((err) => setError(errorText(err)));
-  }, []);
+  const [title, setTitle] = useState('');
+  const [day, setDay] = useState('');
+  const load = useCallback(() => { dept.calendar(120).then(setData).catch((err) => setError(errorText(err))); }, []);
+  useEffect(load, [load]);
+  const add = () => {
+    dept.addCalendarEntry({ title: title.trim(), due_on: day }).then(() => { setTitle(''); setDay(''); load(); })
+      .catch((err) => setError(errorText(err)));
+  };
   if (error) return <p role="alert" className="text-red-700">{error}</p>;
   if (!data) return <p>Loading...</p>;
   return (
     <div>
+      {canEdit && (
+        <div className="mb-4 flex flex-wrap items-end gap-2 text-sm">
+          <input aria-label={tl('What is due', 'Qué vence')} placeholder={tl('What is due', 'Qué vence')} maxLength={200} value={title}
+            onChange={(e) => setTitle(e.target.value)} className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2" />
+          <input aria-label={tl('Date', 'Fecha')} type="date" value={day} onChange={(e) => setDay(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
+          <button type="button" disabled={title.trim().length < 2 || !day} onClick={add}
+            className="rounded-lg bg-blue-600 px-3 py-2 font-medium text-white disabled:opacity-50">{tl('Add date', 'Agregar fecha')}</button>
+        </div>
+      )}
       {data.entries.length === 0 && <p>No dated items in the next 120 days.</p>}
       <ul className="divide-y">
         {data.entries.map((e, i) => (
@@ -168,107 +192,29 @@ function CalendarView() {
   );
 }
 
-function JourneyView({ canEdit }: { canEdit: boolean }) {
-  const [items, setItems] = useState<JourneyItem[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [title, setTitle] = useState('');
-  const [itemType, setItemType] = useState('cola_application');
-  const load = useCallback(() => {
-    dept.journey().then((r) => setItems(r.items)).catch((err) => setError(errorText(err)));
-  }, []);
-  useEffect(() => { load(); }, [load]);
-
-  async function add() {
-    try {
-      await dept.createJourneyItem({ item_type: itemType, title: title.trim() });
-      setTitle('');
-      load();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  return (
-    <div>
-      {error && <p role="alert" className="text-red-700">{error}</p>}
-      {canEdit && (
-        <div className="flex gap-2 mb-3 text-sm">
-          <select aria-label="Item type" value={itemType} onChange={(e) => setItemType(e.target.value)} className="border px-2">
-            {['ttb_importer_permit', 'state_wholesaler_license', 'fda_facility_registration', 'formula_approval',
-              'lab_analysis', 'hemp_coa', 'cola_application', 'cola_waiver', 'label_checklist',
-              'brand_registration_intake', 'state_brand_registration'].map((t) => (
-              <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>
-            ))}
-          </select>
-          <input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)}
-            className="border px-2 flex-1" placeholder="e.g. COLA for Brand X 750ml" />
-          <button type="button" disabled={title.trim().length < 2} onClick={() => void add()}
-            className="px-3 py-1 bg-blue-600 text-white rounded disabled:opacity-50">Add</button>
-        </div>
-      )}
-      {items && items.length === 0 && <p>No licenses, approvals or labels tracked yet.</p>}
-      <ul className="divide-y">
-        {(items ?? []).map((item) => (
-          <li key={item.id} className="py-1 text-sm">
-            <span className="text-gray-500 mr-2">{item.stage.replace(/_/g, ' ')}</span>
-            <span className="font-medium">{item.title}</span> - {item.status.replace(/_/g, ' ')}
-            {item.reminder && (
-              <span className="ml-2 text-amber-700">
-                {item.reminder.level === 'expired' ? 'expired' : `renew: ${item.reminder.days_left} days left`}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function ExciseView() {
-  const [drafts, setDrafts] = useState<ExciseDraft[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    dept.excisedrafts().then((r) => setDrafts(r.drafts)).catch((err) => setError(errorText(err)));
-  }, []);
-  if (error) return <p role="alert" className="text-red-700">{error}</p>;
-  return (
-    <div>
-      <p className="text-sm text-gray-600 mb-2">
-        Drafts are for review only. Lion BI never files them. Tax is only calculated with rates a person verified.
-      </p>
-      {drafts && drafts.length === 0 && <p>No excise drafts yet.</p>}
-      <ul className="divide-y">
-        {(drafts ?? []).map((d) => (
-          <li key={d.id} className="py-1 text-sm">
-            {d.jurisdiction_code} {d.period_start} to {d.period_end} - {d.status.replace(/_/g, ' ')}
-            {d.blockers.length > 0
-              ? <span className="ml-2 text-amber-700">{d.blockers.length} line(s) need a verified rate</span>
-              : <span className="ml-2">tax due {d.grand_total_tax_due}</span>}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export function ComplianceDepartmentPanel() {
   const { hasPermission } = useAuth();
-  const [view, setView] = useState<View>('rulebook');
+  const [view, setView] = useState<View>('confirm');
+  const canApprove = hasPermission('approve_actions');
+  const canEdit = hasPermission('manage_compliance');
   return (
-    <div className="p-4">
-      <div className="flex gap-2 mb-4" role="tablist">
-        {VIEWS.map((v) => (
+    <div className="p-4 sm:p-6">
+      <div className="mb-5 flex flex-wrap gap-2" role="tablist">
+        {views().map((v) => (
           <button key={v.id} type="button" role="tab" aria-selected={view === v.id}
             onClick={() => setView(v.id)}
-            className={`px-3 py-1 rounded text-sm ${view === v.id ? 'bg-blue-600 text-white' : 'bg-gray-100'}`}>
+            className={`rounded-lg px-3 py-1.5 text-sm ${view === v.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
             {v.label}
           </button>
         ))}
       </div>
-      {view === 'rulebook' && <RulebookView canVerify={hasPermission('approve_actions')} />}
-      {view === 'calendar' && <CalendarView />}
-      {view === 'journey' && <JourneyView canEdit={hasPermission('manage_compliance')} />}
-      {view === 'excise' && <ExciseView />}
+      {view === 'confirm' && <RulesToConfirm canApprove={canApprove} />}
+      {view === 'taxes' && <TaxReports canApprove={canApprove} canEdit={canEdit} />}
+      {view === 'new' && <NewProducts canEdit={canEdit} />}
+      {view === 'journey' && <Tracker canEdit={canEdit} />}
+      {view === 'calendar' && <CalendarView canEdit={canEdit} />}
+      {view === 'gifts' && <GiftCheck />}
+      {view === 'rulebook' && <RulebookView canVerify={canApprove} />}
     </div>
   );
 }

@@ -34,7 +34,7 @@ const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
   { id: 'licenses',  label: 'Licenses',        icon: 'document' },
   { id: 'check',     label: 'Check Shipment',  icon: 'search' },
   { id: 'price-posting', label: 'Price Posting', icon: 'document' },
-  { id: 'department', label: 'Rulebook & Filings', icon: 'calendar' },
+  { id: 'department', label: 'Taxes, Rules & New Products', icon: 'calendar' },
   { id: 'recalls',   label: 'Recalls',         icon: 'notification' },
 ];
 

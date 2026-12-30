@@ -54,6 +54,10 @@ export interface JourneyItem {
   sku: string | null;
   jurisdiction_code: string | null;
   expires_on: string | null;
+  brand_name?: string | null;
+  reference_number?: string | null;
+  checklist?: { label: string; done: boolean }[];
+  details?: { order?: number; file?: string };
   reminder: { level: string; days_left: number } | null;
 }
 
@@ -94,7 +98,101 @@ export interface RecallEvent {
   created_at: string;
 }
 
+export type TaxState = 'NY' | 'NJ' | 'FL';
+export type TaxClass = 'still_wine' | 'sparkling_wine' | 'carbonated_wine' | 'cider' | 'beer' | 'spirits' | 'non_alcoholic';
+
+export interface OfficialRule {
+  key: string;
+  title: string;
+  jurisdiction: string;
+  topic: 'alcohol' | 'fda' | 'organic' | 'hemp' | 'tax_rate';
+  value: string;
+  note: string;
+  source_url: string;
+  before: string | null;
+  corrects: boolean;
+  state: 'confirmed' | 'recheck' | 'needs_confirmation';
+}
+
+export interface TaxPeriod {
+  state: TaxState;
+  period_start: string;
+  period_end: string;
+  due_on: string | null;
+  deadline_confirmed: boolean;
+  report_id: string | null;
+  report_status: string | null;
+}
+
+export interface TaxLine {
+  sku: string; description: string; product_category: string; units: string; abv_pct: string;
+  wine_gallons: string; liters?: string; area?: string; rate: string | null; rate_unit: string | null;
+  city_tax?: string | null; tax_due: string | null;
+}
+
+export interface TaxReport extends Omit<ExciseDraft, 'blockers'> {
+  lines: TaxLine[];
+  blockers: { reason: string; message?: string; line?: number; source_url?: string | null }[];
+  source_label: string;
+  external_reference?: string | null;
+}
+
+export interface TaxProduct {
+  item_id: string; name: string; sku: string; sold_by: 'case' | 'bottle';
+  tax_class: TaxClass | null; abv_pct: string | null; bottle_ml: string | null; bottles_per_case: string | null;
+  guess: Partial<Record<'tax_class' | 'abv_pct' | 'bottle_ml' | 'bottles_per_case', string>>;
+  missing: string[];
+}
+
+export interface TaxProductInput {
+  item_id: string; tax_class: TaxClass; sold_by: 'case' | 'bottle';
+  abv_pct?: string; bottle_ml?: string; bottles_per_case?: number;
+}
+
+export interface UnfiledBrand {
+  brand: string;
+  products: { item_id: string; name: string }[];
+  guess: { tax_class: TaxClass | null; abv_pct: string | null };
+}
+
+export interface NewBrandInput {
+  brand: string; tax_class: TaxClass; abv_pct?: string; imported: boolean; states: TaxState[];
+  organic: boolean; hemp: boolean; flavored: boolean; qb_item_ids: string[]; supplier_email?: string; language: 'en' | 'es';
+}
+
+export interface NewBrandResult {
+  items: JourneyItem[]; warnings: string[]; missing: string[];
+  email: { subject: string; body: string }; email_waiting_for_approval: boolean;
+}
+
+export interface TradeCheck {
+  overall: 'within_verified_limits' | 'needs_person_review' | 'blocked_by_verified_rule';
+  findings: { jurisdiction_code: string; outcome: string; explanation: string; source_url: string | null }[];
+}
+
 export const complianceDepartmentApi = {
+  official: () => api.get<{ rules: OfficialRule[]; read_on: string; confirmed: number; count: number }>(`${BASE}/official`),
+  confirmOfficial: (keys: string[]) =>
+    api.post<{ confirmed: number }>(`${BASE}/official/confirm`, { keys, checked_official_link: true }),
+  lawWatch: () => api.get<{ running: boolean; topics: { topic: string; on: boolean; last_checked: string | null }[] }>(`${BASE}/law-watch`),
+  startLawWatch: () => api.post<{ started: boolean }>(`${BASE}/law-watch/start`, {}),
+  taxPeriods: () => api.get<{ periods: TaxPeriod[] }>(`${BASE}/excise/periods`),
+  taxFromQuickBooks: (state: TaxState) =>
+    api.post<{ report: TaxReport | null; message?: string }>(`${BASE}/excise/from-quickbooks`, { state }),
+  taxReport: (id: string) => api.get<TaxReport>(`${BASE}/excise/drafts/${id}`),
+  taxReportStatus: (id: string, body: { status: string; external_reference?: string }) =>
+    api.post<TaxReport>(`${BASE}/excise/drafts/${id}/status`, body),
+  taxProducts: () => api.get<{ products: TaxProduct[]; ready: number; count: number }>(`${BASE}/excise/products`),
+  saveTaxProducts: (products: TaxProductInput[]) => api.post<{ saved: number }>(`${BASE}/excise/products`, { products }),
+  unfiledBrands: () => api.get<{ brands: UnfiledBrand[]; count: number }>(`${BASE}/journey/unfiled`),
+  startBrand: (body: NewBrandInput) => api.post<NewBrandResult>(`${BASE}/journey/new-brand`, body),
+  noFileNeeded: (brand: string, qb_item_ids: string[]) =>
+    api.post<{ saved: boolean }>(`${BASE}/journey/no-file-needed`, { brand, qb_item_ids }),
+  journeyStatus: (id: string, body: { status: string; expires_on?: string; reference_number?: string; checklist?: { label: string; done: boolean }[] }) =>
+    api.post<JourneyItem>(`${BASE}/journey/items/${id}/status`, body),
+  addCalendarEntry: (body: { title: string; due_on: string }) => api.post<{ id: string }>(`${BASE}/calendar/entries`, body),
+  tradeCheck: (body: { kind: string; value_usd: string; jurisdictions: string[]; product_category: string }) =>
+    api.post<TradeCheck>(`${BASE}/trade-practice/check`, body),
   recalls: () => api.get<{ recalls: Recall[] }>(`${BASE}/recalls`),
   openRecall: (body: { sku: string; lot_code: string; reason: string; severity: string }) =>
     api.post<Recall>(`${BASE}/recalls`, body),

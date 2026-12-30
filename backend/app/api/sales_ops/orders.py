@@ -295,8 +295,17 @@ async def run_check(row: dict, user: dict, adapter, db) -> dict:
     except Exception:
         log.warning("Customer licences unavailable for order check")
         licenses = []
+    registry = _load_registry(db, company_id)
+    confirmed_rule = None
+    try:
+        from app.intelligence.compliance.department import confirmed
+        confirmed_rule = confirmed.lookup(confirmed.read_own_rules(db, company_id), company_id)
+    except Exception:
+        # Without the rulebook nothing can be called allowed.
+        log.warning("Rulebook unavailable for order check")
+        registry = None
     result = order_check.check_order(row, available=available, price_entries=price_entries,
-                                     customer_licenses=licenses, registry=_load_registry(db, company_id),
+                                     customer_licenses=licenses, registry=registry, confirmed_rule=confirmed_rule,
                                      today=company_today(db, company_id))
     result["sources"] = {"stock": stock_source, "price_book": "pricing_price_book (approved rows)",
                          "customer_license": "customer_licenses",

@@ -48,12 +48,13 @@ PACKET_TRANSITIONS: dict[str, set[str]] = {
 # ─── Journey ─────────────────────────────────────────────────────────────────
 
 JOURNEY_STAGES: dict[str, tuple[str, ...]] = {
-    "licenses_permits": ("ttb_importer_permit", "ttb_wholesaler_permit",
+    "licenses_permits": ("organic_certificate", "fsvp_program", "fda_prior_notice", "organic_import_certificate",
+                         "ttb_importer_permit", "ttb_wholesaler_permit",
                          "state_importer_license", "state_wholesaler_license",
                          "fda_facility_registration", "export_license_or_certificate",
                          "other_license"),
     "product_approval": ("formula_approval", "lab_analysis", "hemp_coa"),
-    "labels": ("cola_application", "cola_waiver", "label_checklist"),
+    "labels": ("cola_application", "cola_waiver", "label_checklist", "fda_food_label", "organic_label_review"),
     "brand_registration": ("brand_registration_intake", "state_brand_registration"),
 }
 JOURNEY_ITEM_TYPES = tuple(t for types in JOURNEY_STAGES.values() for t in types)
@@ -98,6 +99,35 @@ CHECKLIST_TEMPLATES: dict[str, list[str]] = {
         "Importer permit number recorded", "Application reference recorded",
     ],
     "formula_approval": ["Ingredient list", "Process description", "Reference number recorded"],
+    "fda_facility_registration": [
+        "Foreign producer's FDA registration number recorded", "U.S. warehouse registered if it stores food or drinks",
+        "DUNS number on file", "Renewed in the last October-December window of an even year",
+    ],
+    "fda_prior_notice": [
+        "Broker or filer chosen", "Producer's FDA registration number given to the broker",
+        "Notice confirmation number saved for each shipment",
+    ],
+    "fsvp_program": [
+        "Qualified person named", "Hazard analysis written for this product", "Supplier checked (audit, tests or records)",
+        "FSVP importer name, email and DUNS given to the customs broker", "Review date set, three years at most",
+    ],
+    "fda_food_label": [
+        "Product name and net contents", "Ingredient list", "Nutrition Facts, or the small-business exemption filed",
+        "Allergens declared", "Name and address of the maker or importer", "Country of origin",
+    ],
+    "organic_certificate": [
+        "Producer's organic certificate is current", "Checked in USDA's Organic Integrity Database",
+        "Our own certification confirmed, or the sealed-product exemption applies", "Records kept for at least 3 years",
+    ],
+    "organic_import_certificate": [
+        "Certificate requested from the producer's certifier before shipping", "Number given to the customs broker",
+        "Quantity on the certificate matches the shipment",
+    ],
+    "organic_label_review": [
+        "Category chosen: 100 percent organic, organic, or made with organic", "Certifier reviewed and stamped the label",
+        "Certifier's full name shown on the label", "Sulfites checked (wine)", "USDA seal used only if allowed",
+        "Approved label sent with the COLA application",
+    ],
     "lab_analysis": ["Accredited lab", "Lot/batch matches", "Report stored"],
 }
 
@@ -174,7 +204,7 @@ def check_trade_practice(*, kind: str, value_usd: Any, jurisdictions: Iterable[s
                 outcome, why = "blocked_by_verified_rule", f"Over the verified limit {limit}."
         else:
             outcome = "needs_person_review"
-            why = "The verified rule has no machine-checkable limit; a person must review."
+            why = rule.value_text or "The verified rule has no machine-checkable limit; a person must review."
         findings.append({"jurisdiction_code": code, "outcome": outcome, "explanation": why,
                          "rule_id": rule.id if rule else None,
                          "source_url": rule.source_url if rule else None})
@@ -242,6 +272,31 @@ def _period_due(period_end: date, day_of_following_month: int) -> date:
     return date(year, month, min(day_of_following_month, last))
 
 
+def last_period(today: date, months: int = 1) -> tuple[date, date]:
+    """The latest finished reporting period. Two-month periods start in odd months."""
+    months = months if months in (1, 2, 3, 6, 12) else 1
+    index = today.year * 12 + today.month - 1
+    start = index - index % months - months
+    end = start + months
+    return (date(start // 12, start % 12 + 1, 1),
+            date(end // 12, end % 12 + 1, 1) - timedelta(days=1))
+
+
+def upcoming_deadlines(rule: Any, today: date, horizon: date) -> list[tuple[date, date, date]]:
+    """(due, period start, period end) for one confirmed deadline rule."""
+    day = rule.value_json.get("day_of_following_month")
+    if not day:
+        return []
+    months = int(rule.value_json.get("period_months") or 1)
+    start, end = last_period(today, months)
+    out = []
+    while (due := _period_due(end, int(day))) <= horizon:
+        if due >= today:
+            out.append((due, start, end))
+        start, end = last_period(end + timedelta(days=1 + 31 * months), months)
+    return out
+
+
 def build_calendar(*, today: date, days: int, journey_items: Iterable[dict],
                    packets: Iterable[dict], drafts: Iterable[dict], manual: Iterable[dict],
                    deadline_resolutions: Iterable[Resolution]) -> dict:
@@ -289,22 +344,16 @@ def build_calendar(*, today: date, days: int, journey_items: Iterable[dict],
                  "source_id": entry.get("id"), "verified_deadline": False, "owner_entered": True})
     for res in deadline_resolutions:
         rule = res.rule
-        day = rule.value_json.get("day_of_following_month") if rule else None
-        if res.usable and day:
-            # Monthly periods, starting with last month, until the due date
-            # passes the requested horizon.
-            period_end = today.replace(day=1) - timedelta(days=1)
-            while True:
-                due = _period_due(period_end, int(day))
-                if due > horizon:
-                    break
-                if due >= today:
-                    add({"date": due.isoformat(), "title": rule.title, "kind": "filing_deadline",
-                         "source_type": "rulebook", "source_id": rule.id,
-                         "verified_deadline": True, "source_url": rule.source_url,
-                         "owner_entered": False})
-                period_end = (period_end + timedelta(days=1) + timedelta(days=31)).replace(day=1) \
-                    - timedelta(days=1)
+        if res.usable and rule is not None and rule.value_json.get("day_of_following_month"):
+            for due, start, end in upcoming_deadlines(rule, today, horizon):
+                add({"date": due.isoformat(), "title": rule.title, "kind": "filing_deadline",
+                     "source_type": "rulebook", "source_id": rule.id,
+                     "period_start": start.isoformat(), "period_end": end.isoformat(),
+                     "jurisdiction_code": rule.jurisdiction_code,
+                     "verified_deadline": True, "source_url": rule.source_url,
+                     "owner_entered": False})
+        elif res.usable and rule is not None and (rule.value_text or rule.value_json):
+            continue  # confirmed, and it sets no date for this company
         else:
             needs_confirmation.append({
                 "title": (rule.title if rule else res.rule_key) + " - deadline not verified",

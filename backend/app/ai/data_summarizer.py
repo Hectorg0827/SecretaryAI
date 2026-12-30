@@ -306,6 +306,12 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
                 f"  [ALERT] {alert.get('priority', 'unknown')}: "
                 f"{alert.get('item_name', '')} ({alert.get('state_code', '')})"
             )
+        rules = compliance.get("rules") or []
+        if rules:
+            lines.append("Rules that match the question. State a CONFIRMED rule as fact with its source link. For a NOT CONFIRMED rule, "
+                         "give it with its link and say someone must confirm it in Compliance before relying on it. Never add rules, "
+                         "rates or dates that are not in this list:")
+            lines.extend("  - " + str(rule) for rule in rules)
         lines.append(
             "Do not say the business, its products, or a shipment is licensed, "
             "approved, or compliant without complete authoritative evidence."

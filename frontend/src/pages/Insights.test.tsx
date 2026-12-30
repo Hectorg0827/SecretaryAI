@@ -68,6 +68,17 @@ describe('insights page', () => {
     expect(page.textContent).toContain('nothing here sends, orders or changes anything');
   });
 
+  it('provides a labelled keyboard-focusable scrolling region for the report library', async () => {
+    setTestRole('owner');
+    const page = await render('/insights');
+    const library = page.querySelector<HTMLElement>('[role="region"][aria-labelledby="report-library-heading"]');
+    expect(library).not.toBeNull();
+    expect(library?.tabIndex).toBe(0);
+    expect(library?.classList.contains('h-full')).toBe(true);
+    expect(library?.classList.contains('overflow-y-auto')).toBe(true);
+    expect(library?.querySelector('#report-library-heading')?.textContent?.trim()).toBe('Report library');
+  });
+
   it('searches only permitted reports, then restores them when cleared', async () => {
     setTestRole('owner');
     const page = await render('/insights');

@@ -1,3 +1,4 @@
+import { LolaAssignments } from '../components/lola/LolaAssignments';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Link } from 'react-router-dom';
@@ -327,6 +328,7 @@ export function LolaHome() {
             </div>}
           </section>}
 
+          {(role === 'owner' || role === 'manager') && <LolaAssignments key={userId} />}
           {role === 'owner' && <OnboardingChecklist userId={userId} />}
 
           {kind === 'owner' && <div className="mb-4"><LolaFindings /></div>}

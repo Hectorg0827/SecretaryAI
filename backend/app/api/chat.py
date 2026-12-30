@@ -968,6 +968,10 @@ async def send_message(
         "preferred_language": resolve_user_language(db, user),
     }
 
+    if role in ("owner", "manager"):
+        from app.leadership.agent import personal_context
+        data_summary += personal_context(db, company_id, user_id)
+
     # Load memory context
     # Sales reps must not inherit historical company-wide summaries or
     # account memory that predates the permission hardening.

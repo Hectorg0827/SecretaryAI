@@ -320,6 +320,31 @@ class QBDesktopAdapter(QuickBooksAdapter):
         raw = await self._paginate("/quickbooks-desktop/inventory-items")
         return [self._normalize_inventory_item(i) for i in raw]
 
+    async def get_customer_addresses(self) -> list[dict]:
+        """Active customers with the address goods go to, for matching orders."""
+        out = []
+        for raw in await self._paginate("/quickbooks-desktop/customers"):
+            if raw.get("isActive") is False:
+                continue
+            ship, bill = raw.get("shippingAddress") or {}, raw.get("billingAddress") or {}
+            address = ship if ship.get("line1") and (ship.get("city") or ship.get("postalCode")) else bill
+            out.append({
+                "id": str(raw["id"]), "name": " ".join(str(raw.get("fullName") or raw.get("name") or "").split()), "email": raw.get("email") or "",
+                "street": " ".join(str(address[k]) for k in ("line1", "line2", "line3", "line4") if address.get(k)),
+                "city": address.get("city") or "", "state": address.get("state") or "", "zip": address.get("postalCode") or ""})
+        return [c for c in out if c["name"]]
+
+    async def get_order_catalog(self) -> list[dict]:
+        """Products for matching orders. In QuickBooks Desktop the item name is
+        usually the item number, and the sales description is what people call it."""
+        out = []
+        for raw in await self._paginate("/quickbooks-desktop/inventory-items"):
+            name = " ".join(str(raw.get("name") or "").split())
+            words = " ".join(str(raw.get("salesDescription") or "").split())
+            out.append({"id": str(raw["id"]), "name": words or name, "sku": str(raw.get("sku") or "").strip() or (name if words else ""),
+                        "price": optional_decimal_field(raw.get("salesPrice"), "Conductor salesPrice"), "active": raw.get("isActive") is not False})
+        return out
+
     async def get_purchase_orders(self) -> list[PurchaseOrder]:
         raw = await self._paginate("/quickbooks-desktop/purchase-orders")
         return [self._normalize_purchase_order(p) for p in raw]

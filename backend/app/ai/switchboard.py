@@ -105,12 +105,16 @@ def ai_companies() -> list[str]:
     return ["Anthropic (Claude)", *(["OpenAI (GPT)"] if _backup_is_on(get_settings()) else [])]
 
 
-def _order(kwargs: dict[str, Any]) -> list[str]:
+# Work whose pictures (an order form somebody sent) the backup may read too.
+PICTURES_MAY_USE_BACKUP = frozenset({"read_order"})
+
+
+def _order(kwargs: dict[str, Any], task: str = "") -> list[str]:
     """Which AI to ask first, and which second."""
     if not kwargs["model"].startswith("claude-"):
         raise UnsupportedModel(f"No AI provider is set up for model '{kwargs['model']}'")
     settings = get_settings()
-    if not (_backup_is_on(settings) and can_translate(kwargs)):
+    if not (_backup_is_on(settings) and can_translate(kwargs, pictures=task in PICTURES_MAY_USE_BACKUP)):
         return [CLAUDE]
     if settings.ai_backup_drill:
         return [OPENAI]
@@ -141,7 +145,7 @@ class _Messages:
 
     async def create(self, *, task: str, **kwargs: Any) -> Any:
         who = await self.begin(task)
-        order = _order(kwargs)
+        order = _order(kwargs, task)
         limit = None if order == [CLAUDE] else QUICK_ANSWER_SECONDS.get(task, ANSWER_SECONDS)
         for position, provider in enumerate(order):
             try:
@@ -196,7 +200,7 @@ class _Stream:
 
     async def __aenter__(self) -> "_Stream":
         self._who = await self._messages.begin(self._task)
-        self._providers = _order(self._kwargs)
+        self._providers = _order(self._kwargs, self._task)
         self.text_stream = self._text()
         return self
 

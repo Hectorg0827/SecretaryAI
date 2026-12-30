@@ -35,6 +35,7 @@ _TASK_MAP: dict[str, str] = {
     "weekly_report":          SONNET,  # leadership report with trend analysis
     "draft_email_reply":      SONNET,  # tone-aware customer email drafts
     "call_review":            SONNET,  # call transcript → summary, tasks, thank-you email
+    "read_order":             SONNET,  # copy the lines out of an emailed order or its picture
     "demand_forecast":        SONNET,  # multi-variable inventory projections
     "anomaly_analysis":       SONNET,  # explain detected anomalies
 }

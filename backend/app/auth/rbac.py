@@ -17,7 +17,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "view_inventory", "view_orders", "view_customers", "view_own_accounts",
         "view_dashboard", "manage_inventory", "view_finance_workspace", "view_pricing",
         "use_team_workspace", "manage_team_tasks", "manage_knowledge",
-        "manage_compliance",
+        "manage_compliance", "enter_orders",
     },
     "manager": {
         "view_all", "approve_actions", "trigger_actions", "view_financials",
@@ -25,7 +25,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "view_customers", "view_own_accounts", "view_dashboard", "manage_inventory",
         "view_finance_workspace", "view_pricing",
         "use_team_workspace", "manage_team_tasks", "manage_knowledge",
-        "manage_compliance",
+        "manage_compliance", "enter_orders",
     },
     "sales_rep": {
         "view_own_accounts", "view_inventory", "use_team_workspace",
@@ -33,6 +33,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "back_office": {
         "view_inventory", "view_orders", "run_reports", "view_customers",
         "draft_purchase_orders", "use_team_workspace",
+        # Review orders in order entry. Sales reps and warehouse never have it.
+        "enter_orders",
     },
     "viewer": {
         "view_dashboard",

@@ -205,6 +205,7 @@ export default function SalesReport() {
   }, { replace });
 
   const [search, setSearch] = useState('');
+  const [volume, setVolume] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [sort, setSort] = useState<{ col: keyof Row; desc: boolean }>({ col: 'sales', desc: true });
   // One-shot: bypass the server's 5-minute cache for the next load only.
@@ -376,6 +377,14 @@ export default function SalesReport() {
               </div>
               <input aria-label={tl('Search rows', 'Buscar filas')} value={search} onChange={(e) => setSearch(e.target.value)}
                 className={`${control} w-40`} placeholder={tl('Search', 'Buscar')} />
+              <button type="button" aria-pressed={volume}
+                className={control}
+                onClick={() => {
+                  setVolume(!volume);
+                  setSort({ col: volume ? 'sales' : 'qty', desc: true });
+                }}>
+                {tl('Compare quantities', 'Comparar cantidades')}
+              </button>
               <button type="button" onClick={exportCsv} disabled={rows.length === 0}
                 className={`${control} ml-auto inline-flex items-center gap-1.5 disabled:opacity-50`}>
                 <Download size={14} aria-hidden="true" /> {tl('Download', 'Descargar')}
@@ -391,22 +400,33 @@ export default function SalesReport() {
             </div>
             {(group === 'rep' || filters.rep) && <RepFieldNotice status={data.rep_field} />}
 
+            {volume && <p className="text-xs text-slate-600">
+              {tl('QuickBooks quantities may mix units. Sales filters still apply. Buyers are distinct customers with orders this period.',
+                'Las cantidades de QuickBooks pueden mezclar unidades. Se mantienen los filtros de ventas. Se cuenta una vez a cada cliente con pedidos del período.')}
+            </p>}
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
               <table className="w-full min-w-0! text-sm">
                 <thead className="border-b border-slate-200 text-xs text-slate-600">
                   <tr>
                     {header('label', groupName(group), 'text-left')}
-                    {header('sales', tl('Sales', 'Ventas'))}
-                    {header('priorSales', tl('Last year', 'Año pasado'), 'hidden text-right sm:table-cell')}
-                    {header('change', tl('Change', 'Cambio'))}
-                    {header('changePct', '%', 'hidden text-right sm:table-cell')}
-                    {header('qty', tl('Quantity', 'Cantidad'), 'hidden text-right lg:table-cell')}
-                    {header('orders', tl('Orders', 'Pedidos'), 'hidden text-right lg:table-cell')}
+                    {volume ? <>
+                      {header('qty', tl('Qty', 'Cant.'))}
+                      {header('priorQty', tl('Last year', 'Año ant.'))}
+                      {header('qtyChange', tl('Change', 'Cambio'))}
+                      {header('buyers', tl('Buyers', 'Clientes'))}
+                    </> : <>
+                      {header('sales', tl('Sales', 'Ventas'))}
+                      {header('priorSales', tl('Last year', 'Año pasado'), 'hidden text-right sm:table-cell')}
+                      {header('change', tl('Change', 'Cambio'))}
+                      {header('changePct', '%', 'hidden text-right sm:table-cell')}
+                      {header('qty', tl('Quantity', 'Cantidad'), 'hidden text-right lg:table-cell')}
+                      {header('orders', tl('Orders', 'Pedidos'), 'hidden text-right lg:table-cell')}
+                    </>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {rows.length === 0 && (
-                    <tr><td colSpan={7} className="px-3 py-6 text-center text-sm text-slate-600">{tl('No sales match.', 'No hay ventas que coincidan.')}</td></tr>
+                    <tr><td colSpan={volume ? 5 : 7} className="px-3 py-6 text-center text-sm text-slate-600">{tl('No sales match.', 'No hay ventas que coincidan.')}</td></tr>
                   )}
                   {shown.map((r) => (
                     <tr key={r.key} className="hover:bg-slate-50">
@@ -417,12 +437,20 @@ export default function SalesReport() {
                           {rowName(r.label)}<ChevronRight size={14} className="shrink-0 text-slate-500" aria-hidden="true" />
                         </button> : rowName(r.label)}
                       </td>
-                      <td className="px-2 py-2 sm:px-3 text-right font-medium tabular-nums text-slate-900">{money(lang, r.sales)}</td>
-                      <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 sm:table-cell">{money(lang, r.priorSales)}</td>
-                      <td className={`px-2 py-2 sm:px-3 text-right tabular-nums ${r.change === 0 ? 'text-slate-600' : r.change > 0 ? 'text-emerald-700' : 'text-red-700'}`}>{signed(lang, r.change)}</td>
-                      <td className="hidden px-2 py-2 sm:px-3 text-right sm:table-cell"><Change value={r.change} pct={r.changePct} fresh={rowView(r) === 'new'} /></td>
-                      <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 lg:table-cell">{formatNumber(lang, r.qty)}</td>
-                      <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 lg:table-cell">{formatNumber(lang, r.orders)}</td>
+                      {volume ? <>
+                        {(['qty', 'priorQty', 'qtyChange', 'buyers'] as const).map(col => (
+                          <td key={col} className="px-2 py-2 text-right tabular-nums sm:px-3">
+                            {formatNumber(lang, r[col], { maximumFractionDigits: 2 })}
+                          </td>
+                        ))}
+                      </> : <>
+                        <td className="px-2 py-2 sm:px-3 text-right font-medium tabular-nums text-slate-900">{money(lang, r.sales)}</td>
+                        <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 sm:table-cell">{money(lang, r.priorSales)}</td>
+                        <td className={`px-2 py-2 sm:px-3 text-right tabular-nums ${r.change === 0 ? 'text-slate-600' : r.change > 0 ? 'text-emerald-700' : 'text-red-700'}`}>{signed(lang, r.change)}</td>
+                        <td className="hidden px-2 py-2 sm:px-3 text-right sm:table-cell"><Change value={r.change} pct={r.changePct} fresh={rowView(r) === 'new'} /></td>
+                        <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 lg:table-cell">{formatNumber(lang, r.qty)}</td>
+                        <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 lg:table-cell">{formatNumber(lang, r.orders)}</td>
+                      </>}
                     </tr>
                   ))}
                 </tbody>

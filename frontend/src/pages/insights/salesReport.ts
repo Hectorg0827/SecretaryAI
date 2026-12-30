@@ -45,7 +45,7 @@ export const NO_REP = 'No rep on invoice';
 export interface Row {
   key: string; label: string;
   sales: number; priorSales: number; change: number; changePct: number | null;
-  qty: number; orders: number; priorOrders: number;
+  qty: number; priorQty: number; qtyChange: number; buyers: number; orders: number; priorOrders: number;
 }
 
 const iso = (d: Date) => {
@@ -117,14 +117,25 @@ const pct = (now: number, before: number): number | null =>
 
 /** Group filtered facts; rows sorted by this period's sales, largest first. */
 export function groupRows(data: ReportData, group: GroupBy, f: Filters): Row[] {
-  const acc = new Map<string, { label: string; cur: number; pri: number; qty: number; o: Set<number>; po: Set<number> }>();
+  const acc = new Map<string, { label: string; cur: number; pri: number; qty: number; prev: number; buyers: Set<number>; o: Set<number>; po: Set<number> }>();
   for (const fact of data.facts) {
     if (!matches(data, fact, f)) continue;
     const [key, label] = keyFor(data, fact, group);
     let row = acc.get(key);
-    if (!row) { row = { label, cur: 0, pri: 0, qty: 0, o: new Set(), po: new Set() }; acc.set(key, row); }
-    if (fact[0] === 0) { row.cur += fact[5]; row.qty += fact[6]; if (isOrder(fact)) row.o.add(fact[1]); }
-    else { row.pri += fact[5]; if (isOrder(fact)) row.po.add(fact[1]); }
+    if (!row) { row = { label, cur: 0, pri: 0, qty: 0, prev: 0, buyers: new Set(), o: new Set(), po: new Set() }; acc.set(key, row); }
+    if (fact[0] === 0) {
+      row.cur += fact[5];
+      row.qty += fact[6];
+      if (isOrder(fact)) {
+        row.o.add(fact[1]);
+        const id = data.customers[fact[2]]?.id;
+        if (id && id !== BLANK) row.buyers.add(fact[2]);
+      }
+    } else {
+      row.pri += fact[5];
+      row.prev += fact[6];
+      if (isOrder(fact)) row.po.add(fact[1]);
+    }
   }
   const search = f.search.trim().toLowerCase();
   const rows: Row[] = [];
@@ -133,7 +144,9 @@ export function groupRows(data: ReportData, group: GroupBy, f: Filters): Row[] {
     rows.push({
       key, label: r.label, sales: r.cur / 100, priorSales: r.pri / 100,
       change: (r.cur - r.pri) / 100, changePct: pct(r.cur, r.pri),
-      qty: Math.round(r.qty * 100) / 100, orders: r.o.size, priorOrders: r.po.size,
+      qty: Math.round(r.qty * 100) / 100, priorQty: Math.round(r.prev * 100) / 100,
+      qtyChange: (Math.round(r.qty * 100) - Math.round(r.prev * 100)) / 100,
+      buyers: r.buyers.size, orders: r.o.size, priorOrders: r.po.size,
     });
   }
   return rows.sort((a, b) => b.sales - a.sales || a.label.localeCompare(b.label));
@@ -235,10 +248,10 @@ export function toCsv(rows: Row[], groupLabel: string): string {
   const quote = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   // Names come from QuickBooks: neutralise spreadsheet formula injection.
   const text = (s: string) => quote(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s);
-  const head = [groupLabel, 'This period', 'Same period last year', 'Change', 'Change %', 'Qty', 'Orders'];
+  const head = [groupLabel, 'This period', 'Same period last year', 'Change', 'Change %', 'Qty', 'Orders', 'Qty last year', 'Qty change', 'Buying customers'];
   const body = rows.map((r) => [
     text(r.label), r.sales.toFixed(2), r.priorSales.toFixed(2), r.change.toFixed(2),
-    r.changePct === null ? '' : r.changePct.toFixed(1), String(r.qty), String(r.orders),
+    r.changePct === null ? '' : r.changePct.toFixed(1), String(r.qty), String(r.orders), String(r.priorQty), String(r.qtyChange), String(r.buyers),
   ].join(','));
   return [head.map(text).join(','), ...body].join('\n');
 }

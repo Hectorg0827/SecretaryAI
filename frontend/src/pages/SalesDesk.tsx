@@ -7,11 +7,12 @@ import {
   type Payout, type QueueOrder, type ReturnsAnalytics, type SalesResponse, type ScorecardResponse,
 } from '../lib/salesOps';
 
-type TabId = 'entry' | 'scorecards' | 'contests' | 'orders' | 'delivery' | 'service' | 'accounts';
+type TabId = 'field' | 'entry' | 'scorecards' | 'contests' | 'orders' | 'delivery' | 'service' | 'accounts';
 
 // desk = needs view_orders (order desk); sales = needs view_own_accounts.
 const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean; entry?: boolean }[] = [
   { id: 'scorecards', label: 'Scorecards & Reports', sales: true },
+  { id: 'field', label: 'Field sales', sales: true },
   { id: 'contests', label: 'Contests', sales: true },
   { id: 'entry', label: 'Order Entry', entry: true },
   { id: 'orders', label: 'Order Queue' },
@@ -27,6 +28,7 @@ const daysAgo = (n: number) => {
   d.setDate(d.getDate() - n);
   return localIsoDate(d);
 };
+import { FieldDesk } from './sales/FieldDesk';
 import { OrderEntry } from './sales/OrderEntry';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
@@ -51,8 +53,8 @@ function Notice({ error }: { error: string | null }) {
   return <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>;
 }
 
-const btn = 'rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50';
-const btnLight = 'rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50';
+const btn = 'inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 bg-blue-600 text-white hover:bg-blue-700';
+const btnLight = 'inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50';
 const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm';
 
 // ── Scorecards & reports ─────────────────────────────────────────────────────
@@ -639,7 +641,7 @@ export function SalesDesk() {
   const desk = hasPermission('view_orders');
   const sales = hasPermission('view_own_accounts');
   const enters = hasPermission('enter_orders');
-  const tabs = ALL_TABS.filter((t) => (!t.desk || desk) && (!t.sales || sales) && (!t.entry || enters || role === 'sales_rep'));
+  const tabs = ALL_TABS.filter((t) => (t.id !== 'field' || ['owner', 'manager', 'sales_rep'].includes(role ?? '')) && (!t.desk || desk) && (!t.sales || sales) && (!t.entry || enters || role === 'sales_rep'));
   const [active, setActive] = useState<TabId>(tabs[0]?.id ?? 'orders');
   return (
     <div className="flex h-full flex-col bg-slate-50">
@@ -651,7 +653,7 @@ export function SalesDesk() {
         <div role="tablist" className="mt-3 flex flex-wrap gap-1">
           {tabs.map((t) => (
             <button key={t.id} role="tab" aria-selected={active === t.id} onClick={() => setActive(t.id)}
-              className={`rounded-lg px-3 py-1.5 text-sm ${active === t.id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+              className={`min-h-9 rounded-lg px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${active === t.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}`}>
               {t.id === 'entry' && !enters ? 'Send an order' : t.label}
             </button>
           ))}
@@ -665,6 +667,7 @@ export function SalesDesk() {
         {active === 'delivery' && desk && <DeliveryTab />}
         {active === 'service' && <ServiceTab desk={desk} />}
         {active === 'accounts' && sales && <AccountsTab />}
+        {active === 'field' && sales && <FieldDesk />}
       </div>
     </div>
   );

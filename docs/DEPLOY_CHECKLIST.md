@@ -184,6 +184,7 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261228100000_google_meet_connections.sql`
    - `backend/supabase/migrations/20261228140000_mail_center.sql` (after email communications, before the API, worker and Beat rollout). Monitoring starts off. See [email acceptance checks](mail-center.md).
    - `backend/supabase/migrations/20261230100000_order_entry.sql` (after sales ops). Gathering starts off.
+   - `backend/supabase/migrations/20261230230000_field_sales.sql` (apply before the server update; the Field sales tab needs it).
 4. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 

@@ -25,7 +25,7 @@ jobs:
       - name: Verify committed candidate checksums
         run: |
           echo '4654914fec50b02bfae3444f979e9f83d09a736b885134a904f759596d7db829  package.json' | sha256sum -c
-          echo '3e9feaf9c1aa78369c34a5fe002350143a3b5b6a4b4f814187f8629590f5b4c0  package-lock.json' | sha256sum -c
+          echo '3e9fef6c60d10acb9f9543072e1b91ed3b2e6ae7b19c232d5552d7ec5534d321  package-lock.json' | sha256sum -c
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run typecheck

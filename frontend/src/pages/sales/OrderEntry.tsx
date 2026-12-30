@@ -5,8 +5,8 @@ import {
   salesOps, type EntryOrder, type LineChoice, type MatchLine, type MatchStatus, type OrderChoices, type OrderEntryData, type OrderMatch,
 } from '../../lib/salesOps';
 
-const btn = 'rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50';
-const btnLight = 'rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+const btn = 'inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 bg-blue-600 text-white hover:bg-blue-700';
+const btnLight = 'inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50';
 const input = 'rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900';
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong; nothing was changed.');
 
@@ -134,8 +134,8 @@ const merge = (a: OrderChoices, b: OrderChoices): OrderChoices => {
 };
 
 /** Type an order in plain words, check what was understood, then send it to order entry. */
-export function RequestOrder({ rep, onSent }: { rep: boolean; onSent: () => void }) {
-  const [text, setText] = useState('');
+export function RequestOrder({ rep, onSent, initialText = '' }: { rep: boolean; onSent: () => void; initialText?: string }) {
+  const [text, setText] = useState(initialText);
   const [date, setDate] = useState('');
   const [choices, setChoices] = useState<OrderChoices>({});
   const [match, setMatch] = useState<OrderMatch | null>(null);

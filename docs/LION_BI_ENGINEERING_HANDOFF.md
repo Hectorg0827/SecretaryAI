@@ -7,6 +7,24 @@
 
 ---
 
+## Sales Desk: Field sales and quantity comparison (2026-12-30)
+
+Combines #346 (quantity comparison in the Sales report) and #347 (Field sales
+tab) with fixes found in review.
+
+- Apply `backend/supabase/migrations/20261230230000_field_sales.sql` to
+  production BEFORE merging: a merge updates the live server by itself.
+- Fixed: managers were locked out; dates used New York for every company;
+  retrying a failed save recorded a visit twice; an unreadable invoice crashed
+  the page; Nearby sent an exact location; errors gave no reason.
+- Look: Overview with tiles and charts (`fieldCharts.tsx`), shared buttons and
+  badges (`fieldUi.tsx`), money owed grouped once per invoice by days late.
+- PASS: backend suite, web suite, type check, lint, build, every database file
+  on a disposable PostgreSQL 16, Chromium pictures with made-up data.
+- NOT RUN: real QuickBooks data, the live New York license service, real rep
+  logins, large invoice histories.
+- Known gaps: the screen is English only; there is no product picture upload.
+
 ## Fixes from testing with a real QuickBooks company (2026-12-28)
 
 Three independent pull requests against the default branch, found by using

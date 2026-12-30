@@ -223,6 +223,10 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230100000_order_entr
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230100000_order_entry.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_order_entry.sql
 echo '✓ Order entry starts off, needs a QuickBooks number to say entered, and is server-only.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230230000_field_sales.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230230000_field_sales.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_field_sales.sql
+echo '✓ Field sales is server-only; a saved visit cannot be changed or added twice.'
 
 echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql

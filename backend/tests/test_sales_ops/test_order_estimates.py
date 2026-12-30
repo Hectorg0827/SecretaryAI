@@ -142,6 +142,20 @@ def test_only_one_press_can_claim_an_order(ready):
     assert press(client, oid).status_code == 200 and len(books.made) == 1
 
 
+def test_cancelling_while_quickbooks_answers_is_kept_and_said(ready):
+    client, db, books, oid = ready
+    create = books.create
+
+    async def slow(values, *, request_id):
+        db.tables["order_queue"][0]["status"] = "cancelled"
+        return await create(values, request_id=request_id)
+    from app.main import app
+    from app.api.deps import get_adapter
+    app.dependency_overrides[get_adapter]().create_estimate = slow
+    done = press(client, oid).json()
+    assert db.tables["order_queue"][0]["status"] == "cancelled" and "Delete estimate 1000" in done["entry_note"]
+
+
 def test_quickbooks_saving_something_else_is_shown(ready):
     client, _, books, oid = ready
     books.change = Decimal("5")

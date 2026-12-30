@@ -93,7 +93,7 @@ def _claim(db, company_id: str, order: Mapping[str, Any], user_id: Optional[str]
     now = datetime.now(timezone.utc)
     state = order.get("entry_state") or "none"
     query = (db.table("order_queue").update({"entry_state": "sending", "entry_started_at": now.isoformat(), "entered_by": user_id, "entry_note": "",
-                                             "updated_at": now.isoformat()})
+                                             "status": "new" if order["status"] == "needs_review" else order["status"], "updated_at": now.isoformat()})
              .eq("company_id", company_id).eq("id", order["id"]).eq("entry_state", state).eq("status", order["status"]))
     if state == "sending":
         started = order.get("entry_started_at")
@@ -124,7 +124,6 @@ async def enter(db, company_id: str, adapter: Any, order: Mapping[str, Any], *, 
         raise EntryError(note) from exc
     number = saved["number"] or saved["id"]
     changes = {"entry_state": "entered", "qb_estimate_id": saved["id"], "qb_estimate_number": number, "entered_at": store.now_iso(),
-               "status": "new" if order.get("status") == "needs_review" else order["status"],
                "entry_note": "QuickBooks saved something different from what you approved. Open the estimate and check it"
                if differences(values, saved) else ""}
     try:
@@ -134,4 +133,8 @@ async def enter(db, company_id: str, adapter: Any, order: Mapping[str, Any], *, 
     if written is None:
         # The estimate exists; the next press finds it by its marker.
         raise EntryError(f"Estimate {number} was made in QuickBooks but could not be noted here. Press the button again in a few minutes")
+    if written.get("status") == "cancelled":
+        # Somebody cancelled it while QuickBooks was answering. Their choice stands.
+        note = f"This order was cancelled while it was being entered. Delete estimate {number} in QuickBooks"
+        written = _set(db, company_id, order["id"], "entered", {"entry_note": note}) or {**written, "entry_note": note}
     return {**written, "total_entered": money(saved["total"])}

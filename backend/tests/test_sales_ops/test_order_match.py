@@ -47,6 +47,14 @@ def test_the_owners_example(text):
     assert ok["ready"] is True and ok["total"] == "940.00"
 
 
+def test_very_repetitive_text_is_read_quickly():
+    import time
+    start = time.monotonic()
+    for text in ("2 x" + " y" * 1900, "order " + " " * 3900 + "x", "a ," * 1300, "2 malta " + "\t y" * 1300):
+        parse_short_order(text)
+    assert time.monotonic() - start < 2
+
+
 def test_the_only_size_left_wins_even_when_it_is_not_750():
     line = run("abc liquors ozone park 3 cayo norte vodka handle 6 cayo vodka")["lines"][1]
     assert line["item_name"] == "Cayo Norte Vodka 12x1L" and "only size not already" in line["note"]

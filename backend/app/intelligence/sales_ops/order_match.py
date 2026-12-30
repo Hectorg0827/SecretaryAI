@@ -205,11 +205,21 @@ def _option(item: Mapping[str, Any]) -> dict:
 
 # ── reading a short message ──────────────────────────────────────────────────
 
-_QTY = re.compile(r"(?<![\w.$#/-])(\d{1,4})\s*(cs|cases?|cajas?|btls?|bottles?|botellas?|x)?\s+(?=[a-z])", re.I)
+_QTY = re.compile(r"(?<![\w.$#/-])(\d{1,4}) ?(cs|cases?|cajas?|btls?|bottles?|botellas?|x)? (?=[a-z])", re.I)
 _NOT_QTY_AFTER = frozenset("and y ml cl l lt liter liters litre litro litros oz lb lbs ct year years yr yrs ano anos pack pk "
                            "percent proof st nd rd th street avenue ave blvd road de".split())
 _KNOWN_SIZES = frozenset(("50", "187", "200", "375", "500", "700", "750", "1000"))
-_PLACE = re.compile(r"\s+(?:in|at|on|from|en|@)\s+|\s*[,;]\s*|\s+-\s+", re.I)
+_PLACE = re.compile(r" (?:in|at|on|from|en|@) | ?[,;] ?| - ", re.I)
+
+
+def _without_ending(text: str) -> str:
+    """Drop the commas and "and" left between two products."""
+    while True:
+        text = text.rstrip(" ,;.&")
+        start, _, last = text.rpartition(" ")
+        if last.lower() not in ("and", "y", "plus"):
+            return text.strip(" ,;")
+        text = start
 
 
 def parse_short_order(text: Any) -> dict:
@@ -234,16 +244,16 @@ def parse_short_order(text: Any) -> dict:
     lines = []
     for i, m in enumerate(starts):
         body = flat[m.end():starts[i + 1].start() if i + 1 < len(starts) else len(flat)]
-        price = re.search(r"(?:@|at)?\s*\$\s*(\d{1,6}(?:\.\d{1,2})?)", body)
+        price = re.search(r"(?:@ ?|at )?\$ ?(\d{1,6}(?:\.\d{1,2})?)", body)
         if price:
             body = body[:price.start()] + " " + body[price.end():]
-        body = re.sub(r"(?:\s+(?:and|y|plus)|[,;.&\s])+$", "", body, flags=re.I).strip(" ,;")
+        body = _without_ending(clean(body, 400))
         unit = (m.group(2) or "").lower()
-        lines.append({"qty": m.group(1), "text": re.sub(r"^of\s+", "", body, flags=re.I), "sku": "",
+        lines.append({"qty": m.group(1), "text": re.sub(r"^of ", "", body, flags=re.I), "sku": "",
                       "unit": "bottle" if unit.startswith("b") else "case" if unit.startswith("c") else "",
                       "unit_price": price.group(1) if price else None})
-    head = re.sub(r"^(?:hi|hello|hola|hey)\b[\s,]*", "", head.strip(" ,;:-"), flags=re.I)
-    head = re.sub(r"^(?:order|pedido|new order)\s*(?:for|from|para|de)?\s*[:\-]?\s*", "", head, flags=re.I)
+    head = re.sub(r"^(?:hi|hello|hola|hey)\b[ ,]{0,3}", "", head.strip(" ,;:-"), flags=re.I)
+    head = re.sub(r"^(?:order|pedido|new order)\b ?(?:for|from|para|de)?\b ?[:\-]? ?", "", head, flags=re.I)
     parts = [p for p in _PLACE.split(head, maxsplit=1) if p.strip()]
     return {"customer": parts[0].strip(" ,;:") if parts else "",
             "place": parts[1].strip(" ,;:") if len(parts) > 1 else "", "lines": [line for line in lines if line["text"]]}

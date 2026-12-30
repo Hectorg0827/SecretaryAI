@@ -48,6 +48,9 @@ def _mock_backend(context) -> None:
 
     def reply(route):
         # No outbound user services: synthetic GET success with empty payload.
+        if route.request.url.split("?", 1)[0].endswith("/auth/me"):
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"report_access_mode": "standard"}))
+            return
         if route.request.url.split("?", 1)[0].endswith("/api/settings/modules"):
             route.fulfill(status=200, content_type="application/json", body=modules)
             return
@@ -132,7 +135,11 @@ def run_audit(preview: str, axe_script: Path, report_dir: Path) -> int:
                     page.goto(preview + "/logistics", wait_until="networkidle")
                     assert page.get_by_role("heading", name="Logistics Manager").is_visible()
                     _audit_page(page, f"logistics-{width}", axe_script, report_dir, failures)
-                    for route, heading, key in (("/", "Good ", "home"), ("/tools", "All tools", "all-tools")):
+                    for route, heading, key in (
+                        ("/", "Good ", "home"), ("/tools", "All tools", "all-tools"),
+                        ("/dashboard", "Command center", "command-center"),
+                        ("/insights", "Report library", "report-library"),
+                    ):
                         page.goto(preview + route, wait_until="networkidle")
                         assert page.get_by_role("heading", name=heading).first.is_visible()
                         _audit_page(page, f"{key}-{width}", axe_script, report_dir, failures)
@@ -146,7 +153,7 @@ def run_audit(preview: str, axe_script: Path, report_dir: Path) -> int:
             browser.close()
 
     (report_dir / "summary.json").write_text(json.dumps({
-        "pages": ["login/register/logistics/home/all-tools at 390 and 1440", "mobile menu at 390"],
+        "pages": ["login/register/logistics/home/all-tools/command-center/report-library at 390 and 1440", "mobile menu at 390"],
         "violation_rules": len(failures),
         "failed": bool(failures),
     }, indent=2) + "\n")

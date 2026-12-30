@@ -95,24 +95,24 @@ export function SalesChart() {
       />
 
       {/* Mini stats row */}
-      <div className="grid grid-cols-4 divide-x divide-slate-100 border-b border-slate-100">
-        <div className="px-5 py-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 divide-slate-100 border-b border-slate-100">
+        <div className="min-w-0 px-2 py-3 sm:px-3">
           <MiniStat label={t('sales.revenue')} value={compactMoney(lang, data.total_revenue)} trend={data.vs_prior_period_pct} />
         </div>
-        <div className="px-5 py-3">
+        <div className="min-w-0 px-2 py-3 sm:px-3">
           <MiniStat label={t('sales.orders')} value={formatNumber(lang, data.order_count)} />
         </div>
-        <div className="px-5 py-3">
+        <div className="min-w-0 px-2 py-3 sm:px-3">
           <MiniStat label={t('sales.avgOrder')} value={compactMoney(lang, data.avg_order_value)} />
         </div>
-        <div className="px-5 py-3 text-center">
+        <div className="min-w-0 px-2 py-3 sm:px-3 text-center">
           <div className="text-sm font-semibold text-slate-900 truncate">{data.top_account || '—'}</div>
           <div className="text-xs text-slate-400 mt-0.5">{t('sales.topAccount')}</div>
         </div>
       </div>
 
       {/* Chart */}
-      <div className="px-4 pt-4 pb-2" style={{ height: 180 }}>
+      <div className="px-4 pt-4 pb-2" style={{ height: 240 }}>
         {chartData.length === 0 ? (
           <div className="flex items-center justify-center h-full text-slate-400 text-sm">
             {t('sales.noData')}
@@ -122,8 +122,8 @@ export function SalesChart() {
             <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%"  stopColor="#2457e6" stopOpacity={0.15} />
-                  <stop offset="95%" stopColor="#2457e6" stopOpacity={0}    />
+                  <stop offset="5%"  stopColor="#a97722" stopOpacity={0.15} />
+                  <stop offset="95%" stopColor="#a97722" stopOpacity={0}    />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e4e7ec" vertical={false} />
@@ -145,7 +145,7 @@ export function SalesChart() {
               <Area
                 type="monotone"
                 dataKey="revenue"
-                stroke="#2457e6"
+                stroke="#a97722"
                 strokeWidth={2}
                 fill="url(#salesGrad)"
                 dot={false}

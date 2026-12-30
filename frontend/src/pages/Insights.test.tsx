@@ -66,16 +66,45 @@ describe('insights page', () => {
   it.each(ROUTE_ROLES)('lists exactly the modules allowed for %s', async (role) => {
     setTestRole(role);
     const page = await render('/insights');
-    if (!page.querySelector('[aria-label="Report library"]')) {
-      const open = [...page.querySelectorAll('button')].find(b => b.textContent === 'All reports');
-      expect(open).toBeDefined();
-      await act(async () => open!.click());
-    }
-    const library = page.querySelector('[aria-label="Report library"]');
-    expect(library).not.toBeNull();
-    const links = [...library!.querySelectorAll('a[href^="/insights/"]')].map((a) => a.getAttribute('href'));
+    const links = [...page.querySelectorAll('a[href^="/insights/"]')].map((a) => a.getAttribute('href'));
     expect(links.sort()).toEqual(insightsForRole(role).map((mod) => `/insights/${mod.meta.slug}`).sort());
-    expect(page.textContent).toContain('Read only');
+    expect(page.textContent).toContain('nothing here sends, orders or changes anything');
+  });
+
+  it('provides a labelled keyboard-focusable scrolling region for the report library', async () => {
+    setTestRole('owner');
+    const page = await render('/insights');
+    const library = page.querySelector<HTMLElement>('[role="region"][aria-labelledby="report-library-heading"]');
+    expect(library).not.toBeNull();
+    expect(library?.tabIndex).toBe(0);
+    expect(library?.classList.contains('h-full')).toBe(true);
+    expect(library?.classList.contains('overflow-y-auto')).toBe(true);
+    expect(library?.querySelector('#report-library-heading')?.textContent?.trim()).toBe('Report library');
+  });
+
+  it('searches only permitted reports, then restores them when cleared', async () => {
+    setTestRole('owner');
+    const page = await render('/insights');
+    const input = page.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const permitted = insightsForRole('owner');
+    expect(permitted.length).toBeGreaterThan(0);
+    const change = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    await change('no-match-for-this-report-98765');
+    expect(page.querySelectorAll('a[href^="/insights/"]')).toHaveLength(0);
+    await change('');
+    expect(page.querySelectorAll('a[href^="/insights/"]')).toHaveLength(permitted.length);
+    const select = page.querySelector('select')!;
+    await act(async () => {
+      select.value = permitted[0].meta.group;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect([...page.querySelectorAll('a[href^="/insights/"]')].map((a) => a.getAttribute('href')).sort())
+      .toEqual(permitted.filter((m) => m.meta.group === select.value).map((m) => '/insights/' + m.meta.slug).sort());
   });
 
   it('refuses an unknown or disallowed insight instead of rendering it', async () => {
@@ -99,6 +128,10 @@ describe('verified reporting in the normal shell', () => {
     setTestRole('owner');
     const page = await render('/insights', true);
     expect(page.textContent).toContain('Sales or access could not be verified');
+    const region = page.querySelector<HTMLElement>('[role="region"][aria-label="Verified reports"]');
+    expect(region?.classList.contains('overflow-y-auto')).toBe(true);
+    expect(region?.tabIndex).toBe(0);
+    expect(page.querySelector('#report-library-heading')).toBeNull();
     expect(vi.mocked(api.get).mock.calls.map(call => call[0])).toEqual(['/api/report-studio/overview']);
   });
 
@@ -116,3 +149,4 @@ describe('verified reporting in the normal shell', () => {
     expect(vi.mocked(api.get).mock.calls.map(call => call[0])).toEqual(['/api/report-studio/catalog']);
   });
 });
+

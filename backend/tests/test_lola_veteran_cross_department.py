@@ -292,6 +292,11 @@ async def test_veteran_tool_runtime_rbac_and_module_switches(monkeypatch):
         "inspect_supplier_scorecards",
         "evaluate_new_brand",
         "inspect_supplier_bill_backs",
+        # Sale and order lines for any dates (owner/manager only).
+        "look_up_sales",
+        "find_customer_order_changes",
+        "find_low_margin_sales",
+        "check_open_supplier_orders",
         # Saves a draft for approval; never sends.
         "save_email_draft",
         "save_purchase_order_draft",
@@ -503,7 +508,7 @@ async def test_veteran_tools_execute_cross_department_and_stream_with_untrusted_
     assert len(round_calls) == 2
     # 6 department + 4 finance planning + 4 pricing & cost + 1 bill back + 7 brand/portfolio/purchasing
     # tools, two draft tools, two mail reads and the owner leadership tools.
-    assert len(round_calls[0]["tools"]) == 26 + len(LEADERSHIP_TOOL_SCHEMAS)
+    assert len(round_calls[0]["tools"]) == 30 + len(LEADERSHIP_TOOL_SCHEMAS)
 
     # Second round must carry untrusted-context delimiters around every tool_result
     tool_result_msg = round_calls[1]["messages"][-1]

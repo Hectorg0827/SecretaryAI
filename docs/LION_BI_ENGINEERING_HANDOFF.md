@@ -256,6 +256,14 @@ and schema checks as one tree.
 - NOT RUN: real QuickBooks data, Firefox, WebKit, the desktop app after
   sign-in, the phone app.
 
+## Reports visual phase 1 (2026-12-29, separate frontend-only candidate)
+
+- Reports opens the existing dashboard first for roles already offered it, otherwise the existing report library. The sales chart moves to the top; existing health widgets and counters remain; briefing and operational detail are expandable. Existing report routes, authorization checks, source freshness messages, and API contracts are unchanged.
+- Role-filtered shortcuts to existing sales, goals, and receivables reports; searchable and filterable report library; responsive stat/summary chart layouts. No financial computation changed. No schema, database, QuickBooks or deployment change.
+- Local targeted UI tests: PASS (47 tests against the available frontend source subset; mocked dashboard data, not live provider access); TypeScript: PASS. Initial local build: PASS; full exact-head CI and independent live browser/permission acceptance: NOT RUN. Existing legacy endpoint permissions are not equivalent to verified individual QuickBooks grants.
+- This is independent of the unmerged secure Report Studio stack (#328). Personal report definitions, individualized QuickBooks permissions, and verified YTD/quarterly goals remain outside this phase. Overall production clearance #206 remains NO-GO; no merge or production deployment performed as part of this candidate.
+
+- Follow-up full CI (run 52637428986): FAIL (697 passed, 5 failed); four pre-existing dashboard tests needed router context for the new links and the sidebar test expected the intentional old label. Keep all source and reload assertions; update the router harness and label, add tab route assertion. Add browser smoke for actual compiled Reports navigation, search, chart, mobile/desktop overflow and restricted viewer visibility, plus axe coverage for both routes. Also fix the mobile scroll container so headers and KPI tiles can scroll with charts. Local focused tests PASS (64/64, including all five previous failures); Python browser/axe script compilation PASS. Local Chromium binary absent; browser execution BLOCKED locally, planned in hosted CI. No deployment; exact-head CI rerun required.
 
 ## Reports command center UI candidate (2026-12-28)
 - Draft replaces /insights report catalog with role-filtered performance widgets, period selector, sales chart, drill-through breakdown, account and inventory snapshot tiles, finance links/confirmed AR, and a searchable report library. Per-device layout choices store widget IDs only and are scoped to tenant, user and role.
@@ -333,3 +341,9 @@ and schema checks as one tree.
 - PASS locally for 50 reporting UI tests, 16 HTTP/configuration tests, TypeScript, focused lint and the Vite production bundle. GitHub's non-root container PDF test passed on ff0e741b. Full pytest on ff0e741b exposed a missing-company profile error (one failure among 5,995 executed tests). The fix preserves the profile-only response for that case. Recheck CI on the updated commit. These are synthetic or build checks. No live customer was used.
 - Production release remains BLOCKED. Do not deploy before both tables are migrated and access is verified. Missing grants withhold reports. Current coverage does not establish permission parity on other dashboard, goal, worker, AI or connector surfaces. Live UAT, actual recipient tests and a separate operational rollback check are still required. Keep the live revision in service.
 - Added a PostgreSQL 17 CI-only transaction for the proposed Report Studio schema. The test checks browser privilege denial, service-role restrictions and same-user, peer and mismatched-company RLS behavior before rollback. Results belong to the CI schema job for the current head. It is not a hosted migration or production acceptance.
+
+
+## 2026-12-29 • Phase 2 synchronization after visual release
+- Phase 1 #339 merged at 191734943a66b6fca4444b4d809162c39d1184f3; Railway web deployment SUCCESS under explicitly approved one-time visual-only exception. All five services healthy. That exception does not apply to this candidate.
+- Synchronize against current production; keep the live searchable, scrollable Report Library for standard sessions and keep verified report mode fail-closed with the scoped overview and Report Studio. Preserve the latest QuickBooks connector functionality.
+- No shared database, production, billing or provider changes; exact-head CI and isolated authenticated provider acceptance are required. This remains a draft, NO-GO.

@@ -9,6 +9,7 @@ Decision logic:
   Google Sheets   → Sheets connector
   Portals/files   → AccessRouter selects least-fragile path automatically
 """
+import asyncio
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -231,6 +232,14 @@ class UnifiedDataAdapter:
     # QuickBooks data
     # ------------------------------------------------------------------
 
+    recent_reads_on = False
+
+    def reuse_recent_reads(self) -> None:
+        """For chat: skip downloading QuickBooks records that have not changed in the last minutes."""
+        if isinstance(self._qb, QBOnlineAdapter) and self._config.get("id"):
+            self._qb.reuse_recent_reads(str(self._config["id"]))
+            self.recent_reads_on = True
+
     async def get_all_customers(self) -> list[Customer]:
         if not self._qb:
             raise QuickBooksNotConnected()
@@ -267,6 +276,24 @@ class UnifiedDataAdapter:
                     else await self._qb.get_invoices(date_from, date_to))
         return (invoices, await self._qb.get_sales_receipts_read_only(date_from, date_to),
                 await self._qb.get_sales_credits_read_only(date_from, date_to))
+
+    async def get_detailed_sales_between(self, date_from: date, date_to: date) -> tuple[list, list, list]:
+        """The same documents with their product lines, read side by side."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        invoices, receipts, credits = await asyncio.gather(
+            self._qb.get_invoices(date_from, date_to),
+            self._qb.get_sales_receipts_read_only(date_from, date_to),
+            self._qb.get_sales_credits_read_only(date_from, date_to))
+        return invoices, receipts, credits
+
+    async def get_bill_lines_read_only(self, date_from: date) -> Optional[list[dict]]:
+        """Supplier bills since ``date_from`` with product lines; None when this source has none to give."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        if not isinstance(self._qb, QBOnlineAdapter):
+            return None
+        return await self._qb.get_bill_lines_read_only(date_from)
 
     async def get_open_invoice_summaries(self) -> list[Invoice]:
         """Every unpaid invoice, however old."""
@@ -429,6 +456,9 @@ class UnifiedDataAdapter:
                 rep_field = await self._qb.get_sales_rep_field_status()
             except Exception:
                 rep_field = "unknown"
+            # Preferences do not list fields made with QuickBooks' current custom fields page.
+            if any(i.sales_rep for i in current_invoices) or any(i.sales_rep for i in prior_invoices):
+                rep_field = "configured"
         else:
             items = {
                 str(i.qb_id): {"name": i.name, "sku": i.sku or "", "brand": None}
@@ -934,3 +964,4 @@ class _NoopDB:
 
     def limit(self, *_):
         return self
+

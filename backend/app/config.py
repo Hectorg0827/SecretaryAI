@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     # Order entry: let companies that switch it on create an estimate in
     # QuickBooks for each order a person approves. Off until proven.
     quickbooks_order_entry_enabled: bool = False
+    # Bill backs: let companies that switch it on make the supplier's invoice in
+    # QuickBooks, attach the documents and have QuickBooks email it, one
+    # approval at a time. Off until proven.
+    quickbooks_bill_backs_enabled: bool = False
     # Pricing desk: monthly review of tax, tariff and fee pages (reads public
     # .gov pages only). The review is recorded in the app for each company.
     rate_review_enabled: bool = True

@@ -240,6 +240,10 @@ psql -v ON_ERROR_STOP=1 -f scripts/test_brand_portfolio_intelligence.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224110000_supplier_bill_backs.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_supplier_bill_backs.sql
 echo '✓ Claim money, status, tenant isolation and grants passed.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231100000_bill_back_requests.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231100000_bill_back_requests.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_bill_back_requests.sql
+echo '✓ Bill back requests start off, stay in one company, bill a supplier once and keep amounts fixed.'
 
 echo '── validating email triage, attachment extraction and follow-up tables'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221100000_email_communications.sql

@@ -1,7 +1,7 @@
 """Daily bill-back check: deadlines, late suppliers, unknown arrangements, money that arrived.
 
-It only tells people. It never sends anything to a supplier, changes a claim
-or writes to QuickBooks.
+It tells people, and writes follow-up emails that wait for approval. It never
+sends anything to a supplier or writes to QuickBooks.
 """
 import asyncio
 import logging
@@ -36,6 +36,33 @@ def _tell(db, company_id: str, roles: tuple[str, ...], *, kind: str, title: str,
     return True
 
 
+REMIND_EVERY_DAYS = 7
+
+
+def _write_reminders(db, company: dict, facts: dict, on) -> int:
+    """Write a follow-up for each late bill back, at most weekly. A person approves it before it goes."""
+    from app.bill_backs import core, send, service
+
+    company_id, written = company["id"], 0
+    due = [c for c in facts["late"] if not c.get("reminded_at") or (on - core.day(c["reminded_at"])).days >= REMIND_EVERY_DAYS]
+    if not due:
+        return 0
+    known = service.arrangements(db, company_id)
+    for claim in due:
+        to = claim.get("qb_sent_to") or (known.get(core.key(claim["supplier_ref"])) or {}).get("contact_email")
+        if not to:
+            continue
+        try:
+            asyncio.run(send.draft_reminder(db, company_id, "lola", claim, to, company.get("name") or ""))
+        except Exception as exc:
+            log.warning("Bill back follow-up not written (%s)", type(exc).__name__)
+            continue
+        written += _tell(db, company_id, FINANCE, kind="bill_back_reminder", title=f"Follow-up ready for {claim['supplier_ref']}",
+                         body=f"{claim['claim_number']} is late. Approve the email in Pending Approvals to send it.",
+                         key=f"bill-back-reminder:{claim['id']}:{on.isoformat()}")
+    return written
+
+
 def check_company(db, company: dict, adapter_factory) -> dict:
     from app.bill_backs import core, service
 
@@ -66,6 +93,7 @@ def check_company(db, company: dict, adapter_factory) -> dict:
         told["late"] += _tell(db, company_id, FINANCE, kind="bill_back_late", title=f"{claim['supplier_ref']} is late on {claim['claim_number']}",
                               body=f"“{claim['title']}” was expected by {claim['expected_by']}. Open Bill Backs to follow up.",
                               key=f"bill-back-late:{claim['id']}:{days // 14}")
+    told["reminder"] = _write_reminders(db, company, facts, on)
     waiting = [c for c in facts["claims"] if c["status"] in core.OPEN and c.get("sent_on")]
     if waiting and company.get("qb_connection_status") not in (None, "", "disconnected"):
         since = min(core.day(c["sent_on"]) for c in waiting) - timedelta(days=7)

@@ -42,10 +42,19 @@ export function ClaimDetail({ id, canEdit, canSettle, onChanged }: { id: string;
   const [sentOn, setSentOn] = useState(today());
   const [reply, setReply] = useState({ amount: '', note: '' });
   const [reason, setReason] = useState<string | null>(null);
+  const [to, setTo] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const load = useCallback(() => { billBacks.read(id).then(setClaim).catch((e) => setError(errorText(e))); }, [id]);
   useEffect(() => { load(); }, [load]);
   const act = (call: Promise<unknown>, m: string) => { setError(null); call.then(() => { onChanged(m); load(); }).catch((e) => setError(errorText(e))); };
   if (!claim) return error ? <Notice error={error} /> : <p role="status" className="text-sm text-slate-500">Loading…</p>;
+  const sendTo = to ?? claim.qb_sent_to ?? claim.contact_email ?? '';
+  const send = () => {
+    setBusy(true); setError(null);
+    billBacks.send(id, claim.claimed_amount, sendTo.trim())
+      .then((r) => { if (r.sent) onChanged(`${r.claim_number}: QuickBooks invoice ${r.invoice} was sent to ${r.to}.`); else setError(r.note); load(); })
+      .catch((e) => setError(errorText(e))).finally(() => setBusy(false));
+  };
   const mail = `mailto:${encodeURIComponent(claim.contact_email ?? '')}?subject=${encodeURIComponent(`Bill back ${claim.claim_number}: ${claim.title}`)}&body=${encodeURIComponent(claim.letter)}`;
   return (
     <div className="space-y-4">
@@ -62,11 +71,26 @@ export function ClaimDetail({ id, canEdit, canSettle, onChanged }: { id: string;
         </div>
       </details>
       <details><summary className="cursor-pointer text-sm font-medium text-slate-900">Invoices behind it ({claim.evidence.length})</summary>
-        <Grid head={['Invoice', 'Date', 'Account', 'Product', 'Cases', 'Sales']}>{claim.evidence.slice(0, 200).map((l, i) => <tr key={`${l.invoice}-${l.product}-${i}`} className={row}><td className={cell}>{l.invoice}</td><td className={cell}>{l.date}</td><td className={cell}>{l.account}</td><td className={cell}>{l.product}</td><td className={cell}>{Number(l.cases)}</td><td className={cell}>{money(l.net_sales)}</td></tr>)}</Grid>
+        <Grid head={['Invoice', 'Date', 'Account', 'Product', 'Cases', claim.evidence[0]?.amount ? 'Amount' : 'Sales']}>{claim.evidence.slice(0, 200).map((l, i) => <tr key={`${l.invoice}-${l.product}-${i}`} className={row}><td className={cell}>{l.invoice}</td><td className={cell}>{l.date}</td><td className={cell}>{l.account}</td><td className={cell}>{l.product}</td><td className={cell}>{Number(l.cases)}</td><td className={cell}>{money(l.amount ?? l.net_sales)}</td></tr>)}</Grid>
         {claim.evidence.length > 200 && <p className="text-xs text-slate-500">Showing 200. The proof list has all of them.</p>}
-        <p className="mt-1 text-xs text-slate-500">Cases are the QuickBooks quantities. Returns on an invoice are subtracted; separate credit memos are not, so check those before sending.</p>
+        {!claim.evidence[0]?.amount && <p className="mt-1 text-xs text-slate-500">Cases are the QuickBooks quantities. Returns on an invoice are subtracted; separate credit memos are not, so check those before sending.</p>}
       </details>
-      {canEdit && claim.status === 'draft' && <div className="flex flex-wrap items-end gap-2"><Field label="I sent it on"><input type="date" className={input} max={today()} value={sentOn} onChange={(e) => setSentOn(e.target.value)} /></Field>
+      {claim.qb_invoice_number && <p className="text-sm text-slate-700">QuickBooks invoice {claim.qb_invoice_number}{claim.qb_state === 'sent' && ` was sent to ${claim.qb_sent_to}`}.</p>}
+      {claim.qb_note && <p role="alert" className="text-sm text-red-700">{claim.qb_note}</p>}
+      {canEdit && claim.can_send && claim.status === 'draft' && (
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Supplier email"><input type="email" className={`${input} w-64`} value={sendTo} onChange={(e) => setTo(e.target.value)} /></Field>
+          <button type="button" className={btn} disabled={busy || !sendTo.includes('@')} onClick={send}>{busy ? 'Sending…' : `Approve and send ${money(claim.claimed_amount)}`}</button>
+          <p className="basis-full text-xs text-slate-600">This makes the invoice in QuickBooks, adds the documents and emails it to the supplier.</p>
+        </div>
+      )}
+      {canEdit && OPEN.includes(claim.status) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={btnLight} onClick={() => act(billBacks.remind(id), 'The follow-up is in Pending Approvals. Approve it there to send it.')}>Write a follow-up email</button>
+          {Boolean(claim.reminders) && <span className="text-xs text-slate-600">{claim.reminders} written so far</span>}
+        </div>
+      )}
+      {canEdit && claim.status === 'draft' && !claim.can_send && <div className="flex flex-wrap items-end gap-2"><Field label="I sent it on"><input type="date" className={input} max={today()} value={sentOn} onChange={(e) => setSentOn(e.target.value)} /></Field>
         <button type="button" className={btn} disabled={!sentOn} onClick={() => act(billBacks.sent(id, sentOn), `${claim.claim_number}: marked as sent. Lola will follow the payment.`)}>Mark as sent</button></div>}
       {canEdit && ['sent', 'approved', 'disputed'].includes(claim.status) && (
         <div className="space-y-2"><h4 className="text-sm font-semibold text-slate-900">What did the supplier answer?</h4>

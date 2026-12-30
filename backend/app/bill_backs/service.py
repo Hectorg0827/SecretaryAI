@@ -16,7 +16,8 @@ ARRANGEMENT_FIELDS = ("settlement_method", "pays_basis", "pays_rate", "claim_dea
                       "contact_name", "contact_email", "notes", "no_bill_backs")
 _ARRANGEMENT = "company_id,supplier_ref," + ",".join(ARRANGEMENT_FIELDS) + ",updated_at"
 _CLAIM = ("id,company_id,claim_number,supplier_ref,promotion_id,title,period_start,period_end,settlement_method,terms,cases,"
-          "claimed_amount,approved_amount,received_amount,status,claim_by,sent_on,expected_by,status_note,created_at")
+          "claimed_amount,approved_amount,received_amount,status,claim_by,sent_on,expected_by,status_note,created_at,request_id,"
+          "qb_state,qb_note,qb_started_at,qb_invoice_id,qb_invoice_number,qb_files,qb_sent_to,reminded_at,reminders")
 _PROMOTION = ("id,company_id,name,brand,item_ids,kind,start_date,end_date,allowance_per_case,fixed_cost,supplier_funded,"
               "supplier_ref,status")
 _SETTLEMENT = "id,company_id,claim_id,method,amount,reference,source_id,received_on,created_at"
@@ -159,6 +160,37 @@ def create_claim(db, company_id: str, actor: str, *, supplier: str, arrangement:
     except Exception as exc:
         if "bill_back_claims_one_per_promotion" in str(exc):
             raise BillBackError("This promotion already has a bill back") from exc
+        log.warning("Bill back write failed")
+        raise SaveFailed("The bill back could not be saved; nothing changed") from exc
+    if not saved or str(saved[0].get("company_id")) != str(company_id):
+        raise SaveFailed("The save could not be confirmed")
+    return saved[0]
+
+
+def create_from_request(db, company_id: str, actor: str, request: dict, supplier: str, arrangement: dict) -> dict:
+    """A bill back for one supplier, from the lines a person reviewed. The amounts are the ones on the request."""
+    result = request["result"]
+    lines = [line for line in result["lines"] if not line.get("removed") and core.key(line["supplier"]) == core.key(supplier)]
+    total = sum((core.dec(line["amount"]) for line in lines), Decimal("0"))
+    if not lines or total <= 0:
+        raise BillBackError("There is nothing to bill this supplier")
+    identity = str(uuid.uuid4())
+    end = core.day(result["end"])
+    row = {
+        "id": identity, "company_id": company_id, "claim_number": f"BB-{identity[:8].upper()}", "supplier_ref": supplier, "promotion_id": None,
+        "request_id": request["id"], "title": (result["program"] or f"Bill back {supplier}")[:160], "period_start": result["start"],
+        "period_end": result["end"], "settlement_method": arrangement["settlement_method"],
+        "terms": {"pays_basis": "as_submitted", "pays_rate": "0", "proof_required": arrangement.get("proof_required") or [],
+                  "usual_pay_days": arrangement.get("usual_pay_days")},
+        "evidence": [{"invoice": line["invoice"], "date": line["date"], "account": line["account"], "product": line["product"],
+                      "cases": line["cases"] or "0", "net_sales": "0", "amount": line["amount"]} for line in lines],
+        "cases": str(sum((core.dec(line["cases"]) or Decimal("0") for line in lines), Decimal("0"))), "claimed_amount": str(total), "created_by": actor,
+        "claim_by": d.isoformat() if (d := core.claim_by(arrangement, end)) else None}
+    try:
+        saved = db.table("bill_back_claims").insert(row).execute().data
+    except Exception as exc:
+        if "bill_back_claims_one_per_request" in str(exc):
+            raise BillBackError("This request already has a bill back for this supplier") from exc
         log.warning("Bill back write failed")
         raise SaveFailed("The bill back could not be saved; nothing changed") from exc
     if not saved or str(saved[0].get("company_id")) != str(company_id):

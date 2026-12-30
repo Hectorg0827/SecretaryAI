@@ -432,7 +432,7 @@ function Profile({
   const [busy, working] = useState(false);
   const [visits, show] = useState<Visit[]>([]);
   const [permit, link] = useState(a.permit || '');
-  const url = '/api/field/visit/' + encodeURIComponent(a.id);
+  const url = `/api/field/visit/${encodeURIComponent(a.id)}`;
   const refresh = () =>
     api
       .get<Visit[]>(url)

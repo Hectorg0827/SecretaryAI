@@ -256,6 +256,12 @@ def test_after_one_supplier_is_billed_the_other_can_still_be_finished(desk):
     assert say({"lines": {"0": {"amount": "99"}}}).status_code == 409
     assert say({"documents_ok": "Vinicola Norte"}).status_code == 409
     assert say({"method": "credit", "method_for": "Ron Faro SA"}).status_code == 200
+    # QuickBooks now names another supplier for the billed product: it is not billed again.
+    desk.patch.setitem(SOURCES, "1", ["Ron Faro SA"])
+    faro = next(a for a in rows(desk, "supplier_arrangements") if a["supplier_ref"] == "Ron Faro SA")
+    faro["no_bill_backs"] = True
+    assert approve(desk, rid, total="20.00", supplier="Ron Faro SA", to="pay@faro.example").status_code == 409
+    faro["no_bill_backs"] = False
     assert say({"documents_ok": "Ron Faro SA"}).status_code == 200
     assert approve(desk, rid, total="20.00", supplier="Ron Faro SA", to="pay@faro.example").json()["sent"] is True
     assert rows(desk)[0]["status"] == "billed" and [i["total"] for i in desk.qb.invoices] == [Decimal("50.00"), Decimal("20.00")]
@@ -281,6 +287,20 @@ def test_a_charge_without_its_amount_and_a_second_sheet_are_not_lost(desk):
     result = rows(desk)[0]["result"]
     assert [x["text"] for x in result["lines"]] == ["La Fuerza 750", "Tasting staff"]
     assert "Tasting staff: Enter the amount" in result["problems"] and "may be missing" in " ".join(result["problems"])
+
+
+def test_a_long_pdf_is_never_called_complete(monkeypatch):
+    from pypdf import PdfWriter
+    from app.order_entry import read
+    writer = PdfWriter()
+    for _ in range(16):
+        writer.add_blank_page(100, 100)
+    out = io.BytesIO()
+    writer.write(out)
+    monkeypatch.setattr(read, "pdf_text", lambda data: "La Fuerza tasting at Dyckman Express on December 2 for $50 please bill")
+
+    async def ask(_content): return json.dumps({"is_bill_back": True, "kind": "request", "lines": [{"product": "la fuerza", "amount": "50"}]})
+    assert asyncio.run(requests.read_file("a.pdf", out.getvalue(), ask))["incomplete"] is True
 
 
 def test_bill_back_staff_can_gather(desk):

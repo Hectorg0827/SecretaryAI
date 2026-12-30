@@ -32,6 +32,7 @@ MAX_PICTURE = 3_500_000
 MIN_PICTURE = 15_000          # smaller ones are logos in a signature
 MAX_TEXT = 16_000
 MAX_ROWS = 2000
+MAX_PAGES = 15
 PICTURES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
 READABLE = (".pdf", ".xlsx", ".csv", ".txt", *PICTURES)
 
@@ -194,6 +195,15 @@ def po_number(text: str) -> str:
     return next((m.group(1).upper() for m in _PO.finditer(flat) if any(ch.isdigit() for ch in m.group(1))), "")
 
 
+def pdf_is_long(data: bytes) -> bool:
+    """Whether a PDF has pages after the ones that are read."""
+    from pypdf import PdfReader
+    try:
+        return len(PdfReader(io.BytesIO(data)).pages) > MAX_PAGES
+    except Exception:
+        return True
+
+
 def pdf_text(data: bytes) -> str:
     if not data.startswith(b"%PDF"):
         raise Unreadable("The file is not a PDF")
@@ -203,7 +213,7 @@ def pdf_text(data: bytes) -> str:
         if reader.is_encrypted:
             raise Unreadable("The PDF is locked with a password")
         pages = []
-        for page in reader.pages[:15]:
+        for page in reader.pages[:MAX_PAGES]:
             try:
                 pages.append(page.extract_text(extraction_mode="layout") or "")
             except Exception:
@@ -337,7 +347,10 @@ async def read_file(name: str, data: bytes, ask: Optional[AICall]) -> dict:
     if kind == ".pdf":
         text = pdf_text(data)
         if len(re.sub(r"\W", "", text)) >= 40:
-            return await read_text(text, ask, label="purchase order")
+            found = await read_text(text, ask, label="purchase order")
+            if found["is_order"] and not found.get("incomplete") and pdf_is_long(data):
+                found["incomplete"] = f"{clean(name, 80)} is long; only the first {MAX_PAGES} pages were read"
+            return found
         block = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(data).decode()}}
     elif kind in PICTURES:
         block = {"type": "image", "source": {"type": "base64", "media_type": PICTURES[kind], "data": base64.b64encode(data).decode()}}

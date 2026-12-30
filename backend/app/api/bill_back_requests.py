@@ -416,8 +416,9 @@ async def approve(request_id: str, body: ApproveIn, user: dict = Depends(editor)
     # Products, suppliers and documents may have changed since the page was opened.
     already = {core.key(c["supplier"]) for c in _one(db, company_id, request)["claims"]}
     books = await _books(db, user, adapter)
-    if not already:
-        request = _read(lambda: requests.refresh(db, company_id, request, books))
+    request = _read(lambda: requests.refresh(db, company_id, request, books))
+    if core.key(body.supplier) in already:
+        raise HTTPException(409, "This supplier was already billed for this request. Refresh the page")
     group = next((g for g in request["result"]["groups"] if core.key(g["supplier"]) == core.key(body.supplier)), None)
     if not group or not group["ready"]:
         raise HTTPException(409, "Something on this request still needs an answer. Refresh and look at it again")
@@ -430,6 +431,14 @@ async def approve(request_id: str, body: ApproveIn, user: dict = Depends(editor)
     except service.SaveFailed as exc:
         raise HTTPException(503, str(exc)) from None
     _audit(db, user, "bill_back_created", {"claim_id": str(claim["id"]), "request_id": request_id})
+    # Billed lines stay with their supplier and amount, whatever QuickBooks says later.
+    choices = dict(request.get("choices") or {})
+    fixed = {k: dict(v) for k, v in (choices.get("lines") or {}).items()}
+    for line in request["result"]["lines"]:
+        if not line.get("removed") and core.key(line["supplier"]) == core.key(group["supplier"]):
+            fixed.setdefault(str(line["n"]), {}).update(supplier=line["supplier"], amount=line["amount"])
+    _read(lambda: requests.rows(db.table("bill_back_requests").update({"choices": {**choices, "lines": fixed}}).eq("company_id", company_id)
+                                .eq("id", request_id).execute()))
     if {core.key(g["supplier"]) for g in request["result"]["groups"]} <= already | {core.key(group["supplier"])}:
         _read(lambda: db.table("bill_back_requests").update({"status": "billed", "updated_at": requests.now_iso()}).eq("company_id", company_id)
               .eq("id", request_id).execute())

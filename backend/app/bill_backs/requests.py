@@ -207,7 +207,8 @@ async def read_file(name: str, data: bytes, ask: Optional[read.AICall]) -> dict:
     if kind == ".pdf":
         text = read.pdf_text(data)
         if len(re.sub(r"\W", "", text)) >= 40:
-            return await read_text(text, ask)
+            found = await read_text(text, ask)
+            return {**found, "incomplete": found.get("incomplete") or read.pdf_is_long(data)}
         block = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(data).decode()}}
     elif kind in read.PICTURES:
         block = {"type": "image", "source": {"type": "base64", "media_type": read.PICTURES[kind], "data": base64.b64encode(data).decode()}}

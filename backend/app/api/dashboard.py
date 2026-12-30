@@ -180,8 +180,7 @@ async def get_dashboard_summary(
     unread_count: int | None = None
     if "trigger_actions" in perms or has_view_all:
         try:
-            emails = await adapter.get_emails(query="is:unread", max_results=50)
-            unread_count = len(emails)
+            unread_count = await adapter.count_emails("is:unread", 50)
         except Exception:
             log.warning("Dashboard summary: unread inbox unavailable")
 

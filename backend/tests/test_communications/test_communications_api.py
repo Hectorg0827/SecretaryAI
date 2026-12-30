@@ -337,7 +337,7 @@ def test_repeated_sync_advances_past_already_triaged_messages(env):
                 "subject": f"New purchase order {n}", "snippet": "PO number", "labels": ["UNREAD"]}
                for n in range(60)]
 
-    async def get_emails(query="", max_results=20):
+    async def get_emails(query="", max_results=20, known_ids=()):
         return mailbox[:max_results]
     env.adapter.get_emails.side_effect = get_emails
 
@@ -358,7 +358,7 @@ def test_sync_window_is_capped(env, monkeypatch):
     monkeypatch.setattr(comms, "SYNC_WINDOW_CAP", 10)
     mailbox = [{"id": f"o-{n}", "from_email": "a@b.example", "subject": "x"} for n in range(40)]
 
-    async def get_emails(query="", max_results=20):
+    async def get_emails(query="", max_results=20, known_ids=()):
         return mailbox[:max_results]
     env.adapter.get_emails.side_effect = get_emails
     env.client.post("/api/communications/triage/sync", json={"max_results": 5}, headers=hdr())

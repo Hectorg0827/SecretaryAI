@@ -123,6 +123,13 @@ def item_brand_hint(raw: dict) -> str | None:
     return None
 
 
+_PAGING_ATTEMPTS = 3
+
+
+class QBOPagesMoved(ValueError):
+    """The same record came back on two pages, so this read is not usable."""
+
+
 class QBOnlineAdapter(QuickBooksAdapter):
     def __init__(
         self,
@@ -368,7 +375,28 @@ class QBOnlineAdapter(QuickBooksAdapter):
     async def _read_pages(
         self, entity: str, where: str = "", *, record_limit: int | None = None,
     ) -> list[dict]:
-        """Paginate through all results for a QBO entity."""
+        """Every record of a QBO entity, each exactly once.
+
+        QuickBooks pages by position. Records added or edited while pages are
+        being read can move between pages, so a read that sees the same record
+        twice is thrown away and started again instead of being used.
+        """
+        order = "ORDERBY Id "
+        for attempt in range(_PAGING_ATTEMPTS):
+            try:
+                return await self._read_pages_once(entity, where, record_limit, order)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 400 or not order:
+                    raise
+                # This record type cannot be sorted by Id; read it unsorted.
+                order = ""
+            except QBOPagesMoved:
+                if attempt == _PAGING_ATTEMPTS - 1:
+                    raise
+                log.info("QuickBooks records moved while reading %s; reading again", entity)
+        return await self._read_pages_once(entity, where, record_limit, order)
+
+    async def _read_pages_once(self, entity: str, where: str, record_limit: int | None, order: str) -> list[dict]:
         results: list[dict] = []
         seen_ids: set[str] = set()
         page_size = 1000
@@ -376,7 +404,10 @@ class QBOnlineAdapter(QuickBooksAdapter):
 
         while True:
             where_clause = f"WHERE {where} " if where else ""
-            sql = f"SELECT * FROM {entity} {where_clause}STARTPOSITION {start} MAXRESULTS {page_size}"
+            # Without a fixed order QuickBooks may repeat or skip records
+            # between pages once there are more than page_size of them.
+            sql = (f"SELECT * FROM {entity} {where_clause}{order}"
+                   f"STARTPOSITION {start} MAXRESULTS {page_size}")
             data = await self._query(sql)
 
             if isinstance(data, dict) and "Fault" in data:
@@ -407,7 +438,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 if not entity_id:
                     raise ValueError(f"QBO {entity} record missing Id")
                 if entity_id in seen_ids:
-                    raise ValueError(f"QBO {entity} pagination returned duplicate Id")
+                    raise QBOPagesMoved(f"QBO {entity} pagination returned duplicate Id")
                 seen_ids.add(entity_id)
             results.extend(items)
             if record_limit is not None and len(results) > record_limit:

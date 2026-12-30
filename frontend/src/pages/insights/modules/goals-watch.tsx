@@ -146,6 +146,7 @@ function GoalRow({ goal, onChange }: { goal: Goal; onChange: () => void }) {
 function NewGoal({ onSaved }: { onSaved: () => void }) {
   const [title, setTitle] = useState('');
   const [target, setTarget] = useState('');
+  const [periodStart, setPeriodStart] = useState('');
   const [deadline, setDeadline] = useState('');
   const [brands, setBrands] = useState('');
   const [states, setStates] = useState('');
@@ -159,9 +160,10 @@ function NewGoal({ onSaved }: { onSaved: () => void }) {
       brands: split(brands), states: split(states),
     };
     if (target) { body.metric = 'net_sales'; body.target_value = target; }
+    if (periodStart) body.period_start = periodStart;
     if (deadline) body.deadline = deadline;
     api.post('/api/leadership/goals', body)
-      .then(() => { setTitle(''); setTarget(''); setDeadline(''); setBrands(''); setStates(''); onSaved(); })
+      .then(() => { setTitle(''); setTarget(''); setPeriodStart(''); setDeadline(''); setBrands(''); setStates(''); onSaved(); })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not save'));
   };
   return (
@@ -170,6 +172,7 @@ function NewGoal({ onSaved }: { onSaved: () => void }) {
         onChange={(e) => setTitle(e.target.value)} className="md:col-span-2 rounded-lg border px-2 py-1 text-sm" />
       <input aria-label="Sales target in dollars" placeholder="Sales target $ (optional)" inputMode="decimal"
         value={target} onChange={(e) => setTarget(e.target.value)} className="rounded-lg border px-2 py-1 text-sm" />
+      <label className="text-xs text-slate-600">Goal period start<input aria-label="Goal period start" type="date" value={periodStart} onChange={e => setPeriodStart(e.target.value)} className="block w-full rounded-lg border px-2 py-1 text-sm" /></label>
       <input aria-label="Deadline" type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)}
         className="rounded-lg border px-2 py-1 text-sm" />
       <input aria-label="Brands" placeholder="Brands (comma separated)" value={brands}

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../lib/api';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -17,7 +18,7 @@ function setTestRole(role: string) {
   localStorage.setItem('secretary_token', 'header.' + payload + '.signature');
 }
 
-async function render(path: string) {
+async function render(path: string, verified = false) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -25,8 +26,8 @@ async function render(path: string) {
     root?.render(
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/insights" element={<Insights />} />
-          <Route path="/insights/:slug" element={<Insights />} />
+          <Route path="/insights" element={<Insights verified={verified} />} />
+          <Route path="/insights/:slug" element={<Insights verified={verified} />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -34,7 +35,9 @@ async function render(path: string) {
   return container;
 }
 
+beforeEach(() => { vi.spyOn(api, 'get').mockRejectedValue(new Error('Source not configured in registry test')); });
 afterEach(async () => {
+  vi.restoreAllMocks();
   if (root) await act(async () => root?.unmount());
   root = undefined;
   container?.remove();
@@ -119,3 +122,31 @@ describe('insights page', () => {
     expect(page.textContent).toContain('This insight is not available for your role.');
   });
 });
+
+describe('verified reporting in the normal shell', () => {
+  it('never falls back to company-wide summaries when verification fails', async () => {
+    setTestRole('owner');
+    const page = await render('/insights', true);
+    expect(page.textContent).toContain('Sales or access could not be verified');
+    const region = page.querySelector<HTMLElement>('[role="region"][aria-label="Verified reports"]');
+    expect(region?.classList.contains('overflow-y-auto')).toBe(true);
+    expect(region?.tabIndex).toBe(0);
+    expect(page.querySelector('#report-library-heading')).toBeNull();
+    expect(vi.mocked(api.get).mock.calls.map(call => call[0])).toEqual(['/api/report-studio/overview']);
+  });
+
+  it.each(['/insights/sales-report', '/insights/receivables', '/insights/my-reports', '/insights/goals-and-watch'])(
+    'opens the current catalog for a legacy bookmark %s', async path => {
+      setTestRole('manager');
+      const page = await render(path, true);
+      expect(page.textContent).toContain('Report Studio');
+      expect(vi.mocked(api.get).mock.calls.map(call => call[0])).toEqual(['/api/report-studio/catalog']);
+    });
+
+  it('opens only the scoped catalog for a sales rep', async () => {
+    setTestRole('sales_rep');
+    await render('/insights', true);
+    expect(vi.mocked(api.get).mock.calls.map(call => call[0])).toEqual(['/api/report-studio/catalog']);
+  });
+});
+

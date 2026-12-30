@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowDownRight, ArrowUpRight, ChevronRight, Download, RefreshCw, X } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { formatCurrency, formatDate, formatNumber, tl, useT, type Lang } from '../../../lib/i18n';
@@ -376,6 +376,7 @@ export default function SalesReport() {
               </div>
               <input aria-label={tl('Search rows', 'Buscar filas')} value={search} onChange={(e) => setSearch(e.target.value)}
                 className={`${control} w-40`} placeholder={tl('Search', 'Buscar')} />
+              <Link className="inline-flex items-center rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-blue-700" to={'/insights/my-reports?' + new URLSearchParams({ ...Object.fromEntries(params), template: 'sales-report', period: preset, by: group, show: view, from: start, to: end }).toString()}>{tl('Save as my report', 'Guardar como mi informe')}</Link>
               <button type="button" onClick={exportCsv} disabled={rows.length === 0}
                 className={`${control} ml-auto inline-flex items-center gap-1.5 disabled:opacity-50`}>
                 <Download size={14} aria-hidden="true" /> {tl('Download', 'Descargar')}

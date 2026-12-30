@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowUpRight, Search, LayoutGrid } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { tl, useT } from '../lib/i18n';
 import { findInsight, insightsForRole, type InsightModule } from './insights/registry';
+import { VerifiedOverview } from './insights/VerifiedOverview';
+import { ReportStudio } from './insights/ReportStudio';
+import { MyReports } from './insights/MyReports';
+import { preferenceKey } from './insights/ReportCommandCenter';
 
 function InsightIndex({ modules }: { modules: InsightModule[] }) {
   const { t } = useT();
@@ -75,12 +79,28 @@ function InsightIndex({ modules }: { modules: InsightModule[] }) {
   );
 }
 
-export function Insights() {
+function ScopedReportRegion({ children }: { children: ReactNode }) {
+  return <div role="region" aria-label={tl('Verified reports', 'Informes verificados')} tabIndex={0}
+    className="h-full min-h-0 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-slate-700">{children}</div>;
+}
+
+export function Insights({ verified = false }: { verified?: boolean }) {
   const { slug } = useParams();
-  const { role } = useAuth();
+  const { role, canViewFinancials } = useAuth();
   useT();
 
+  // Verified sessions never mount legacy company-wide report modules.
+  const identity = preferenceKey(localStorage.getItem('secretary_token') ?? '');
+  if (verified) {
+    if (canViewFinancials && (!slug || slug === 'secure-overview')) {
+      return <ScopedReportRegion><VerifiedOverview key={identity ?? role} identity={identity} /></ScopedReportRegion>;
+    }
+    return <ScopedReportRegion><ReportStudio key={identity ?? role} /></ScopedReportRegion>;
+  }
   if (!slug) return <InsightIndex modules={insightsForRole(role)} />;
+  if (slug === 'secure-overview' && canViewFinancials) return <ScopedReportRegion><VerifiedOverview key={identity ?? role} identity={identity} /></ScopedReportRegion>;
+  if (slug === 'report-studio') return <ScopedReportRegion><ReportStudio key={identity ?? role} /></ScopedReportRegion>;
+  if (slug === 'my-reports') return <ScopedReportRegion><MyReports key={identity ?? role} modules={insightsForRole(role)} /></ScopedReportRegion>;
 
   const mod = findInsight(slug, role);
   if (!mod) {
@@ -94,3 +114,4 @@ export function Insights() {
   const Page = mod.default;
   return <Page />;
 }
+

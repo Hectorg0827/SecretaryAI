@@ -247,10 +247,15 @@ async def custom_docs(request: Request):
 # limiter builds its key — otherwise every tenant shared one "anonymous" bucket
 # and a single client could 429 the whole user base.
 from app.middleware.timeout import TimeoutMiddleware
+from app.middleware.report_only_boundary import ReportOnlyBoundaryMiddleware
+from app.utils.deployment import deployed_environment
 
 # Staging-only live DB/JTI validation runs after rate limiting and before
 # legacy route handlers; floods cannot perform an unbounded DB lookup first.
 app.add_middleware(ActiveSessionBoundaryMiddleware)
+app.add_middleware(ReportOnlyBoundaryMiddleware, enabled=settings.secretaryai_report_only_acceptance_enabled,
+                   company_ids=settings.secretaryai_report_cutover_company_ids,
+                   verified_reports=deployed_environment(settings) == "production")
 app.add_middleware(RateLimitMiddleware, redis_url=settings.redis_url)
 app.add_middleware(TenantMiddleware)
 app.add_middleware(FinanceRoleBoundaryMiddleware)
@@ -395,6 +400,8 @@ app.include_router(
     tags=["compliance-department"],
     dependencies=[*_PAID, Depends(require_module_enabled("compliance_enabled", "Compliance")), Depends(require_entitlement("compliance"))],
 )
+from app.api import report_studio as report_studio_router
+app.include_router(report_studio_router.router, prefix="/api/report-studio", tags=["report-studio"], dependencies=_PAID)
 from app.api import insights as insights_router
 app.include_router(insights_router.router,     prefix="/api/insights",       tags=["insights"],   dependencies=_PAID)
 # connectors is NOT gated at the router level: /heartbeat, /tasks, /task-result,

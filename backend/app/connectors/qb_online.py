@@ -672,6 +672,9 @@ class QBOnlineAdapter(QuickBooksAdapter):
             result.append({
                 "id": str(item["Id"]), "txn_date": item.get("TxnDate"), "customer_id": customer_id,
                 "customer_name": customer_name, "total": total,
+                # Preserve explicitly reported currency, including an invalid
+                # reference so single-currency reports can reject it.
+                **({"currency": self._currency(item) or ""} if "CurrencyRef" in item else {}),
                 "status": self._invoice_status(item, total, Decimal("0")), **self._tax_and_rate(item),
                 "sales_rep": _invoice_sales_rep(item), "line_items": self._product_lines(item),
             })
@@ -899,6 +902,35 @@ class QBOnlineAdapter(QuickBooksAdapter):
             "line_accounts": accounts[:20], "line_descriptions": descriptions[:20],
         }
 
+    async def get_open_bill_summaries_read_only(self) -> list[dict]:
+        """Bounded complete bill read, strict provider identity and header facts only."""
+        raw = await self._query_all("Bill", record_limit=20000)
+        result = []
+        for item in raw:
+            total = decimal_field(item.get("TotalAmt"), "QBO Bill TotalAmt")
+            balance = decimal_field(item.get("Balance"), "QBO Bill Balance")
+            invoice_balance(total, balance, "QBO Bill Balance")
+            if balance == 0:
+                continue
+            ident = item.get("Id")
+            vendor = item.get("VendorRef")
+            vendor_id = vendor.get("value") if isinstance(vendor, dict) else None
+            name = vendor.get("name") if isinstance(vendor, dict) else None
+            if not all(isinstance(v, str) and v.strip() for v in (ident, vendor_id, name)):
+                raise ValueError("QBO bill identity unavailable")
+            currency = None
+            if "CurrencyRef" in item:
+                ref = item["CurrencyRef"]
+                currency = ref.get("value") if isinstance(ref, dict) else None
+                if (not isinstance(currency, str) or len(currency) != 3
+                        or not currency.isascii() or not currency.isalpha() or currency != currency.upper()):
+                    raise ValueError("QBO bill currency invalid")
+            issued = date.fromisoformat(item["TxnDate"])
+            due = date.fromisoformat(item["DueDate"]) if item.get("DueDate") is not None else None
+            result.append({"qb_id": ident, "vendor_id": vendor_id, "vendor_name": name,
+                           "date": issued, "due_date": due, "balance": balance, "currency": currency})
+        return result
+
     async def get_open_bills_read_only(self) -> list[dict]:
         """Every bill with an open balance, normalized; bounded GET-only read."""
         raw = await self._query_all("Bill", record_limit=20000)
@@ -1016,6 +1048,53 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 "currency": self._currency(item), "line_items": lines,
             })
         return result
+
+    async def get_inventory_movement_inputs_read_only(self, start: date, end: date) -> dict:
+        """Active inventory and bounded gross billed quantity sources only."""
+        if (end - start).days != 29 or end >= datetime.utcnow().date():
+            raise ValueError("Expected 30 completed UTC days")
+        items = await self._query_all("Item", "Type = 'Inventory' AND Active = True", record_limit=20000)
+        where = f"TxnDate >= '{start.isoformat()}' AND TxnDate <= '{end.isoformat()}'"
+        documents = {kind: await self._query_all(kind, where, record_limit=20000)
+                     for kind in ("Invoice", "SalesReceipt")}
+        return {"items": [{"id": i.get("Id"), "name": i.get("Name"), "sku": i.get("Sku"),
+                           "brand": item_brand_hint(i), "qty": i.get("QtyOnHand"), "reorder": i.get("ReorderPoint"),
+                           "active": i.get("Active"), "type": i.get("Type")} for i in items],
+                "documents": documents}
+
+    async def get_inventory_valuation_inputs_read_only(self) -> list[dict]:
+        items = await self._query_all("Item", "Type = 'Inventory' AND Active = True", record_limit=20000)
+        result = []
+        for item in items:
+            vendor = item.get("PrefVendorRef")
+            result.append({"id": item.get("Id"), "name": item.get("Name"), "sku": item.get("Sku"),
+                           "brand": item_brand_hint(item), "supplier": vendor.get("name") if isinstance(vendor, dict) else None,
+                           "supplier_id": vendor.get("value") if isinstance(vendor, dict) else None,
+                           "qty": item.get("QtyOnHand"), "cost": item.get("PurchaseCost"),
+                           "active": item.get("Active"), "type": item.get("Type")})
+        return result
+
+    async def get_profitability_inputs_read_only(self, start: date, end: date) -> dict:
+        """Strict bounded current-period raw QBO inputs, for server-side estimates only."""
+        from app.intelligence.sales_report import validate_period
+        validate_period(start, end, today=date.today())
+        where = f"TxnDate >= '{start.isoformat()}' AND TxnDate <= '{end.isoformat()}'"
+        documents = {}
+        for kind in ("Invoice", "SalesReceipt", "CreditMemo", "RefundReceipt"):
+            documents[kind] = await self._query_all(kind, where, record_limit=20000)
+        catalog = await self._query_all("Item", record_limit=20000)
+        items = {}
+        for item in catalog:
+            ident = item.get("Id")
+            if not isinstance(ident, str) or not ident.strip() or ident in items:
+                raise ValueError("Invalid profitability item identity")
+            items[ident] = {"name": item.get("Name"), "brand": item_brand_hint(item),
+                            "type": item.get("Type"), "cost": item.get("PurchaseCost")}
+        try:
+            rep_field = await self.get_sales_rep_field_status()
+        except Exception:
+            rep_field = "unknown"
+        return {"documents": documents, "items": items, "rep_field": rep_field}
 
     async def get_item_costs_read_only(self) -> dict[str, dict]:
         """Item name/SKU/brand hint and current PurchaseCost (None when unset)."""
@@ -1303,3 +1382,4 @@ class QBOnlineAdapter(QuickBooksAdapter):
             payment_method=payment_method,
             memo=raw.get("PrivateNote"),
         )
+

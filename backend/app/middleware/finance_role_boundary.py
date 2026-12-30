@@ -12,6 +12,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.auth.jwt import decode_access_token
+from app.config import get_settings
+from app.middleware.report_only_boundary import verified_report_endpoint
+from app.reporting.cutover import reporting_only
 
 
 FINANCE_EMPLOYEE_ROLES = frozenset({
@@ -91,6 +94,13 @@ class FinanceRoleBoundaryMiddleware(BaseHTTPMiddleware):
             # Verify signature and expiry using the same decoder as RBAC. A
             # self-authored role claim must never activate this rule.
             payload = decode_access_token(bearer)
+            # Only the isolated pilot may open Report Studio through these role
+            # boundaries. Its own active-session, role, field and source grants
+            # remain authoritative; this does not grant financial access.
+            if (payload and payload.get('scope', 'access') == 'access'
+                    and verified_report_endpoint(request.method, request.url.path)
+                    and reporting_only(get_settings(), payload.get('company_id'))):
+                return await call_next(request)
             if (payload and payload.get("scope", "access") == "access"
                     and payload.get("role") in FINANCE_EMPLOYEE_ROLES
                     and request.method != "OPTIONS"

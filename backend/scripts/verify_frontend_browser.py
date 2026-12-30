@@ -62,14 +62,21 @@ MODULES_ON = {"logistics": True, "compliance": True, "computer_use": False}
 MODULES_OFF = {"logistics": False, "compliance": False, "computer_use": False}
 
 
-def _mock_internal_api(context, modules=None):
+def _mock_internal_api(context, modules=None, report_mode="standard", requests=None):
     # No actual backend/API/credentials; static UI and CSS only.
     # Supply the minimal correct contracts for modules exercised by this smoke.
     module_switches = MODULES_ON if modules is None else modules
 
     def respond(route):
         path = route.request.url.split("?", 1)[0]
-        if path.endswith("/api/settings/modules"):
+        if requests is not None:
+            requests.append(path)
+        if path.endswith("/auth/me"):
+            payload = {"report_access_mode": report_mode}
+        elif report_mode == "verified_reports_only":
+            route.fulfill(status=403, content_type="application/json", body=json.dumps({"detail": "Synthetic access denied"}))
+            return
+        elif path.endswith("/api/settings/modules"):
             payload = module_switches
         elif path.endswith("/api/dashboard/summary"):
             payload = {
@@ -392,6 +399,33 @@ def _reports_layout(browser, engine: str, base: str, artifacts: Path, width: int
         context.close()
 
 
+
+def _report_only_shell(browser, base: str, width: int, height: int):
+    """A denied pilot must route old bookmarks to the scoped catalog, never legacy data."""
+    context = browser.new_context(viewport={"width": width, "height": height})
+    payload = base64.urlsafe_b64encode(json.dumps({
+        "role": "sales_rep", "sub": "report-only-test-user",
+        "company_id": "00000000-0000-4000-8000-000000000001",
+    }).encode()).decode().rstrip("=")
+    context.add_init_script("localStorage.setItem('secretary_token', " + json.dumps("dummy." + payload + ".no-signature") + ");")
+    requests = []
+    _mock_internal_api(context, report_mode="verified_reports_only", requests=requests)
+    try:
+        page = context.new_page()
+        page.goto(base + "/dashboard", wait_until="networkidle")
+        page.wait_for_url("**/insights/report-studio")
+        assert page.get_by_role("heading", name="Report Studio", exact=True).is_visible()
+        assert page.locator("#secretaryai-sidebar").count() == 0
+        assert page.get_by_role("heading", name="Report library", exact=True).count() == 0
+        assert any(path.endswith("/api/report-studio/catalog") for path in requests), requests
+        assert all(path.endswith("/auth/me") or "/api/report-studio/" in path for path in requests), (
+            "Report-only shell attempted an unscoped request: " + str(requests)
+        )
+        _measure(page, "report-only denied shell " + str(width))
+    finally:
+        context.close()
+
+
 def _switched_off_modules_are_hidden(browser, base: str, width: int, height: int):
     """v1 default: Logistics and Compliance are hidden and old bookmarks go home."""
     context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
@@ -437,6 +471,7 @@ def main():
                     _authenticated_navigation(browser, engine, base, artifacts, width, height)
                     _switched_off_modules_are_hidden(browser, base, width, height)
                     _reports_layout(browser, engine, base, artifacts, width, height)
+                    _report_only_shell(browser, base, width, height)
                 print("PASS: " + engine + " mobile/desktop, keyboard and layout checks")
             finally:
                 browser.close()

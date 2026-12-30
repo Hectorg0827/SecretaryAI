@@ -48,6 +48,9 @@ def _mock_backend(context) -> None:
 
     def reply(route):
         # No outbound user services: synthetic GET success with empty payload.
+        if route.request.url.split("?", 1)[0].endswith("/auth/me"):
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"report_access_mode": "standard"}))
+            return
         if route.request.url.split("?", 1)[0].endswith("/api/settings/modules"):
             route.fulfill(status=200, content_type="application/json", body=modules)
             return

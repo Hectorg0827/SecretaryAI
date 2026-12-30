@@ -68,3 +68,18 @@ def monthly_portfolio_report_all(self):
         summary["stored" if out["status"] == "stored" else "failed"] += 1
     log.info("Portfolio report run complete")
     return summary
+
+
+@app.task(name="tasks.leadership.check_assignments", bind=True, max_retries=0)
+@locked_task("lola_assignments", ttl_seconds=1800)
+def check_assignments(self):
+    from app.leadership.assignments import run_due
+    db = get_supabase()
+    checked = failed = 0
+    for company in get_active_companies(db):
+        try:
+            checked += asyncio.run(run_due(db, company, build_adapter))
+        except Exception:
+            failed += 1
+            log.warning("Assignment check failed for one company")
+    return {"checked": checked, "failed_companies": failed}

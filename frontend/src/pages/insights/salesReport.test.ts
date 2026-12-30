@@ -130,7 +130,7 @@ describe('highlights', () => {
 describe('toCsv', () => {
   it('keeps negative numbers numeric and neutralises formula-like names', () => {
     const csv = toCsv([{ key: 'x', label: '=HYPERLINK("bad")', sales: 1, priorSales: 13, change: -12,
-      changePct: -92.3, qty: 1, orders: 1, priorOrders: 1 }], 'Customer');
+      changePct: -92.3, qty: 1, priorQty: 4, qtyChange: -3, buyers: 1, orders: 1, priorOrders: 1 }], 'Customer');
     const line = csv.split('\n')[1];
     expect(line.startsWith(`"'=HYPERLINK(""bad"")"`)).toBe(true);
     expect(line).toContain(',-12.00,-92.3,');
@@ -169,4 +169,15 @@ describe('credits and refunds', () => {
     expect(groupRows(withCredits, 'customer', { ...EMPTY_FILTERS, brand: OTHER }).map((r) => r.sales)).toEqual([-5]);
     expect(rows.reduce((t, r) => t + r.sales, 0)).toBe(highlights(withCredits, EMPTY_FILTERS).sales);
   });
+});
+
+it('compares quantities and counts distinct buyers under the same filters', () => {
+  const sample: ReportData = { ...data, facts: [...data.facts,
+    [0, 4, 0, 0, 1, 2500, 0.5], [0, -1, 2, 0, 1, -500, -0.25], [1, -1, 0, 0, 1, -500, -0.25],
+  ] };
+  const rows = groupRows(sample, 'product', { ...EMPTY_FILTERS, rep: 'Ana' });
+  const product = rows.find(r => r.key === 'A')!;
+  expect(product).toMatchObject({ qty: 2.25, priorQty: 1.75, qtyChange: 0.5, buyers: 1 });
+  expect(toCsv([product], 'Product')).toContain(',2.25,2,1.75,0.5,1');
+  expect(groupRows(sample, 'product', EMPTY_FILTERS)[0].buyers).toBe(2);
 });

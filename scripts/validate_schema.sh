@@ -222,6 +222,7 @@ echo '✓ Order channel is nullable, CHECK-limited, additive and still tenant-is
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230100000_order_entry.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230100000_order_entry.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_order_entry.sql
+psql -v ON_ERROR_STOP=1 -f database/migrations/20261230_field_sales.sql
 echo '✓ Order entry starts off, needs a QuickBooks number to say entered, and is server-only.'
 
 echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
@@ -234,6 +235,7 @@ echo '── validating supplier bill backs (arrangements, claims, settlements)'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221140000_brand_portfolio_intelligence.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_brand_portfolio_intelligence.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224110000_supplier_bill_backs.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261228160000_lola_assignments.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_supplier_bill_backs.sql
 echo '✓ Claim money, status, tenant isolation and grants passed.'
 

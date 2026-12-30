@@ -173,6 +173,8 @@ def move(db, company_id: str, claim_id: str, allowed: tuple[str, ...], values: d
         raise BillBackError("This bill back has already moved on. Refresh the page")
     rows = _write(db.table("bill_back_claims").update({**values, "updated_at": datetime.now(timezone.utc).isoformat()})
                   .eq("company_id", company_id).eq("id", claim_id).eq("status", current["status"]))
+    from app.leadership.assignments import wake
+    wake(db, company_id, "claim", claim_id)
     return rows[0]
 
 
@@ -206,6 +208,8 @@ def settle(db, company_id: str, actor: str, claim_id: str, *, method: str, amoun
         raise SaveFailed("The payment could not be saved; nothing changed") from exc
     if not isinstance(result, dict) or not result.get("status"):
         raise SaveFailed("The payment could not be confirmed")
+    from app.leadership.assignments import wake
+    wake(db, company_id, "claim", claim_id)
     return result
 
 

@@ -2,7 +2,8 @@
 
 Order entry staff (enter_orders: owner, manager, back office) review. Sales
 reps type a request in their own words, see what was understood and confirm it;
-the request then waits here. Nothing on this page writes to QuickBooks.
+the request then waits here. One press by order entry puts an approved order
+into QuickBooks as an estimate (app/order_entry/enter.py), when that is on.
 """
 from __future__ import annotations
 
@@ -19,9 +20,10 @@ from app.api.deps import get_adapter, get_current_user, get_db
 from app.connectors.errors import QuickBooksNotConnected
 from app.intelligence.sales_ops.common import clean, dec
 from app.intelligence.sales_ops.order_match import check_back_message, parse_short_order
-from app.order_entry import collect as collecting, store
+from app.order_entry import collect as collecting, enter as entering, store
 from app.order_entry.sheet import order_sheet
 from app.utils.audit import write_audit_event
+from app.utils.company_date import company_today
 
 from ._shared import db_rows, is_rep_scoped, perms
 
@@ -88,7 +90,16 @@ async def order_entry(user: dict = Depends(_require_enter_or_rep), db=Depends(ge
         "last_collected_at": settings["last_collected_at"],
     }
     if enter:
-        out.update(settings={k: settings[k] for k in ("collect_on", "collect_times")}, last_result=settings["last_result"],
+        switches = {}
+        for rep in (False, True):
+            on, why = entering.writes_allowed(db, company_id, settings, rep=rep)
+            switches["rep" if rep else "desk"] = {"on": on, "why": why}
+        try:
+            entered = store.recently_entered(db, company_id)
+        except Exception as exc:
+            raise HTTPException(503, "Order entry could not be read") from exc
+        out.update(quickbooks=switches, entered=entered,
+                   settings={k: settings[k] for k in ("collect_on", "collect_times", "send_desk_orders", "send_rep_orders")}, last_result=settings["last_result"],
                    last_error=settings["last_error"])
     return out
 
@@ -97,6 +108,8 @@ class SettingsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     collect_on: bool
     collect_times: list[str] = Field(min_length=1, max_length=6)
+    send_desk_orders: bool = False
+    send_rep_orders: bool = False
 
 
 @router.put("/settings")
@@ -107,13 +120,14 @@ async def save_settings(body: SettingsIn, user: dict = Depends(_require_enter), 
         times = store.clean_times(body.collect_times)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    values = {"collect_on": body.collect_on, "collect_times": times, "updated_by": user.get("sub")}
+    shown = {**body.model_dump(), "collect_times": times}
+    values = {**shown, "updated_by": user.get("sub")}
     try:
         store.save_settings(db, user["company_id"], values)
     except Exception as exc:
         raise HTTPException(503, "Settings could not be saved") from exc
-    _audit(db, user, "order_entry_settings", collect_on=body.collect_on, collect_times=times)
-    return {"collect_on": body.collect_on, "collect_times": times}
+    _audit(db, user, "order_entry_settings", **shown)
+    return shown
 
 
 @router.post("/collect")
@@ -192,6 +206,52 @@ async def review(order_id: str, body: Choices, user: dict = Depends(_require_ent
         raise HTTPException(409, "The order could not be saved; reload and try again") from exc
     _audit(db, user, "order_entry_review", order_id=order_id, changes=body.model_dump(exclude_none=True, mode="json"))
     return saved
+
+
+class EnterIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    total: str = Field(max_length=20)     # the total on the person's screen
+
+
+@router.post("/{order_id}/enter")
+async def enter_in_quickbooks(order_id: str, body: EnterIn, user: dict = Depends(_require_enter), adapter=Depends(get_adapter), db=Depends(get_db)):
+    """One press: make the QuickBooks estimate for an order with nothing left open."""
+    company_id = user["company_id"]
+    order = _order(db, user, order_id)
+    if order.get("entry_state") == "entered":
+        return {**order, "already": True}
+    if order.get("entry_state") == "by_hand" or order.get("status") not in ("needs_review", "new", "checked", "on_hold"):
+        raise HTTPException(409, "This order is already entered, approved or cancelled; reload")
+    try:
+        settings = store.read_settings(db, company_id)
+    except Exception as exc:
+        raise HTTPException(503, "Settings could not be read; nothing was entered") from exc
+    allowed, why = entering.writes_allowed(db, company_id, settings, rep=store.is_rep_order(order), adapter=adapter)
+    if not allowed:
+        raise HTTPException(409, why)
+    if order.get("entry_state") != "sending":
+        # Products and prices may have changed in QuickBooks since the page was opened.
+        books = await _books(db, user, adapter)
+        try:
+            order = collecting.rematch(db, company_id, order, books, recent=collecting.recent_orders(db, company_id, datetime.now(timezone.utc)))
+        except Exception as exc:
+            raise HTTPException(409, "The order changed; reload and look at it again") from exc
+    match = order.get("match_result") or {}
+    if not match.get("ready"):
+        raise HTTPException(409, "Something on this order still needs an answer; reload and look at it again")
+    if match.get("total") != body.total:
+        raise HTTPException(409, f"The total is now ${match.get('total')}, not ${body.total}. Look at the order again")
+    people = db_rows(lambda: db.table("users").select("id,full_name").eq("company_id", company_id).eq("id", user.get("sub")).execute(), "Your name")
+    person = clean(people[0].get("full_name"), 80) if people else ""
+    _audit(db, user, "order_entry_requested", order_id=order_id, customer=match["customer"]["name"], total=match["total"])
+    try:
+        done = await entering.enter(db, company_id, adapter, order, user_id=user.get("sub"), person=person, on=company_today(db, company_id))
+    except entering.EntryError as exc:
+        _audit(db, user, "order_entry_failed", order_id=order_id, reason=str(exc))
+        raise HTTPException(502, str(exc)) from exc
+    _audit(db, user, "order_entered_in_quickbooks", order_id=order_id, estimate=done["qb_estimate_number"], customer=match["customer"]["name"],
+           total=done["total_entered"])
+    return done
 
 
 @router.post("/{order_id}/by-hand")

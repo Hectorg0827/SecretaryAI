@@ -70,11 +70,14 @@ export interface OrderMatch {
 }
 export interface EntryOrder extends QueueOrder {
   match_result: OrderMatch | null; po_number: string; notes: string; created_at: string; assigned_rep_id: string | null;
-  entry_state: string; check_back: 'none' | 'asked' | 'confirmed' | 'changed'; check_back_note: string;
+  entry_state: string; entry_note?: string; check_back: 'none' | 'asked' | 'confirmed' | 'changed'; check_back_note: string;
 }
+export interface EntrySettingsData { collect_on: boolean; collect_times: string[]; send_desk_orders: boolean; send_rep_orders: boolean }
 export interface OrderEntryData {
   orders: EntryOrder[]; can_enter: boolean; can_edit_settings: boolean; next_collection: string | null; last_collected_at: string | null;
-  settings?: { collect_on: boolean; collect_times: string[] }; last_error?: string;
+  settings?: EntrySettingsData; quickbooks?: { desk: { on: boolean; why: string }; rep: { on: boolean; why: string } };
+  entered?: { id: string; account_name: string; entry_state: string; entry_note: string; entered_at: string; qb_estimate_number: string | null;
+    match_result: OrderMatch | null }[]; last_error?: string;
   last_result?: { new: number; matched: number; ready: number; email: string; at: string } | null;
 }
 export interface LineChoice { item_id?: string; qty?: string; price?: string; ok?: boolean; remove?: boolean }
@@ -115,9 +118,10 @@ export const salesOps = {
   addOrder: (body: unknown) => api.post<QueueOrder>(`${base}/orders`, body),
   importShopify: () => api.post<{ imported: QueueOrder[]; duplicates: number }>(`${base}/orders/import/shopify`, {}),
   entry: () => api.get<OrderEntryData>(`${base}/order-entry`),
-  saveEntrySettings: (body: { collect_on: boolean; collect_times: string[] }) => api.put<unknown>(`${base}/order-entry/settings`, body),
+  saveEntrySettings: (body: EntrySettingsData) => api.put<unknown>(`${base}/order-entry/settings`, body),
   collectOrders: () => api.post<{ started: boolean; at: string }>(`${base}/order-entry/collect`, {}),
   reviewOrder: (id: string, body: OrderChoices) => api.post<EntryOrder>(`${base}/order-entry/${id}/review`, body),
+  enterOrder: (id: string, total: string) => api.post<{ qb_estimate_number: string }>(`${base}/order-entry/${id}/enter`, { total }),
   enteredByHand: (id: string) => api.post<EntryOrder>(`${base}/order-entry/${id}/by-hand`, {}),
   requestOrder: (body: { text: string; source_ref: string; source: 'rep' | 'phone'; requested_date: string | null; choices: OrderChoices; send: boolean }) =>
     api.post<{ sent: boolean; duplicate?: boolean; match: OrderMatch }>(`${base}/order-entry/request`, body),

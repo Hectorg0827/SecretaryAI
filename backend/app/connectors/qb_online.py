@@ -1190,6 +1190,45 @@ class QBOnlineAdapter(QuickBooksAdapter):
     # Write-back methods
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _estimate(raw: dict) -> dict:
+        """What QuickBooks holds: number, customer, lines and total before tax."""
+        tax = optional_decimal_field((raw.get("TxnTaxDetail") or {}).get("TotalTax"), "QBO Estimate TotalTax") or Decimal("0")
+        lines = []
+        for line in raw.get("Line") or []:
+            detail = line.get("SalesItemLineDetail") or {}
+            if line.get("DetailType") == "SalesItemLineDetail" and detail.get("ItemRef"):
+                lines.append((str(detail["ItemRef"]["value"]), decimal_field(detail.get("Qty"), "QBO Estimate Qty"),
+                              decimal_field(line.get("Amount"), "QBO Estimate Amount")))
+        return {"id": str(raw["Id"]), "number": str(raw.get("DocNumber") or ""), "customer_id": str(raw["CustomerRef"]["value"]),
+                "lines": lines, "total": decimal_field(raw.get("TotalAmt"), "QBO Estimate TotalAmt") - tax}
+
+    async def create_estimate(self, values: dict, *, request_id: str) -> dict:
+        """An estimate only: no bill to the customer and no stock change.
+
+        ``request_id`` makes QuickBooks return the first result on a repeat.
+        """
+        if not str(values["customer_id"]).isdigit() or any(not str(x["item_id"]).isdigit() for x in values["lines"]):
+            raise ValueError("QBO ids must be numeric")
+        payload: dict = {
+            "CustomerRef": {"value": values["customer_id"]}, "TxnDate": values["date"], "TxnStatus": "Pending",
+            "PrivateNote": values["private_note"][:4000],
+            "Line": [{"DetailType": "SalesItemLineDetail", "Amount": float(x["amount"]),
+                      "SalesItemLineDetail": {"ItemRef": {"value": x["item_id"]}, "Qty": float(x["qty"]), "UnitPrice": float(x["price"])}}
+                     for x in values["lines"]]}
+        if values.get("customer_note"):
+            payload["CustomerMemo"] = {"value": values["customer_note"][:1000]}
+        data = await self._post("estimate", payload, request_id=request_id)
+        return self._estimate(data["Estimate"])
+
+    async def find_estimate(self, marker: str, since: date) -> Optional[dict]:
+        """The estimate an earlier, interrupted try may have left behind."""
+        # Always a fresh read: a repeated estimate must not be missed.
+        for raw in await self._read_pages("Estimate", f"TxnDate >= '{since.isoformat()}'", record_limit=20000):
+            if marker in str(raw.get("PrivateNote") or ""):
+                return self._estimate(raw)
+        return None
+
     async def create_purchase_order(
         self,
         vendor_id: str,

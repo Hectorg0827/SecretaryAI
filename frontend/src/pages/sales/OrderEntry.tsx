@@ -189,11 +189,13 @@ export function RequestOrder({ rep, onSent }: { rep: boolean; onSent: () => void
 function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSaved: () => void; onError: (m: string) => void }) {
   const [on, setOn] = useState(data.settings!.collect_on);
   const [times, setTimes] = useState(data.settings!.collect_times);
+  const [desk, setDesk] = useState(data.settings!.send_desk_orders);
+  const [reps, setReps] = useState(data.settings!.send_rep_orders);
   const [note, setNote] = useState<string | null>(null);
   const edit = data.can_edit_settings;
   const save = () => {
     setNote(null);
-    salesOps.saveEntrySettings({ collect_on: on, collect_times: times.filter(Boolean) }).then(() => { setNote('Saved.'); onSaved(); }).catch((e) => onError(errText(e)));
+    salesOps.saveEntrySettings({ collect_on: on, collect_times: times.filter(Boolean), send_desk_orders: desk, send_rep_orders: reps }).then(() => { setNote('Saved.'); onSaved(); }).catch((e) => onError(errText(e)));
   };
   return (
     <Panel title="Settings">
@@ -213,6 +215,16 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
           ))}
           {edit && times.length < 6 && <button type="button" className={btnLight} onClick={() => setTimes([...times, '09:00'])}>Add a time</button>}
         </div>
+        <fieldset className="space-y-2">
+          <legend className="font-medium">One-click entry into QuickBooks</legend>
+          <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" disabled={!edit} checked={desk} onChange={(e) => setDesk(e.target.checked)} />
+            <span>Orders from customers (email and phone)</span></label>
+          <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" disabled={!edit} checked={reps} onChange={(e) => setReps(e.target.checked)} />
+            <span>Orders from sales reps</span></label>
+          <p className="text-xs text-slate-600">On: order entry reviews an order and one press makes the estimate in QuickBooks. An estimate does not bill the customer or change stock. Off: use the order sheet.</p>
+          {(['desk', 'rep'] as const).some((k) => data.quickbooks && !data.quickbooks[k].on && data.settings![k === 'desk' ? 'send_desk_orders' : 'send_rep_orders']) && (
+            <p className="text-xs text-amber-800">{data.quickbooks!.desk.why || data.quickbooks!.rep.why}. Orders wait on the sheet until then.</p>)}
+        </fieldset>
         {edit ? <button type="button" className={btn} onClick={save}>Save settings</button>
           : <p className="text-xs text-slate-600">A manager or the owner can change these.</p>}
         {note && <span role="status" className="ml-2 text-emerald-700">{note}</span>}
@@ -221,7 +233,7 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
   );
 }
 
-function OrderCard({ order, onSaved, onError }: { order: EntryOrder; onSaved: () => void; onError: (m: string | null) => void }) {
+function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; canSend: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
   const [busy, setBusy] = useState(false);
   const [add, setAdd] = useState('');
   const m = order.match_result;
@@ -250,6 +262,7 @@ function OrderCard({ order, onSaved, onError }: { order: EntryOrder; onSaved: ()
           <button type="button" disabled={busy} className={btnLight} onClick={() => review({ complete_ok: true })}>I checked, nothing is missing</button></p>
       )}
       {m && <Understood match={m} prices busy={busy} onChange={review} />}
+      {order.entry_note && <p role="alert" className="mt-1 text-sm text-red-700">{order.entry_note}</p>}
       {order.intake_warnings.map((w) => <p key={w} className="mt-1 text-xs text-amber-800">{w}</p>)}
       {m && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -257,7 +270,9 @@ function OrderCard({ order, onSaved, onError }: { order: EntryOrder; onSaved: ()
           <button type="button" className={btnLight} disabled={busy || !add.trim()} onClick={() => { review({ add: add.trim() }); setAdd(''); }}>Add</button>
           <span className="ml-auto flex flex-wrap gap-2">
             <button type="button" className={btnLight} disabled={busy} onClick={() => run(salesOps.setStatus(order.id, { status: 'cancelled' }))}>Cancel order</button>
-            <button type="button" className={btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enteredByHand(order.id))}>I typed it into QuickBooks</button>
+            <button type="button" className={canSend ? btnLight : btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enteredByHand(order.id))}>I typed it into QuickBooks</button>
+            {canSend && <button type="button" className={btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enterOrder(order.id, m.total).finally(onSaved))}>
+              {busy ? 'Working…' : 'Enter in QuickBooks'}</button>}
           </span>
         </div>
       )}
@@ -291,6 +306,7 @@ export function OrderEntry() {
   const [error, setError] = useState<string | null>(null);
   const [notConnected, setNotConnected] = useState(false);
   const [gathering, setGathering] = useState(false);
+  const [entering, setEntering] = useState<string | null>(null);
   const timer = useRef<number>();
   const load = useCallback(() => salesOps.entry().then((d) => { setData(d); return d; })
     .catch((e) => { setNotConnected(isQuickBooksNotConnected(e)); setError(errText(e)); return null; }), []);
@@ -327,12 +343,27 @@ export function OrderEntry() {
     return <div className="space-y-4">{alert}<RequestOrder rep onSent={() => void load()} /><MyRequests orders={data.orders} /></div>;
   }
   const ready = data.orders.filter((o) => o.match_result?.ready).length;
+  const canSend = (o: EntryOrder) => Boolean(data.quickbooks?.[o.assigned_rep_id || o.source === 'rep' ? 'rep' : 'desk'].on);
+  const sendable = data.orders.filter((o) => o.match_result?.ready && canSend(o));
+  const enterAll = async () => {
+    setError(null);
+    const failed: string[] = [];
+    for (const [i, o] of sendable.entries()) {
+      setEntering(`Entering ${i + 1} of ${sendable.length}…`);
+      try { await salesOps.enterOrder(o.id, o.match_result!.total); } catch (e) { failed.push(`${o.match_result!.customer.name}: ${errText(e)}`); }
+    }
+    setEntering(null);
+    await load();
+    if (failed.length) setError(`Not entered. ${failed.join(' · ')}`);
+  };
   const times = data.settings!.collect_times.map(clock).join(' and ');
   return (
     <div className="space-y-4">
       {alert}
       {data.last_error && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{data.last_error}</div>}
       <Panel title={`Orders waiting: ${data.orders.length}`} actions={<>
+        {sendable.length > 1 && <button type="button" className={btn} disabled={entering !== null} onClick={() => void enterAll()}>
+          {entering ?? `Enter all ${sendable.length} ready orders in QuickBooks`}</button>}
         <button type="button" className={btnLight} disabled={gathering} onClick={gather}>{gathering ? 'Gathering…' : 'Gather orders now'}</button>
         <button type="button" className={btnLight} disabled={!data.orders.some((o) => o.match_result)} onClick={sheet}>Download order sheet</button>
       </>}>
@@ -343,9 +374,22 @@ export function OrderEntry() {
           {data.last_result?.email === 'not_connected' && ' No mailbox is connected.'}
         </p>
         <ul className="mt-2 divide-y divide-slate-200">
-          {data.orders.map((o) => <OrderCard key={o.id} order={o} onSaved={() => void load()} onError={setError} />)}
+          {data.orders.map((o) => <OrderCard key={o.id} order={o} canSend={canSend(o) && entering === null} onSaved={() => void load()} onError={setError} />)}
         </ul>
       </Panel>
+      {(data.entered?.length ?? 0) > 0 && (
+        <Panel title="Recently entered">
+          <ul className="divide-y divide-slate-100 text-sm text-slate-800">
+            {data.entered!.map((o) => (
+              <li key={o.id} className="flex flex-wrap items-center gap-x-3 py-2">
+                <b>{o.account_name}</b><span className="tabular-nums">{o.match_result ? `$${o.match_result.total}` : ''}</span>
+                <span className="text-slate-600">{o.entry_state === 'entered' ? `QuickBooks estimate ${o.qb_estimate_number}` : 'Typed in by hand'}, {when(o.entered_at)}</span>
+                {o.entry_note && <span className="text-amber-800">{o.entry_note}</span>}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
       <RequestOrder rep={false} onSent={() => void load()} />
       <EntrySettings key={JSON.stringify(data.settings)} data={data} onSaved={() => void load()} onError={setError} />
     </div>

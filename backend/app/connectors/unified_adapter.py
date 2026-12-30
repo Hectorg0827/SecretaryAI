@@ -547,6 +547,17 @@ class UnifiedDataAdapter:
         """Customers with their delivery address, for matching orders."""
         return await self._finance_read("get_customer_addresses")
 
+    def can_create_estimates(self) -> bool:
+        return callable(getattr(self._qb, "create_estimate", None))
+
+    async def create_estimate(self, values: dict, *, request_id: str) -> dict:
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.create_estimate(values, request_id=request_id)
+
+    async def find_estimate(self, marker: str, since: date) -> Optional[dict]:
+        return await self._finance_read("find_estimate", marker, since)
+
     async def get_order_catalog(self) -> list[dict]:
         """Products with name, item number and price, for matching orders."""
         return await self._finance_read("get_order_catalog")

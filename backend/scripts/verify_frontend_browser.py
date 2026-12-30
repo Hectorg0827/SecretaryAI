@@ -348,7 +348,26 @@ def _reports_layout(browser, engine: str, base: str, artifacts: Path, width: int
         assert page.locator("main a[href='/insights/sales-report']").count() == 1
         page.get_by_role("combobox", name="Category").select_option("Finance")
         assert page.locator("main section[aria-label='Finance']").count() == 1
-        page.get_by_role("combobox", name="Category").select_option("")
+        category = page.get_by_role("combobox", name="Category")
+        # Long categories must remain reachable inside the overflow-hidden app shell.
+        category.select_option("Growth")
+        library = page.get_by_role("region", name="Report library", exact=True)
+        growth_links = library.locator("section[aria-label='Growth'] a[href^='/insights/']")
+        assert growth_links.count() >= 10, "Growth fixture must exercise a long list"
+        assert library.evaluate("""element => {
+          const overflow = getComputedStyle(element).overflowY;
+          return ['auto', 'scroll'].includes(overflow) && element.scrollHeight > element.clientHeight;
+        }"""), "Report library must have a bounded vertical scroll region"
+        last = growth_links.last
+        last.scroll_into_view_if_needed()
+        assert library.evaluate("element => element.scrollTop > 0"), "Long report list did not scroll"
+        assert last.evaluate("""element => {
+          const rect = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return hit !== null && element.contains(hit);
+        }"""), "Last Growth report is not reachable by pointer after scrolling"
+        library.evaluate("element => { element.scrollTop = 0; }")
+        category.select_option("")
         _measure(page, "report library " + str(width))
         page.screenshot(path=str(artifacts / (engine + "-report-library-" + str(width) + ".png")))
     finally:

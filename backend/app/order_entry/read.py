@@ -174,11 +174,12 @@ def lines_from_table(table: list[list[str]]) -> list[dict]:
     return out
 
 
-_PO = re.compile(r"\b(?:p\.?\s?o\.?|purchase\s+order|orden\s+de\s+compra)\s*(?:number|num|no\.?|#|:|\s)*\s*([A-Z0-9][A-Z0-9-]{2,29})\b", re.I)
+_PO = re.compile(r"\b(?:p\.? ?o\.?|purchase order|orden de compra)(?: ?(?:number|num\b|no\b|#|:|\.)){0,4} ?([A-Z0-9][A-Z0-9-]{2,29})\b", re.I)
 
 
 def po_number(text: str) -> str:
-    return next((m.group(1).upper() for m in _PO.finditer(text) if any(ch.isdigit() for ch in m.group(1))), "")
+    flat = " ".join(text[:40_000].split())
+    return next((m.group(1).upper() for m in _PO.finditer(flat) if any(ch.isdigit() for ch in m.group(1))), "")
 
 
 def pdf_text(data: bytes) -> str:

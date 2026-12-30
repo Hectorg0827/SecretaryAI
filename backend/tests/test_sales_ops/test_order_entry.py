@@ -72,6 +72,13 @@ def test_excel_order_is_read_exactly_without_ai():
         ("3", "Cayo Norte Gin 1L", "CN-GIN", "114"), ("10", "Malta Real Can 12oz", "", "18.00")]
 
 
+@pytest.mark.parametrize("text,number", [
+    ("PURCHASE ORDER   No. BC-2210", "BC-2210"), ("PO # 77-A", "77-A"), ("P.O. Number: 1042", "1042"), ("po 55512 attached", "55512"),
+    ("please post the order", ""), ("PO" + " " * 30_000 + "!", "")])
+def test_purchase_order_numbers(text, number):
+    assert read.po_number(text) == number
+
+
 def test_csv_and_broken_files():
     assert run(read.read_file("a.csv", b"sku,qty\nMR-C,4\n", None))["lines"][0]["sku"] == "MR-C"
     for name, data in (("a.xlsx", b"not a zip"), ("a.pdf", b"nope"), ("a.exe", b"x"), ("a.jpg", b"x" * 20)):

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
+import { localeFor, tl, useT } from '../../lib/i18n';
 import { alertActions, type ScanRun } from '../../lib/alertActions';
 
 function resultsText(results: Record<string, number>): string {
   const parts = Object.entries(results).map(([key, value]) => `${value} ${key.replace(/_/g, ' ')}`);
-  return parts.length ? parts.join(', ') : 'no counts recorded';
+  return parts.length ? parts.join(', ') : tl('no counts recorded', 'sin conteos registrados');
 }
 
 /** "What Lola checked this week": scans that ran, when, and what they found. */
 export function WhatLolaChecked() {
+  const { lang } = useT();
   const [state, setState] = useState<{ checked: ScanRun[]; missing: ScanRun[] } | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -27,20 +29,20 @@ export function WhatLolaChecked() {
   }, []);
 
   return <section aria-labelledby="lola-checked-heading" className="rounded-xl border border-slate-200 bg-white p-4">
-    <h3 id="lola-checked-heading" className="text-sm font-bold text-slate-900">What Lola checked this week</h3>
-    {failed && <p role="alert" className="text-xs text-amber-800">Scan history unavailable right now.</p>}
-    {!failed && !state && <p className="text-xs text-slate-500">Loading…</p>}
+    <h3 id="lola-checked-heading" className="text-sm font-bold text-slate-900">{tl('What Lola checked this week', 'Lo que Lola revisó esta semana')}</h3>
+    {failed && <p role="alert" className="text-xs text-amber-800">{tl('Scan history unavailable right now.', 'El historial de revisiones no está disponible ahora.')}</p>}
+    {!failed && !state && <p className="text-xs text-slate-500">{tl('Loading…', 'Cargando…')}</p>}
     {state && <>
-      {state.checked.length === 0 && <p className="text-xs text-slate-600">No scans ran in the last 7 days.</p>}
+      {state.checked.length === 0 && <p className="text-xs text-slate-600">{tl('No scans ran in the last 7 days.', 'No hubo revisiones en los últimos 7 días.')}</p>}
       <ul className="mt-2 space-y-1 text-xs text-slate-700">
         {state.checked.map((run) => <li key={run.scan}>
           <span className="font-semibold">{run.label}</span>{' — '}
-          {run.last_run_at ? new Date(run.last_run_at).toLocaleString() : 'time unknown'}{' · '}
+          {run.last_run_at ? new Date(run.last_run_at).toLocaleString(localeFor(lang)) : tl('time unknown', 'hora desconocida')}{' · '}
           {resultsText(run.results)}
         </li>)}
       </ul>
       {state.missing.length > 0 && <p className="mt-2 text-[11px] text-slate-500">
-        Not run this week: {state.missing.map((run) => run.label).join(', ')}
+        {tl('Not run this week:', 'No se hizo esta semana:')} {state.missing.map((run) => run.label).join(', ')}
       </p>}
     </>}
   </section>;

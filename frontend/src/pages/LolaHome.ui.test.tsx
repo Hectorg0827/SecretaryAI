@@ -39,6 +39,9 @@ import { LolaHome } from './LolaHome';
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
+/** The "Do next" step that leads to the stock page. */
+const stockStep = (node: HTMLElement) => node.querySelector('a[href="/inventory"]')?.closest('li')?.textContent ?? '';
+
 async function renderHome() {
   container = document.createElement('div');
   document.body.append(container);
@@ -90,7 +93,7 @@ describe('Lola-first homepage (synthetic data only)', () => {
       mocks.summary.mockResolvedValue(snapshot('2026-12-29T04:50:00Z', 29));
       await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
       expect(node.textContent).toContain('Updated just now');
-      expect(node.querySelector('a[href="/inventory"] strong')?.textContent).toBe('29');
+      expect(stockStep(node)).toMatch(/\b29\b/);
       expect(mocks.refresh).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
   });
@@ -101,7 +104,7 @@ describe('Lola-first homepage (synthetic data only)', () => {
     const node = await renderHome();
     await act(async () => { button(node, 'Refresh now')?.click(); });
     expect(node.textContent).toContain('could not be updated');
-    expect(node.querySelector('a[href="/inventory"] strong')?.textContent).toBe('4');
+    expect(stockStep(node)).toMatch(/\b4\b/);
   });
 
   it('does not offer a refresh to a role the server would refuse', async () => {
@@ -169,7 +172,10 @@ describe('Lola-first homepage (synthetic data only)', () => {
     mocks.summary.mockRejectedValue(new Error('offline'));
     const node = await renderHome();
     expect(node.textContent).toContain('Business snapshot unavailable');
-    expect(node.textContent).toContain('Not verified');
+    // No list of things to do, and no all-clear either.
+    expect(node.textContent).toContain('this list may be incomplete');
+    expect(node.textContent).not.toContain('Nothing needs you right now');
+    expect(node.textContent).toContain('This does not mean they are zero');
     expect(node.textContent).not.toContain('Inventory alerts 0');
   });
 

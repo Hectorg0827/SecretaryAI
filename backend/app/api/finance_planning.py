@@ -467,7 +467,7 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
     # QuickBooks' own customer balance already takes off unused credits and
     # payments, so it can be lower than the overdue invoices.
     net_balances = {str(row_value(c, "qb_id")): row_value(c, "balance") for c in customers}
-    return {"result": result, "emails": emails, "overdue_counts": overdue_counts, "net_balances": net_balances,
+    return {"result": result, "buckets": aging.get("buckets"), "emails": emails, "overdue_counts": overdue_counts, "net_balances": net_balances,
             "skipped": skipped, "foreign": foreign, "source_system": source_system}
 
 

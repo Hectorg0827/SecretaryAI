@@ -82,6 +82,21 @@ async def test_an_expired_promotion_does_not_excuse_a_later_price():
     assert [i["customer"] for i in found["items"]] == ["Late"]
 
 
+@pytest.mark.asyncio
+async def test_bulk_buyers_do_not_excuse_the_same_discount_on_small_orders():
+    rows = [sale(f"b{n}", day(n), f"Bulk {n}", [("1", 100, 170)]) for n in range(6)]
+    rows += [sale(f"s{n}", day(n), f"Small {n}", [("1", 1, 170)]) for n in range(2)]
+    assert {i["customer"] for i in (await check(rows, "below_list_price"))["items"]} == {"Small 0", "Small 1"}
+
+
+@pytest.mark.asyncio
+async def test_a_distributor_keeps_its_price_level_on_a_small_order():
+    rows = [sale(f"d{n}", day(n), f"Distributor {n}", [("1", 100, 168), ("2", 100, 21), ("3", 100, 10.5)])
+            for n in range(6)]
+    rows += [sale("small", day(9), "Distributor 0", [("2", 5, 21)]), sale("shop", day(9), "Shop", [("2", 5, 21)])]
+    assert [i["customer"] for i in (await check(rows, "below_list_price"))["items"]] == ["Shop"]
+
+
 def test_equal_numbers_written_differently_are_still_duplicates():
     from decimal import Decimal as D
     from app.intelligence.invoice_checks import possible_duplicates

@@ -20,7 +20,7 @@ CHECKS = ("no_sales_rep", "possible_duplicates", "paid_short", "below_list_price
 DUPLICATE_DAYS = 3
 SHORT_PAID_MAX = Decimal("0.15")      # more left over than this is a part payment, not a short one
 PRICE_CHECK_DAYS = 180                # older sales had other list prices, which QuickBooks does not keep
-PRICE_DAYS = 60                       # prices other customers paid this close in time count as normal
+PRICE_DAYS = 90                       # prices other customers paid this close in time count as normal
 SAME_PRICE_CUSTOMERS = 3
 SAME_DISCOUNT_CUSTOMERS = 5
 MIN_DISCOUNT = Decimal("0.005")
@@ -103,6 +103,7 @@ def below_list_price(lines: Sequence[SalesLine], start: date, end: date, *, pric
     near: list[tuple[SalesLine, Decimal, Decimal]] = []
     paid: dict[str, list[tuple[date, str, Decimal, Decimal]]] = defaultdict(list)
     discounts: dict[Decimal, list[tuple[date, str, Decimal]]] = defaultdict(list)
+    offs: dict[str, list[Decimal]] = defaultdict(list)
     no_list = 0
     for line in _sold(lines):
         listed = prices.get(line.item_id)
@@ -114,16 +115,14 @@ def below_list_price(lines: Sequence[SalesLine], start: date, end: date, *, pric
         price = line.revenue / line.qty
         off = 1 - price / listed
         paid[line.item_id].append((line.day, line.account_id, price, line.qty))
+        offs[line.account_id].append(off.quantize(Decimal("0.001")))
         if off > MIN_DISCOUNT:
             near.append((line, price, off))
             discounts[off.quantize(Decimal("0.001"))].append((line.day, line.account_id, line.qty))
 
     def shared(line: SalesLine, sales: list[tuple[str, Decimal]], customers: int) -> bool:
         """Enough other customers got this, on orders not much larger than this one."""
-        if len({who for who, _ in sales}) < customers:
-            return False
-        smallest = sorted(qty for _, qty in sales)[len(sales) // 20]
-        return line.qty >= smallest / 2
+        return len({who for who, qty in sales if qty <= line.qty * 2}) >= customers
 
     def normal(line: SalesLine, price: Decimal, off: Decimal) -> bool:
         same_price = [(who, qty) for day, who, other, qty in paid[line.item_id]
@@ -133,8 +132,13 @@ def below_list_price(lines: Sequence[SalesLine], start: date, end: date, *, pric
         same_discount = [(who, qty) for step in (-1, 0, 1)
                          for day, who, qty in discounts.get(key + step * Decimal("0.001"), ())
                          if who != line.account_id and abs((day - line.day).days) <= PRICE_DAYS]
-        return (shared(line, same_price, SAME_PRICE_CUSTOMERS)
-                or shared(line, same_discount, SAME_DISCOUNT_CUSTOMERS))
+        if shared(line, same_price, SAME_PRICE_CUSTOMERS) or shared(line, same_discount, SAME_DISCOUNT_CUSTOMERS):
+            return True
+        # A price level, such as distributor prices: most of what this customer buys gets this
+        # percentage, and so do enough others. Then the size of one order does not matter.
+        own = [o for o in offs[line.account_id] if abs(o - key) <= Decimal("0.001")]
+        return (len(own) * 2 > len(offs[line.account_id]) and len(own) >= SAME_PRICE_CUSTOMERS
+                and len({who for who, _ in same_discount}) >= SAME_DISCOUNT_CUSTOMERS)
 
     groups: dict[str, list[tuple[SalesLine, Decimal, Decimal]]] = defaultdict(list)
     for line, price, off in near:

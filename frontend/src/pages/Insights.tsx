@@ -19,9 +19,10 @@ function InsightIndex({ modules }: { modules: InsightModule[] }) {
     groups.set(mod.meta.group, [...(groups.get(mod.meta.group) ?? []), mod]);
   }
   return (
-    <div className="mx-auto w-full max-w-[1440px] space-y-5 p-4 sm:p-6">
+    <div role="region" aria-labelledby="report-library-heading" tabIndex={0}
+      className="mx-auto h-full min-h-0 w-full max-w-[1440px] space-y-5 overflow-y-auto p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-slate-700 sm:p-6">
       <header>
-        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
+        <h1 id="report-library-heading" className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
           <LayoutGrid size={22} className="text-amber-700" aria-hidden="true" /> {t('nav.insights')}
         </h1>
         <p className="mt-1 text-sm text-slate-600">

@@ -232,6 +232,14 @@ class UnifiedDataAdapter:
     # QuickBooks data
     # ------------------------------------------------------------------
 
+    recent_reads_on = False
+
+    def reuse_recent_reads(self) -> None:
+        """For chat: skip downloading QuickBooks records that have not changed in the last minutes."""
+        if isinstance(self._qb, QBOnlineAdapter) and self._config.get("id"):
+            self._qb.reuse_recent_reads(str(self._config["id"]))
+            self.recent_reads_on = True
+
     async def get_all_customers(self) -> list[Customer]:
         if not self._qb:
             raise QuickBooksNotConnected()
@@ -448,6 +456,9 @@ class UnifiedDataAdapter:
                 rep_field = await self._qb.get_sales_rep_field_status()
             except Exception:
                 rep_field = "unknown"
+            # Preferences do not list fields made with QuickBooks' current custom fields page.
+            if any(i.sales_rep for i in current_invoices) or any(i.sales_rep for i in prior_invoices):
+                rep_field = "configured"
         else:
             items = {
                 str(i.qb_id): {"name": i.name, "sku": i.sku or "", "brand": None}

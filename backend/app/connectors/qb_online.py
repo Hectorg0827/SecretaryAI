@@ -2,6 +2,8 @@
 QuickBooks Online connector via Intuit REST API + OAuth 2.0.
 No desktop app required — all cloud-to-cloud.
 """
+import logging
+import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -25,6 +27,8 @@ from app.connectors.invoice_integrity import (
     unique_line_id,
 )
 
+log = logging.getLogger(__name__)
+
 QBO_PRODUCTION_BASE = "https://quickbooks.api.intuit.com/v3/company"
 QBO_SANDBOX_BASE = "https://sandbox-quickbooks.api.intuit.com/v3/company"
 QBO_OAUTH_TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
@@ -37,6 +41,10 @@ class QBOReportAuthenticationUnavailable(RuntimeError):
 _SALES_REP_FIELD_NAMES = frozenset({
     "sales rep", "salesrep", "sales representative", "rep", "salesperson", "sales person",
 })
+
+
+_CUSTOM_FIELD_QUERY = re.compile(
+    r"\s*select\s+\*\s+from\s+(Invoice|SalesReceipt|CreditMemo|RefundReceipt|PurchaseOrder)\b", re.IGNORECASE)
 
 
 def _is_sales_rep_field(name: object) -> bool:
@@ -259,23 +267,27 @@ class QBOnlineAdapter(QuickBooksAdapter):
     async def _query(self, sql: str) -> dict:
         """Execute a QBO query using Intuit's SQL-like query language."""
         url = f"{self._base_url}/{self._realm_id}/query"
+        params = {"query": sql, "minorversion": "70"}
+        # QuickBooks leaves fields made with its current custom fields page (a Sales Rep on
+        # an invoice, say) out of the answer unless they are asked for.
+        if _CUSTOM_FIELD_QUERY.match(sql) and not self._custom_fields_refused:
+            params["include"] = "enhancedAllCustomFields"
         async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.get(
-                url,
-                params={"query": sql, "minorversion": "70"},
-                headers=self._headers(),
-            )
-
+            response = await client.get(url, params=params, headers=self._headers())
             if response.status_code == 401:
                 await self._refresh_access_token()
-                response = await client.get(
-                    url,
-                    params={"query": sql, "minorversion": "70"},
-                    headers=self._headers(),
-                )
+                response = await client.get(url, params=params, headers=self._headers())
+            if response.status_code in (400, 403) and params.pop("include", None):
+                # Never lose the sales themselves over an optional field.
+                response = await client.get(url, params=params, headers=self._headers())
+                if response.is_success:
+                    self._custom_fields_refused = True
+                    log.warning("QuickBooks refused the custom field option; sales rep names may be missing")
 
             response.raise_for_status()
             return response.json()
+
+    _custom_fields_refused = False
 
     async def get_profit_loss_report_read_only(
         self, date_from: date, date_to: date,

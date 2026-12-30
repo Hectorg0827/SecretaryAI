@@ -136,6 +136,9 @@ class Settings(BaseSettings):
     # Pricing desk: let companies that switch it on send product names, codes and
     # approved prices to QuickBooks. Off until proven on a practice company.
     quickbooks_product_sync_enabled: bool = False
+    # Order entry: let companies that switch it on create an estimate in
+    # QuickBooks for each order a person approves. Off until proven.
+    quickbooks_order_entry_enabled: bool = False
     # Pricing desk: monthly review of tax, tariff and fee pages (reads public
     # .gov pages only). The review is recorded in the app for each company.
     rate_review_enabled: bool = True

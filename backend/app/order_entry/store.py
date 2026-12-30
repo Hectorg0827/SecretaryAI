@@ -100,6 +100,11 @@ def open_orders(db, company_id: str, *, rep_id: Optional[str] = None) -> list[di
     raise ValueError("Too many waiting orders to read at once")
 
 
+def recently_entered(db, company_id: str) -> list[dict]:
+    return rows(db.table("order_queue").select("id,account_name,entry_state,entry_note,entered_at,qb_estimate_number,match_result")
+                .eq("company_id", company_id).in_("entry_state", ("entered", "by_hand")).order("entered_at", desc=True).limit(10).execute())
+
+
 def is_rep_order(order: Mapping[str, Any]) -> bool:
     return bool(order.get("assigned_rep_id")) or order.get("source") == "rep"
 

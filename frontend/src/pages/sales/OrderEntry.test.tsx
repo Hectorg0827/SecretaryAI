@@ -43,7 +43,7 @@ const ORDER = {
 } as EntryOrder;
 const DESK: OrderEntryData = {
   orders: [ORDER], can_enter: true, can_edit_settings: false, next_collection: null, last_collected_at: null,
-  settings: { collect_on: true, collect_times: ['13:00', '16:00'] }, last_error: '', last_result: null };
+  settings: { collect_on: true, collect_times: ['13:00', '16:00'], send_desk_orders: false, send_rep_orders: false }, last_error: '', last_result: null };
 
 describe('order entry', () => {
   it('shows the customer address, what was written, the real product, and asks about a filled-in size', async () => {
@@ -79,6 +79,17 @@ describe('order entry', () => {
     await press('Yes, send to order entry');
     expect(post.mock.calls[1][1]).toMatchObject({ send: true, source: 'rep', choices: { customer_id: 'a1', lines: { 0: { item_id: '1' }, 1: { item_id: '1' } } } });
     expect(el.textContent).toContain('Sent to order entry for ABC Liquors');
+  });
+
+  it('one press enters ready orders only where the switch is on', async () => {
+    const good = { ...MATCH, ready: true, problems: [], lines: [line({})] };
+    const quickbooks = { desk: { on: true, why: '' }, rep: { on: false, why: 'off' } };
+    const orders = [{ ...ORDER, match_result: good }, { ...ORDER, id: 'o2', assigned_rep_id: null, match_result: good }, { ...ORDER, id: 'o3', assigned_rep_id: null, match_result: good }];
+    await show({ ...DESK, quickbooks, orders });
+    expect(Array.from(el.querySelectorAll('button')).filter((b) => b.textContent === 'Enter in QuickBooks')).toHaveLength(2);
+    const post = vi.spyOn(api, 'post').mockResolvedValue({});
+    await press('Enter all 2 ready orders in QuickBooks');
+    expect(post.mock.calls).toEqual([['/api/sales-ops/order-entry/o2/enter', { total: '600.00' }], ['/api/sales-ops/order-entry/o3/enter', { total: '600.00' }]]);
   });
 
   it('only a manager or owner can change the times', async () => {

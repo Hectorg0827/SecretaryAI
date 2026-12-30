@@ -168,6 +168,8 @@ def summarize_accounts_overview(accounts: list[dict], industry_module=None) -> s
         f"  At risk: {by_status.get('at_risk', 0)}",
         f"  Dormant: {by_status.get('dormant', 0)}",
         f"  Unknown / unscored: {by_status.get('unknown', 0)}",
+        f"  Dormant here means no order for about six months. These scores do not show which {account_term}s "
+        "stopped ordering sooner than that, so never answer \"nobody stopped ordering\" from them.",
     ]
 
     at_risk = [a for a in accounts if a.get("health_status") in ("slowing", "at_risk", "dormant")]
@@ -365,7 +367,7 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
                 f"Sales from {sales['period_start']} to {sales['period_end']}: "
                 f"${_format_money(sales['net_sales'])} across {sales['net_order_count']} orders. This is the same "
                 "figure as the dashboard: invoices plus sales receipts, minus credits and refunds, before sales tax. "
-                "Source: QuickBooks. NOT recognized revenue; a SKU/product breakdown is unavailable with this data."
+                "Source: QuickBooks. NOT recognized revenue; this summary covers only these dates and has no product breakdown."
                 if sales.get("net_sales") is not None else
                 f"Verified gross billed invoices ({sales['period_start']} to {sales['period_end']}): "
                 f"${_format_money(sales['gross_billed_amount'])} across {sales['order_count']} billable invoices. "

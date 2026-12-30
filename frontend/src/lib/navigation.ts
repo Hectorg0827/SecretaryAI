@@ -58,8 +58,8 @@ export const NAV_AREAS: readonly NavArea[] = [
     { to: '/compliance', labelKey: 'nav.compliance', descriptionKey: 'tool.compliance', roles: ['owner', 'manager', 'compliance'], module: 'compliance' },
   ] },
   { id: 'reports', labelKey: 'area.reports', icon: 'insights', pages: [
-    { to: '/insights', labelKey: 'nav.insights', descriptionKey: 'tool.insights', roles: [...DESK, 'pricing_billbacks'] },
     { to: '/dashboard', labelKey: 'nav.dashboard', descriptionKey: 'tool.dashboard', roles: [...DESK, 'viewer'] },
+    { to: '/insights', labelKey: 'nav.insights', descriptionKey: 'tool.insights', roles: [...DESK, 'pricing_billbacks'] },
   ] },
   { id: 'actions', labelKey: 'area.actions', icon: 'work', pages: [
     { to: '/inbox', labelKey: 'nav.inbox', descriptionKey: 'tool.inbox', roles: DESK },

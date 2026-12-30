@@ -10,6 +10,7 @@ Full pipeline:
   6. Persist the new turn to Supabase
   7. Detect any action proposals in the response
 """
+import asyncio
 import json
 import logging
 import uuid
@@ -369,6 +370,25 @@ async def _verified_compliance_context(user: dict, db, question: str = "") -> di
     }
 
 
+async def _read_ahead(intent: str, adapter) -> None:
+    """Read side by side what the summary below asks for one by one; it then finds each page ready.
+
+    A failed read is left for the summary to meet and report in its own way.
+    """
+    from app.connectors.unified_adapter import read_invoice_summaries
+    from app.intelligence.net_sales import read_sales_documents
+
+    reads = []
+    if intent in ("account_status", "sales_report", "general_question"):
+        reads += [adapter.get_all_customers(), read_invoice_summaries(adapter, 365)]
+    if intent in ("sales_report", "general_question"):
+        today = date.today()
+        reads.append(read_sales_documents(adapter, today - timedelta(days=29), today))
+    if intent in ("inventory_check", "general_question"):
+        reads.append(adapter.get_inventory_qb())
+    await asyncio.gather(*reads, return_exceptions=True)
+
+
 async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
     """Fetch authorized provider records; a source outage must never masquerade as no data."""
     from fastapi import HTTPException
@@ -377,6 +397,8 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
     from app.intelligence.sales_analytics import compute_period_sales
 
     data: dict = {}
+    if getattr(adapter, "recent_reads_on", False) is True:
+        await _read_ahead(intent, adapter)
     if not getattr(adapter, "_qb", True) and intent in ("inventory_check", "account_status", "sales_report", "general_question"):
         # Without QuickBooks Lola can still talk, explain and answer from company documents.
         return {"quickbooks_not_connected": True}
@@ -813,6 +835,8 @@ async def send_message(
 
     # 2. Validate navigation context before using it to disambiguate an intent.
     # Neither a page label nor an entity name is a verified business record.
+    if callable(getattr(type(adapter), "reuse_recent_reads", None)):
+        adapter.reuse_recent_reads()
     role = user.get("role", "viewer")
     ui_context = request.context
     if ui_context is not None:

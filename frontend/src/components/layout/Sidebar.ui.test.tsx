@@ -146,10 +146,19 @@ describe('short menu', () => {
     expect(tabs().filter((a) => a.getAttribute('aria-current')).map((a) => a.textContent)).toEqual(['Finance Planning']);
   });
 
+  it('opens Reports at the command center and keeps its report library tab', async () => {
+    await renderSidebar('/dashboard');
+    const reports = menu().find((a) => a.textContent === 'Reports');
+    expect(reports?.getAttribute('href')).toBe('/dashboard');
+    expect(tabs().map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Command center', '/dashboard'], ['Report library', '/insights'],
+    ]);
+  });
+
   it('names an area after its only screen', async () => {
     mocks.role = 'viewer';
     await renderSidebar();
-    expect(menu().map((a) => a.textContent)).toEqual(['Home', 'Detailed Dashboard', 'Team Link', 'All tools', 'My Password']);
+    expect(menu().map((a) => a.textContent)).toEqual(['Home', 'Command center', 'Team Link', 'All tools', 'My Password']);
   });
 });
 

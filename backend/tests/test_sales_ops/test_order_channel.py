@@ -147,8 +147,7 @@ def test_set_and_clear_channel_and_rep_scoping(env):  # noqa: F811
 
 def test_confirm_can_set_channel(env):  # noqa: F811
     client, db, adapter = env
-    adapter.emails = [{"id": "m9", "subject": "order", "body": "5 cs W1"}]
-    oid = client.post("/api/sales-ops/orders/import/email", headers=auth("back_office")).json()["imported"][0]["id"]
+    oid = client.post("/api/sales-ops/orders", headers=auth("sales_rep"), json={**ORDER, "source": "rep", "source_ref": "m-9"}).json()["id"]
     body = {"account_ref": "c1", "ship_state": "NY", "lines": [{"sku": "W1", "qty": "5"}], "channel": "export"}
     assert client.post(f"/api/sales-ops/orders/{oid}/confirm", json={**body, "channel": "x"},
                        headers=auth("back_office")).status_code == 422
@@ -183,8 +182,10 @@ def test_by_channel_summary_api_math_unassigned_and_tenant_isolation(env):  # no
     assert b["total_value"] == "999990.00" and [x["channel"] for x in b["channels"]] == ["on_premise"]
 
     # A rep sees only orders assigned to them.
-    client.post("/api/sales-ops/orders", headers=auth("sales_rep"),
-                json={**ORDER, "source": "rep", "source_ref": "r-1", "channel": "ecommerce"})
+    sent = client.post("/api/sales-ops/orders", headers=auth("sales_rep"),
+                       json={**ORDER, "source": "rep", "source_ref": "r-1", "channel": "ecommerce"}).json()
+    client.post(f"/api/sales-ops/orders/{sent['id']}/confirm", headers=auth("back_office"),
+                json={"account_ref": "c1", "ship_state": "NY", "lines": ORDER["lines"]})
     rep = client.get("/api/sales-ops/orders/by-channel", headers=auth("sales_rep")).json()
     assert rep["scope"] == "own_orders" and [x["channel"] for x in rep["channels"]] == ["ecommerce"]
     assert rep["total_value"] == "25.00"

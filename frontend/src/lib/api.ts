@@ -119,7 +119,8 @@ function requestInit(method: string, token: string | null, body?: unknown): Requ
   };
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown,
+  read: (response: Response) => Promise<unknown> = (r) => r.json()): Promise<T> {
   const token = getToken();
   const response = await fetch(`${API_BASE}${path}`, requestInit(method, token, body));
 
@@ -132,7 +133,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     if (newToken) {
       // Retry the original request with the new token
       const retry = await fetch(`${API_BASE}${path}`, requestInit(method, newToken, body));
-      if (retry.ok) return retry.status === 204 ? undefined as T : retry.json();
+      if (retry.ok) return retry.status === 204 ? undefined as T : (await read(retry)) as T;
       // A valid refreshed session can still lack permissions or a subscription.
       if (retry.status !== 401) throw await responseError(retry);
     }
@@ -148,7 +149,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw await responseError(response);
   }
 
-  return response.status === 204 ? undefined as T : response.json();
+  return response.status === 204 ? undefined as T : (await read(response)) as T;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -753,6 +754,8 @@ export const api = {
   delete:         <T>(path: string)               => request<T>('DELETE', path),
   deleteWithBody: <T>(path: string, body: unknown) => request<T>('DELETE', path, body),
   /** Multipart file upload; the browser sets the Content-Type boundary. */
+  /** A file, such as an Excel sheet. */
+  download: (path: string) => request<Blob>('GET', path, undefined, (r) => r.blob()),
   upload: <T>(path: string, form: FormData) => request<T>('POST', path, form),
 
   connectors: {

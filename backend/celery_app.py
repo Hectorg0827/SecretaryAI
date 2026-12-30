@@ -47,6 +47,7 @@ app = Celery(
         "tasks.bill_backs",
         "tasks.approved_email_delivery",
         "tasks.mail_monitor",
+        "tasks.order_collection",
     ],
 )
 
@@ -76,6 +77,11 @@ app.conf.beat_schedule = {
     "mail-monitor": {
         "task": "tasks.mail_monitor.dispatch",
         "schedule": crontab(minute="*/10"),
+    },
+    # Gather orders into order entry at each company's own times (1 PM and 4 PM to start)
+    "order-collection": {
+        "task": "tasks.order_collection.dispatch",
+        "schedule": crontab(minute="*/5"),
     },
     # Full overnight scan — 2 AM UTC every night
     "overnight-scan": {

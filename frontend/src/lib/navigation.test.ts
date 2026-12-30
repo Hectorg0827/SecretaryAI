@@ -51,6 +51,16 @@ describe('navigation list', () => {
     expect(switchedOffPages('owner', ALL_ON)).toEqual([]);
   });
 
+  it('opens the command center first without granting any new report route', () => {
+    for (const role of ROLES) {
+      const pages = areasForRole(role, ALL_ON).find((area) => area.id === 'reports')?.pages ?? [];
+      const expected: string[] = [];
+      if (['owner', 'manager', 'sales_rep', 'back_office', 'viewer'].includes(role)) expected.push('/dashboard');
+      if (['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks'].includes(role)) expected.push('/insights');
+      expect(pages.map((page) => page.to)).toEqual(expected);
+    }
+  });
+
   it('matches nested paths to the right screen', () => {
     const at = (path: string) => findPage(NAV_AREAS, path)?.page.to;
     expect(at('/')).toBe('/');

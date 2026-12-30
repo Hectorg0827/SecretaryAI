@@ -148,7 +148,7 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261115050000_price_posting_accounting_observations.sql`
    - `backend/supabase/migrations/20261115060000_price_posting_capture_bindings.sql`
    - `supabase/migrations/20261129130000_product_brand_overrides.sql` *(powers brand grouping in the v1 Insights YoY Sales Report)*
-3. **31 newer files** (applied after the set above, in this order; `backend/tests/test_deploy_guide_is_complete.py` fails when one is missing here):
+3. **32 newer files** (applied after the set above, in this order; `backend/tests/test_deploy_guide_is_complete.py` fails when one is missing here):
    - `backend/supabase/migrations/20261221010000_lola_alert_actions_learning.sql`
    - `backend/supabase/migrations/20261221020000_owner_goals_watch_research.sql`
    - `backend/supabase/migrations/20261221030000_alert_delivery_channels.sql`
@@ -183,6 +183,7 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261224130000_user_email_verification.sql`
    - `backend/supabase/migrations/20261228100000_google_meet_connections.sql`
    - `backend/supabase/migrations/20261228140000_mail_center.sql` (after email communications, before the API, worker and Beat rollout). Monitoring starts off. See [email acceptance checks](mail-center.md).
+   - `backend/supabase/migrations/20261230100000_order_entry.sql` (after sales ops). Gathering starts off.
 4. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 

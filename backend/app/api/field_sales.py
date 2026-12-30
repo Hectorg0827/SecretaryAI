@@ -17,7 +17,7 @@ from app.api.accounts import (
 )
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user
-from app.intelligence.field_sales import history, scope, route
+from app.intelligence.field_sales import history, scope, route, retail_sites
 
 router = APIRouter()
 
@@ -346,20 +346,16 @@ async def nearby(
     links = {
         v["permit"]: k for k, v in ctx[4].get("license", {}).items() if v["permit"]
     }
-    stops, seen = [], set()
-    for row in rows:
-        point = (row.get("georeference") or {}).get("coordinates")
-        if not point or row.get("parentlicenseid"):
-            continue
+    stops = []
+    for row in retail_sites(rows, links, today()):
+        point = row["georeference"]["coordinates"]
         permit = row["licensepermitid"]
-        if permit in seen:
-            continue
-        seen.add(permit)
         key = links.get(permit)
         rep = ctx[7].get(key)
         stops.append(
             dict(
                 point=point[::-1],
+                category=row["description"],
                 permit=permit,
                 name=row.get("dba") or row.get("legalname"),
                 address=row.get("actualaddressofpremises"),

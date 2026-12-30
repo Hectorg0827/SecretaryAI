@@ -58,6 +58,7 @@ type Desk = {
   paths: Record<string, string[]>;
 };
 type Stop = {
+  category: string;
   permit: string;
   name: string;
   address: string;
@@ -218,7 +219,7 @@ export function FieldDesk() {
                   {(['route', 'stops'] as const).map((k) => (
                     <div key={k}>
                       <h3 className="font-semibold">
-                        {k === 'route' ? 'Suggested stops · straight-line miles' : 'Local licenses'}
+                        {k === 'route' ? 'Suggested stops · straight-line miles' : 'Nearby businesses'}
                       </h3>
                       {area[k].map((s) => {
                         const last = d.invoices.find((i) => i.customer === s.account);
@@ -230,14 +231,14 @@ export function FieldDesk() {
                             onClick={() => open(s.account)}
                           >
                             {s.leg != null && s.leg + ' mi · '}
-                            {s.name} · {s.address} · {s.permit} · {s.assigned || 'Unassigned'} ·{' '}
+                            {s.name} · {s.category} · {s.address} · {s.permit} · {s.assigned || 'Unassigned'} ·{' '}
                             {s.account
                               ? last
                                 ? 'Last billed ' + last.invoice_date
                                 : 'No invoices in window'
                               : s.linked
                                 ? 'Assigned account'
-                                : 'Potential prospect · verify match'}
+                                : 'Unmatched · verify before visiting'}
                           </button>
                         );
                       })}

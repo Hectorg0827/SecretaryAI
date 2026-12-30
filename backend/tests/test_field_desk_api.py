@@ -70,10 +70,28 @@ class FieldDeskTests(IsolatedAsyncioTestCase):
             f,
             "licenses",
             return_value=[
-                {"licensepermitid": "124", "georeference": {"coordinates": [-74, 40]}}
+                {"licensepermitid": "124", "description": "Restaurant", "legalname": "A", "actualaddressofpremises": "1 Main", "georeference": {"coordinates": [-74, 40]}}
             ],
         ):
             data = await f.nearby(40, -74, self.ctx)
         self.assertFalse(data["route"])
         self.assertIsNone(data["stops"][0]["account"])
         self.assertEqual(data["stops"][0]["assigned"], "Other")
+
+    async def test_duplicate_license_cannot_turn_other_rep_into_prospect(self):
+        base = dict(georeference={"coordinates": [-74, 40]}, description="Restaurant",
+                    legalname="Sample", actualaddressofpremises="1 Main")
+        rows = [
+            dict(base, licensepermitid="001", description="Temporary retail"),
+            dict(base, licensepermitid="124", legalname=" SAMPLE "),
+            dict(base, licensepermitid="125", legalname="Wholesale", description="Wholesale Beer (Retail)"),
+            dict(base, licensepermitid="126", legalname="Bar", description="Additional Bar-Seasonal"),
+            dict(base, licensepermitid="127", legalname="Old", expirationdate="2000-01-01"),
+            dict(base, licensepermitid="128", legalname="New", description="Liquor Store"),
+            dict(base, licensepermitid="129", legalname="Importer", description="Importer"),
+        ]
+        with patch.object(f, "licenses", return_value=rows):
+            data = await f.nearby(40, -74, self.ctx)
+        self.assertEqual([s["permit"] for s in data["stops"]], ["124", "128"])
+        self.assertEqual([s["permit"] for s in data["route"]], ["128"])
+        self.assertIsNone(data["stops"][0]["account"])

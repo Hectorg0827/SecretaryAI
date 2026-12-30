@@ -75,6 +75,25 @@ async def test_only_prices_others_did_not_get_are_reported():
 
 
 @pytest.mark.asyncio
+async def test_an_expired_promotion_does_not_excuse_a_later_price():
+    rows = [sale(f"p{n}", day(n - 30), f"Promo {n}", [("1", 4, 170)]) for n in range(6)]
+    rows.append(sale("late", TODAY.isoformat(), "Late", [("2", 4, 21.25)]))  # the same 15%, four months later
+    found = await check(rows, "below_list_price")
+    assert [i["customer"] for i in found["items"]] == ["Late"]
+
+
+def test_equal_numbers_written_differently_are_still_duplicates():
+    from decimal import Decimal as D
+    from app.intelligence.invoice_checks import possible_duplicates
+    def invoice(number, qty, amount):
+        return SimpleNamespace(number=number, qb_id=number, customer_id="1", customer_name="A", date=START,
+                               total=D("200"), balance=D("0"),
+                               line_items=[{"item_id": "1", "quantity": qty, "amount": amount}])
+    assert possible_duplicates([invoice("1", D("2"), D("200")), invoice("2", D("2.0"), D("200.00"))], 5)["count"] == 1
+    assert possible_duplicates([invoice("1", D("2"), D("200")), invoice("2", None, D("200"))], 5)["count"] == 0
+
+
+@pytest.mark.asyncio
 async def test_a_quantity_far_above_what_the_customer_buys():
     usual = [sale(f"u{n}", day(n), "Store", [("1", 4, 200)]) for n in range(5)]
     warehouse = [sale(f"w{n}", day(n), "Warehouse", [("1", 50, 200)]) for n in range(5)]

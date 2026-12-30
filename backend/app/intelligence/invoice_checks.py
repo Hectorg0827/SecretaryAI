@@ -13,7 +13,7 @@ from statistics import median
 from typing import Any, Mapping, Sequence
 
 from app.intelligence.net_sales import EXCLUDED, OTHER_ITEM_ID
-from app.intelligence.sales_ops.common import ZERO, money, pct, qty_str
+from app.intelligence.sales_ops.common import ZERO, dec, money, pct, qty_str
 from app.intelligence.sales_ops.facts import SalesLine
 
 CHECKS = ("no_sales_rep", "possible_duplicates", "paid_short", "below_list_price", "unusual_quantity")
@@ -52,7 +52,8 @@ def no_sales_rep(invoices: Sequence[Any], limit: int) -> dict[str, Any]:
 def possible_duplicates(invoices: Sequence[Any], limit: int) -> dict[str, Any]:
     alike: dict[tuple, list[Any]] = defaultdict(list)
     for invoice in invoices:
-        lines = tuple(sorted((str(l.get("item_id") or l.get("name")), str(l.get("quantity")), str(l.get("amount")))
+        lines = tuple(sorted((str(l.get("item_id") or l.get("name")),
+                              *(-1 if (v := dec(l.get(k))) is None else v for k in ("quantity", "amount")))
                              for l in invoice.line_items or []))
         if lines and invoice.total > 0:
             alike[(invoice.customer_id, invoice.total, lines)].append(invoice)
@@ -101,7 +102,7 @@ def below_list_price(lines: Sequence[SalesLine], start: date, end: date, *, pric
         return {"not_checked": "QuickBooks has no sales prices on its products to compare with."}
     near: list[tuple[SalesLine, Decimal, Decimal]] = []
     paid: dict[str, list[tuple[date, str, Decimal, Decimal]]] = defaultdict(list)
-    discounts: dict[Decimal, dict[str, list[Decimal]]] = defaultdict(lambda: defaultdict(list))
+    discounts: dict[Decimal, list[tuple[date, str, Decimal]]] = defaultdict(list)
     no_list = 0
     for line in _sold(lines):
         listed = prices.get(line.item_id)
@@ -115,7 +116,7 @@ def below_list_price(lines: Sequence[SalesLine], start: date, end: date, *, pric
         paid[line.item_id].append((line.day, line.account_id, price, line.qty))
         if off > MIN_DISCOUNT:
             near.append((line, price, off))
-            discounts[off.quantize(Decimal("0.001"))][line.account_id].append(line.qty)
+            discounts[off.quantize(Decimal("0.001"))].append((line.day, line.account_id, line.qty))
 
     def shared(line: SalesLine, sales: list[tuple[str, Decimal]], customers: int) -> bool:
         """Enough other customers got this, on orders not much larger than this one."""
@@ -130,8 +131,8 @@ def below_list_price(lines: Sequence[SalesLine], start: date, end: date, *, pric
                       and abs((day - line.day).days) <= PRICE_DAYS]
         key = off.quantize(Decimal("0.001"))
         same_discount = [(who, qty) for step in (-1, 0, 1)
-                         for who, sizes in discounts.get(key + step * Decimal("0.001"), {}).items()
-                         if who != line.account_id for qty in sizes]
+                         for day, who, qty in discounts.get(key + step * Decimal("0.001"), ())
+                         if who != line.account_id and abs((day - line.day).days) <= PRICE_DAYS]
         return (shared(line, same_price, SAME_PRICE_CUSTOMERS)
                 or shared(line, same_discount, SAME_DISCOUNT_CUSTOMERS))
 

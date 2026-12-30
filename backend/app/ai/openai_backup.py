@@ -71,11 +71,15 @@ def _plain(content: Any) -> str:
     return "\n".join(str(_get(part, "text", "")) for part in content or [] if _get(part, "type") == "text")
 
 
-def can_translate(kwargs: dict[str, Any]) -> bool:
-    """Screen control and pictures have no equivalent here, so they stay on Claude."""
+def can_translate(kwargs: dict[str, Any], *, pictures: bool = False) -> bool:
+    """Screen control has no equivalent here, so it stays on Claude.
+
+    So do pictures, unless the task allows them (``pictures``): a screenshot of
+    somebody's computer must not go to a second company, an order form may.
+    """
     if any("input_schema" not in tool for tool in kwargs.get("tools") or []):
         return False
-    known = {"text", "tool_use", "tool_result", "provider_items"}
+    known = {"text", "tool_use", "tool_result", "provider_items"} | ({"image", "document"} if pictures else set())
     return all(isinstance(m.get("content"), str) or all(_get(b, "type") in known for b in m.get("content") or [])
                for m in kwargs.get("messages") or [])
 
@@ -97,6 +101,12 @@ def _input_items(messages: list[dict]) -> list[dict]:
                 items.extend(block.items)
             elif own is not None and not _get(block, "earlier", False):
                 continue  # already inside provider_items
+            elif kind in ("image", "document"):
+                source = _get(block, "source")
+                data = f"data:{source['media_type']};base64,{source['data']}"
+                part = ({"type": "input_image", "image_url": data} if kind == "image"
+                        else {"type": "input_file", "filename": "document.pdf", "file_data": data})
+                items.append({"role": role, "content": [part]})
             elif kind == "text" and _get(block, "text"):
                 items.append({"role": role, "content": _get(block, "text")})
             elif kind == "tool_use":

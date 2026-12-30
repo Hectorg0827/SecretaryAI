@@ -2,8 +2,8 @@
 
 Order desk staff (view_orders: owner, manager, back_office) see every order.
 A sales rep can add orders for their own accounts and see only orders assigned
-to them. Imported email text is untrusted data, parsed with fixed patterns and
-always routed to ``needs_review``.
+to them; a rep's order always waits in ``needs_review`` until order entry accepts
+it. Emailed orders are gathered by app/order_entry (see order_entry.py).
 """
 from __future__ import annotations
 
@@ -105,37 +105,10 @@ async def add_order(body: OrderIn, user: dict = Depends(get_current_user), db=De
         order = oq.structured_order(body.source, body.source_ref, body.model_dump(mode="json"))
     except oq.OrderQueueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if rep_id:
+        # A rep asks for an order; only order entry can accept it.
+        order.status = "needs_review"
     return _insert(db, user, order, rep_id)
-
-
-@router.post("/import/email")
-async def import_email_orders(
-    query: str = Query("subject:order newer_than:3d", max_length=200),
-    max_results: int = Query(20, ge=1, le=50),
-    user: dict = Depends(get_current_user), adapter=Depends(get_adapter), db=Depends(get_db),
-):
-    """Read recent emails (read-only) and queue candidate orders for review."""
-    _require_desk(user)
-    try:
-        messages = await adapter.get_emails(query=query, max_results=max_results)
-    except Exception as exc:
-        raise HTTPException(503, "Email is not connected or unavailable; nothing imported") from exc
-    created, skipped = [], 0
-    for msg in messages or []:
-        if not isinstance(msg, dict):
-            continue
-        try:
-            order = oq.parse_email_order(msg)
-        except oq.OrderQueueError:
-            skipped += 1
-            continue
-        if not order.lines:
-            skipped += 1
-            continue
-        created.append(_insert(db, user, order, None))
-    return {"imported": [c for c in created if not c.get("duplicate")],
-            "duplicates": sum(1 for c in created if c.get("duplicate")), "skipped_without_lines": skipped,
-            "note": "Email orders are unverified until someone confirms them."}
 
 
 @router.post("/import/shopify")

@@ -3,6 +3,7 @@ QuickBooks Online connector via Intuit REST API + OAuth 2.0.
 No desktop app required — all cloud-to-cloud.
 """
 import logging
+import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -26,6 +27,8 @@ from app.connectors.invoice_integrity import (
     unique_line_id,
 )
 
+log = logging.getLogger(__name__)
+
 QBO_PRODUCTION_BASE = "https://quickbooks.api.intuit.com/v3/company"
 QBO_SANDBOX_BASE = "https://sandbox-quickbooks.api.intuit.com/v3/company"
 QBO_OAUTH_TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
@@ -38,6 +41,10 @@ class QBOReportAuthenticationUnavailable(RuntimeError):
 _SALES_REP_FIELD_NAMES = frozenset({
     "sales rep", "salesrep", "sales representative", "rep", "salesperson", "sales person",
 })
+
+
+_CUSTOM_FIELD_QUERY = re.compile(
+    r"\s*select\s+\*\s+from\s+(Invoice|SalesReceipt|CreditMemo|RefundReceipt|PurchaseOrder)\b", re.IGNORECASE)
 
 
 def _is_sales_rep_field(name: object) -> bool:
@@ -114,8 +121,6 @@ def item_brand_hint(raw: dict) -> str | None:
         return name or None
     return None
 
-
-log = logging.getLogger(__name__)
 
 _PAGING_ATTEMPTS = 3
 
@@ -225,6 +230,8 @@ class QBOnlineAdapter(QuickBooksAdapter):
 
     async def _post(self, entity: str, payload: dict, *, request_id: Optional[str] = None) -> dict:
         """POST (create) a QBO entity. ``request_id`` makes a retry idempotent."""
+        if self._recent is not None:
+            self._recent.forget()
         url = f"{self._base_url}/{self._realm_id}/{entity}"
         params = {"minorversion": "70", **({"requestid": request_id} if request_id else {})}
         async with httpx.AsyncClient(timeout=60) as client:
@@ -267,23 +274,27 @@ class QBOnlineAdapter(QuickBooksAdapter):
     async def _query(self, sql: str) -> dict:
         """Execute a QBO query using Intuit's SQL-like query language."""
         url = f"{self._base_url}/{self._realm_id}/query"
+        params = {"query": sql, "minorversion": "70"}
+        # QuickBooks leaves fields made with its current custom fields page (a Sales Rep on
+        # an invoice, say) out of the answer unless they are asked for.
+        if _CUSTOM_FIELD_QUERY.match(sql) and not self._custom_fields_refused:
+            params["include"] = "enhancedAllCustomFields"
         async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.get(
-                url,
-                params={"query": sql, "minorversion": "70"},
-                headers=self._headers(),
-            )
-
+            response = await client.get(url, params=params, headers=self._headers())
             if response.status_code == 401:
                 await self._refresh_access_token()
-                response = await client.get(
-                    url,
-                    params={"query": sql, "minorversion": "70"},
-                    headers=self._headers(),
-                )
+                response = await client.get(url, params=params, headers=self._headers())
+            if response.status_code in (400, 403) and params.pop("include", None):
+                # Never lose the sales themselves over an optional field.
+                response = await client.get(url, params=params, headers=self._headers())
+                if response.is_success:
+                    self._custom_fields_refused = True
+                    log.warning("QuickBooks refused the custom field option; sales rep names may be missing")
 
             response.raise_for_status()
             return response.json()
+
+    _custom_fields_refused = False
 
     async def get_profit_loss_report_read_only(
         self, date_from: date, date_to: date,
@@ -323,7 +334,44 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 raise ValueError("QBO Profit and Loss report envelope invalid")
             return payload
 
+    _recent = None
+
+    def reuse_recent_reads(self, scope: str) -> None:
+        """Share unchanged pages between questions (see app.connectors.qbo_recent)."""
+        from app.connectors.qbo_recent import RecentReads
+        self._recent = RecentReads(self, f"{scope}|{self._base_url}|{self._realm_id}")
+
+    async def changed_since(self, since: str, entities: str) -> tuple[bool, str]:
+        """(whether any of ``entities`` changed since then, QuickBooks' own current time)."""
+        url = f"{self._base_url}/{self._realm_id}/cdc"
+        params = {"entities": entities, "changedSince": since, "minorversion": "70"}
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(url, params=params, headers=self._headers())
+            if response.status_code == 401:
+                await self._refresh_access_token()
+                response = await client.get(url, params=params, headers=self._headers())
+            response.raise_for_status()
+            data = response.json()
+        groups, now = data.get("CDCResponse"), data.get("time")
+        if not isinstance(now, str) or not isinstance(groups, list) or not groups:
+            raise ValueError("QBO change response is incomplete")
+        changed = False
+        for group in groups:
+            answers = group.get("QueryResponse") if isinstance(group, dict) else None
+            if not isinstance(answers, list) or "Fault" in group:
+                raise ValueError("QBO change response is incomplete")
+            changed = changed or any(answers)
+        return changed, now
+
     async def _query_all(
+        self, entity: str, where: str = "", *, record_limit: int | None = None,
+    ) -> list[dict]:
+        """Every record of a QBO entity, reusing unchanged pages when that is switched on."""
+        if self._recent is not None:
+            return await self._recent.read(entity, where, record_limit)
+        return await self._read_pages(entity, where, record_limit=record_limit)
+
+    async def _read_pages(
         self, entity: str, where: str = "", *, record_limit: int | None = None,
     ) -> list[dict]:
         """Every record of a QBO entity, each exactly once.
@@ -335,7 +383,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
         order = "ORDERBY Id "
         for attempt in range(_PAGING_ATTEMPTS):
             try:
-                return await self._read_pages(entity, where, record_limit, order)
+                return await self._read_pages_once(entity, where, record_limit, order)
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code != 400 or not order:
                     raise
@@ -345,9 +393,9 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 if attempt == _PAGING_ATTEMPTS - 1:
                     raise
                 log.info("QuickBooks records moved while reading %s; reading again", entity)
-        return await self._read_pages(entity, where, record_limit, order)
+        return await self._read_pages_once(entity, where, record_limit, order)
 
-    async def _read_pages(self, entity: str, where: str, record_limit: int | None, order: str) -> list[dict]:
+    async def _read_pages_once(self, entity: str, where: str, record_limit: int | None, order: str) -> list[dict]:
         results: list[dict] = []
         seen_ids: set[str] = set()
         page_size = 1000
@@ -599,6 +647,23 @@ class QBOnlineAdapter(QuickBooksAdapter):
     async def get_customers(self) -> list[Customer]:
         raw = await self._query_all("Customer", "Active = True")
         return [self._normalize_customer(c) for c in raw]
+
+    async def get_customer_addresses(self) -> list[dict]:
+        """Active customers with the address goods go to, for matching orders."""
+        out = []
+        for raw in await self._query_all("Customer", record_limit=20000):
+            if raw.get("Active") is False or not raw.get("DisplayName"):
+                continue
+            ship, bill = raw.get("ShipAddr") or {}, raw.get("BillAddr") or {}
+            address = ship if ship.get("Line1") and (ship.get("City") or ship.get("PostalCode")) else bill
+            out.append({
+                "id": str(raw["Id"]), "name": " ".join(str(raw["DisplayName"]).split()),
+                "email": (raw.get("PrimaryEmailAddr") or {}).get("Address") or "",
+                "street": " ".join(str(address[k]) for k in ("Line1", "Line2", "Line3") if address.get(k)),
+                "city": address.get("City") or "", "state": address.get("CountrySubDivisionCode") or "",
+                "zip": address.get("PostalCode") or "",
+            })
+        return out
 
     async def get_invoices(self, date_from: date, date_to: date) -> list[Invoice]:
         where = f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'"
@@ -1015,6 +1080,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 "brand": item_brand_hint(item),
                 # Zero usually means "never entered" in QBO; treat it as unknown.
                 "unit_cost": cost if cost else None,
+                "unit_price": optional_decimal_field(item.get("UnitPrice"), "QBO Item UnitPrice") or None,
             }
         return result
 
@@ -1033,10 +1099,53 @@ class QBOnlineAdapter(QuickBooksAdapter):
             result.append({
                 "source_po_id": str(item["Id"]), "vendor_id": vendor_id, "vendor_name": vendor_name,
                 "total": decimal_field(item.get("TotalAmt"), "QBO PurchaseOrder TotalAmt"),
-                "expected_date": item.get("DueDate"), "billed": billed,
+                "expected_date": item.get("DueDate") or self._expected_date_field(item), "billed": billed,
+                "memo": " ".join(filter(None, (
+                    str(item.get(k) or "").strip() for k in ("PrivateNote", "Memo")))) or None,
                 "currency": self._currency(item),
+                "number": str(item.get("DocNumber") or "") or None, "order_date": item.get("TxnDate"),
+                "lines": self._purchase_lines(item),
             })
         return result
+
+    @staticmethod
+    def _expected_date_field(raw: dict) -> str | None:
+        """QuickBooks Online has no expected date on purchase orders; companies add a custom field for it."""
+        for field in raw.get("CustomField") or []:
+            name = str(field.get("Name") or "").casefold() if isinstance(field, dict) else ""
+            if not any(word in name.split() for word in ("expected", "delivery", "eta", "arrival", "due")):
+                continue
+            text = str(field.get("StringValue") or "").strip()
+            for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
+                try:
+                    return datetime.strptime(text, pattern).date().isoformat()
+                except ValueError:
+                    continue
+        return None
+
+    @staticmethod
+    def _purchase_lines(raw: dict) -> list[dict]:
+        """Products on a purchase order or bill; account-only lines are left out."""
+        result = []
+        for line in raw.get("Line") or []:
+            detail = line.get("ItemBasedExpenseLineDetail") if isinstance(line, dict) else None
+            ref = detail.get("ItemRef") if isinstance(detail, dict) else None
+            if not isinstance(ref, dict) or not ref.get("value"):
+                continue
+            result.append({
+                "item_id": str(ref["value"]), "name": ref.get("name") or "",
+                "quantity": optional_decimal_field(detail.get("Qty"), "QBO purchase line Qty"),
+                "unit_price": optional_decimal_field(detail.get("UnitPrice"), "QBO purchase line UnitPrice"),
+            })
+        return result
+
+    async def get_bill_lines_read_only(self, date_from: date) -> list[dict]:
+        """Supplier bills dated from ``date_from`` on, with their product lines."""
+        raw = await self._query_all("Bill", f"TxnDate >= '{date_from.isoformat()}'", record_limit=20000)
+        return [{
+            "number": str(item.get("DocNumber") or "") or None, "vendor_id": self._ref(item, "VendorRef")[0],
+            "date": item.get("TxnDate"), "lines": self._purchase_lines(item),
+        } for item in raw]
 
     async def test_connection(self) -> bool:
         try:
@@ -1062,6 +1171,10 @@ class QBOnlineAdapter(QuickBooksAdapter):
     async def get_product_items(self) -> list[dict]:
         raw = await self._query_all("Item", record_limit=20000)
         return [self._product(i) for i in raw if i.get("Type") in ("Inventory", "NonInventory")]
+
+    async def get_order_catalog(self) -> list[dict]:
+        """Products for matching orders."""
+        return await self.get_product_items()
 
     async def create_product_item(self, values: dict, *, idempotency_key: str) -> dict:
         """Create a product set up like the company's existing ones.
@@ -1107,6 +1220,45 @@ class QBOnlineAdapter(QuickBooksAdapter):
     # ------------------------------------------------------------------
     # Write-back methods
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _estimate(raw: dict) -> dict:
+        """What QuickBooks holds: number, customer, lines and total before tax."""
+        tax = optional_decimal_field((raw.get("TxnTaxDetail") or {}).get("TotalTax"), "QBO Estimate TotalTax") or Decimal("0")
+        lines = []
+        for line in raw.get("Line") or []:
+            detail = line.get("SalesItemLineDetail") or {}
+            if line.get("DetailType") == "SalesItemLineDetail" and detail.get("ItemRef"):
+                lines.append((str(detail["ItemRef"]["value"]), decimal_field(detail.get("Qty"), "QBO Estimate Qty"),
+                              decimal_field(line.get("Amount"), "QBO Estimate Amount")))
+        return {"id": str(raw["Id"]), "number": str(raw.get("DocNumber") or ""), "customer_id": str(raw["CustomerRef"]["value"]),
+                "lines": lines, "total": decimal_field(raw.get("TotalAmt"), "QBO Estimate TotalAmt") - tax}
+
+    async def create_estimate(self, values: dict, *, request_id: str) -> dict:
+        """An estimate only: no bill to the customer and no stock change.
+
+        ``request_id`` makes QuickBooks return the first result on a repeat.
+        """
+        if not str(values["customer_id"]).isdigit() or any(not str(x["item_id"]).isdigit() for x in values["lines"]):
+            raise ValueError("QBO ids must be numeric")
+        payload: dict = {
+            "CustomerRef": {"value": values["customer_id"]}, "TxnDate": values["date"], "TxnStatus": "Pending",
+            "PrivateNote": values["private_note"][:4000],
+            "Line": [{"DetailType": "SalesItemLineDetail", "Amount": float(x["amount"]),
+                      "SalesItemLineDetail": {"ItemRef": {"value": x["item_id"]}, "Qty": float(x["qty"]), "UnitPrice": float(x["price"])}}
+                     for x in values["lines"]]}
+        if values.get("customer_note"):
+            payload["CustomerMemo"] = {"value": values["customer_note"][:1000]}
+        data = await self._post("estimate", payload, request_id=request_id)
+        return self._estimate(data["Estimate"])
+
+    async def find_estimate(self, marker: str, since: date) -> Optional[dict]:
+        """The estimate an earlier, interrupted try may have left behind."""
+        # Always a fresh read: a repeated estimate must not be missed.
+        for raw in await self._read_pages("Estimate", f"TxnDate >= '{since.isoformat()}'", record_limit=20000):
+            if marker in str(raw.get("PrivateNote") or ""):
+                return self._estimate(raw)
+        return None
 
     async def create_purchase_order(
         self,

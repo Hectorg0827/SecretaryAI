@@ -7,12 +7,13 @@ import {
   type Payout, type QueueOrder, type ReturnsAnalytics, type SalesResponse, type ScorecardResponse,
 } from '../lib/salesOps';
 
-type TabId = 'scorecards' | 'contests' | 'orders' | 'delivery' | 'service' | 'accounts';
+type TabId = 'entry' | 'scorecards' | 'contests' | 'orders' | 'delivery' | 'service' | 'accounts';
 
 // desk = needs view_orders (order desk); sales = needs view_own_accounts.
-const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean }[] = [
+const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean; entry?: boolean }[] = [
   { id: 'scorecards', label: 'Scorecards & Reports', sales: true },
   { id: 'contests', label: 'Contests', sales: true },
+  { id: 'entry', label: 'Order Entry', entry: true },
   { id: 'orders', label: 'Order Queue' },
   { id: 'delivery', label: 'Delivery Planning', desk: true },
   { id: 'service', label: 'Customer Service' },
@@ -26,6 +27,7 @@ const daysAgo = (n: number) => {
   d.setDate(d.getDate() - n);
   return localIsoDate(d);
 };
+import { OrderEntry } from './sales/OrderEntry';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { localIsoDate } from '../lib/localDate';
@@ -381,7 +383,7 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
   const add = (e: FormEvent) => {
     e.preventDefault();
     run(salesOps.addOrder({
-      source: desk ? 'phone' : 'rep', source_ref: `ui-${Date.now()}`, account_ref: form.account_ref,
+      source: 'phone', source_ref: `ui-${Date.now()}`, account_ref: form.account_ref,
       ship_state: form.ship_state.toUpperCase(),
       lines: [{ sku: form.sku, qty: form.qty, unit_price: form.unit_price || null }],
       ...(form.channel ? { channel: form.channel } : {}),
@@ -393,10 +395,9 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
       <div className="flex flex-wrap gap-2 text-xs">
         {Object.entries(counts).map(([s, n]) => <span key={s} className="rounded-full bg-slate-100 px-2 py-0.5">{s}: {n}</span>)}
       </div>
-      <Panel title={desk ? 'Add a phone or manual order' : 'Add an order for one of your accounts'} actions={desk ? (<>
-        <button className={btnLight} onClick={() => run(salesOps.importEmail())}>Import from email</button>
+      {desk && (<Panel title="Add a phone or manual order" actions={(
         <button className={btnLight} onClick={() => run(salesOps.importShopify())}>Import from Shopify</button>
-      </>) : undefined}>
+      )}>
         <form onSubmit={add} className="flex flex-wrap gap-2 text-sm">
           <input aria-label="Account" placeholder="Account id" className={input} value={form.account_ref} onChange={(e) => setForm({ ...form, account_ref: e.target.value })} />
           <input aria-label="Ship state" placeholder="State" maxLength={2} className={`${input} w-16`} value={form.ship_state} onChange={(e) => setForm({ ...form, ship_state: e.target.value })} />
@@ -406,7 +407,7 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
           <ChannelSelect label={t('salesChannel.choose')} value={form.channel} onChange={(c) => setForm({ ...form, channel: c ?? '' })} />
           <button className={btn} type="submit">Add</button>
         </form>
-      </Panel>
+      </Panel>)}
       <Panel title={t('salesChannel.title')}>
         <ChannelBreakdown summary={summary} failed={summaryFailed} />
       </Panel>
@@ -435,7 +436,10 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
                   </span>
                 )}
               </div>
-              {o.status === 'needs_review' && (<>
+              {o.status === 'needs_review' && o.match_result && (
+                <p className="mt-1 text-xs text-amber-800">{desk ? 'Waiting in Order Entry. Review it there.' : 'Order entry is reviewing it.'}</p>
+              )}
+              {o.status === 'needs_review' && !o.match_result && (<>
                 <p className="mt-1 text-xs text-amber-800">Read from {o.source}: confirm the account, items and quantities before checking. {o.intake_warnings.join(' ')}</p>
                 {desk && <ConfirmOrderForm order={o} onSubmit={(body) => run(salesOps.confirmOrder(o.id, body))} />}
               </>)}
@@ -634,7 +638,8 @@ export function SalesDesk() {
   const { role, hasPermission } = useAuth();
   const desk = hasPermission('view_orders');
   const sales = hasPermission('view_own_accounts');
-  const tabs = ALL_TABS.filter((t) => (!t.desk || desk) && (!t.sales || sales));
+  const enters = hasPermission('enter_orders');
+  const tabs = ALL_TABS.filter((t) => (!t.desk || desk) && (!t.sales || sales) && (!t.entry || enters || role === 'sales_rep'));
   const [active, setActive] = useState<TabId>(tabs[0]?.id ?? 'orders');
   return (
     <div className="flex h-full flex-col bg-slate-50">
@@ -647,7 +652,7 @@ export function SalesDesk() {
           {tabs.map((t) => (
             <button key={t.id} role="tab" aria-selected={active === t.id} onClick={() => setActive(t.id)}
               className={`rounded-lg px-3 py-1.5 text-sm ${active === t.id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-              {t.label}
+              {t.id === 'entry' && !enters ? 'Send an order' : t.label}
             </button>
           ))}
         </div>
@@ -655,6 +660,7 @@ export function SalesDesk() {
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         {active === 'scorecards' && sales && <ScorecardsTab />}
         {active === 'contests' && sales && <ContestsTab canManage={hasPermission('approve_actions')} />}
+        {active === 'entry' && <OrderEntry />}
         {active === 'orders' && <OrdersTab desk={desk} canApprove={hasPermission('approve_actions')} />}
         {active === 'delivery' && desk && <DeliveryTab />}
         {active === 'service' && <ServiceTab desk={desk} />}

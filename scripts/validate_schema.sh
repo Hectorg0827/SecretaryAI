@@ -219,6 +219,10 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222170000_sales_orde
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222170000_sales_order_channel.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_sales_order_channel.sql
 echo '✓ Order channel is nullable, CHECK-limited, additive and still tenant-isolated.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230100000_order_entry.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230100000_order_entry.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_order_entry.sql
+echo '✓ Order entry starts off, needs a QuickBooks number to say entered, and is server-only.'
 
 echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql

@@ -339,7 +339,8 @@ def summarize_veteran_cross_department(diagnostics: Mapping[str, Any]) -> str:
         if isinstance(b365, Decimal) and isinstance(b90, Decimal):
             tiers = exec_sales.get("tier_counts_365d") or {}
             lines.append(
-                f"  Executive run-rate (QuickBooks invoice headers, NOT recognized revenue): "
+                f"  Executive run-rate for the last 90 and 365 days (invoices only: credits are NOT subtracted, and it "
+                f"is NOT a calendar month, quarter or year; NOT recognized revenue): "
                 f"90d=${_fmt_money(b90)} ({exec_sales.get('invoice_count_90d', 0)} invoices); "
                 f"365d=${_fmt_money(b365)} ({exec_sales.get('invoice_count_365d', 0)} invoices). "
                 f"365d account tiers: Tier A (>=$50k)={tiers.get('tier_a_50k_plus', 0)}, "
@@ -668,6 +669,7 @@ class VeteranToolRuntime:
         self._invoices_365_cache: Optional[list] = None
         self._inventory_cache: Optional[list] = None
         self._drafts_saved = 0
+        self._sales_reader: Any = None
 
     @property
     def role(self) -> str:
@@ -724,6 +726,9 @@ class VeteranToolRuntime:
         from app.ai import brand_portfolio_tools
 
         allowed.extend(brand_portfolio_tools.authorized(role, self.adapter, self.db))
+        from app.ai import sales_lookup_tools
+
+        allowed.extend(sales_lookup_tools.authorized(role, self.adapter, self.db))
         from app.ai import bill_back_tools
 
         allowed.extend(bill_back_tools.authorized(role, self.db))
@@ -744,11 +749,13 @@ class VeteranToolRuntime:
         from app.ai.email_tools import TOOL_SCHEMAS as email_schemas
         from app.ai.finance_tools import FINANCE_TOOL_SCHEMAS
         from app.ai.pricing_tools import PRICING_TOOL_SCHEMAS
+        from app.ai.sales_lookup_tools import TOOL_SCHEMAS as sales_lookup_schemas
         from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
 
         schemas = {
             **_ALL_TOOL_SCHEMAS, **FINANCE_TOOL_SCHEMAS, **PRICING_TOOL_SCHEMAS, **brand_schemas,
             **_LEADERSHIP_SCHEMAS, **bill_back_schemas, **draft_schemas, **email_schemas,
+            **sales_lookup_schemas,
         }
         return [schemas[name] for name in self.authorized_tool_names()]
 
@@ -801,7 +808,15 @@ class VeteranToolRuntime:
             return email_tools.read_actions(params, self.user, self.db)
         if tool_name == email_tools.READ:
             return await email_tools.execute(params, adapter=self.adapter)
+        from app.ai import sales_lookup_tools
+
         try:
+            if tool_name in sales_lookup_tools.TOOL_SCHEMAS:
+                if self._sales_reader is None:
+                    self._sales_reader = sales_lookup_tools.SalesReader(
+                        self.adapter, self.db, str(self.user["company_id"]))
+                return await sales_lookup_tools.run(tool_name, params, user=self.user, adapter=self.adapter,
+                                                    db=self.db, reader=self._sales_reader)
             if tool_name == "inspect_account_deep_dive":
                 return await self._tool_account_deep_dive(str(params.get("account_query") or "overview"))
             if tool_name == "inspect_ar_aging_and_collections":

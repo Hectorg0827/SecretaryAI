@@ -17,6 +17,8 @@ tab) with fixes found in review.
 - Fixed: managers were locked out; dates used New York for every company;
   retrying a failed save recorded a visit twice; an unreadable invoice crashed
   the page; Nearby sent an exact location; errors gave no reason.
+- Look: Overview with tiles and charts (`fieldCharts.tsx`), shared buttons and
+  badges (`fieldUi.tsx`), money owed grouped once per invoice by days late.
 - PASS: backend suite, web suite, type check, lint, build, every database file
   on a disposable PostgreSQL 16, Chromium pictures with made-up data.
 - NOT RUN: real QuickBooks data, the live New York license service, real rep

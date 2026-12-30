@@ -5,6 +5,9 @@ Orchestrates intent classification → data summarization → Claude API call �
 Industry module is loaded per company — the AI automatically speaks the right language,
 uses the right terminology, and understands the right compliance context for each industry.
 """
+import asyncio
+import logging
+import time
 from typing import Any, AsyncGenerator, Optional
 
 from app.config import get_settings
@@ -18,6 +21,7 @@ from app.ai.system_prompts import (
 )
 from app.ai.veteran_intelligence import get_active_tool_runtime
 
+log = logging.getLogger(__name__)
 settings = get_settings()
 _client = Switchboard(reuse_connection=True)
 
@@ -58,6 +62,31 @@ def _wrap_untrusted_tool_result(tool_name: str, result_text: str) -> str:
         f"{safe_body}\n"
         "<<<END_UNTRUSTED_CONTEXT>>>"
     )
+
+
+def _changes_something(name: str) -> bool:
+    from app.ai import draft_tools
+
+    return name in draft_tools.TOOL_SCHEMAS or not name.startswith(_READ_ONLY_PREFIXES)
+
+
+_READ_ONLY_PREFIXES = ("inspect_", "look_up_", "find_", "check_", "review_", "business_health_", "read_",
+                       "evaluate_", "build_state_", "run_what_if_")
+
+
+async def _run_tools(runtime: Any, blocks: list[Any]) -> list[str]:
+    """Results in the order asked. Lookups run side by side; anything that may save runs one at a time."""
+    names = [str(getattr(block, "name", "")) for block in blocks]
+
+    async def run(name: str, block: Any) -> str:
+        began = time.monotonic()
+        result = await runtime.execute(name, getattr(block, "input", None) or {})
+        log.info("Lola lookup %s took %.1fs", name[:60], time.monotonic() - began)
+        return result
+
+    if any(_changes_something(name) for name in names):
+        return [await run(name, block) for name, block in zip(names, blocks)]
+    return list(await asyncio.gather(*(run(name, block) for name, block in zip(names, blocks))))
 
 
 def _get_module(company_config: Optional[dict] = None):
@@ -169,11 +198,7 @@ async def chat(
             break
 
         tool_results = []
-        for block in tool_blocks:
-            raw_result = await active_runtime.execute(
-                str(getattr(block, "name", "")),
-                getattr(block, "input", None) or {},
-            )
+        for block, raw_result in zip(tool_blocks, await _run_tools(active_runtime, tool_blocks)):
             tool_results.append(
                 {
                     "type": "tool_result",
@@ -270,11 +295,7 @@ async def stream_chat(
             break
 
         tool_results = []
-        for block in tool_blocks:
-            raw_result = await active_runtime.execute(
-                str(getattr(block, "name", "")),
-                getattr(block, "input", None) or {},
-            )
+        for block, raw_result in zip(tool_blocks, await _run_tools(active_runtime, tool_blocks)):
             tool_results.append(
                 {
                     "type": "tool_result",

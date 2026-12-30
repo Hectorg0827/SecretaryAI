@@ -13,6 +13,7 @@ from decimal import Decimal
 from typing import Any, Mapping
 
 from app.intelligence import business_lookup as lookup
+from app.intelligence import invoice_checks
 from app.intelligence.net_sales import detailed_sales
 from app.intelligence.sales_ops.common import as_date, clean, dec
 from app.intelligence.sales_ops.facts import SalesLine, account_index, build_sales_lines
@@ -21,8 +22,10 @@ log = logging.getLogger(__name__)
 
 ROLES = frozenset({"owner", "manager"})
 MAX_DAYS = 731
-SALES, CUSTOMERS, LOW_MARGIN, ORDERS = (
-    "look_up_sales", "find_customer_order_changes", "find_low_margin_sales", "check_open_supplier_orders")
+SALES, CUSTOMERS, LOW_MARGIN, ORDERS, INVOICES = (
+    "look_up_sales", "find_customer_order_changes", "find_low_margin_sales", "check_open_supplier_orders",
+    "check_invoices")
+HISTORY_DAYS = 180                    # sales before the period, to know what is usual for a customer
 
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
 
@@ -90,6 +93,24 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
+TOOL_SCHEMAS[INVOICES] = {
+    "name": INVOICES,
+    "description": (
+        "Read-only check of individual QuickBooks invoices. no_sales_rep: invoices without a sales rep. "
+        "possible_duplicates: the same invoice entered twice. paid_short: customers who pay a little less than "
+        "billed. below_list_price: prices under the list that other customers were not getting (unapproved "
+        "discounts, customers still billed an old price). unusual_quantity: likely typing mistakes. Use it for "
+        "any question about wrong, duplicate, short paid, underpriced or rep-less invoices, and for whether "
+        "everyone got a price increase. It does not check whether a customer paid the same invoice twice. Present findings as things to check, not proven mistakes."
+    ),
+    "input_schema": {"type": "object", "properties": {
+        "checks": {"type": "array", "items": {"type": "string", "enum": list(invoice_checks.CHECKS)},
+                   "description": "Leave out to run all of them."},
+        "start_date": {**_DATE, "description": "Default: 120 days ago."},
+        "end_date": {**_DATE, "description": "Default: today."},
+    }},
+}
+
 
 class BadRequest(ValueError):
     """What to tell the model when the request itself cannot be answered."""
@@ -123,6 +144,7 @@ class SalesReader:
         self.adapter, self.db, self.company_id = adapter, db, company_id
         self._periods: dict[tuple[date, date], tuple[list[SalesLine], dict[str, str]]] = {}
         self._reference: tuple | None = None
+        self._invoices: dict[tuple[date, date], list[Any]] = {}
 
     async def _load_reference(self) -> tuple:
         if self._reference is None:
@@ -148,12 +170,21 @@ class SalesReader:
         if (start, end) not in self._periods:
             items, states, accounts, reps, brands = await self._load_reference()
             invoices, receipts, credits = await self.adapter.get_detailed_sales_between(start, end)
+            self._invoices[(start, end)] = invoices
             lines, _quality = build_sales_lines(
                 invoices=detailed_sales(invoices, receipts, credits, period_start=start),
                 accounts=accounts, items=items, brand_overrides=brands, rep_names=reps, customer_states=states,
                 unit_costs={k: v["unit_cost"] for k, v in items.items() if v.get("unit_cost")})
             self._periods[(start, end)] = (lines, {str(i.qb_id): i.number for i in invoices if i.number})
         return self._periods[(start, end)]
+
+    async def invoices(self, start: date, end: date) -> list[Any]:
+        await self.lines(start, end)
+        return self._invoices[(start, end)]
+
+    async def prices(self) -> dict[str, Decimal]:
+        """Item id -> today's list price, where QuickBooks has one."""
+        return {k: v["unit_price"] for k, v in (await self._load_reference())[0].items() if v.get("unit_price")}
 
     async def codes(self) -> dict[str, str]:
         return {k: v.get("sku") or k for k, v in (await self._load_reference())[0].items()}
@@ -260,6 +291,19 @@ async def run(tool: str, params: Mapping[str, Any], *, user: dict, adapter: Any,
             lines, numbers = await reader.lines(start, end)
             result = {"period": [start.isoformat(), end.isoformat()], "max_margin_pct": str(margin),
                       **lookup.low_margin_sales(lines, margin_pct=margin, numbers=numbers)}
+        elif tool == INVOICES:
+            start, end = _period(params, "", today) or (today - timedelta(days=119), today)
+            asked = params.get("checks")
+            checks = [c for c in asked if c in invoice_checks.CHECKS] if isinstance(asked, list) else []
+            if asked and not checks:
+                raise BadRequest(f"checks must be from: {', '.join(invoice_checks.CHECKS)}.")
+            checks = checks or list(invoice_checks.CHECKS)
+            # Only the price and quantity rules need to know what was usual before the period.
+            since = start - timedelta(days=HISTORY_DAYS) if {"below_list_price", "unusual_quantity"} & set(checks) else start
+            lines, numbers = await reader.lines(since, end)
+            result = {"period": [start.isoformat(), end.isoformat()], **invoice_checks.check_invoices(
+                await reader.invoices(since, end), lines, start, end, today=today, checks=checks,
+                prices=await reader.prices(), numbers=numbers)}
         else:
             orders = await adapter.get_open_purchase_orders_read_only()
             dates = [d for o in orders if (d := as_date(o.get("order_date")))]

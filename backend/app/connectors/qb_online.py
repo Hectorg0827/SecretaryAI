@@ -1032,6 +1032,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 "brand": item_brand_hint(item),
                 # Zero usually means "never entered" in QBO; treat it as unknown.
                 "unit_cost": cost if cost else None,
+                "unit_price": optional_decimal_field(item.get("UnitPrice"), "QBO Item UnitPrice") or None,
             }
         return result
 

@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional
 
+from app.bill_backs import requests
 from app.communications.triage import classify_by_rules, normalize_provider_message
 from app.intelligence.sales_ops.common import clean
 from app.intelligence.sales_ops.order_match import Catalog, build_match, code, parse_short_order
@@ -147,8 +148,22 @@ async def _emails(db, company_id: str, adapter: Any, since: datetime, customers:
     except Exception:
         rules = []
     known = {str(c.get("email") or "").lower() for c in customers} - {""}
-    new = 0
+    new = bill_backs = lost = 0
+    try:
+        read_bill_backs = requests.read_settings(db, company_id)["read_email"]
+    except Exception:
+        log.warning("Bill back settings unavailable")
+        read_bill_backs = False
     for message in messages:
+        if read_bill_backs:
+            try:
+                if await requests.take(db, company_id, message, _ref(message.id, 0), ask, set(team)):
+                    bill_backs += 1
+                    continue
+            except Exception as exc:
+                log.warning("One bill back email could not be kept (%s)", type(exc).__name__)
+                lost += 1
+                continue
         if not _might_be_order(message, provider, rules, known, team):
             continue
         if store.rows(db.table("order_queue").select("id").eq("company_id", company_id).eq("source", "email")
@@ -179,7 +194,10 @@ async def _emails(db, company_id: str, adapter: Any, since: datetime, customers:
         if records:
             new += len(store.rows(db.table("order_queue").upsert(
                 records, on_conflict="company_id,source,source_ref", ignore_duplicates=True).execute()))
-    return {"email": "read", "read": len(messages), "new": new}
+    if lost:
+        # Start from the same point next time; what was already kept is skipped.
+        raise RuntimeError(f"{lost} bill back email(s) not kept")
+    return {"email": "read", "read": len(messages), "new": new, "bill_backs": bill_backs}
 
 
 def _repeat_warning(order: Mapping[str, Any], others: list[dict]) -> Optional[str]:
@@ -277,6 +295,12 @@ async def collect(db, company_id: str, adapter: Any, *, now: Optional[datetime] 
             matched += 1
             ready += bool((saved.get("match_result") or {}).get("ready"))
     result.update(matched=matched, ready=ready)
+    try:
+        if requests.read_settings(db, company_id)["read_email"]:
+            await requests.match_waiting(db, company_id, adapter)
+    except Exception as exc:
+        log.warning("Bill back requests not matched (%s)", type(exc).__name__)
+        errors.append("Bill back requests could not be matched yet")
     values: dict[str, Any] = {"last_result": {**result, "at": now.isoformat()}, "last_error": "; ".join(dict.fromkeys(errors))[:300]}
     if mail_ok:
         values["last_collected_at"] = now.isoformat()

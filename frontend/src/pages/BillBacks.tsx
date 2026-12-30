@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'reac
 import clsx from 'clsx';
 import { billBacks, errorText, money, type Claim, type ClaimStatus, type Ready } from '../lib/billBacks';
 import { ClaimDetail } from './billbacks/ClaimDetail';
+import { RequestsTab } from './billbacks/RequestsTab';
 import { SuppliersTab } from './billbacks/SuppliersTab';
 import { btn, btnLight, cell, Field, Grid, input, Notice, Panel, row, Tag } from './pricing/ui';
 
@@ -89,18 +90,20 @@ function Claims({ onSuppliers }: { onSuppliers: () => void }) {
 }
 
 export function BillBacks() {
-  const [tab, setTab] = useState<'claims' | 'suppliers'>('claims');
+  const [tab, setTab] = useState<'claims' | 'requests' | 'suppliers'>('claims');
   return (
     <div className="h-full overflow-auto bg-slate-50">
       <div className="mx-auto max-w-7xl space-y-4 p-4 sm:p-6">
         <div><h1 className="text-xl font-bold text-slate-900">Bill Backs</h1>
           <p className="text-sm text-slate-600">What each supplier owes you for its promotions, from the cases you sold to the credit or check you received.</p></div>
         <div role="tablist" aria-label="Bill Backs" className="flex gap-1">
-          {([['claims', 'Bill backs'], ['suppliers', 'Suppliers']] as const).map(([id, label]) => (
+          {([['claims', 'Bill backs'], ['requests', 'New requests'], ['suppliers', 'Suppliers']] as const).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={clsx('rounded-lg px-4 py-2 text-sm font-medium', tab === id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100')}>{label}</button>
           ))}
         </div>
-        {tab === 'claims' ? <Claims onSuppliers={() => setTab('suppliers')} /> : <SuppliersTab />}
+        {tab === 'claims' && <Claims onSuppliers={() => setTab('suppliers')} />}
+        {tab === 'requests' && <RequestsTab />}
+        {tab === 'suppliers' && <SuppliersTab />}
       </div>
     </div>
   );

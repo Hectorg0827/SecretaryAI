@@ -77,6 +77,11 @@ class _Query:
                 item.setdefault("id", str(uuid.uuid4()))
                 if self.table == "order_queue":     # the database's own defaults
                     item = {"entry_state": "none", "check_back": "none", "match_choices": {}, "po_number": "", **item}
+                if self.table == "bill_back_requests":
+                    item = {"choices": {}, "status": "review", "sender_email": "", "sender_name": "", "thread_id": "", "raw_excerpt": "", "warnings": [], **item}
+                if self.table == "bill_back_claims":
+                    item = {"status": "draft", "received_amount": "0", "approved_amount": None, "sent_on": None, "qb_state": "none", "qb_files": {},
+                            "reminders": 0, "status_note": "", **item}
                 item.setdefault("created_at", "2026-12-01T00:00:00Z")
                 rows.append(item)
                 written.append(copy.deepcopy(item))

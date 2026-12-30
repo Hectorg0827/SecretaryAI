@@ -70,6 +70,8 @@ def _dollars(value: Decimal) -> str:
 
 
 def terms_text(terms: dict) -> str:
+    if terms["pays_basis"] == "as_submitted":
+        return "the amounts listed on each line"
     rate = format(dec(terms["pays_rate"]).normalize(), "f")
     if terms["pays_basis"] == "per_case":
         return f"{_dollars(dec(terms['pays_rate']))} per case"
@@ -120,11 +122,12 @@ def letter(claim: dict, company: str) -> str:
     accounts = len({l["account"] for l in claim["evidence"]})
     pay = "a credit to our account" if claim["settlement_method"] == "credit" else "a check"
     cases = f"{dec(claim['cases']).normalize():,f}"
+    sold = f"Cases sold: {cases} across {accounts} accounts" if dec(claim["cases"]) > 0 else f"Lines: {len(claim['evidence'])}"
     proof = [PROOF[p].lower() for p in claim["terms"].get("proof_required") or [] if p in PROOF]
     return "\n".join([
         f"Bill back {claim['claim_number']}: {claim['title']}", "",
         f"Period: {claim['period_start']} to {claim['period_end']}",
-        f"Cases sold: {cases} across {accounts} accounts",
+        sold,
         f"Agreed terms: {terms_text(claim['terms'])}",
         f"Amount due: {show(claim['claimed_amount'])}", "",
         f"Please settle this by {pay} and put {claim['claim_number']} on it so we can match it.",

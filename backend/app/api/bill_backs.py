@@ -1,7 +1,8 @@
 """Supplier arrangements and bill backs.
 
-Nothing is sent to a supplier and nothing is written to QuickBooks here: the
-person sends the claim, and confirms each credit or check that Lola finds.
+Nothing here writes to QuickBooks: a person confirms each credit or check that
+Lola finds. Bill backs that come by email, and sending one through QuickBooks,
+are in bill_back_requests.py.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.api import bill_back_requests
 from app.api._desk_access import desk_user
 from app.api.deps import get_adapter, get_db
 from app.bill_backs import core, service
@@ -22,6 +24,7 @@ from app.intelligence.pricing.sources import PricingSourceUnavailable
 
 log = logging.getLogger(__name__)
 router = APIRouter()
+router.include_router(bill_back_requests.router)
 
 EDITORS = frozenset({"owner", "manager", "pricing_billbacks"})
 SETTLERS = EDITORS | {"finance_controller", "ap_specialist"}
@@ -138,7 +141,8 @@ def _money(value) -> Optional[str]:
 
 def _public(claim: dict, on: date) -> dict:
     keep = ("id", "claim_number", "supplier_ref", "promotion_id", "title", "period_start", "period_end", "settlement_method",
-            "status", "claim_by", "sent_on", "expected_by", "status_note", "created_at")
+            "status", "claim_by", "sent_on", "expected_by", "status_note", "created_at", "qb_state", "qb_note", "qb_invoice_number", "qb_sent_to",
+            "reminded_at", "reminders")
     remaining = core.dec(claim["claimed_amount"]) - core.dec(claim["received_amount"])
     late = claim["status"] in core.OPEN and claim.get("expected_by") and core.day(claim["expected_by"]) < on
     return {**{k: claim.get(k) for k in keep}, "cases": str(core.dec(claim["cases"]).normalize().__format__("f")),
@@ -305,17 +309,35 @@ def read_claim(claim_id: UUID, user: dict = Depends(viewer), db=Depends(get_db))
     except Exception:
         company = ""
     arrangement = _guard(lambda: service.arrangements(db, company_id)).get(core.key(claim["supplier_ref"])) or {}
-    return {**_public(claim, service.today()), "evidence": claim["evidence"], "letter": core.letter(claim, company),
+    try:
+        from app.bill_backs import requests, send
+        sending, _ = send.allowed(db, company_id, requests.read_settings(db, company_id))
+    except Exception:
+        sending = False
+    return {**_public(claim, service.today()), "can_send": sending, "evidence": claim["evidence"], "letter": core.letter(claim, company),
             "contact_name": arrangement.get("contact_name"), "contact_email": arrangement.get("contact_email"),
             "payments": [{"method": p["method"], "amount": _money(p["amount"]), "reference": p["reference"], "received_on": p["received_on"]} for p in paid]}
 
 
 async def _received(adapter, claim: dict) -> list[dict]:
     try:
-        return await adapter.get_supplier_money_received(core.day(claim["sent_on"]) - timedelta(days=7))
+        paid = await _paid_on_invoice(adapter, claim)
+        return paid + await adapter.get_supplier_money_received(core.day(claim["sent_on"]) - timedelta(days=7))
     except Exception:
         log.warning("Supplier payments unavailable")
         raise HTTPException(status_code=503, detail="QuickBooks could not be read. You can record the payment yourself") from None
+
+
+async def _paid_on_invoice(adapter, claim: dict) -> list[dict]:
+    """What QuickBooks already shows as paid on this bill back's own invoice."""
+    if not claim.get("qb_invoice_id"):
+        return []
+    invoice = await adapter.supplier_invoices().read_bill_back_invoice(claim["qb_invoice_id"])
+    paid = invoice["total"] - invoice["balance"]
+    if paid <= 0:
+        return []
+    return [{"kind": claim["settlement_method"], "id": f"invoice-{invoice['id']}", "date": service.today().isoformat(), "supplier": claim["supplier_ref"],
+             "reference": f"Invoice {invoice['number']}, {core.show(paid)} paid", "memo": claim["claim_number"], "amount": str(paid)}]
 
 
 @router.get("/claims/{claim_id}/payments")

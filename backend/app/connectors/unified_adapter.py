@@ -558,6 +558,18 @@ class UnifiedDataAdapter:
     async def find_estimate(self, marker: str, since: date) -> Optional[dict]:
         return await self._finance_read("find_estimate", marker, since)
 
+    async def get_suppliers(self) -> list[dict]:
+        """Active suppliers with id, name and email."""
+        return await self._finance_read("get_suppliers")
+
+    async def get_item_suppliers(self) -> dict[str, list[str]]:
+        """Product id -> the suppliers that sell it to us."""
+        return await self._finance_read("get_item_suppliers")
+
+    def supplier_invoices(self):
+        """The QuickBooks Online connection for bill back invoices; None elsewhere."""
+        return self._qb if isinstance(self._qb, QBOnlineAdapter) else None
+
     async def get_order_catalog(self) -> list[dict]:
         """Products with name, item number and price, for matching orders."""
         return await self._finance_read("get_order_catalog")

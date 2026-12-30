@@ -16,10 +16,11 @@ export interface Claim {
   id: string; claim_number: string; supplier_ref: string; title: string; period_start: string; period_end: string; settlement_method: Method; status: ClaimStatus;
   claim_by: string | null; sent_on: string | null; expected_by: string | null; status_note: string; cases: string; terms: string; proof_required: Proof[];
   claimed_amount: string; approved_amount: string | null; received_amount: string; remaining: string; days_late: number;
+  qb_state?: 'none' | 'sending' | 'sent' | 'failed'; qb_note?: string; qb_invoice_number?: string | null; qb_sent_to?: string | null; reminded_at?: string | null; reminders?: number;
 }
-export interface EvidenceLine { invoice: string; date: string; account: string; product: string; cases: string; net_sales: string }
+export interface EvidenceLine { invoice: string; date: string; account: string; product: string; cases: string; net_sales: string; amount?: string }
 export interface FullClaim extends Claim {
-  evidence: EvidenceLine[]; letter: string; contact_name: string | null; contact_email: string | null;
+  can_send?: boolean; evidence: EvidenceLine[]; letter: string; contact_name: string | null; contact_email: string | null;
   payments: { method: Method; amount: string; reference: string; received_on: string }[];
 }
 export interface Ready {
@@ -28,6 +29,45 @@ export interface Ready {
 }
 export interface Match { kind: Method; id: string; date: string | null; reference: string; amount: string; why: string; strong: boolean }
 export interface PastedSuppliers { rows: ({ supplier_ref: string } & Arrangement)[]; problems: { row: number; reason: string }[]; saved?: number }
+
+// ── Requests that came in ──
+export type DocumentKind = 'request' | Proof | 'other';
+export interface RequestLine {
+  n: number; text: string; removed?: boolean; status: 'matched' | 'assumed' | 'unclear'; note: string; supplier: string; candidates: string[]; product: string;
+  cases: string; amount: string | null; account: string; invoice: string; date: string; issues: string[];
+}
+export interface RequestGroup { supplier: string; amount: string; lines: number; missing: string[]; waived: string[]; questions: string[]; method: Method | null; send_to: string; ready: boolean }
+export interface BillBackRequest {
+  id: string; code: string; source: 'email' | 'typed'; sender_name: string; sender_email: string; subject: string; raw_excerpt: string; warnings: string[]; status: 'review' | 'waiting';
+  documents_asked_at: string | null; created_at: string; documents: { id: string; file_name: string; kind: DocumentKind; size_bytes: number }[];
+  claims: { id: string; claim_number: string; supplier: string; qb_state: string; status: ClaimStatus; note: string; invoice: string | null }[];
+  asked: { incomplete?: boolean; repeat?: string }; result: { lines: RequestLine[]; problems: string[]; groups: RequestGroup[]; start: string; end: string; total: string; program: string } | null;
+}
+export interface RequestSettings { read_email: boolean; send_on: boolean; qb_account_id: string | null; qb_account_name?: string | null }
+export interface RequestsData {
+  requests: BillBackRequest[]; settings: RequestSettings; sending: { on: boolean; why: string }; gathering: { collect_on: boolean; collect_times: string[] }; can_edit_settings: boolean;
+}
+export interface RequestReview {
+  program?: string; start?: string; end?: string; total_ok?: boolean; complete_ok?: boolean; not_repeat?: boolean; lines?: Record<string, { supplier?: string; amount?: string; ok?: boolean; remove?: boolean }>;
+  documents_ok?: string; method?: Method; method_for?: string; add?: { product: string; amount: string; cases: string; account: string };
+}
+export interface SendResult { claim_id: string; claim_number: string; sent: boolean; invoice?: string; to?: string; note: string }
+
+export const billBackRequests = {
+  list: () => api.get<RequestsData>(`${base}/requests`),
+  accounts: () => api.get<{ accounts: { id: string; name: string }[] }>(`${base}/requests/accounts`),
+  suppliers: () => api.get<{ suppliers: string[] }>(`${base}/requests/suppliers`),
+  saveSettings: (body: RequestSettings) => api.put(`${base}/requests/settings`, { read_email: body.read_email, send_on: body.send_on, qb_account_id: body.qb_account_id || null }),
+  type: (text: string, source_ref: string) => api.post<BillBackRequest>(`${base}/requests`, { text, source_ref }),
+  review: (id: string, body: RequestReview) => api.post<BillBackRequest>(`${base}/requests/${id}/review`, body),
+  addFile: (id: string, file: File, kind: DocumentKind) => { const form = new FormData(); form.append('file', file); form.append('kind', kind); return api.upload<BillBackRequest>(`${base}/requests/${id}/files`, form); },
+  setKind: (id: string, document: string, kind: DocumentKind) => api.put<BillBackRequest>(`${base}/requests/${id}/files/${document}`, { kind }),
+  openFile: (id: string, document: string) => api.download(`${base}/requests/${id}/files/${document}`),
+  ask: (id: string, supplier: string, to: string) => api.post<BillBackRequest>(`${base}/requests/${id}/ask-documents`, { supplier, ...(to ? { to } : {}) }),
+  approve: (id: string, supplier: string, total: string, send_to: string | null) => api.post<SendResult>(`${base}/requests/${id}/approve`, { supplier, total, send_to }),
+  cancel: (id: string) => api.post(`${base}/requests/${id}/cancel`, {}),
+  gather: () => api.post(`/api/sales-ops/order-entry/collect`, {}),
+};
 
 export const billBacks = {
   list: () => api.get<{ claims: Claim[]; owed: string; late: number; unclaimed: number; can_edit: boolean; can_settle: boolean }>(base),
@@ -44,6 +84,8 @@ export const billBacks = {
     api.post(`${base}/claims/${id}/reply`, { answer, note, ...(answer === 'approved' && approved_amount ? { approved_amount } : {}) }),
   pay: (id: string, body: { method: Method; amount: string; reference: string; received_on: string; final: boolean; quickbooks_id?: string }) =>
     api.post<{ status: ClaimStatus }>(`${base}/claims/${id}/payment`, body),
+  send: (id: string, total: string, send_to: string) => api.post<SendResult>(`${base}/claims/${id}/send`, { total, send_to }),
+  remind: (id: string) => api.post(`${base}/claims/${id}/reminder`, {}),
   close: (id: string, reason: string) => api.post(`${base}/claims/${id}/close`, { reason }),
   cancel: (id: string, reason: string) => api.post(`${base}/claims/${id}/cancel`, { reason }),
 };
@@ -59,5 +101,5 @@ export const today = () => { const d = new Date(); return new Date(d.getTime() -
 /** Quoted for Excel; a leading = + - @ in text cannot run as a formula. */
 export const proofCsv = (claim: FullClaim) => {
   const text = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
-  return ['Invoice,Date,Account,Product,Cases,Net sales', ...claim.evidence.map((l) => [text(l.invoice), l.date, text(l.account), text(l.product), l.cases, l.net_sales].join(','))].join('\r\n');
+  return [`Invoice,Date,Account,Product,Cases,${claim.evidence[0]?.amount ? 'Bill back amount' : 'Net sales'}`, ...claim.evidence.map((l) => [text(l.invoice), l.date, text(l.account), text(l.product), l.cases, l.amount ?? l.net_sales].join(','))].join('\r\n');
 };

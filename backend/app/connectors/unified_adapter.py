@@ -232,6 +232,14 @@ class UnifiedDataAdapter:
     # QuickBooks data
     # ------------------------------------------------------------------
 
+    recent_reads_on = False
+
+    def reuse_recent_reads(self) -> None:
+        """For chat: skip downloading QuickBooks records that have not changed in the last minutes."""
+        if isinstance(self._qb, QBOnlineAdapter) and self._config.get("id"):
+            self._qb.reuse_recent_reads(str(self._config["id"]))
+            self.recent_reads_on = True
+
     async def get_all_customers(self) -> list[Customer]:
         if not self._qb:
             raise QuickBooksNotConnected()

@@ -303,6 +303,12 @@ def test_a_long_pdf_is_never_called_complete(monkeypatch):
     assert asyncio.run(requests.read_file("a.pdf", out.getvalue(), ask))["incomplete"] is True
 
 
+def test_a_word_file_or_a_very_large_photo_must_be_opened_by_a_person():
+    for name, data in (("terms.docx", b"PK12"), ("photo.jpg", b"\xff\xd8\xff" + b"x" * 4_000_000)):
+        found = asyncio.run(requests.read_file(name, data, None))
+        assert found["incomplete"] is True and "not read" in found["warnings"][0]
+
+
 def test_bill_back_staff_can_gather(desk):
     from tasks import order_collection
     started = []

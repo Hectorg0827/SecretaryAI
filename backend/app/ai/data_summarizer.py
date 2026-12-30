@@ -314,7 +314,11 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
             lines.extend("  - " + str(rule) for rule in rules)
         lines.append(
             "Do not say the business, its products, or a shipment is licensed, "
-            "approved, or compliant without complete authoritative evidence."
+            "approved, or compliant without complete authoritative evidence. "
+            "A missing record or a count of zero means only that nothing is on file in Lion BI. "
+            "It does not show that no approval exists, so never say from it that importing or "
+            "selling is illegal, prohibited or blocked. Say the status is unverified and name the "
+            "TTB or state record to check."
         )
         return chr(10).join(lines)
 

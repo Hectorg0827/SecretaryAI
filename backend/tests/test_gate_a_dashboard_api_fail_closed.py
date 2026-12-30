@@ -284,7 +284,16 @@ async def test_authorized_owner_can_compute_missing_snapshot_and_fetch_live_coun
     adapter.count_emails.assert_awaited_once()
     assert result["pending_actions"] == 0
     assert result["unread_emails"] == 0
+    assert result["unread_emails_capped"] is False
     assert result["accounts"]["total"] == 0
+
+    adapter.count_emails.return_value = 50
+    with patch("app.api.dashboard.read_snapshot", return_value=None), \
+         patch("app.api.dashboard.compute_dashboard_payload", new=AsyncMock(return_value=payload)), \
+         patch("app.api.dashboard.store_snapshot"):
+        full = await get_dashboard_summary(
+            user={"company_id": "tenant-fixture", "sub": "owner", "role": "owner"}, adapter=adapter, db=db)
+    assert (full["unread_emails"], full["unread_emails_capped"]) == (50, True)
 
 
 @pytest.mark.asyncio

@@ -69,6 +69,11 @@ describe('dashboard summary source and reload sequence (synthetic only)', () => 
     expect(node.textContent).not.toContain('Unread Emails: 0');
   });
 
+  it('says there may be more when counting stopped at the limit', async () => {
+    mocks.summary.mockResolvedValue({ ...validSummary(50), unread_emails_capped: true });
+    expect((await render()).textContent).toContain('Unread Emails: 50+');
+  });
+
   it('uses a read-only summary GET when manually reloading', async () => {
     mocks.summary.mockResolvedValue(validSummary());
     const node = await render();

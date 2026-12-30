@@ -7,7 +7,6 @@ Pending Approvals first.
 from __future__ import annotations
 
 import logging
-import re
 import uuid
 from datetime import date
 from typing import Annotated, Literal, Optional
@@ -215,8 +214,11 @@ def _amount(value: str) -> str:
 async def review(request_id: str, body: ReviewIn, user: dict = Depends(editor), adapter=Depends(get_adapter), db=Depends(get_db)):
     """Save a person's answers and match the request again."""
     company_id, request = user["company_id"], _request(db, user, request_id)
-    if _one(db, company_id, request)["claims"]:
-        raise HTTPException(409, "Part of this request was already billed, so it cannot be changed")
+    billed = {core.key(c["supplier"]) for c in _one(db, company_id, request)["claims"]}
+    # After one supplier is billed, only the other suppliers' own questions can still be answered.
+    answers = {core.key(s) for s in (body.documents_ok, body.method_for) if s}
+    if billed and (answers & billed or set(body.model_dump(exclude_none=True, exclude_defaults=True)) - {"documents_ok", "method", "method_for"}):
+        raise HTTPException(409, "Part of this request was already billed, so its lines cannot be changed")
     asked, choices = dict(request["asked"]), dict(request.get("choices") or {})
     if body.add:
         cases = dec(body.add.cases) if body.add.cases.strip() else None
@@ -337,6 +339,7 @@ class AskIn(BaseModel):
 async def ask_documents(request_id: str, body: AskIn, user: dict = Depends(editor), db=Depends(get_db)):
     """Write the email that asks for what is missing. It waits in Pending Approvals."""
     from app.actions.engine import ActionEngine
+    from app.actions.outbound_email import valid_address
     from app.safety.kill_switch import AutomationPausedError
     company_id, request = user["company_id"], _request(db, user, request_id)
     group = next((g for g in (request.get("result") or {}).get("groups") or [] if core.key(g["supplier"]) == core.key(body.supplier)), None)
@@ -344,7 +347,7 @@ async def ask_documents(request_id: str, body: AskIn, user: dict = Depends(edito
         raise HTTPException(409, "Nothing is missing for this supplier")
     content = requests.documents_message(request, group["missing"], _company(db, company_id))
     content["to"] = body.to or content["to"]
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", content["to"] or ""):
+    if not valid_address(content["to"]):
         raise HTTPException(422, "Write the email address to ask")
     try:
         saved = await ActionEngine(db).process("email_reply", {**content, "source": "bill_back_documents", "requested_by": user["sub"]}, company_id, user["sub"])

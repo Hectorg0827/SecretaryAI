@@ -104,6 +104,17 @@ def _table_day(text: str) -> str:
     return ""
 
 
+# A column that can only mean money to charge a supplier. "Amount" or "Total"
+# alone may just as well be sales on an invoice list.
+_CHARGE_COLUMNS = frozenset(("rate", "per case", "allowance", "bill back per case", "amount per case", "por caja", "bill back", "billback", "bill back amount"))
+
+
+def states_charges(name: str, table: list[list[str]]) -> bool:
+    """Whether a sheet says by itself that it is a bill back, in its name, title or columns."""
+    cells = [fold(c) for row in table[:15] for c in row if c]
+    return bool(WORDS.search(name.replace("_", " "))) or any(c in _CHARGE_COLUMNS or WORDS.search(c) for c in cells)
+
+
 def lines_from_table(table: list[list[str]]) -> list[dict]:
     """Every line of a sheet that names products and money; [] when it does not."""
     for start, row in enumerate(table[:40]):
@@ -157,11 +168,17 @@ async def read_file(name: str, data: bytes, ask: Optional[read.AICall]) -> dict:
     kind = read.suffix(name)
     if kind in (".xlsx", ".csv"):
         table = read.table_of(name, data)
-        lines = lines_from_table(table)
+        lines, text = lines_from_table(table), "\n".join("  ".join(c for c in row if c) for row in table if any(row))
+        if lines and not states_charges(name, table):
+            found = await read_text(text, ask)
+            if not (found["is_bill_back"] and found["kind"] == "request"):
+                # Proof (an invoice list, a sales report) never adds money.
+                kind_of = found["kind"] if found["kind"] not in ("request", "other") else guess_kind(name)
+                return {**_nothing(kind_of), "warnings": [f"{clean(name, 80)} has amounts that were read as proof, not as charges"]}
         if lines:
             warnings = ["The sheet has more lines than can be read at once"] if len(lines) > MAX_LINES or len(table) >= read.MAX_ROWS else []
             return {**_nothing("request"), "is_bill_back": True, "lines": lines[:MAX_LINES], "warnings": warnings, "incomplete": bool(warnings)}
-        return await read_text("\n".join("  ".join(c for c in row if c) for row in table if any(row)), ask)
+        return await read_text(text, ask)
     if kind == ".txt":
         return await read_text(data.decode("utf-8", errors="replace"), ask)
     if kind == ".pdf":

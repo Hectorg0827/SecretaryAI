@@ -648,7 +648,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
         """Read verified invoice headers without implying item-line completeness."""
         where = f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'"
         raw = await self._query_all("Invoice", where)
-        return [self._normalize_invoice_summary(i) for i in raw]
+        return [self._normalize_invoice_summary(i) for i in raw if not str(i.get("PrivateNote") or "").startswith(BILL_BACK_MARK)]
 
     async def get_open_invoice_summaries(self) -> list[Invoice]:
         """Every unpaid invoice, however old."""

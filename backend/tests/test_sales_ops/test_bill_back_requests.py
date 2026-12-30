@@ -226,6 +226,34 @@ def test_the_ai_only_copies_and_proof_never_adds_money():
     assert "email text also has amounts" in " ".join(requests.combine(found, [claim])["warnings"])
 
 
+def test_a_sales_report_is_proof_and_never_becomes_the_charge(desk):
+    report = sheet(["Product", "Customer", "Invoice", "Amount"], ["La Fuerza 750", "Dyckman", "1201", 1000])
+
+    async def ask(content):
+        text = content[0]["text"]
+        if "1201" in text:
+            return json.dumps({"is_bill_back": False, "kind": "invoice_list", "lines": []})
+        return json.dumps({"is_bill_back": True, "kind": "request", "start": "2026-12-01", "end": "2026-12-05", "lines": [{"product": "la fuerza 750", "amount": "50"}]})
+    gather(desk, email("m1", "Please bill back $50 for la fuerza 750", attached=[("december.xlsx", report)]), ask=ask)
+    assert rows(desk)[0]["result"]["total"] == "50.00" and rows(desk, "bill_back_documents")[0]["kind"] == "invoice_list"
+    # The same without AI: the amounts are not used.
+    found = asyncio.run(requests.read_file("december.xlsx", report, None))
+    assert found["lines"] == [] and "not as charges" in found["warnings"][0]
+
+
+def test_after_one_supplier_is_billed_the_other_can_still_be_finished(desk):
+    two = sheet(["Bill back"], ["Product", "Account", "Date", "Per case", "Cases"], ["La Fuerza 750", "D", "12/02/2026", 5, 10], ["Santo Faro Blanco", "D", "12/02/2026", 2, 10])
+    gather(desk, email("m1", "x", attached=[("claim.xlsx", two), ("shelf.jpg", PHOTO)]))
+    rid = rows(desk)[0]["id"]
+    assert approve(desk, rid, total="50.00").json()["sent"] is True and rows(desk)[0]["status"] == "review"
+    say = lambda body: desk.web.post(f"{URL}/requests/{rid}/review", json=body, headers=auth("owner"))  # noqa: E731
+    assert say({"lines": {"0": {"amount": "99"}}}).status_code == 409
+    assert say({"documents_ok": "Vinicola Norte"}).status_code == 409
+    assert say({"method": "credit", "method_for": "Ron Faro SA"}).status_code == 200
+    assert approve(desk, rid, total="20.00", supplier="Ron Faro SA", to="pay@faro.example").json()["sent"] is True
+    assert rows(desk)[0]["status"] == "billed" and [i["total"] for i in desk.qb.invoices] == [Decimal("50.00"), Decimal("20.00")]
+
+
 def test_the_same_claim_file_twice_is_held(desk):
     arrived(desk)
     gather(desk, email("m2", "again", attached=[("copy.xlsx", CLAIM)]))
@@ -382,7 +410,8 @@ def test_quickbooks_invoice_is_untaxed_marked_and_not_a_sale():
                                                     "memo": "m", "lines": [{"amount": "70.00", "description": "x"}]}, request_id="r"))
     detail = sent["payload"]["Line"][0]["SalesItemLineDetail"]
     assert made["total"] == Decimal("70") and detail["TaxCodeRef"] == {"value": "NON"} and detail["ItemRef"] == {"value": "900"}
-    assert asyncio.run(qb.get_invoices(date(2026, 12, 1), date(2026, 12, 31))) == []
+    for read_sales in (qb.get_invoices, qb.get_invoice_summaries):
+        assert asyncio.run(read_sales(date(2026, 12, 1), date(2026, 12, 31))) == []
     assert asyncio.run(qb.find_bill_back_invoice("BB-0A", date(2026, 12, 1)))["id"] == "9"
 
 

@@ -245,6 +245,10 @@ function OrderCard({ order, onSaved, onError }: { order: EntryOrder; onSaved: ()
         <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.repeat}
           <button type="button" disabled={busy} className={btnLight} onClick={() => review({ not_repeat: true })}>It is a new order</button></p>
       )}
+      {m?.incomplete && !m.ready && m.problems.includes(m.incomplete) && (
+        <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.incomplete}
+          <button type="button" disabled={busy} className={btnLight} onClick={() => review({ complete_ok: true })}>I checked, nothing is missing</button></p>
+      )}
       {m && <Understood match={m} prices busy={busy} onChange={review} />}
       {order.intake_warnings.map((w) => <p key={w} className="mt-1 text-xs text-amber-800">{w}</p>)}
       {m && (

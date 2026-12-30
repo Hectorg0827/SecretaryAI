@@ -141,13 +141,14 @@ class Choices(BaseModel):
     customer_id: Optional[str] = Field(default=None, max_length=40)
     customer_ok: Optional[bool] = None
     not_repeat: Optional[bool] = None
+    complete_ok: Optional[bool] = None
     lines: dict[str, LineChoice] = Field(default_factory=dict, max_length=200)
     add: Optional[str] = Field(default=None, max_length=300)
 
 
 def merge_choices(old: dict, new: Choices, count: int) -> dict:
     merged = {**old, "lines": {k: dict(v) for k, v in (old.get("lines") or {}).items()}}
-    for key in ("customer_id", "customer_ok", "not_repeat"):
+    for key in ("customer_id", "customer_ok", "not_repeat", "complete_ok"):
         value = getattr(new, key)
         if value is not None:
             merged[key] = value
@@ -173,8 +174,8 @@ def merge_choices(old: dict, new: Choices, count: int) -> dict:
 async def review(order_id: str, body: Choices, user: dict = Depends(_require_enter), adapter=Depends(get_adapter), db=Depends(get_db)):
     """Save a person's decisions and match the order again."""
     order = _order(db, user, order_id)
-    if order.get("entry_state") not in (None, "none", "failed") or order.get("status") == "cancelled":
-        raise HTTPException(409, "This order is already entered or cancelled; reload")
+    if order.get("entry_state") not in (None, "none", "failed") or order.get("status") not in ("needs_review", "new", "checked", "on_hold"):
+        raise HTTPException(409, "This order is already entered, approved or cancelled; reload")
     asked = dict(order.get("asked") or collecting.asked_from_lines(order))
     if body.add:
         added = parse_short_order(body.add)["lines"]

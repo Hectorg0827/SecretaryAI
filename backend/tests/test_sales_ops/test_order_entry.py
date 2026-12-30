@@ -294,6 +294,28 @@ def test_review_settles_questions_then_the_order_leaves_the_list(desk):
     assert client.post(f"{URL}/{oid}/review", json={}, headers=auth("back_office")).status_code == 409
 
 
+def test_changing_a_checked_order_needs_a_new_shipping_check(desk):
+    client, db, _ = desk
+    client.post(f"{URL}/request", json={"text": "bergen crown 2 malta real can", "source_ref": "call-000001", "source": "phone", "send": True}, headers=auth("back_office"))
+    order = db.tables["order_queue"][0]
+    order.update(status="checked", check_result={"verdict": "ok"})
+    changed = client.post(f"{URL}/{order['id']}/review", json={"lines": {"0": {"qty": "900"}}}, headers=auth("back_office")).json()
+    assert changed["status"] == "new" and changed["check_result"] is None
+    order = db.tables["order_queue"][0]
+    order["status"] = "approved"
+    assert client.post(f"{URL}/{order['id']}/review", json={"lines": {"0": {"qty": "1"}}}, headers=auth("back_office")).status_code == 409
+
+
+def test_an_order_too_long_to_read_is_never_called_complete(desk, monkeypatch):
+    client, *_ = desk
+    long = excel(["SKU", "Qty"], *[["MR-C", n + 1] for n in range(205)])
+    _, orders = gather(desk, monkeypatch, [message("m1", "attached", files=[("po.xlsx", long)])])
+    match = orders[0]["match_result"]
+    assert len(match["lines"]) == 200 and match["ready"] is False and "more products than can be read" in match["problems"][0]
+    ok = client.post(f"{URL}/{orders[0]['id']}/review", json={"complete_ok": True}, headers=auth("back_office")).json()
+    assert ok["match_result"]["ready"] is True
+
+
 def test_changing_the_product_forgets_the_old_price(desk):
     from app.api.sales_ops.order_entry import Choices, merge_choices
     old = {"lines": {"0": {"item_id": "10", "price": "17"}}}

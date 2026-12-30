@@ -28,7 +28,7 @@ def ai_reader(company_id: str) -> Optional[read.AICall]:
         from app.ai.model_router import model_for
         from app.ai.switchboard import Switchboard
         response = await Switchboard(company_id, None).messages.create(
-            task="read_order", model=model_for("read_order"), max_tokens=4000, messages=[{"role": "user", "content": content}])
+            task="read_order", model=model_for("read_order"), max_tokens=8000, messages=[{"role": "user", "content": content}])
         return "".join(getattr(b, "text", "") or "" for b in response.content)
     return ask
 
@@ -95,14 +95,16 @@ def _might_be_order(message: mail.Message, provider: str, rules: list[dict], cus
 async def _read_message(message: mail.Message, ask: Optional[read.AICall]) -> list[dict]:
     """The orders in one message: one for each order file, or one from the text."""
     text = read.newest_text(message.body)
-    problems, orders = [], []
+    problems, orders, unread = [], [], False
     for file in message.files:
         kind = read.suffix(file.name)
         if file.skipped:
             problems.append(f"{clean(file.name, 80)} was not read: {file.skipped}")
+            unread = True
             continue
         if kind not in read.READABLE:
             problems.append(f"{clean(file.name, 80)} was not read: this kind of file cannot be read")
+            unread = unread or kind in (".doc", ".docx", ".xls", ".heic", ".tif", ".tiff", ".zip", ".rtf")
             continue
         if kind in read.PICTURES and file.size < read.MIN_PICTURE:
             continue
@@ -110,6 +112,7 @@ async def _read_message(message: mail.Message, ask: Optional[read.AICall]) -> li
             found = await read.read_file(file.name, await file.load(), ask)
         except read.Unreadable as exc:
             problems.append(f"{clean(file.name, 80)} was not read: {exc}")
+            unread = True
             continue
         if found["is_order"]:
             orders.append({**found, "file": clean(file.name, 120)})
@@ -126,6 +129,8 @@ async def _read_message(message: mail.Message, ask: Optional[read.AICall]) -> li
                 order["warnings"] = [*order["warnings"], "The email text also mentions products; read it too"]
     for order in orders:
         order["warnings"] = [*order["warnings"], *problems]
+        if unread and not order.get("incomplete"):
+            order["incomplete"] = "A file on this email was not read, so something may be missing"
         order["po_number"] = order.get("po_number") or read.po_number(message.subject)
     return orders
 
@@ -161,7 +166,8 @@ async def _emails(db, company_id: str, adapter: Any, since: datetime, customers:
         for n, order in enumerate(orders):
             # A team member's own address says nothing about which customer it is for.
             asked = {"customer": order.get("customer", ""), "place": order.get("place", ""),
-                     "email": "" if sender else message.from_email, "lines": order["lines"]}
+                     "email": "" if sender else message.from_email, "lines": order["lines"],
+                     "incomplete": order.get("incomplete") or ""}
             origin = f"From: {message.from_name} <{message.from_email}>" + (f" | File: {order['file']}" if order["file"] else "")
             records.append({
                 "company_id": company_id, "source": "email", "source_ref": _ref(message.id, n), "status": "needs_review",
@@ -206,9 +212,17 @@ def rematch(db, company_id: str, order: dict, books: Books, *, recent: list[dict
     if repeat and not choices.get("not_repeat"):
         match["ready"] = False
         match["problems"] = [repeat, *match["problems"]]
+    incomplete = ((extra or {}).get("asked") or order.get("asked") or {}).get("incomplete") or ""
+    match["incomplete"] = incomplete
+    if incomplete and not choices.get("complete_ok"):
+        match["ready"] = False
+        match["problems"] = [incomplete, *match["problems"]]
+    if order.get("status") in ("checked", "on_hold"):
+        # The stock, price and licence check was for the old details.
+        extra = {**(extra or {}), "status": "new", "check_result": None, "checked_at": None, "hold_reason": ""}
     changes = {**match_fields(match), **(extra or {}), "collected_at": order.get("collected_at") or store.now_iso(), "updated_at": store.now_iso()}
     written = store.rows(db.table("order_queue").update(changes).eq("company_id", company_id).eq("id", order["id"])
-                         .in_("entry_state", ("none", "failed")).execute())
+                         .in_("entry_state", ("none", "failed")).eq("status", order["status"]).execute())
     if len(written) != 1:
         raise RuntimeError("The order changed meanwhile")
     return written[0]

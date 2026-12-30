@@ -66,7 +66,7 @@ export interface MatchLine {
 export interface OrderMatch {
   customer: { status: MatchStatus; customer_id: string; name: string; address: string; asked: string; note: string;
     candidates: { customer_id: string; name: string; address: string }[] };
-  lines: MatchLine[]; problems: string[]; ready: boolean; total: string; repeat?: string;
+  lines: MatchLine[]; problems: string[]; ready: boolean; total: string; repeat?: string; incomplete?: string;
 }
 export interface EntryOrder extends QueueOrder {
   match_result: OrderMatch | null; po_number: string; notes: string; created_at: string; assigned_rep_id: string | null;
@@ -78,7 +78,7 @@ export interface OrderEntryData {
   last_result?: { new: number; matched: number; ready: number; email: string; at: string } | null;
 }
 export interface LineChoice { item_id?: string; qty?: string; price?: string; ok?: boolean; remove?: boolean }
-export interface OrderChoices { customer_id?: string; customer_ok?: boolean; not_repeat?: boolean; lines?: Record<string, LineChoice>; add?: string }
+export interface OrderChoices { customer_id?: string; customer_ok?: boolean; not_repeat?: boolean; complete_ok?: boolean; lines?: Record<string, LineChoice>; add?: string }
 
 export interface RouteStop { order_id: string; account_name: string; sequence: number; leg_km: string }
 export interface DeliveryPlan { delivery_date: string; zone: string; stops: RouteStop[]; unrouted: { order_id: string; reason: string }[]; total_km: string; caveat: string }

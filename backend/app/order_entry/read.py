@@ -31,6 +31,7 @@ MAX_FILE = 8 * 1024 * 1024
 MAX_PICTURE = 3_500_000
 MIN_PICTURE = 15_000          # smaller ones are logos in a signature
 MAX_TEXT = 16_000
+MAX_ROWS = 2000
 PICTURES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
 READABLE = (".pdf", ".xlsx", ".csv", ".txt", *PICTURES)
 
@@ -115,7 +116,7 @@ def table_of(name: str, data: bytes) -> list[list[str]]:
                 continue
         else:
             raise Unreadable("The file could not be read")
-        return [[clean(c, 300) for c in row[:40]] for row, _ in zip(csv.reader(io.StringIO(text)), range(2000))]
+        return [[clean(c, 300) for c in row[:40]] for row, _ in zip(csv.reader(io.StringIO(text)), range(MAX_ROWS))]
     from openpyxl import load_workbook
     _safe_workbook(data)
     try:
@@ -124,7 +125,7 @@ def table_of(name: str, data: bytes) -> list[list[str]]:
         raise Unreadable("The spreadsheet could not be read") from exc
     try:
         return [["" if c is None else clean(c, 300) for c in row]
-                for row in book.worksheets[0].iter_rows(max_row=2000, max_col=40, values_only=True)]
+                for row in book.worksheets[0].iter_rows(max_row=MAX_ROWS, max_col=40, values_only=True)]
     finally:
         book.close()
 
@@ -152,7 +153,7 @@ def _columns(row: list[str]) -> dict[str, int]:
 
 
 def lines_from_table(table: list[list[str]]) -> list[dict]:
-    """Order lines from a sheet with a quantity column and a product column; [] when there is none."""
+    """Every order line from a sheet with a quantity column and a product column; [] when there is none."""
     for start, row in enumerate(table[:40]):
         cols = _columns(row)
         if "qty" in cols and ("text" in cols or "sku" in cols):
@@ -170,8 +171,6 @@ def lines_from_table(table: list[list[str]]) -> list[dict]:
         size = cell("size")
         out.append({"qty": str(qty), "text": f"{text} {size}".strip() if size and fold(size) not in fold(text) else text,
                     "sku": sku, "unit": "", "unit_price": str(price) if price is not None and price > 0 else None})
-        if len(out) >= MAX_LINES:
-            break
     return out
 
 
@@ -281,7 +280,13 @@ def _by_rules(text: str, note: str) -> dict:
 
 
 async def read_text(text: str, ask: Optional[AICall], *, label: str = "message") -> dict:
-    text = text.strip()[:MAX_TEXT]
+    found = await _read_text(text.strip()[:MAX_TEXT], ask, label)
+    if found["is_order"] and (len(text.strip()) > MAX_TEXT or len(found["lines"]) >= MAX_LINES):
+        found["incomplete"] = "The message is very long; only the first part was read"
+    return found
+
+
+async def _read_text(text: str, ask: Optional[AICall], label: str) -> dict:
     if not text:
         return {"is_order": False, "lines": [], "warnings": []}
     if ask is not None:
@@ -305,8 +310,10 @@ async def read_file(name: str, data: bytes, ask: Optional[AICall]) -> dict:
         text = "\n".join("  ".join(c for c in row if c) for row in table if any(row))
         lines = lines_from_table(table)
         if lines:
+            short = len(lines) > MAX_LINES or len(table) >= MAX_ROWS
             return {"is_order": True, "customer": "", "place": "", "po_number": po_number(text), "requested_date": None,
-                    "lines": lines, "warnings": []}
+                    "lines": lines[:MAX_LINES], "warnings": [],
+                    "incomplete": f"{clean(name, 80)} has more products than can be read at once; only the first {MAX_LINES} are here" if short else ""}
         return await read_text(text, ask, label="spreadsheet")
     if kind == ".txt":
         return await read_text(data.decode("utf-8", errors="replace"), ask, label="file")

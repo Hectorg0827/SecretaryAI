@@ -1,3 +1,4 @@
+import { FieldDesk } from './sales/FieldDesk';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { useT } from '../lib/i18n';
@@ -7,7 +8,7 @@ import {
   type Payout, type QueueOrder, type ReturnsAnalytics, type SalesResponse, type ScorecardResponse,
 } from '../lib/salesOps';
 
-type TabId = 'entry' | 'scorecards' | 'contests' | 'orders' | 'delivery' | 'service' | 'accounts';
+type TabId = 'field' | 'entry' | 'scorecards' | 'contests' | 'orders' | 'delivery' | 'service' | 'accounts';
 
 // desk = needs view_orders (order desk); sales = needs view_own_accounts.
 const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean; entry?: boolean }[] = [
@@ -18,6 +19,7 @@ const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean; ent
   { id: 'delivery', label: 'Delivery Planning', desk: true },
   { id: 'service', label: 'Customer Service' },
   { id: 'accounts', label: 'Account Intelligence', sales: true },
+  { id: 'field', label: 'Field sales', sales: true },
 ];
 
 // The person's own calendar day. toISOString() is UTC: already tomorrow in the evening.
@@ -639,7 +641,7 @@ export function SalesDesk() {
   const desk = hasPermission('view_orders');
   const sales = hasPermission('view_own_accounts');
   const enters = hasPermission('enter_orders');
-  const tabs = ALL_TABS.filter((t) => (!t.desk || desk) && (!t.sales || sales) && (!t.entry || enters || role === 'sales_rep'));
+  const tabs = ALL_TABS.filter((t) => (t.id !== 'field' || role === 'owner' || role === 'sales_rep') && (!t.desk || desk) && (!t.sales || sales) && (!t.entry || enters || role === 'sales_rep'));
   const [active, setActive] = useState<TabId>(tabs[0]?.id ?? 'orders');
   return (
     <div className="flex h-full flex-col bg-slate-50">
@@ -665,6 +667,7 @@ export function SalesDesk() {
         {active === 'delivery' && desk && <DeliveryTab />}
         {active === 'service' && <ServiceTab desk={desk} />}
         {active === 'accounts' && sales && <AccountsTab />}
+        {active === 'field' && sales && <FieldDesk />}
       </div>
     </div>
   );

@@ -13,6 +13,7 @@ from typing import Any
 
 from app.actions.audit import log_action
 from app.actions.schemas import ActionValidationError, validate_action_payload
+from app.utils.log_safety import sanitize_log_value
 
 log = logging.getLogger(__name__)
 
@@ -213,7 +214,7 @@ class ActionEngine:
                     "last_health_check": datetime.now(timezone.utc).isoformat(),
                 }, on_conflict="company_id,qb_customer_id").execute()
             except Exception as exc:
-                log.warning("accounts health upsert failed for %s: %s", company_id, type(exc).__name__)
+                log.warning("accounts health upsert failed for %s: %s", sanitize_log_value(company_id), type(exc).__name__)
             return {"status": "ok", "health_status": result.status, "health_score": result.score}
 
         elif action_type == "update_inventory_count":
@@ -225,7 +226,7 @@ class ActionEngine:
                     "last_updated": datetime.now(timezone.utc).isoformat(),
                 }).eq("company_id", company_id).eq("qb_item_id", item_id).execute()
             except Exception as exc:
-                log.warning("inventory count update failed for %s: %s", company_id, type(exc).__name__)
+                log.warning("inventory count update failed for %s: %s", sanitize_log_value(company_id), type(exc).__name__)
             return {"status": "ok", "item_id": item_id, "new_qty": new_qty}
 
         handlers = {

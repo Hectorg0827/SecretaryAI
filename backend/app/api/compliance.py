@@ -43,6 +43,17 @@ router = APIRouter()
 # ─── Module factory ────────────────────────────────────────────────────────────
 
 
+def _with_confirmed_rules(module: ComplianceModule, company_id: str, db) -> ComplianceModule:
+    """Shipment checks follow the rules a person confirmed, not the starting table."""
+    from app.intelligence.compliance.department import confirmed
+    try:
+        rules = confirmed.read_own_rules(db, company_id)
+    except Exception as exc:
+        raise source_error("compliance_rulebook_rules", exc) from exc
+    module._rules.confirmed_rule = confirmed.lookup(rules, company_id)
+    return module
+
+
 def _get_compliance_module(user: dict, db) -> ComplianceModule:
     """
     Instantiate a ComplianceModule for the current user's company.
@@ -273,6 +284,7 @@ def _serialize_check_result(result) -> dict:
     """Serialize a ComplianceCheckResult to a dict."""
     return {
         "approved": result.approved,
+        "rules_confirmed": not any(i.category == "rule_not_confirmed" for i in result.issues),
         "product_id": result.product_id,
         "state_code": result.state_code,
         "quantity_cases": result.quantity_cases,
@@ -506,10 +518,14 @@ async def check_shipment(
     Pre-shipment compliance check for a single product/state.
     Returns approved flag, issues, and fee breakdown.
     """
-    module = _get_compliance_module(user, db)
+    module = _with_confirmed_rules(_get_compliance_module(user, db), user["company_id"], db)
+    # People type the product code; records are stored under an internal id.
+    code = request.product_id.strip()
+    product = module._registry.get_product(code) or next(
+        (p for p in module._registry.list_products() if p.sku.casefold() == code.casefold()), None)
     result = module.check_shipment(
-        product_id=request.product_id,
-        state_code=request.state_code,
+        product_id=product.id if product else code,
+        state_code=request.state_code.strip().upper(),
         quantity_cases=request.quantity_cases,
     )
 
@@ -517,8 +533,8 @@ async def check_shipment(
     try:
         db.table("compliance_check_log").insert({
             "company_id": user["company_id"],
-            "product_id": request.product_id,
-            "state_code": request.state_code,
+            "product_id": result.product_id,
+            "state_code": result.state_code,
             "quantity_cases": request.quantity_cases,
             "approved": result.approved,
             "issues_count": len(result.issues),
@@ -542,7 +558,7 @@ async def check_shipment_batch(
     """
     if len(shipments) > 200:
         raise HTTPException(status_code=422, detail="Batch size cannot exceed 200 shipments")
-    module = _get_compliance_module(user, db)
+    module = _with_confirmed_rules(_get_compliance_module(user, db), user["company_id"], db)
     raw_shipments = [
         {"product_id": s.product_id, "state_code": s.state_code, "quantity_cases": s.quantity_cases}
         for s in shipments

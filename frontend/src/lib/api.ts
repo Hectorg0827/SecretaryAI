@@ -471,7 +471,8 @@ export interface ComplianceDeadline { deadline_type: string; state_code: string;
 export interface ComplianceDigest { date: string; critical_alerts: ComplianceAlert[]; warning_alerts: ComplianceAlert[]; upcoming_deadlines: ComplianceDeadline[]; state_status: Record<string,string>; cost_estimate_q: { licenses: number; brand_registrations: number; grand_total: number } }
 export interface ShipmentCheckRequest { product_id: string; state_code: string; quantity_cases: number }
 export interface ComplianceIssue { severity: string; issue: string; action: string; fee: number; state_code: string; category: string }
-export interface ComplianceCheckResult { approved: boolean; issues: ComplianceIssue[]; fees: Record<string,number>; total_compliance_cost: number }
+export interface ComplianceCheckResult { rules_confirmed?: boolean;
+  approved: boolean; issues: ComplianceIssue[]; fees: Record<string,number>; total_compliance_cost: number }
 export interface StateInfo { state_code: string; state_name: string; is_control_spirits: boolean; is_control_wine: boolean; brand_registration_required: boolean; priority_tier: number; regulator_url: string }
 export interface StateRules { state_code: string; state_name: string; regulator_name: string; franchise_law: { exists: boolean; termination: string; notice_days: number }; excise_tax_per_gallon: Record<string,number>; is_control_spirits: boolean; is_control_wine: boolean }
 export interface FeeEstimate { licenses: number; brand_registrations: number; grand_total: number; by_state: Record<string, Record<string,number>> }

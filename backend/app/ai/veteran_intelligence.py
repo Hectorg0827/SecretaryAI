@@ -513,7 +513,7 @@ _DEPT_KEYWORDS: dict[str, tuple[str, ...]] = {
         "compliance", "ttb", "cola", "colas", "license", "licenses", "permit",
         "permits", "fda", "regulator", "regulatory", "liquor authority",
         "price posting", "three-tier", "three tier", "licencia", "permiso",
-        "cumplimiento", "regulatorio",
+        "cumplimiento", "regulatorio", "organic", "orgánico", "organico", "hemp", "excise", "brand registration",
     ),
 }
 
@@ -645,11 +645,12 @@ _ALL_TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "description": (
             "Read-only Three-Tier Regulatory & Compliance Officer lookup. Checks the company's Lion BI "
             "compliance registry for federal TTB permits, state liquor licenses, COLAs, brand/distributor "
-            "registrations, setup completeness, and 90-day renewal alerts (registry records only, not regulator certification)."
+            "registrations, setup completeness, and 90-day renewal alerts (registry records only, not regulator certification). Also returns the official rules that match the "
+            "question: alcohol tax rates and filing dates, brand registration, gifts and discounts to retailers, FDA, organic and hemp."
         ),
         "input_schema": {
             "type": "object",
-            "properties": {},
+            "properties": {"question": {"type": "string", "description": "The user's compliance question, in their words."}},
         },
     },
 }
@@ -832,7 +833,7 @@ class VeteranToolRuntime:
             if tool_name == "inspect_logistics_shipments":
                 return self._tool_logistics(str(params.get("question") or "shipment overview"))
             if tool_name == "inspect_compliance_readiness":
-                return await self._tool_compliance()
+                return await self._tool_compliance(str(params.get("question") or ""))
             from app.leadership.chat_tools import TOOL_SCHEMAS as _LEADERSHIP_SCHEMAS
 
             if tool_name in _LEADERSHIP_SCHEMAS:
@@ -1123,11 +1124,11 @@ class VeteranToolRuntime:
 
         return _verified_logistics_chat_context(self.user, self.db, question)
 
-    async def _tool_compliance(self) -> str:
+    async def _tool_compliance(self, question: str = "") -> str:
         from app.ai.data_summarizer import build_query_context
         from app.api.chat import _verified_compliance_context
 
-        data = await _verified_compliance_context(self.user, self.db)
+        data = await _verified_compliance_context(self.user, self.db, question)
         return build_query_context("compliance_check", data)
 
 
@@ -1273,7 +1274,7 @@ async def enrich_cross_department_context(
         try:
             from app.api.chat import _verified_compliance_context
 
-            comp_data = await _verified_compliance_context(user, db)
+            comp_data = await _verified_compliance_context(user, db, message)
             comp_text = build_query_context("compliance_check", comp_data)
             if comp_text:
                 extra_sections.append("[Cross-Department Regulatory & Compliance Registry]\n" + comp_text)

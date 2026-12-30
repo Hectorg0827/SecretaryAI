@@ -279,7 +279,29 @@ def _account_snapshot(customer, billed: list) -> dict:
     return account
 
 
-async def _verified_compliance_context(user: dict, db) -> dict:
+def _rulebook_answers(question: str, company_id: str, db) -> list[str]:
+    """Official rules that match the question, saying which this company confirmed."""
+    from app.intelligence.compliance.department import confirmed, official
+    from app.intelligence.compliance.department.rulebook import resolve
+
+    wanted = official.relevant(question)
+    if not wanted:
+        return []
+    rules = confirmed.read_own_rules(db, company_id)
+    lines = []
+    for rule in wanted:
+        found = resolve(rules, rule_key=rule.rule_key, jurisdiction_code=rule.jurisdiction, product_category=rule.category,
+                        company_id=company_id)
+        own = found.usable and found.rule is not None and found.rule.jurisdiction_code == rule.jurisdiction
+        text = official.shown_value(rule)
+        if own:
+            text = found.rule.value_text or (f"${found.rule.value_decimal.normalize():f}" if found.rule.value_decimal is not None else text)
+        status = "CONFIRMED by this company" if own else f"NOT CONFIRMED (read from the official page on {official.READ_ON})"
+        lines.append(f"[{status}] {rule.title}: {text} Source: {rule.source_url}")
+    return lines
+
+
+async def _verified_compliance_context(user: dict, db, question: str = "") -> dict:
     """Load company-scoped, persisted compliance evidence for Lola.
 
     Only owner/manager may request business-wide regulatory records. The
@@ -320,8 +342,14 @@ async def _verified_compliance_context(user: dict, db) -> dict:
     if not isinstance(raw_alerts, list) or not isinstance(alerts.get("count"), int):
         raise HTTPException(status_code=503, detail="Compliance alerts are unavailable")
 
+    try:
+        rule_answers = _rulebook_answers(question, user["company_id"], db) if question else []
+    except Exception as exc:
+        log.warning("Rulebook unavailable for chat (%s)", type(exc).__name__)
+        rule_answers = ["The rulebook could not be read. Do not state any rule, rate or deadline."]
     return {
         "compliance": {
+            "rules": rule_answers,
             "source": "company-scoped Lion BI compliance registry",
             "source_quality": "registry_observed_not_regulator_verified",
             "is_setup": setup["is_setup"],
@@ -881,7 +909,7 @@ async def send_message(
     elif logistics_lookup and not get_settings().logistics_enabled:
         data_summary = _switched_off("logistics: containers, customs and shipments")
     elif intent == "compliance_check":
-        data = await _verified_compliance_context(user, db)
+        data = await _verified_compliance_context(user, db, request.message)
         data_summary = build_query_context(intent, data)
     elif logistics_lookup:
         data_summary = _verified_logistics_chat_context(user, db, focus + request.message)

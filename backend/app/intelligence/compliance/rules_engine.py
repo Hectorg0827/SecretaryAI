@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Optional
+from typing import Callable, Optional
 
 from .entity_registry import EntityRegistry
 from .models import (
@@ -31,8 +31,11 @@ class RulesEngine:
     the 50-state rules matrix.
     """
 
-    def __init__(self, registry: EntityRegistry) -> None:
+    def __init__(self, registry: EntityRegistry, confirmed_rule: Optional[Callable] = None) -> None:
         self._registry = registry
+        # confirmed_rule(rule_key, state, category) -> Resolution from the
+        # company's rulebook. Without it only the unconfirmed starting table is used.
+        self.confirmed_rule = confirmed_rule
 
     # ── Pre-shipment check ────────────────────────────────────────────────────
 
@@ -93,7 +96,10 @@ class RulesEngine:
         self._check_state_label(result, product, state)
         self._check_distributor(result, product, state)
         self._check_franchise_law(result, product, state)
-        self._calculate_excise_tax(result, product, state, quantity_cases)
+        if self.confirmed_rule is None:
+            # An estimate from unconfirmed rates. With the rulebook connected the
+            # tax report calculates tax, so no guess is shown here.
+            self._calculate_excise_tax(result, product, state, quantity_cases)
 
         result.total_compliance_cost = sum(
             (Decimal(str(v)) for v in result.fees.values()), Decimal("0"))
@@ -236,10 +242,28 @@ class RulesEngine:
         product: AlcoholProduct,
         state: StateRules,
     ) -> None:
-        if not state.brand_registration_required:
+        required, fee = state.brand_registration_required, getattr(state, f"brand_reg_fee_{product.product_type.value}", 0.0)
+        if self.confirmed_rule is not None:
+            category = "beer" if product.product_type == ProductType.MALT else product.product_type.value
+            found = self.confirmed_rule("brand_registration.required", state.state_code, category)
+            rule = found.rule if found.usable else None
+            if rule is None:
+                result.issues.append(ComplianceIssue(
+                    severity=IssueSeverity.WARNING,
+                    issue=f"The {state.state_code} registration rule is not confirmed yet",
+                    action="Confirm it in Compliance, under Rules to confirm",
+                    state_code=state.state_code, category="rule_not_confirmed",
+                ))
+            else:
+                required = rule.value_json.get("required", True)
+                over = rule.value_json.get("applies_over_abv")
+                if over is not None and Decimal(str(product.abv_pct)) <= Decimal(str(over)):
+                    required = not required
+                price = self.confirmed_rule("brand_registration.fee", state.state_code, category)
+                fee = float(price.rule.value_decimal) if price.usable and price.rule and price.rule.value_decimal is not None else 0.0
+        if not required:
             return
         reg = self._registry.get_brand_registration(product.id, state.state_code)
-        fee = getattr(state, f"brand_reg_fee_{product.product_type.value}", 0.0)
         if reg is None:
             result.issues.append(ComplianceIssue(
                 severity=IssueSeverity.BLOCKER,

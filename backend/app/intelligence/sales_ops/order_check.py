@@ -136,7 +136,7 @@ def check_customer_license(licenses: list[Mapping[str, Any]], ship_state: str, o
     return _result(PROBLEM, f"Customer licence for {ship_state} is expired or not active")
 
 
-def check_brand_state(registry: Any, sku: str, ship_state: str, cases: int) -> dict:
+def check_brand_state(registry: Any, sku: str, ship_state: str, cases: int, confirmed_rule: Any = None) -> dict:
     """Run compliance RulesEngine.can_sell_product_in_state over stored records."""
     if registry is None:
         return _result(UNKNOWN, "Compliance records could not be read")
@@ -146,11 +146,13 @@ def check_brand_state(registry: Any, sku: str, ship_state: str, cases: int) -> d
     if product is None:
         return _result(UNKNOWN, "Product is not in the compliance registry")
     from app.intelligence.compliance.rules_engine import RulesEngine
-    result = RulesEngine(registry).can_sell_product_in_state(product.id, ship_state, max(cases, 1))
+    result = RulesEngine(registry, confirmed_rule).can_sell_product_in_state(product.id, ship_state, max(cases, 1))
     issues = [{"severity": i.severity.value, "issue": i.issue, "action": i.action, "category": i.category}
               for i in result.issues]
     if result.blockers:
         return _result(PROBLEM, "; ".join(i.issue for i in result.blockers), issues=issues)
+    if any(i.category == "rule_not_confirmed" for i in result.issues):
+        return _result(UNKNOWN, f"The {ship_state} registration rule is not confirmed yet", issues=issues)
     return _result(OK, "Registry records allow this product in " + ship_state, issues=issues,
                    basis="registry_records_not_regulator_certification")
 
@@ -158,7 +160,7 @@ def check_brand_state(registry: Any, sku: str, ship_state: str, cases: int) -> d
 def check_order(
     order: Mapping[str, Any], *, available: Mapping[str, Optional[Decimal]],
     price_entries: list[Mapping[str, Any]], customer_licenses: list[Mapping[str, Any]],
-    registry: Any, today: date,
+    registry: Any, today: date, confirmed_rule: Any = None,
 ) -> dict:
     lines = list(order.get("lines") or [])
     ship_state = clean(order.get("ship_state"), 2).upper()
@@ -173,7 +175,7 @@ def check_order(
         qty = dec(line.get("qty")) or Decimal("0")
         cases = int(qty.to_integral_value()) if qty > 0 else 1
         price = check_price(line, price_entries, account_ref, on, order.get("pricing_scope"))
-        brand = check_brand_state(registry, line["sku"], ship_state, cases)
+        brand = check_brand_state(registry, line["sku"], ship_state, cases, confirmed_rule)
         unverified = bool(line.get("parsed_unverified"))
         parse = _result(UNKNOWN, "Line was read from an email and is not confirmed") if unverified else None
         checks = {"stock": stock[sku], "price": price, "brand_registration": brand}

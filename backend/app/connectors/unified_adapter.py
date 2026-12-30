@@ -448,6 +448,9 @@ class UnifiedDataAdapter:
                 rep_field = await self._qb.get_sales_rep_field_status()
             except Exception:
                 rep_field = "unknown"
+            # Preferences do not list fields made with QuickBooks' current custom fields page.
+            if any(i.sales_rep for i in current_invoices) or any(i.sales_rep for i in prior_invoices):
+                rep_field = "configured"
         else:
             items = {
                 str(i.qb_id): {"name": i.name, "sku": i.sku or "", "brand": None}

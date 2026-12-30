@@ -145,7 +145,7 @@ def test_a_file_too_large_to_read_still_reaches_the_desk(desk, monkeypatch):
     big = message("m1", "see attached", subject="Purchase order")
     big.files.append(mail._file([], "po.pdf", mail.MAX_FILE + 1, None))
     _, orders = gather(desk, monkeypatch, [big])
-    assert len(orders) == 1 and "larger than 8 MB" in orders[0]["intake_warnings"][0]
+    assert len(orders) == 1 and any("larger than 8 MB" in w for w in orders[0]["intake_warnings"])
 
 
 def test_every_waiting_order_is_read_not_only_the_first_page(desk, monkeypatch):

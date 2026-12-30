@@ -1,4 +1,3 @@
-import { FieldDesk } from './sales/FieldDesk';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { useT } from '../lib/i18n';
@@ -29,6 +28,7 @@ const daysAgo = (n: number) => {
   d.setDate(d.getDate() - n);
   return localIsoDate(d);
 };
+import { FieldDesk } from './sales/FieldDesk';
 import { OrderEntry } from './sales/OrderEntry';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
@@ -641,7 +641,7 @@ export function SalesDesk() {
   const desk = hasPermission('view_orders');
   const sales = hasPermission('view_own_accounts');
   const enters = hasPermission('enter_orders');
-  const tabs = ALL_TABS.filter((t) => (t.id !== 'field' || role === 'owner' || role === 'sales_rep') && (!t.desk || desk) && (!t.sales || sales) && (!t.entry || enters || role === 'sales_rep'));
+  const tabs = ALL_TABS.filter((t) => (t.id !== 'field' || ['owner', 'manager', 'sales_rep'].includes(role ?? '')) && (!t.desk || desk) && (!t.sales || sales) && (!t.entry || enters || role === 'sales_rep'));
   const [active, setActive] = useState<TabId>(tabs[0]?.id ?? 'orders');
   return (
     <div className="flex h-full flex-col bg-slate-50">

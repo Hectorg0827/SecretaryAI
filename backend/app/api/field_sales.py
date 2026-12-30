@@ -1,8 +1,7 @@
 """Sales Desk data. No document URLs or raw provider payloads."""
 
-from datetime import date, datetime
+from datetime import date
 from uuid import UUID
-from zoneinfo import ZoneInfo
 from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,17 +17,19 @@ from app.api.accounts import (
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user
 from app.intelligence.field_sales import history, scope, route, retail_sites
+from app.utils.audit import write_audit_event
+from app.utils.company_date import company_today
 
 router = APIRouter()
 
 
-def today():
-    return datetime.now(ZoneInfo("America/New_York")).date()
+# Owners and managers see every account, as on the Accounts page. Setup stays with the owner.
+_SEES_ALL = ("owner", "manager")
 
 
 def access(user=Depends(get_current_user), db=Depends(get_db)):
     company, actor, role = user.get("company_id"), user.get("sub"), user.get("role")
-    if not company or not actor or role not in ("owner", "sales_rep"):
+    if not company or not actor or role not in (*_SEES_ALL, "sales_rep"):
         raise HTTPException(403, "Field access denied")
     staff = (
         db.table("users")
@@ -61,7 +62,7 @@ def access(user=Depends(get_current_user), db=Depends(get_db)):
             break
     team = settings.get("team", {}).get("structure", {}).get("paths", {})
     visible = scope(actor, role, team, names)
-    if role != "owner" and not visible:
+    if role not in _SEES_ALL and not visible:
         raise HTTPException(403, "Inactive representative")
     return (
         company,
@@ -76,7 +77,7 @@ def access(user=Depends(get_current_user), db=Depends(get_db)):
 
 
 def allowed(ctx, key):
-    return ctx[2] == "owner" or ctx[7].get(key) in ctx[6]
+    return ctx[2] in _SEES_ALL or ctx[7].get(key) in ctx[6]
 
 
 class Settings(BaseModel):
@@ -95,7 +96,7 @@ class Settings(BaseModel):
 
 @router.post("/settings")
 def configure(body: Settings, ctx=Depends(access), db=Depends(get_db)):
-    company, _, role, names, settings, *_ = ctx
+    company, actor, role, names, settings, *_ = ctx
     if role != "owner":
         raise HTTPException(403, "Owner required")
     if body.kind == "team":
@@ -130,6 +131,13 @@ def configure(body: Settings, ctx=Depends(access), db=Depends(get_db)):
         ),
         on_conflict="company_id,kind,ref",
     ).execute()
+    write_audit_event(
+        db,
+        company_id=company,
+        event_type="field_sales_settings",
+        actor_id=actor,
+        metadata={"kind": body.kind, "ref": body.ref},
+    )
     return {"saved": True}
 
 
@@ -146,16 +154,23 @@ async def licenses(where):
         raise HTTPException(503, "NY license lookup unavailable") from exc
 
 
-async def records(adapter, ctx, key=None):
+async def records(adapter, ctx):
+    """Accounts this person may see, with a year of invoices. Unreadable data is an outage."""
+    try:
+        return await _records(adapter, ctx)
+    except (ValueError, TypeError, ArithmeticError) as exc:
+        raise HTTPException(
+            503, "Some invoices could not be read, so nothing is shown"
+        ) from exc
+
+
+async def _records(adapter, ctx):
     customers = {
         str(_field(c, "qb_id")): c
         for c in await adapter.get_all_customers()
         if _field(c, "qb_id")
         and allowed(ctx, str(_field(c, "qb_id")))
-        and (key is None or str(_field(c, "qb_id")) == key)
     }
-    if key is not None and key not in customers:
-        raise HTTPException(404, "Account unavailable")
     invoices = []
     if customers:
         for inv in await adapter.get_orders_last_n_days(365):
@@ -207,8 +222,11 @@ async def records(adapter, ctx, key=None):
 
 
 @router.get("/desk")
-async def desk(ctx=Depends(access), adapter=Depends(get_adapter)):
-    _, actor, role, names, settings, team, visible, assigned = ctx
+async def desk(
+    ctx=Depends(access), adapter=Depends(get_adapter), db=Depends(get_db)
+):
+    company, actor, role, names, settings, team, visible, assigned = ctx
+    day = company_today(db, company)
     customers, invoices = await records(adapter, ctx)
     complete = True
     try:
@@ -269,7 +287,7 @@ async def desk(ctx=Depends(access), adapter=Depends(get_adapter)):
                 permit=linked.get(key),
                 license_type=license_row.get("description"),
                 expiry=expiry,
-                days=(date.fromisoformat(expiry) - today()).days if expiry else None,
+                days=(date.fromisoformat(expiry) - day).days if expiry else None,
             )
         )
     grouped = {}
@@ -277,14 +295,14 @@ async def desk(ctx=Depends(access), adapter=Depends(get_adapter)):
         grouped.setdefault(invoice["customer"], []).append(invoice)
     for account in accounts:
         own = grouped.get(account["id"], [])
-        account["products"] = history(own, today())
+        account["products"] = history(own, day)
         account["partial"] = any(not i["line_items_observed"] for i in own)
     return dict(
         accounts=accounts,
         invoices=invoices,
         older=filter_billable_invoices(older),
         complete=complete,
-        today=today(),
+        today=day,
         owner=role == "owner",
         staff={k: v for k, v in names.items() if k in visible},
         paths={k: v for k, v in team.items() if k in visible and role == "owner"},
@@ -307,14 +325,17 @@ class Visit(BaseModel):
 def save(key: str, body: Visit, ctx=Depends(access), db=Depends(get_db)):
     if ctx[2] != "sales_rep" or ctx[7].get(key) != ctx[1]:
         raise HTTPException(403, "Only the assigned representative can record a visit")
-    db.table("field_visits").insert(
+    # The screen keeps one id per visit, so pressing Save again never adds a copy.
+    db.table("field_visits").upsert(
         dict(
             company_id=ctx[0],
             id=str(body.id),
             account=key,
             author=ctx[1],
-            data=body.model_dump(mode="json"),
-        )
+            data=body.model_dump(mode="json", exclude={"id"}),
+        ),
+        on_conflict="company_id,id",
+        ignore_duplicates=True,
     ).execute()
     return {"saved": True}
 
@@ -341,13 +362,16 @@ async def nearby(
     lat: float = Query(ge=-90, le=90),
     lon: float = Query(ge=-180, le=180),
     ctx=Depends(access),
+    db=Depends(get_db),
 ):
+    # Three decimals is about a city block: close enough to search, not a doorstep.
+    lat, lon = round(lat, 3), round(lon, 3)
     rows = await licenses(f"within_circle(georeference,{lat},{lon},1609)")
     links = {
         v["permit"]: k for k, v in ctx[4].get("license", {}).items() if v["permit"]
     }
     stops = []
-    for row in retail_sites(rows, links, today()):
+    for row in retail_sites(rows, links, company_today(db, ctx[0])):
         point = row["georeference"]["coordinates"]
         permit = row["licensepermitid"]
         key = links.get(permit)

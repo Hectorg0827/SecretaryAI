@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import { ConnectQuickBooks } from '../../components/ui/ConnectQuickBooks';
+import { isQuickBooksNotConnected } from '../../lib/quickbooks';
 import { RequestOrder } from './OrderEntry';
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong; nothing was changed.');
 
 type Product = {
   invoice: string;
@@ -100,6 +104,7 @@ function License({ a }: { a: Account }) {
 export function FieldDesk() {
   const [d, set] = useState<Desk>();
   const [error, fail] = useState('');
+  const [connect, needConnect] = useState(false);
   const [id, open] = useState('');
   const [q, search] = useState('');
   const [mode, view] = useState('Accounts');
@@ -111,7 +116,7 @@ export function FieldDesk() {
     api
       .get<Desk>('/api/field/desk')
       .then(set)
-      .catch(() => fail('Unable to load field sales. Check your access and accounting connection.'));
+      .catch((e) => (isQuickBooksNotConnected(e) ? needConnect(true) : fail(errText(e))));
   useEffect(() => {
     void load();
   }, []);
@@ -119,13 +124,13 @@ export function FieldDesk() {
     fail('');
     try {
       await api.post('/api/field/settings', data);
-      set(undefined);
-      await load();
-    } catch {
-      fail('Unable to save. Check for conflicting assignments or license links.');
+    } catch (e) {
+      return fail(errText(e));
     }
+    await load();
   };
-  if (!d) return <p role="status">{error || 'Loading assigned accounts…'}</p>;
+  if (connect) return <ConnectQuickBooks />;
+  if (!d) return <p role={error ? 'alert' : 'status'}>{error || 'Loading assigned accounts…'}</p>;
   const selected = d.accounts.find((a) => a.id === id);
   const keys = ['supplier', 'product', 'package'] as const;
   const matches = (l: Line) =>
@@ -158,12 +163,12 @@ export function FieldDesk() {
     if (!navigator.geolocation) return fail('Location unavailable.');
     navigator.geolocation.getCurrentPosition(
       (p) => {
-        const lat = p.coords.latitude.toFixed(4),
-          lon = p.coords.longitude.toFixed(4);
+        const lat = p.coords.latitude.toFixed(3),
+          lon = p.coords.longitude.toFixed(3);
         api
           .get<Area>('/api/field/nearby?lat=' + lat + '&lon=' + lon)
           .then(locate)
-          .catch(() => fail('NY license search unavailable.'));
+          .catch((e) => fail(errText(e)));
       },
       () => fail('Location permission is required for Nearby.'),
     );
@@ -431,6 +436,8 @@ function Profile({
   const [draft, review] = useState('');
   const [message, notify] = useState('');
   const [busy, working] = useState(false);
+  // Kept until the visit is saved, so trying again cannot record it twice.
+  const [visitId, nextVisit] = useState(() => crypto.randomUUID());
   const [visits, show] = useState<Visit[]>([]);
   const [permit, link] = useState(a.permit || '');
   const url = `/api/field/visit/${encodeURIComponent(a.id)}`;
@@ -454,14 +461,18 @@ function Profile({
     working(true);
     try {
       await api.post(url, {
-        id: crypto.randomUUID(),
+        id: visitId,
         counts: counts.filter((c) => c.stock !== null || c.order !== null),
         notes,
       });
-      notify('Visit saved. No order submitted.');
+      nextVisit(crypto.randomUUID());
+      note('');
+      // Order quantities stay: the rep may still want to send the order.
+      edit((v) => Object.fromEntries(Object.entries(v).filter(([k]) => k.startsWith('order'))));
+      notify('Visit saved. No order was sent.');
       await refresh();
-    } catch {
-      notify('Could not confirm save. Check history before retrying.');
+    } catch (e) {
+      notify(`${errText(e)} Your notes are still here. You can press Save visit again.`);
     } finally {
       working(false);
     }
@@ -532,7 +543,7 @@ function Profile({
               </p>
               {a.mine &&
                 ['stock', 'order'].map((k) => (
-                  <label key={k}>
+                  <label key={k} className="mr-4 inline-block">
                     {k === 'stock' ? 'On hand' : 'Order'}{' '}
                     <input
                       className={button + ' w-24'}
@@ -559,16 +570,17 @@ function Profile({
                         supplier: f.get('supplier'),
                         product: f.get('product'),
                         package: f.get('package'),
-                        image: f.get('image'),
+                        image: l?.image || '',
                       });
                     }}
                   >
-                    {(['supplier', 'product', 'package', 'image'] as const).map((k) => (
+                    {(['supplier', 'product', 'package'] as const).map((k) => (
                       <input
                         key={k}
                         className={button}
                         name={k}
-                        placeholder={k === 'image' ? '/products/sku.webp' : k}
+                        aria-label={k}
+                        placeholder={k}
                         defaultValue={l?.[k] || ''}
                       />
                     ))}
@@ -589,7 +601,7 @@ function Profile({
               onChange={(e) => note(e.target.value)}
             />
             <button
-              className={button}
+              className={button + ' mr-2'}
               disabled={busy || !valid || (!notes.trim() && !Object.values(values).some(Boolean))}
               onClick={record}
             >

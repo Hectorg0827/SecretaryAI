@@ -415,7 +415,7 @@ export default function SalesReport() {
                       {header('qtyChange', tl('Change', 'Cambio'))}
                       {header('buyers', tl('Buyers', 'Clientes'))}
                     </> : <>
-  {header('sales', tl('Sales', 'Ventas'))}
+                      {header('sales', tl('Sales', 'Ventas'))}
                       {header('priorSales', tl('Last year', 'Año pasado'), 'hidden text-right sm:table-cell')}
                       {header('change', tl('Change', 'Cambio'))}
                       {header('changePct', '%', 'hidden text-right sm:table-cell')}
@@ -444,7 +444,7 @@ export default function SalesReport() {
                           </td>
                         ))}
                       </> : <>
-  <td className="px-2 py-2 sm:px-3 text-right font-medium tabular-nums text-slate-900">{money(lang, r.sales)}</td>
+                        <td className="px-2 py-2 sm:px-3 text-right font-medium tabular-nums text-slate-900">{money(lang, r.sales)}</td>
                         <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 sm:table-cell">{money(lang, r.priorSales)}</td>
                         <td className={`px-2 py-2 sm:px-3 text-right tabular-nums ${r.change === 0 ? 'text-slate-600' : r.change > 0 ? 'text-emerald-700' : 'text-red-700'}`}>{signed(lang, r.change)}</td>
                         <td className="hidden px-2 py-2 sm:px-3 text-right sm:table-cell"><Change value={r.change} pct={r.changePct} fresh={rowView(r) === 'new'} /></td>

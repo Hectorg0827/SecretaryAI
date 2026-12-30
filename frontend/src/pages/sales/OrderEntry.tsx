@@ -134,7 +134,7 @@ const merge = (a: OrderChoices, b: OrderChoices): OrderChoices => {
 };
 
 /** Type an order in plain words, check what was understood, then send it to order entry. */
-export function RequestOrder({ rep, onSent, initialText = '' }: { initialText?: string;  rep: boolean; onSent: () => void }) {
+export function RequestOrder({ rep, onSent, initialText = '' }: { rep: boolean; onSent: () => void; initialText?: string }) {
   const [text, setText] = useState(initialText);
   const [date, setDate] = useState('');
   const [choices, setChoices] = useState<OrderChoices>({});

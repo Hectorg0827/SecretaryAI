@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ summary: vi.fn() }));
@@ -37,7 +38,7 @@ async function render() {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => { root?.render(<Dashboard />); });
+  await act(async () => { root?.render(<MemoryRouter initialEntries={['/dashboard']}><Dashboard /></MemoryRouter>); });
   return container;
 }
 

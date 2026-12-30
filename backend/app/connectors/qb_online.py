@@ -2,6 +2,7 @@
 QuickBooks Online connector via Intuit REST API + OAuth 2.0.
 No desktop app required — all cloud-to-cloud.
 """
+import json
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -29,6 +30,10 @@ from app.connectors.invoice_integrity import (
 )
 
 log = logging.getLogger(__name__)
+
+# Starts the private note of an invoice Lion BI makes to a supplier. Such an
+# invoice is money owed, not a sale.
+BILL_BACK_MARK = "Lion BI bill back"
 
 QBO_PRODUCTION_BASE = "https://quickbooks.api.intuit.com/v3/company"
 QBO_SANDBOX_BASE = "https://sandbox-quickbooks.api.intuit.com/v3/company"
@@ -669,13 +674,13 @@ class QBOnlineAdapter(QuickBooksAdapter):
     async def get_invoices(self, date_from: date, date_to: date) -> list[Invoice]:
         where = f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'"
         raw = await self._query_all("Invoice", where)
-        return [self._normalize_invoice(i) for i in raw]
+        return [self._normalize_invoice(i) for i in raw if not str(i.get("PrivateNote") or "").startswith(BILL_BACK_MARK)]
 
     async def get_invoice_summaries(self, date_from: date, date_to: date) -> list[Invoice]:
         """Read verified invoice headers without implying item-line completeness."""
         where = f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'"
         raw = await self._query_all("Invoice", where)
-        return [self._normalize_invoice_summary(i) for i in raw]
+        return [self._normalize_invoice_summary(i) for i in raw if not str(i.get("PrivateNote") or "").startswith(BILL_BACK_MARK)]
 
     async def get_open_invoice_summaries(self) -> list[Invoice]:
         """Every unpaid invoice, however old."""
@@ -1004,6 +1009,132 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 "currency": self._currency(item),
             })
         return result
+
+    async def get_suppliers(self) -> list[dict]:
+        return [{"id": str(v["Id"]), "name": " ".join(str(v["DisplayName"]).split()), "email": (v.get("PrimaryEmailAddr") or {}).get("Address") or ""}
+                for v in await self._query_all("Vendor", "Active = True", record_limit=20000) if v.get("DisplayName")]
+
+    async def get_item_suppliers(self) -> dict[str, list[str]]:
+        """Who sells us each product: its preferred supplier, else whoever we bought it from in two years."""
+        since = (date.today() - timedelta(days=730)).isoformat()
+        preferred: dict[str, str] = {}
+        for item in await self._query_all("Item", record_limit=20000):
+            name = self._ref(item, "PrefVendorRef")[1] if item.get("PrefVendorRef") else None
+            if name:
+                preferred[str(item["Id"])] = name
+        bought: dict[str, list[str]] = {}
+        for entity in ("PurchaseOrder", "Bill"):
+            for raw in await self._query_all(entity, f"TxnDate >= '{since}'", record_limit=20000):
+                vendor = self._ref(raw, "VendorRef")[1]
+                for line in self._purchase_lines(raw):
+                    names = bought.setdefault(line["item_id"], [])
+                    if vendor and vendor not in names:
+                        names.append(vendor)
+        return {**bought, **{item: [name] for item, name in preferred.items()}}
+
+    # ------------------------------------------------------------------
+    # Bill back invoices to suppliers (app/bill_backs/send.py)
+    # ------------------------------------------------------------------
+
+    async def get_income_accounts(self) -> list[dict]:
+        raw = await self._query_all("Account", "Active = True", record_limit=20000)
+        return sorted(({"id": str(a["Id"]), "name": str(a.get("FullyQualifiedName") or a.get("Name"))} for a in raw
+                       if a.get("AccountType") == "Income"), key=lambda a: a["name"])
+
+    async def bill_back_item(self, account_id: str, *, request_id: str) -> str:
+        """The one service used on every bill back invoice."""
+        name = "Supplier bill back"
+        for item in await self._read_pages("Item", "", record_limit=20000):
+            if str(item.get("Name") or "").casefold() == name.casefold() and item.get("Active") is not False:
+                if item.get("Type") != "Service":
+                    raise ValueError("Supplier bill back is not a service in QuickBooks")
+                if str((item.get("IncomeAccountRef") or {}).get("value")) != account_id:
+                    raise ValueError("Supplier bill back uses another account in QuickBooks")
+                return str(item["Id"])
+        data = await self._post("item", {"Name": name, "Type": "Service", "IncomeAccountRef": {"value": account_id}}, request_id=request_id)
+        return str(data["Item"]["Id"])
+
+    async def bill_back_customer(self, supplier: str, email: str, *, request_id: str) -> str:
+        """QuickBooks invoices customers only, and a name can be used once, so
+        each supplier gets a customer called "<name> (bill backs)"."""
+        name = f"{supplier.replace(':', ' ')[:85].strip()} (bill backs)"
+        for customer in await self._read_pages("Customer", "", record_limit=20000):
+            if " ".join(str(customer.get("DisplayName") or "").split()).casefold() == name.casefold():
+                if customer.get("Active") is False:
+                    raise ValueError("That customer is inactive in QuickBooks")
+                return str(customer["Id"])
+        data = await self._post("customer", {"DisplayName": name, "CompanyName": supplier[:100], "PrimaryEmailAddr": {"Address": email}},
+                                request_id=request_id)
+        return str(data["Customer"]["Id"])
+
+    @staticmethod
+    def _bill_back_invoice(raw: dict) -> dict:
+        tax = optional_decimal_field((raw.get("TxnTaxDetail") or {}).get("TotalTax"), "QBO Invoice TotalTax") or Decimal("0")
+        return {"id": str(raw["Id"]), "number": str(raw.get("DocNumber") or raw["Id"]), "customer_id": str(raw["CustomerRef"]["value"]),
+                "total": decimal_field(raw.get("TotalAmt"), "QBO Invoice TotalAmt"), "tax": tax,
+                "balance": decimal_field(raw.get("Balance"), "QBO Invoice Balance"), "emailed": raw.get("EmailStatus") == "EmailSent"}
+
+    async def create_bill_back_invoice(self, values: dict, *, request_id: str) -> dict:
+        payload = {
+            "CustomerRef": {"value": values["customer_id"]}, "TxnDate": values["date"], "DueDate": values["due"], "DocNumber": values["number"],
+            "PrivateNote": f"{BILL_BACK_MARK} {values['number']}", "CustomerMemo": {"value": values["memo"][:1000]},
+            "BillEmail": {"Address": values["email"]},
+            "Line": [{"DetailType": "SalesItemLineDetail", "Amount": float(x["amount"]), "Description": x["description"][:4000],
+                      "SalesItemLineDetail": {"ItemRef": {"value": values["item_id"]}, "Qty": 1, "UnitPrice": float(x["amount"]),
+                                              "TaxCodeRef": {"value": "NON"}}} for x in values["lines"]]}
+        data = await self._post("invoice", payload, request_id=request_id)
+        return self._bill_back_invoice(data["Invoice"])
+
+    async def find_bill_back_invoice(self, number: str, since: date) -> Optional[dict]:
+        """The invoice an earlier, interrupted try may have left behind. Always a fresh read."""
+        for raw in await self._read_pages("Invoice", f"TxnDate >= '{since.isoformat()}'", record_limit=20000):
+            if str(raw.get("PrivateNote") or "").startswith(f"{BILL_BACK_MARK} {number}"):
+                return self._bill_back_invoice(raw)
+        return None
+
+    async def read_bill_back_invoice(self, invoice_id: str) -> dict:
+        return self._bill_back_invoice((await self._get_entity("invoice", invoice_id))["Invoice"])
+
+    async def attached_files(self, invoice_id: str) -> list[str]:
+        raw = await self._read_pages("Attachable", f"AttachableRef.EntityRef.Type = 'invoice' AND AttachableRef.EntityRef.value = '{int(invoice_id)}'",
+                                     record_limit=1000)
+        return [str(a.get("FileName") or "") for a in raw]
+
+    async def attach_file(self, invoice_id: str, name: str, mime: str, data: bytes) -> str:
+        """Put one document on an invoice, marked to go out with its email."""
+        metadata = {"AttachableRef": [{"EntityRef": {"type": "Invoice", "value": invoice_id}, "IncludeOnSend": True}],
+                    "FileName": name, "ContentType": mime}
+
+        async def send(client: httpx.AsyncClient) -> httpx.Response:
+            headers = {k: v for k, v in self._headers().items() if k.lower() != "content-type"}
+            return await client.post(f"{self._base_url}/{self._realm_id}/upload", params={"minorversion": "70"}, headers=headers, files={
+                "file_metadata_01": (None, json.dumps(metadata), "application/json; charset=UTF-8"),
+                "file_content_01": (name, data, mime)})
+        async with httpx.AsyncClient(timeout=120) as client:
+            response = await send(client)
+            if response.status_code == 401:
+                await self._refresh_access_token()
+                response = await send(client)
+            response.raise_for_status()
+        answer = (response.json().get("AttachableResponse") or [{}])[0]
+        if "Attachable" not in answer:
+            raise ValueError("QuickBooks did not keep the document")
+        return str(answer["Attachable"]["Id"])
+
+    async def email_document(self, entity: str, entity_id: str, to: str) -> dict:
+        """Have QuickBooks email an invoice or purchase order, with its files."""
+        if self._recent is not None:
+            self._recent.forget()
+        headers = {**self._headers(), "Content-Type": "application/octet-stream"}
+        url = f"{self._base_url}/{self._realm_id}/{entity}/{int(entity_id)}/send"
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(url, params={"minorversion": "70", "sendTo": to}, headers=headers)
+            if response.status_code == 401:
+                await self._refresh_access_token()
+                headers["Authorization"] = self._headers()["Authorization"]
+                response = await client.post(url, params={"minorversion": "70", "sendTo": to}, headers=headers)
+            response.raise_for_status()
+            return response.json()
 
     async def get_vendor_names_read_only(self) -> list[str]:
         """Active supplier names."""

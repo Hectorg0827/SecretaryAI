@@ -617,6 +617,23 @@ class QBOnlineAdapter(QuickBooksAdapter):
         raw = await self._query_all("Customer", "Active = True")
         return [self._normalize_customer(c) for c in raw]
 
+    async def get_customer_addresses(self) -> list[dict]:
+        """Active customers with the address goods go to, for matching orders."""
+        out = []
+        for raw in await self._query_all("Customer", record_limit=20000):
+            if raw.get("Active") is False or not raw.get("DisplayName"):
+                continue
+            ship, bill = raw.get("ShipAddr") or {}, raw.get("BillAddr") or {}
+            address = ship if ship.get("Line1") and (ship.get("City") or ship.get("PostalCode")) else bill
+            out.append({
+                "id": str(raw["Id"]), "name": " ".join(str(raw["DisplayName"]).split()),
+                "email": (raw.get("PrimaryEmailAddr") or {}).get("Address") or "",
+                "street": " ".join(str(address[k]) for k in ("Line1", "Line2", "Line3") if address.get(k)),
+                "city": address.get("City") or "", "state": address.get("CountrySubDivisionCode") or "",
+                "zip": address.get("PostalCode") or "",
+            })
+        return out
+
     async def get_invoices(self, date_from: date, date_to: date) -> list[Invoice]:
         where = f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'"
         raw = await self._query_all("Invoice", where)

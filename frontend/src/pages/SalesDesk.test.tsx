@@ -55,8 +55,7 @@ describe('SalesDesk', () => {
     signIn('back_office');
     vi.spyOn(api, 'get').mockResolvedValue({ orders: [], counts: {} });
     const el = await mount(<SalesDesk />);
-    expect(tabs(el)).toEqual(['Order Queue', 'Delivery Planning', 'Customer Service']);
-    expect(el.textContent).toContain('Import from email');
+    expect(tabs(el)).toEqual(['Order Entry', 'Order Queue', 'Delivery Planning', 'Customer Service']);
   });
 
   it('renders scorecards with exact money strings and unknown margin', async () => {
@@ -116,7 +115,7 @@ async function openOrders(role: string, order: Record<string, unknown>) {
   signIn(role);
   vi.spyOn(api, 'get').mockImplementation(async (path: string) => (path.includes('/orders')
     ? { orders: [order], counts: {} }
-    : { scorecards: [], rows: [], total_revenue: '0.00', basis: {} }));
+    : { orders: [], scorecards: [], rows: [], total_revenue: '0.00', basis: {} }));
   const post = vi.spyOn(api, 'post').mockResolvedValue({});
   const el = await mount(<SalesDesk />);
   const tab = Array.from(el.querySelectorAll<HTMLButtonElement>('[role=tab]')).find((t) => t.textContent === 'Order Queue');
@@ -209,10 +208,13 @@ describe('orders by channel', () => {
     vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
       if (path.includes('/orders/by-channel')) return SUMMARY;
       if (path.includes('/orders')) return { orders: [{ ...ORDER, source: 'phone', status: 'new', account_name: 'Bar Uno', channel: null }], counts: {} };
-      return {};
+      return { orders: [] };
     });
     const post = vi.spyOn(api, 'post').mockResolvedValue({});
     const el = await mount(<SalesDesk />);
+    const queue = Array.from(el.querySelectorAll<HTMLButtonElement>('[role=tab]')).find((b) => b.textContent === 'Order Queue');
+    await act(async () => { queue?.click(); });
+    await flush();
     expect(el.textContent).toContain('Sales by channel');
     expect(el.textContent).toContain('$35.29');
 

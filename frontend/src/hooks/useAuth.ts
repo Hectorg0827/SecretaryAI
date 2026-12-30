@@ -23,7 +23,7 @@ export const ROLE_PERMISSIONS: Record<Role, Set<string>> = {
     'view_inventory', 'view_orders', 'view_customers', 'view_own_accounts',
     'view_dashboard', 'manage_inventory', 'view_finance_workspace', 'view_pricing',
     'use_team_workspace', 'manage_team_tasks', 'manage_knowledge',
-    'manage_compliance',
+    'manage_compliance', 'enter_orders',
   ]),
   manager: new Set([
     'view_all', 'approve_actions', 'trigger_actions', 'view_financials',
@@ -31,14 +31,14 @@ export const ROLE_PERMISSIONS: Record<Role, Set<string>> = {
     'view_inventory', 'view_orders', 'view_customers', 'view_own_accounts',
     'view_dashboard', 'manage_inventory', 'view_finance_workspace', 'view_pricing',
     'use_team_workspace', 'manage_team_tasks', 'manage_knowledge',
-    'manage_compliance',
+    'manage_compliance', 'enter_orders',
   ]),
   sales_rep: new Set([
     'view_own_accounts', 'view_inventory', 'use_team_workspace',
   ]),
   back_office: new Set([
     'view_inventory', 'view_orders', 'run_reports', 'view_customers',
-    'draft_purchase_orders', 'use_team_workspace',
+    'draft_purchase_orders', 'use_team_workspace', 'enter_orders',
   ]),
   viewer: new Set([
     'view_dashboard',

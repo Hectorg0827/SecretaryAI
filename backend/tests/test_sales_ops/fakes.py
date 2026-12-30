@@ -75,6 +75,8 @@ class _Query:
                 written.append(copy.deepcopy(existing))
             else:
                 item.setdefault("id", str(uuid.uuid4()))
+                if self.table == "order_queue":     # the database's own defaults
+                    item = {"entry_state": "none", "check_back": "none", "match_choices": {}, "po_number": "", **item}
                 item.setdefault("created_at", "2026-12-01T00:00:00Z")
                 rows.append(item)
                 written.append(copy.deepcopy(item))
@@ -120,6 +122,22 @@ class FakeAdapter:
         if "email" in self.fail:
             raise RuntimeError("No email connector configured")
         return self.emails
+
+    products: list = []
+    customers: list = []
+
+    async def get_product_items(self):
+        if "quickbooks" in self.fail:
+            raise ConnectionError("qb down")
+        return self.products
+
+    async def get_customer_addresses(self):
+        if "quickbooks" in self.fail:
+            raise ConnectionError("qb down")
+        return self.customers
+
+    def email_provider(self):
+        return "gmail" if self.emails or "email" in self.fail else None
 
     async def get_shopify_orders_for_queue(self, days=7):
         if "shopify" in self.fail:

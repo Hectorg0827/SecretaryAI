@@ -543,6 +543,10 @@ class UnifiedDataAdapter:
         """Products as QuickBooks holds them, for the pricing desk sync."""
         return await self._finance_read("get_product_items")
 
+    async def get_customer_addresses(self) -> list[dict]:
+        """Customers with their delivery address, for matching orders."""
+        return await self._finance_read("get_customer_addresses")
+
     async def create_product_item(self, values: dict, *, idempotency_key: str) -> dict:
         if not self._qb:
             raise QuickBooksNotConnected()

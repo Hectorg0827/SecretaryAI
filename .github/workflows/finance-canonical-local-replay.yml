@@ -8,7 +8,12 @@ on:
       - "docs/ops/finance_canonical_replay_20261119/**"
       - "backend/supabase/migrations/2026111*.sql"
       - "scripts/test_*price_posting*.sql"
+      # Restricted runtime login migration and its check.
+      - "backend/supabase/migrations/20261203030547_secretary_runtime_role.sql"
+      - "scripts/test_secretary_runtime_role.sql"
       - "scripts/test_compliance_*.sql"
+      # Private sign-up procedure migration.
+      - "backend/supabase/migrations/20261203031119_secretary_registrar_rpc.sql"
       - "scripts/test_logistics_events_delete_privileges.sql"
       # Inputs of the 56-migration production-set and registrar check.
       - "supabase/migrations/20261115030500_lock_trigger_function_search_path.sql"
@@ -65,11 +70,30 @@ jobs:
           cd "$RUNNER_TEMP/finance-canonical-clean"
           supabase db reset
           bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/assert_schema.sql"
+      - name: Prove the private sign-up procedure migration in the local Supabase stack
+        run: |
+          set -euo pipefail
+          run_sql() { bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$1"; }
+          # Applying it twice must be safe; then the registrar may only run the private procedure.
+          run_sql "$GITHUB_WORKSPACE/backend/supabase/migrations/20261203031119_secretary_registrar_rpc.sql"
+          run_sql "$GITHUB_WORKSPACE/backend/supabase/migrations/20261203031119_secretary_registrar_rpc.sql"
+          run_sql "$GITHUB_WORKSPACE/scripts/test_registrar_privileges.sql"
       - name: Synthetic role and cross-tenant RLS rollback tests
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/finance-canonical-clean"
           bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/tenant_rls_rollback.sql"
+      - name: Prove the secretary_runtime migration in the local Supabase stack
+        run: |
+          set -euo pipefail
+          run_sql() { bash "$GITHUB_WORKSPACE/docs/ops/finance_canonical_replay_20261119/run_local_sql.sh" "$1"; }
+          # Evidence: which role runs this SQL here, and whether it is a superuser.
+          echo "SELECT current_user AS migration_role, rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user;" \
+            > "$RUNNER_TEMP/whoami.sql"
+          run_sql "$RUNNER_TEMP/whoami.sql"
+          run_sql "$GITHUB_WORKSPACE/backend/supabase/migrations/20261203030547_secretary_runtime_role.sql"
+          run_sql "$GITHUB_WORKSPACE/backend/supabase/migrations/20261203030547_secretary_runtime_role.sql"
+          run_sql "$GITHUB_WORKSPACE/scripts/test_secretary_runtime_role.sql"
       - name: Prove hosted_replay.py broken-5-row recovery, single-tx rollback atomicity, and post-replay least privilege
         run: |
           set -euo pipefail

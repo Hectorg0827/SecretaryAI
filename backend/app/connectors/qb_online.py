@@ -1011,7 +1011,8 @@ class QBOnlineAdapter(QuickBooksAdapter):
         return result
 
     async def get_suppliers(self) -> list[dict]:
-        return [{"id": str(v["Id"]), "name": " ".join(str(v["DisplayName"]).split()), "email": (v.get("PrimaryEmailAddr") or {}).get("Address") or ""}
+        return [{"id": str(v["Id"]), "name": " ".join(str(v["DisplayName"]).split()), "email": (v.get("PrimaryEmailAddr") or {}).get("Address") or "",
+                 "currency": str((v.get("CurrencyRef") or {}).get("value") or "")}
                 for v in await self._query_all("Vendor", "Active = True", record_limit=20000) if v.get("DisplayName")]
 
     async def get_item_suppliers(self) -> dict[str, list[str]]:
@@ -1072,7 +1073,8 @@ class QBOnlineAdapter(QuickBooksAdapter):
         tax = optional_decimal_field((raw.get("TxnTaxDetail") or {}).get("TotalTax"), "QBO Invoice TotalTax") or Decimal("0")
         return {"id": str(raw["Id"]), "number": str(raw.get("DocNumber") or raw["Id"]), "customer_id": str(raw["CustomerRef"]["value"]),
                 "total": decimal_field(raw.get("TotalAmt"), "QBO Invoice TotalAmt"), "tax": tax,
-                "balance": decimal_field(raw.get("Balance"), "QBO Invoice Balance"), "emailed": raw.get("EmailStatus") == "EmailSent"}
+                "balance": decimal_field(raw.get("Balance"), "QBO Invoice Balance"), "emailed": raw.get("EmailStatus") == "EmailSent",
+                "sent_to": str((raw.get("BillEmail") or {}).get("Address") or "")}
 
     async def create_bill_back_invoice(self, values: dict, *, request_id: str) -> dict:
         payload = {
@@ -1443,6 +1445,44 @@ class QBOnlineAdapter(QuickBooksAdapter):
             if marker in str(raw.get("PrivateNote") or ""):
                 return self._estimate(raw)
         return None
+
+    # ------------------------------------------------------------------
+    # Orders to suppliers (app/supplier_orders/send.py)
+    # ------------------------------------------------------------------
+
+    def _supplier_order(self, raw: dict) -> dict:
+        lines = [(str(d["ItemRef"]["value"]), decimal_field(d.get("Qty"), "QBO PurchaseOrder Qty"), decimal_field(x.get("Amount"), "QBO PurchaseOrder Amount"))
+                 for x in raw.get("Line") or [] if (d := x.get("ItemBasedExpenseLineDetail")) and d.get("ItemRef")]
+        return {"id": str(raw["Id"]), "number": str(raw.get("DocNumber") or raw["Id"]), "vendor_id": str(raw["VendorRef"]["value"]), "lines": lines,
+                "total": decimal_field(raw.get("TotalAmt"), "QBO PurchaseOrder TotalAmt"), "emailed": raw.get("EmailStatus") == "EmailSent",
+                "sent_to": str((raw.get("POEmail") or {}).get("Address") or "")}
+
+    async def create_supplier_order(self, values: dict, *, request_id: str) -> dict:
+        """A purchase order. It changes nothing in the books until a bill comes in."""
+        payload: dict = {
+            "VendorRef": {"value": values["vendor_id"]}, "TxnDate": values["date"], "DocNumber": values["number"], "POStatus": "Open",
+            "Memo": values["memo"][:4000], "PrivateNote": f"Lion BI supplier order {values['number']}", "POEmail": {"Address": values["email"]},
+            "Line": [{"DetailType": "ItemBasedExpenseLineDetail", "Amount": float(x["amount"]), "Description": x["name"][:4000],
+                      "ItemBasedExpenseLineDetail": {"ItemRef": {"value": x["item_id"]}, "Qty": float(x["qty"]), "UnitPrice": float(x["cost"])}}
+                     for x in values["lines"]]}
+        if values["currency"] != "USD":
+            payload["CurrencyRef"] = {"value": values["currency"]}
+        # QuickBooks wants the payables account in the supplier's own currency.
+        accounts = [a for a in await self._query_all("Account", "Active = True", record_limit=20000) if a.get("AccountType") == "Accounts Payable"
+                    and str((a.get("CurrencyRef") or {}).get("value") or "USD") == values["currency"]]
+        if len(accounts) == 1:
+            payload["APAccountRef"] = {"value": str(accounts[0]["Id"])}
+        return self._supplier_order((await self._post("purchaseorder", payload, request_id=request_id))["PurchaseOrder"])
+
+    async def find_supplier_order(self, number: str, since: date) -> Optional[dict]:
+        """The purchase order an earlier, interrupted try may have left behind. Always a fresh read."""
+        for raw in await self._read_pages("PurchaseOrder", f"TxnDate >= '{since.isoformat()}'", record_limit=20000):
+            if raw.get("DocNumber") == number or str(raw.get("PrivateNote") or "").startswith(f"Lion BI supplier order {number}"):
+                return self._supplier_order(raw)
+        return None
+
+    async def read_supplier_order(self, order_id: str) -> dict:
+        return self._supplier_order((await self._get_entity("purchaseorder", order_id))["PurchaseOrder"])
 
     async def create_purchase_order(
         self,

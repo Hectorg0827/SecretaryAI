@@ -38,6 +38,7 @@ const Tasks = lazy(() => import('./pages/Tasks').then((m) => ({ default: m.Tasks
 const Knowledge = lazy(() => import('./pages/Knowledge').then((m) => ({ default: m.Knowledge })));
 const OnboardingPage = lazy(() => import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })));
 const FinancePlanning = lazy(() => import('./pages/FinancePlanning').then((m) => ({ default: m.FinancePlanning })));
+const SupplierOrders = lazy(() => import('./pages/SupplierOrders').then((m) => ({ default: m.SupplierOrders })));
 const BillBacks = lazy(() => import('./pages/BillBacks').then((m) => ({ default: m.BillBacks })));
 const CustomFeatures = lazy(() => import('./pages/CustomFeatures').then((m) => ({ default: m.CustomFeatures })));
 const TeamLink = lazy(() => import('./pages/TeamLink').then((m) => ({ default: m.TeamLink })));
@@ -159,6 +160,7 @@ function AppShell() {
               <FinancePlanning />
             </RoleGuard>
           } />
+          <Route path="/supplier-orders" element={<RoleGuard roles={['owner', 'manager']}><SupplierOrders /></RoleGuard>} />
           <Route path="/bill-backs" element={<RoleGuard roles={['owner', 'manager', 'pricing_billbacks', 'finance_controller', 'ap_specialist']}><BillBacks /></RoleGuard>} />
           <Route
             path="/email"

@@ -115,3 +115,60 @@ def retail_sites(rows, links, day):
         linked = [key for key in group if key in links]
         for key in linked or [next(iter(group))]:
             yield group[key]
+
+
+def observed_motion(visits):
+    """Account-level individual-unit estimates, never inferred from invoices.
+    Each interval is anchored to its preceding full count and explicitly attested.
+    A partial/missing count or unverified adjustment is not a measured zero.
+    """
+    from datetime import datetime
+
+    by_sku = {}
+    for visit in sorted(visits, key=lambda v: (v["created_at"], str(v.get("id", "")))):
+        if not visit.get("id"):
+            continue
+        for count in visit.get("data", {}).get("counts", []):
+            if not count.get("sku"):
+                continue
+            zones = [count.get(k) for k in ("shelf_units", "backroom_units", "display_units")]
+            if not all(type(n) is int and 0 <= n <= 1000000 for n in zones):
+                continue
+            total = sum(zones)
+            sku = count["sku"]
+            state = by_sku.setdefault(sku, {"intervals": [], "latest": None})
+            previous = state["latest"]
+            if previous:
+                accepted = False
+                days = (datetime.fromisoformat(visit["created_at"].replace("Z", "+00:00")) -
+                        datetime.fromisoformat(previous["at"].replace("Z", "+00:00"))).total_seconds() / 86400
+                received, adjustment = count.get("received_units"), count.get("adjustment_units")
+                if (days >= 1 and count.get("interval_verified") is True
+                        and count.get("previous_count_id") == previous["id"]
+                        and type(received) is int and received >= 0 and type(adjustment) is int):
+                    moved = previous["total"] + received + adjustment - total
+                    if moved >= 0:
+                        state["intervals"].append({"days": days, "units": moved})
+                        accepted = True
+                if not accepted:
+                    state["intervals"] = []
+            state["latest"] = {"id": str(visit["id"]), "at": visit["created_at"], "total": total}
+    result = {}
+    for sku, state in by_sku.items():
+        # Up to four most recent valid intervals; no forecast from only one.
+        intervals = state["intervals"][-4:]
+        days = sum(i["days"] for i in intervals)
+        weekly = round(sum(i["units"] for i in intervals) * 7 / days, 2) if len(intervals) >= 2 else None
+        latest = state["latest"]
+        result[sku] = dict(latest=latest, intervals=len(intervals), weekly_units=weekly,
+                           days_remaining=round(latest["total"] * 7 / weekly, 1) if weekly and weekly > 0 else None)
+    return result
+
+
+def replenishment_units(weekly_units, current_units, incoming_units, coverage_days=14):
+    """Suggest individual units only with explicit incoming quantity and current count."""
+    from math import ceil
+
+    if weekly_units is None or current_units is None or incoming_units is None:
+        return None
+    return max(0, ceil(weekly_units * coverage_days / 7 - current_units - incoming_units))

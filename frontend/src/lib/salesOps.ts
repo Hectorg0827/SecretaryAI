@@ -68,11 +68,13 @@ export interface OrderMatch {
     candidates: { customer_id: string; name: string; address: string }[] };
   lines: MatchLine[]; problems: string[]; ready: boolean; total: string; repeat?: string; incomplete?: string;
 }
+export type FieldOrderRoute = 'queue' | 'email' | 'quickbooks';
 export interface EntryOrder extends QueueOrder {
+  asked?: { field_dispatch?: { mode: FieldOrderRoute; recipient?: string } } | null;
   match_result: OrderMatch | null; po_number: string; notes: string; created_at: string; assigned_rep_id: string | null;
   entry_state: string; entry_note?: string; check_back: 'none' | 'asked' | 'confirmed' | 'changed'; check_back_note: string;
 }
-export interface EntrySettingsData { collect_on: boolean; collect_times: string[]; send_desk_orders: boolean; send_rep_orders: boolean }
+export interface EntrySettingsData { collect_on: boolean; collect_times: string[]; send_desk_orders: boolean; send_rep_orders: boolean; field_order_route?: FieldOrderRoute; field_order_email?: string }
 export interface OrderEntryData {
   orders: EntryOrder[]; can_enter: boolean; can_edit_settings: boolean; next_collection: string | null; last_collected_at: string | null;
   settings?: EntrySettingsData; quickbooks?: { desk: { on: boolean; why: string }; rep: { on: boolean; why: string } };

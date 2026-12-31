@@ -1,7 +1,9 @@
 from datetime import date
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
+from decimal import Decimal
+from pydantic import ValidationError
 
 from fastapi import HTTPException
 from app.api import field_sales as f
@@ -142,3 +144,45 @@ class FieldDeskTests(IsolatedAsyncioTestCase):
         with patch.object(f, "licenses", return_value=[]) as search:
             await f.nearby(40.71281, -74.00602, self.ctx, None)
         self.assertIn("within_circle(georeference,40.713,-74.006,", search.call_args.args[0])
+
+
+    async def test_count_validation_distinguishes_zero_and_missing(self):
+        c = f.Count(sku="item", shelf_units=0, backroom_units=0)
+        self.assertEqual(c.shelf_units, 0)
+        self.assertIsNone(c.display_units)
+        with self.assertRaises(ValidationError):
+            f.Count(sku="item", interval_verified=True, shelf_units=0, backroom_units=0)
+        with self.assertRaises(ValidationError):
+            f.Visit(id=UUID(int=2), notes="", counts=[c, c])
+
+    async def test_field_order_preserves_full_shortage_and_scope(self):
+        body = f.FieldOrder(id=UUID(int=3), lines=[f.FieldOrderLine(item_id="item", cases=5)])
+        with self.assertRaises(HTTPException) as denied:
+            await f.field_order("private", body, ctx=self.ctx, db=None, adapter=None)
+        self.assertEqual(denied.exception.status_code, 403)
+        books = MagicMock()
+        books.catalog.by_id = {"item": {"id": "item", "name": "Product", "sku": "SKU"}}
+        books.match.return_value = {"customer": {"customer_id": "mine", "name": "Mine", "state": "NY"},
+                                    "lines": [{"item_id": "item", "item_name": "Product", "sku": "SKU",
+                                               "qty": "5", "price": "10", "status": "matched"}]}
+        with patch("app.order_entry.store.read_settings", return_value={"field_order_route":"queue"}), \
+             patch.object(f, "_field_books", new=AsyncMock(return_value=(books, {"id": "mine", "name": "Mine"}))), \
+             patch.object(f, "_field_stock", new=AsyncMock(return_value={"item": Decimal("2")})):
+            preview = await f.field_order("mine", body, ctx=self.ctx, db=None, adapter=None)
+            self.assertFalse(preview["sent"])
+            self.assertEqual(preview["stock"][0]["potential_backorder"], "3")
+            self.assertEqual(preview["stock"][0]["requested_cases"], 5)
+            db = MagicMock()
+            db.table.return_value.upsert.return_value.execute.return_value.data = [{"id": "order"}]
+            with patch.object(f, "write_audit_event"):
+                result = await f.field_order("mine", body.model_copy(update={"send": True}), ctx=self.ctx, db=db, adapter=None)
+            self.assertTrue(result["sent"])
+            row = db.table.return_value.upsert.call_args.args[0]
+            self.assertEqual(row["lines"][0]["qty"], "5")
+            self.assertEqual(row["asked"]["field_stock_snapshot"][0]["potential_backorder"], "3")
+            self.assertEqual(row["status"], "needs_review")
+            self.assertEqual(row["assigned_rep_id"], "me")
+
+    async def test_unknown_stock_is_not_zero(self):
+        stock = await f._field_stock(MagicMock(get_inventory_merged=AsyncMock(side_effect=RuntimeError("offline"))))
+        self.assertEqual(stock, {})

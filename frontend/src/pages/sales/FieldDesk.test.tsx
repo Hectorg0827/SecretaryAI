@@ -23,7 +23,9 @@ const DESK = {
   older: [], complete: true, today: '2026-12-30', owner: false, staff: { me: 'Ana', other: 'Ben' }, paths: {},
 };
 const show = async (desk: object = DESK) => {
-  vi.spyOn(api, 'get').mockImplementation(async (url: string) => (url === '/api/field/desk' ? desk : []) as never);
+  vi.spyOn(api, 'get').mockImplementation(async (url: string) => (url === '/api/field/desk' ? desk :
+    url.includes('/catalog/') ? {products:[{id:'LF', sku:'LF', name:'La Fuerza', package:'750ml', image:'/products/lf.png', units_per_case:12, case_price:'50', distributor_on_hand:'0'}]} :
+    url.includes('/movement/') ? {} : []) as never);
   await act(async () => { root?.render(<FieldDesk />); });
   await flush();
 };
@@ -95,26 +97,54 @@ describe('field sales', () => {
     expect(button('Team')).toBeTruthy();
   });
 
-  it('keeps the notes and the same visit when a save fails, then starts fresh', async () => {
-    await show();
-    await press('Customers');
-    await press('ABC Liquors');
+  it('saves independent inventory with explicit zero, retries with the same ID and never creates an order', async () => {
+    await show(); await press('Customers'); await press('ABC Liquors');
     const post = vi.spyOn(api, 'post').mockRejectedValueOnce(new Error('Connection lost.')).mockResolvedValue({ saved: true });
     await write('Needs a display');
-    const order = el.querySelectorAll<HTMLInputElement>('input[type=number]')[1];
-    await act(async () => { order.value = '3'; Simulate.change(order); });
-    await press('Save visit');
-    expect(el.textContent).toContain('Connection lost. Your notes are still here.');
-    expect(el.querySelector('textarea')!.value).toBe('Needs a display');
-    await press('Save visit');
-    const ids = () => post.mock.calls.map((c) => (c[1] as { id: string }).id);
-    expect(ids()[0]).toBe(ids()[1]);
-    expect(el.textContent).toContain('Visit saved. No order was sent.');
-    expect(el.querySelector('textarea')!.value).toBe('');
-    expect(el.querySelectorAll<HTMLInputElement>('input[type=number]')[1].value).toBe('3');
-    await write('Second stop');
-    await press('Save visit');
-    expect(ids()[2]).not.toBe(ids()[0]);
+    const shelf = el.querySelector<HTMLInputElement>('[aria-label="Shelf units, La Fuerza"]')!;
+    await act(async () => { shelf.value = '0'; Simulate.change(shelf); });
+    await press('Save visit only');
+    expect(el.textContent).toContain('Connection lost. Your counts are still here.');
+    expect(shelf.value).toBe('0');
+    await press('Save visit only');
+    const bodies = post.mock.calls.map(c=>c[1] as {id:string;counts:{shelf_units:number;backroom_units:null}[]});
+    expect(bodies[0].id).toBe(bodies[1].id);
+    expect(bodies[1].counts[0].shelf_units).toBe(0);
+    expect(bodies[1].counts[0].backroom_units).toBeNull();
+    expect(post.mock.calls.every(c=>String(c[0]).includes('/visit/'))).toBe(true);
+    expect(el.textContent).toContain('No order was sent.');
+    await press('Start another visit');
+    expect(el.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('');
+    expect(el.querySelector<HTMLInputElement>('[aria-label="Shelf units, La Fuerza"]')!.value).toBe('');
+  });
+
+  it('retains the full order as a backorder when distributor stock is zero', async () => {
+    await show(); await press('Customers'); await press('ABC Liquors');
+    const match = {customer:{name:'ABC Liquors'}, lines:[{n:0,item_name:'La Fuerza',qty:'3',amount:'150'}], problems:[], ready:true,total:'150'};
+    const warnings = ['La Fuerza: 3 cases potentially backordered; full request retained'];
+    const post = vi.spyOn(api,'post').mockResolvedValueOnce({saved:true})
+      .mockResolvedValueOnce({sent:false,match,warnings,stock:[]}).mockResolvedValueOnce({sent:true,match,warnings,stock:[]});
+    await write('Customer needs product');
+    await press('Save & take order');
+    const input = el.querySelector<HTMLInputElement>('[aria-label="Order cases, La Fuerza"]')!;
+    await act(async()=>{input.value='3';Simulate.change(input);});
+    expect(el.textContent).toContain('3 potential backorder');
+    await press('Review order');
+    expect(el.textContent).toContain('3 cases potentially backordered');
+    await press('Send full request');
+    const requests = post.mock.calls.filter(c=>String(c[0]).includes('/order/')).map(c=>c[1] as {id:string;lines:{cases:number}[];send:boolean});
+    expect(requests.map(r=>r.lines[0].cases)).toEqual([3,3]);
+    expect(requests[0].id).toBe(requests[1].id);
+    expect(requests[1].send).toBe(true);
+  });
+
+  it('reserves a product image and expands the sell sheet', async()=>{
+    await show(); await press('Customers'); await press('ABC Liquors');
+    const open = el.querySelector<HTMLButtonElement>('[aria-label="Expand sell sheet: La Fuerza"]')!;
+    await act(async()=>open.click());
+    expect(el.querySelector('dialog img')?.getAttribute('src')).toContain('/products/lf.png');
+    await act(async()=>el.querySelector<HTMLButtonElement>('[aria-label="Close sell sheet"]')?.click());
+    expect(el.querySelector('dialog')).toBeNull();
   });
 
   it('lets a rep record visits only for their own customer', async () => {

@@ -12,6 +12,7 @@ from app.scheduler.briefing_schedule import company_zone
 log = logging.getLogger(__name__)
 DEFAULTS: dict[str, Any] = {
     "collect_on": False, "collect_times": ["13:00", "16:00"], "send_desk_orders": False, "send_rep_orders": False,
+    "field_order_route": "queue", "field_order_email": "",
     "check_back_emails": False, "last_slot": "", "last_collected_at": None, "last_result": None, "last_error": "",
 }
 # If the servers were down at the set time, still gather until this much later.

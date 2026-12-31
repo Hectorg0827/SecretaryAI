@@ -12,7 +12,7 @@ type Snapshot = { latest: { id: string; at: string; total: number }; intervals: 
 type Motion = Record<string, Snapshot>;
 type Count = { shelf: string; backroom: string; display: string; received: string; adjustment: string; verified: boolean };
 type Stock = { item_id: string; requested_cases: number; on_hand: string | null; potential_backorder: string | null };
-type Review = { sent: boolean; duplicate?: boolean; match: OrderMatch; stock: Stock[]; warnings: string[] };
+type Review = { sent: boolean; duplicate?: boolean; match: OrderMatch; stock: Stock[]; warnings: string[]; route?: "queue"|"email"|"quickbooks" };
 const blank = (): Count => ({ shelf: '', backroom: '', display: '', received: '', adjustment: '', verified: false });
 const integer = (v: string, signed = false) => v.trim() !== '' && Number.isInteger(Number(v)) && Number(v) >= (signed ? -1000000 : 0) && Number(v) <= 1000000;
 const numberOrNull = (v: string) => v.trim() === '' ? null : Number(v);
@@ -132,7 +132,7 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved }: Pro
       const result = await api.post<Review>(`${root}/order/${key}`, {id:orderId,lines:requested,requested_date:date||null,send});
       setReview(result);
       setPhase(result.sent ? 'sent':'review'); setQuery('');
-      if (result.sent) setMessage('Full order request sent to Sales Desk. No stock reserved or invoice created.');
+      if (result.sent) setMessage(result.route==='email' ? 'Order request saved; email prepared for authorized approval. Not sent yet.' : result.route==='quickbooks' ? 'Order request saved for authorized QuickBooks estimate entry. No stock reserved or invoice created.' : 'Full order request sent to Sales Desk. No stock reserved or invoice created.');
     } catch(e) { setFailure(errorText(e)+' Your request is still here.'); }
     finally { setBusy(false); }
   }
@@ -257,6 +257,7 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved }: Pro
     </footer>}
     {phase==='review' && review && <div className="visit-review">
       <h3 className="font-semibold">Confirm full request</h3>
+      <Pill tone="info">{review.route==='email'?'Email (approval required)':review.route==='quickbooks'?'QuickBooks (review required)':'Sales Desk review'}</Pill>
       <p className="text-sm text-muted">The Sales Desk will review the order, including any unfilled demand. Prices are indicative until verified.</p>
       {review.match.lines.filter(l=>!l.removed).map(l=><div key={l.n} className="visit-review-line"><span>{l.item_name} · {l.qty} cases</span><strong>{cash(l.amount)}</strong></div>)}
       <div className="visit-review-line"><strong>Estimated total</strong><strong>{review.match.lines.some(l=>!l.removed && l.amount==null)?'Incomplete':cash(review.match.total)}</strong></div>

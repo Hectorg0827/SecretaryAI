@@ -165,7 +165,8 @@ class FieldDeskTests(IsolatedAsyncioTestCase):
         books.match.return_value = {"customer": {"customer_id": "mine", "name": "Mine", "state": "NY"},
                                     "lines": [{"item_id": "item", "item_name": "Product", "sku": "SKU",
                                                "qty": "5", "price": "10", "status": "matched"}]}
-        with patch.object(f, "_field_books", new=AsyncMock(return_value=(books, {"id": "mine", "name": "Mine"}))), \
+        with patch("app.order_entry.store.read_settings", return_value={"field_order_route":"queue"}), \
+             patch.object(f, "_field_books", new=AsyncMock(return_value=(books, {"id": "mine", "name": "Mine"}))), \
              patch.object(f, "_field_stock", new=AsyncMock(return_value={"item": Decimal("2")})):
             preview = await f.field_order("mine", body, ctx=self.ctx, db=None, adapter=None)
             self.assertFalse(preview["sent"])

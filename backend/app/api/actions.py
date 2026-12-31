@@ -331,6 +331,21 @@ async def approve_draft(
     original = draft.get("content", {}) or {}
     if body.edited_content is not None and not isinstance(body.edited_content, dict):
         raise HTTPException(status_code=422, detail="Edited content must be an object")
+    if original.get("source") == "lionbi_field_order":
+        if body.edited_content is not None and body.edited_content != original:
+            raise HTTPException(422, "Field order emails use the saved order request and configured email address and cannot be edited here")
+        from app.order_entry import field_dispatch
+        try:
+            matching_orders = db.table("order_queue").select("source_ref,asked,account_name,requested_date,status,entry_state").eq(
+                "company_id", user["company_id"]).eq("source", "rep").eq(
+                "source_ref", original.get("field_source_ref")).execute().data or []
+            order = matching_orders[0] if len(matching_orders) == 1 else {}
+            valid = (order and order.get("status") != "cancelled" and order.get("entry_state") not in ("entered", "by_hand", "sending")
+                     and field_dispatch.email_content(order) == original)
+        except Exception:
+            valid = False
+        if not valid:
+            raise HTTPException(409, "This field order was cancelled or changed, or its route could not be verified. Nothing was sent.")
     edited = _final_send_content(action_type, original, body.edited_content)
     missing = missing_send_fields(action_type, edited if edited is not None else original)
     if missing:

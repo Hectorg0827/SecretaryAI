@@ -495,10 +495,14 @@ class FieldOrder(BaseModel):
 @router.post("/order/{key}")
 async def field_order(key: str, body: FieldOrder, ctx=Depends(access), db=Depends(get_db), adapter=Depends(get_adapter)):
     """Request the full quantity, including shortages; never allocates or writes to QuickBooks."""
-    from app.order_entry import collect, store
+    from app.order_entry import collect, store, field_dispatch
     if ctx[2] != "sales_rep" or ctx[7].get(key) != ctx[1]:
         raise HTTPException(403, "Only the assigned representative can request an order")
     company, actor = ctx[:2]
+    try:
+        dispatch = field_dispatch.route(store.read_settings(db, company))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
     books, customer = await _field_books(key, ctx, db, adapter)
     stock = await _field_stock(adapter)
     lines, choices, snapshot, warnings = [], {"customer_id": key, "lines": {}}, [], []
@@ -518,15 +522,17 @@ async def field_order(key: str, body: FieldOrder, ctx=Depends(access), db=Depend
         elif shortage > 0:
             warnings.append(f'{item["name"]}: {shortage} cases potentially backordered; full request retained')
     asked = dict(customer=customer["name"], customer_id=key, place="", email="", lines=lines,
-                 field_stock_snapshot=snapshot)
+                 field_stock_snapshot=snapshot, field_dispatch=dispatch)
     match = books.match(asked, choices)
     if match["customer"]["customer_id"] != key or len(match["lines"]) != len(body.lines) or any(
         l.get("item_id") != wanted.item_id or l.get("qty") is None
         for l, wanted in zip(match["lines"], body.lines)
     ):
         raise HTTPException(409, "Order no longer matches the selected account and products")
+    asked["field_customer_address"] = match["customer"].get("address") or ""
+    asked["field_rep_name"] = ctx[3].get(actor) or "Assigned representative"
     if not body.send:
-        return {"sent": False, "match": match, "stock": snapshot, "warnings": warnings}
+        return {"sent": False, "match": match, "stock": snapshot, "warnings": warnings, "route": dispatch["mode"]}
     source_ref = f"field:{actor}:{body.id}"
     record = dict(company_id=company, source="rep", source_ref=source_ref, status="needs_review",
                   asked=asked, match_choices=choices, requested_date=body.requested_date.isoformat() if body.requested_date else None,
@@ -537,12 +543,14 @@ async def field_order(key: str, body: FieldOrder, ctx=Depends(access), db=Depend
         written = store.rows(db.table("order_queue").upsert(record,
             on_conflict="company_id,source,source_ref", ignore_duplicates=True).execute())
         if not written:
-            old = store.rows(db.table("order_queue").select("account_ref,assigned_rep_id,asked,requested_date")
+            old = store.rows(db.table("order_queue").select("id,source_ref,account_ref,account_name,assigned_rep_id,asked,requested_date,status,entry_state")
                              .eq("company_id", company).eq("source", "rep").eq("source_ref", source_ref).execute())
             if not old or old[0]["account_ref"] != key or str(old[0]["assigned_rep_id"]) != actor:
                 raise HTTPException(409, "This request reference is already in use")
             if old[0]["asked"]["lines"] != lines or old[0].get("requested_date") != record["requested_date"]:
                 raise HTTPException(409, "This request was already sent with different details")
+            record = old[0]
+            dispatch = field_dispatch.order_route(record)
     except HTTPException:
         raise
     except Exception as exc:
@@ -550,4 +558,11 @@ async def field_order(key: str, body: FieldOrder, ctx=Depends(access), db=Depend
     if written:
         write_audit_event(db, company_id=company, actor_id=actor, event_type="field_order_requested",
                           metadata={"account": key, "source_ref": source_ref, "lines": len(lines)})
-    return {"sent": True, "duplicate": not written, "match": match, "stock": snapshot, "warnings": warnings}
+    if dispatch["mode"] == "email":
+        try:
+            if record.get("status") != "cancelled" and record.get("entry_state") not in ("entered", "by_hand", "sending"):
+                field_dispatch.prepare_email(db, company, actor, record)
+        except Exception as exc:
+            raise HTTPException(503, "Order request saved, but the email draft was not confirmed. Retry the same request or ask Sales Desk to prepare the email.") from exc
+    return {"sent": True, "duplicate": not written, "match": match, "stock": snapshot, "warnings": warnings,
+            "route": dispatch["mode"]}

@@ -58,8 +58,8 @@ function Order({ order: o, sending, today, suppliers, reload, onDone }: {
   const review = (body: OrderReview) => run(api.review(o.id, body));
   if (!x) return null;
   const s = x.supplier, total = o.total ?? x.total;
-  const approve = () => run(api.approve(o.id, s.id, total, to.trim()).then((r) => (r.sent
-    ? onDone(null, `Purchase order ${r.number} for ${cash(total, s.currency)} is in QuickBooks and was sent to ${r.to}.`) : onDone(r.note, null))));
+  const approve = () => run(api.approve(o.id, o.version, to.trim())
+    .then((r) => onDone(null, `Purchase order ${r.number} for ${cash(total, s.currency)} is in QuickBooks and was sent to ${r.to}.`)));
   const cancel = () => run(api.cancel(o.id).then((r) => onDone(null, r.in_quickbooks ? `Stopped here. If ${r.number} is in QuickBooks, close it there too.` : 'Removed.')));
 
   if (o.status === 'sent') {

@@ -60,6 +60,9 @@ def test_unclear_things_wait_for_a_person():
 
 
 def test_a_supplier_paid_in_other_money_never_gets_a_dollar_cost():
+    assert not check("order from vinicola norte 5 la fuerza 750 at $55")["ready"]
+    assert not check("order from vinicola norte 5 la fuerza 750", lines={"0": {"cost": "55", "cost_in": "USD"}})["ready"]
+    assert check("order from vinicola norte 5 la fuerza 750", lines={"0": {"cost": "55", "cost_in": "EUR"}})["total"] == "275.00"
     found = check("order from vinicola norte 5 la fuerza 750")
     assert found["supplier"]["currency"] == "EUR" and "Enter the cost in EUR" in str(found["problems"]) and found["lines"][0]["cost"] is None
 
@@ -118,9 +121,11 @@ def write(desk, text="order from santo faro 120 gold 1.75, 60 blanco 750", ref="
     return got.json()
 
 
+def listed(desk): return desk.web.get(URL, headers=desk.auth).json()["orders"][0]
+
+
 def approve(desk, order, **over):
-    return desk.web.post(f"{URL}/{order['id']}/approve", headers=desk.auth,
-                         json={"supplier_id": "31", "total": "11700.00", "send_to": "ventas@faro.example", **over})
+    return desk.web.post(f"{URL}/{order['id']}/approve", headers=desk.auth, json={"version": order["version"], "send_to": "ventas@faro.example", **over})
 
 
 def test_one_yes_makes_one_purchase_order_and_one_email(desk):
@@ -140,16 +145,16 @@ def test_one_yes_makes_one_purchase_order_and_one_email(desk):
 @pytest.mark.parametrize("step", ["create", "email"])
 def test_a_lost_answer_never_makes_a_second_purchase_order(desk, step):
     order, desk.qb.fail = write(desk), step
-    assert not approve(desk, order).json()["sent"]
+    assert approve(desk, order).status_code == 409
     assert desk.db.tables["supplier_orders"][0]["status"] == "failed"
     assert desk.web.post(f"{URL}/{order['id']}/review", json={"note": "x"}, headers=desk.auth).status_code == 409      # what was approved stays fixed
     desk.qb.fail = None
-    assert approve(desk, order).json()["sent"] and len(desk.qb.orders) == 1 and len(desk.qb.emails) == 1
+    assert approve(desk, listed(desk)).json()["sent"] and len(desk.qb.orders) == 1 and len(desk.qb.emails) == 1
 
 
 def test_a_refused_order_can_be_corrected(desk):
     order, desk.qb.fail = write(desk), "refuse"
-    assert "Invalid account" in approve(desk, order).json()["note"]
+    assert "Invalid account" in approve(desk, order).json()["detail"]
     row = desk.db.tables["supplier_orders"][0]
     assert row["status"] == "review" and row["approved"] is None and "Invalid account" in row["qb_note"]
     desk.qb.fail = None
@@ -160,12 +165,14 @@ def test_a_different_purchase_order_is_not_emailed(desk):
     order, desk.qb.fail = write(desk), "create"
     approve(desk, order)
     desk.qb.fail, desk.qb.orders[0]["total"] = None, Decimal("1")
-    assert "not what you approved" in approve(desk, order).json()["note"] and not desk.qb.emails
+    assert "not what you approved" in approve(desk, listed(desk)).json()["detail"] and not desk.qb.emails
 
 
 def test_the_yes_is_for_what_was_on_the_screen(desk):
-    order = write(desk)
-    assert approve(desk, order, total="1.00").status_code == 409 and approve(desk, order, supplier_id="32").status_code == 409
+    order = write(desk, "order from santo faro 10 blanco 750, 7 gold 1.75")
+    # Somebody else swaps the quantities: other products, and even the total could be the same.
+    desk.web.post(f"{URL}/{order['id']}/review", json={"lines": {"0": {"qty": "7"}, "1": {"qty": "10"}}}, headers=desk.auth)
+    assert approve(desk, order).status_code == 409
     assert approve(desk, order, send_to="a@b.example,c@d.example").status_code == 422
     assert not desk.qb.orders
 

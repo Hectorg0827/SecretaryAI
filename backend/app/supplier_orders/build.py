@@ -5,6 +5,8 @@ from QuickBooks. Nothing is guessed: whatever is unclear waits for a person.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -24,6 +26,11 @@ _LEAD = re.compile(r"^(?:(?:please|pls|lola|we|i|need|want|to|make|place|send|wr
 def number_of(order_id: Any) -> str:
     """Our own purchase order number, so an interrupted try can always be found."""
     return f"PO-{str(order_id)[:8].upper()}"
+
+
+def version(content: Mapping[str, Any]) -> str:
+    """A fingerprint of everything on the order, so a yes counts only for what was on the screen."""
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
 def read(text: str) -> dict:
@@ -127,8 +134,9 @@ def build(asked: Mapping[str, Any], *, catalog: Catalog, suppliers: Sequence[Map
         # A QuickBooks cost is in dollars. A supplier paid in other money needs the cost typed in.
         last = dec((item or {}).get("cost")) if supplier["currency"] == HOME else None
         last = last if last is not None and last > 0 else None
-        written = dec(line.get("unit_price"))
-        cost = dec(pick.get("cost")) if pick.get("cost") not in (None, "") else None
+        written = dec(line.get("unit_price")) if supplier["currency"] == HOME else None
+        # A cost typed for a supplier paid in one currency says nothing in another.
+        cost = dec(pick.get("cost")) if pick.get("cost") not in (None, "") and (pick.get("cost_in") or HOME) == supplier["currency"] else None
         if cost is None and item:
             if written is not None and last is not None and written != last:
                 issues.append(f"You wrote ${written}; the cost in QuickBooks is ${last}. Enter the right one")

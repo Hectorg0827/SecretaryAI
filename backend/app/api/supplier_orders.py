@@ -63,7 +63,9 @@ def _public(order: Mapping[str, Any]) -> dict:
     keep = ("id", "typed_text", "result", "status", "supplier", "sent_to", "qb_po_number", "qb_note", "sent_on", "expected_by", "received_on",
             "reminded_at", "reminders", "created_at")
     approved = order.get("approved") or {}
-    return {**{k: order.get(k) for k in keep}, "number": order.get("qb_po_number") or build.number_of(order["id"]), "total": approved.get("total")}
+    content = approved or order.get("result")
+    return {**{k: order.get(k) for k in keep}, "number": order.get("qb_po_number") or build.number_of(order["id"]), "total": approved.get("total"),
+            "version": build.version(content) if content else ""}
 
 
 class Books:
@@ -219,6 +221,8 @@ async def review(order_id: str, body: ReviewIn, user: dict = Depends(leader), ad
             # Another product: an earlier yes or cost was about the old one.
             kept.pop("ok", None)
             kept.pop("cost", None)
+        if "cost" in given:
+            given["cost_in"] = ((order.get("result") or {}).get("supplier") or {}).get("currency") or build.HOME
         kept.update(given)
     choices["lines"] = lines
     saved = _refresh(db, user, order, await _books(db, user, adapter), asked=asked, choices=choices)
@@ -228,8 +232,7 @@ async def review(order_id: str, body: ReviewIn, user: dict = Depends(leader), ad
 
 class ApproveIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    supplier_id: str = Field(max_length=40)      # what is on the person's screen
-    total: str = Field(max_length=20)
+    version: str = Field(min_length=64, max_length=64)      # what is on the person's screen
     send_to: Email
 
 
@@ -243,27 +246,23 @@ async def approve(order_id: str, body: ApproveIn, user: dict = Depends(leader), 
             raise HTTPException(409, why)
         # Products, costs and suppliers may have changed since the page was opened.
         order = _refresh(db, user, order, await _books(db, user, adapter))
-        result = order["result"]
-        if not result["ready"]:
+        if not order["result"]["ready"]:
             raise HTTPException(409, "Something on this order still needs an answer. Refresh and look at it again")
-        seen = (result["supplier"]["id"], result["total"])
-    elif order["status"] in ("failed", "sending"):
-        seen = (order["approved"]["vendor_id"], order["approved"]["total"])
-    else:
+    elif order["status"] not in ("failed", "sending"):
         raise HTTPException(409, "This order was already sent or cancelled. Refresh the page")
-    if seen != (body.supplier_id, body.total):
-        raise HTTPException(409, "The supplier or the total changed. Refresh and look at it again")
-    _audit(db, user, "supplier_order_approved", order_id=order_id, to=body.send_to, total=body.total)
+    if _public(order)["version"] != body.version:
+        raise HTTPException(409, "Something on this order changed. Look at it again before you approve")
+    _audit(db, user, "supplier_order_approved", order_id=order_id, to=body.send_to, version=body.version)
     try:
         done = await send.approve_and_send(db, company_id, adapter, order, actor=user["sub"], to=body.send_to, on=company_today(db, company_id))
     except send.SendError as exc:
         _audit(db, user, "supplier_order_stopped", order_id=order_id, reason=str(exc))
-        return {"sent": False, "note": str(exc)}
+        raise HTTPException(409, str(exc)) from None
     except Exception as exc:
         log.warning("Supplier order not started (%s)", type(exc).__name__)
         raise HTTPException(503, "The order could not be sent. Refresh the page and look at it again") from exc
     _audit(db, user, "supplier_order_sent", order_id=order_id, purchase_order=done["qb_po_number"], to=body.send_to)
-    return {"sent": True, "number": done["qb_po_number"], "to": body.send_to, "note": ""}
+    return {"sent": True, "number": done["qb_po_number"], "to": body.send_to}
 
 
 @router.post("/{order_id}/follow-up")

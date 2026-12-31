@@ -409,8 +409,8 @@ def _switched_off_modules_are_hidden(browser, base: str, width: int, height: int
         assert aside.get_by_role("link", name=label, exact=True).count() == 0, (
             label + " must be hidden from the menu when the server switches it off"
         )
-    # With both off, the area is named after its one remaining screen.
-    assert aside.locator("a", has_text="Inventory").count() == 1
+    # With both off, the area still has Inventory and Supplier Orders.
+    assert aside.locator("a", has_text="Operations").count() == 1
     page.goto(base + "/tools", wait_until="networkidle")
     assert page.locator("main a[href='/logistics'], main a[href='/compliance']").count() == 0
     assert page.locator("main a[href='/insights']").count() == 1

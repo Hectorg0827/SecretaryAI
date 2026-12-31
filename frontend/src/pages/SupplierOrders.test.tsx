@@ -15,7 +15,7 @@ const result: OrderCheck = {
   supplier: { status: 'matched', id: '31', name: 'Santo Faro', note: '', currency: 'USD', email: 'v@faro.example', candidates: [] }, problems: [], ready: true, total: '7500.00', wanted_by: '', note: '',
   lines: [{ n: 0, asked: 'gold 1.75', status: 'matched', item_id: '0', item_name: 'Santo Faro Rum Gold 6x1.75L', sku: 'SF', qty: '120', cost: '62.50', last_cost: '62.50', amount: '7500.00', issues: [], can_confirm: false, candidates: [] }],
 };
-const order: SupplierOrder = { id: 'o1', number: 'PO-1', typed_text: 'x', result, status: 'review', supplier: null, sent_to: null, qb_po_number: null, qb_note: '', sent_on: null, expected_by: null, received_on: null, reminders: 0, created_at: '2026-12-30T10:00:00Z', total: null };
+const order: SupplierOrder = { id: 'o1', number: 'PO-1', version: 'v1', typed_text: 'x', result, status: 'review', supplier: null, sent_to: null, qb_po_number: null, qb_note: '', sent_on: null, expected_by: null, received_on: null, reminders: 0, created_at: '2026-12-30T10:00:00Z', total: null };
 const show = async (one: Partial<SupplierOrder>, over: Partial<SupplierOrdersData> = {}) => {
   vi.spyOn(supplierOrders, 'list').mockResolvedValue({ orders: [{ ...order, ...one }], done: [], settings: { send_on: true, proforma_days: 5 }, sending: { on: true, why: '' }, today: '2026-12-30', ...over });
   vi.spyOn(supplierOrders, 'suppliers').mockResolvedValue({ suppliers: [] });
@@ -24,11 +24,11 @@ const show = async (one: Partial<SupplierOrder>, over: Partial<SupplierOrdersDat
 };
 
 describe('supplier orders', () => {
-  it('one press approves exactly the supplier, total and address on the screen', async () => {
+  it('one press approves exactly the version and address on the screen', async () => {
     await show({});
-    const approve = vi.spyOn(supplierOrders, 'approve').mockResolvedValue({ sent: true, number: 'PO-1', to: 'v@faro.example', note: '' });
+    const approve = vi.spyOn(supplierOrders, 'approve').mockResolvedValue({ sent: true, number: 'PO-1', to: 'v@faro.example' });
     await click('Approve and send $7,500.00');
-    expect(approve).toHaveBeenCalledWith('o1', '31', '7500.00', 'v@faro.example');
+    expect(approve).toHaveBeenCalledWith('o1', 'v1', 'v@faro.example');
     expect(box.querySelector('[role=status]')?.textContent).toContain('PO-1');
   });
   it('cannot be approved while something is open or sending is off', async () => {
@@ -41,7 +41,7 @@ describe('supplier orders', () => {
   });
   it('says plainly when it did not finish', async () => {
     await show({ status: 'failed', supplier: 'Santo Faro', sent_to: 'v@faro.example', total: '7500.00', qb_note: 'QuickBooks did not answer' });
-    vi.spyOn(supplierOrders, 'approve').mockResolvedValue({ sent: false, note: 'It stopped' });
+    vi.spyOn(supplierOrders, 'approve').mockRejectedValue(new Error('It stopped'));
     await click('Continue sending $7,500.00');
     expect(box.querySelector('[role=alert]')?.textContent).toBe('It stopped');
   });

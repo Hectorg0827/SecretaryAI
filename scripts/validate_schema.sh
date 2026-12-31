@@ -290,3 +290,15 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222200000_approved_d
 psql -v ON_ERROR_STOP=1 -f scripts/test_agent_execution_ledger.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_execution_role.sql
 echo '✓ Delivery migration applied; uncertain sends still cannot be requeued.'
+
+# Last on purpose: it covers every table above. Emulate Supabase's automatic
+# grants first, so the revokes are really tested.
+echo '── validating that browser database roles cannot change data'
+psql -v ON_ERROR_STOP=1 <<'SQL'
+GRANT ALL ON TABLE public.users, public.drafts, public.follow_up_notes, public.conversations TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+SQL
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231200000_browser_roles_read_only.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231200000_browser_roles_read_only.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_browser_roles_read_only.sql
+echo '✓ Browser roles are read-only at most, new tables included; the API role is unchanged.'

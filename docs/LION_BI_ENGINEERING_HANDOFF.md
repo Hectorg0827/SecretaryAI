@@ -7,6 +7,16 @@
 
 ---
 
+## Browser database roles are read-only (2026-12-31)
+
+- `20261231200000_browser_roles_read_only.sql` takes every write right on
+  public tables from `anon` and `authenticated`, everything from `anon`, and
+  `public.users` from `authenticated`. No app uses these roles: the API
+  connects as `service_role`, which is unchanged. No Supabase Auth users exist.
+- New tables no longer get these rights by themselves. A migration that wants a
+  browser role to read a table must say `GRANT SELECT` itself.
+- Apply to production before merging. To undo, grant the rights back.
+
 ## Released to production (2026-12-30 and 2026-12-31)
 
 Merged one at a time, each with its checks green and its database file applied

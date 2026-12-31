@@ -655,10 +655,14 @@ async def prospect_list(
     # Desktop includes inactive customers in its master list but not address index.
     # Screen all known names (including old accounts), then flag incomplete address coverage.
     missing = [c for c in all_customers if str(_field(c, "qb_id")) not in checked]
-    if any(not _field(c, "name") for c in all_customers) or any(not c.get("name") for c in customers):
+    # An indexed customer already has a verified name/address; a missing master-list
+    # name is only blocking when the account cannot be identified in either source.
+    if any(not discovery.norm(_field(c, "name")) for c in missing) or any(not discovery.norm(c.get("name")) for c in customers):
         return {"sources": sources, "items": [], "reason": "Company customer matching is incomplete; no prospects shown."}
-    customers = [*customers, *({"name": _field(c, "name")} for c in missing)]
-    address_gap = any(not all((c.get("street"), c.get("zip"), c.get("state"))) for c in customers)
+    address_gap = bool(missing) or any(not all((c.get("street"), c.get("zip"), c.get("state"))) for c in customers)
+    # Screen master-list aliases too, including historical customers, without
+    # falsely marking an indexed customer as missing its address.
+    customers = [*customers, *({"name": _field(c, "name")} for c in all_customers if discovery.norm(_field(c, "name")))]
     linked = {(v.get("license_state", "NY"), v["permit"]) for v in ctx[4].get("license", {}).values() if v.get("permit")}
     result = discovery.candidates(sites, customers, linked, lat, lon, radius)
     return {"sources": sources, "items": result,

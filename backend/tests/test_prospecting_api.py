@@ -43,3 +43,29 @@ class ProspectApiTest(IsolatedAsyncioTestCase):
         self.assertEqual(result["sources"]["NJ"]["status"], "unavailable")
         self.assertNotIn("Private Account", str(result))
         self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+
+    async def test_missing_unindexed_customer_identity_blocks_discovery(self):
+        adapter = AsyncMock()
+        adapter.get_all_customers.return_value = [{"qb_id": "old"}]
+        adapter.get_customer_addresses.return_value = []
+        with patch.object(f, "company_today", return_value=TODAY), \
+             patch.object(f, "_nj_snapshot", return_value=(None, "No verified NJ report")), \
+             patch.object(f, "licenses", return_value=[ny("2", "4 Main St", "Prospect")]):
+            result = await f.prospect_list(Response(), 40.7, -73.9, 2, CTX, MagicMock(), adapter)
+        self.assertEqual(result["items"], [])
+        self.assertIn("matching is incomplete", result["reason"])
+
+    async def test_indexed_customer_master_alias_suppresses_duplicate(self):
+        adapter = AsyncMock()
+        adapter.get_all_customers.return_value = [{"qb_id": "private", "name": "Alternate Name"}]
+        adapter.get_customer_addresses.return_value = [
+            dict(id="private", name="Private Account", street="2 Main St", zip="11001", state="NY")]
+        with patch.object(f, "company_today", return_value=TODAY), \
+             patch.object(f, "_nj_snapshot", return_value=(None, "No verified NJ report")), \
+             patch.object(f, "licenses", return_value=[
+                 ny("1", "5 Main St", "Alternate Name"),
+                 ny("2", "4 Main St", "Prospect")]):
+            result = await f.prospect_list(Response(), 40.7, -73.9, 2, CTX, MagicMock(), adapter)
+        self.assertEqual([r["permit"] for r in result["items"]], ["2"])
+        self.assertIsNone(result["matching_warning"])
+        self.assertNotIn("Alternate Name", str(result))

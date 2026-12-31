@@ -118,7 +118,9 @@ async def contest_leaderboard(contest_id: str, user: dict = Depends(require_perm
         for r in board["rows"]:
             if r["rep_key"] != me:
                 r["rep_key"], r["rep_label"] = "", f"Rep ranked {r['rank']}"
-        quality = {k: v for k, v in quality.items() if k in ("cost_source",)}
+            if contest.metric == "gross_margin":
+                r["value"] = None  # the place in the contest is theirs to see, the margin is not
+        quality = {}
     return advisory_response({"contest": row, **board, "as_of": end.isoformat(), "quality": quality},
                              source="connected_data")
 

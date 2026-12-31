@@ -52,6 +52,16 @@ describe('SalesDesk', () => {
     expect(el.textContent).toContain('Your accounts');
   });
 
+  it('has no margin column for a rep', async () => {
+    signIn('sales_rep');
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => (path.includes('scorecards')
+      ? { basis: {}, scorecards: [{ rep_key: 'user:u1', rep_label: 'Sam', revenue: '100.00', accounts_ordering: 1, revenue_per_account: '100.00', new_accounts: 0, reactivations: 0 }] }
+      : { rows: [{ key: 'b', label: 'Brand', revenue: '100.00', share_pct: '100.0', accounts: 1 }], total_revenue: '100.00' }) as never);
+    const el = await mount(<SalesDesk />, '/sales-desk?tab=scorecards');
+    expect(el.textContent).toContain('$100.00');
+    expect(el.textContent).not.toMatch(/margin|unknown/i);
+  });
+
   it('opens on this month when Home links to it', async () => {
     signIn('sales_rep');
     vi.spyOn(api, 'get').mockResolvedValue({ scorecards: [], rows: [], total_revenue: '0.00', basis: {} });

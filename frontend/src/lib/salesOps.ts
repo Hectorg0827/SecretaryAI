@@ -9,14 +9,16 @@ export type CheckStatus = 'ok' | 'problem' | 'unknown';
 export interface Scorecard {
   rep_key: string; rep_label: string; revenue: string; cases: string | null;
   accounts_ordering: number; revenue_per_account: string | null; new_accounts: number;
-  reactivations: number; gross_margin: string | null; gross_margin_pct: string | null;
-  margin_cost_coverage_pct: string | null; margin_complete: boolean;
+  reactivations: number;
+  /** Left out by the server for sales reps. */
+  gross_margin?: string | null; gross_margin_pct?: string | null;
+  margin_cost_coverage_pct?: string | null; margin_complete?: boolean;
   by_territory: { territory: string; revenue: string }[]; by_state: { state: string; revenue: string }[];
 }
 export interface ScorecardResponse { scorecards: Scorecard[]; basis: Record<string, string>; quality: Record<string, unknown> }
 export interface SalesRow {
   key: string; label: string; revenue: string; qty: string | null; accounts: number; invoices: number;
-  share_pct: string | null; gross_margin: string | null; gross_margin_pct: string | null;
+  share_pct: string | null; gross_margin?: string | null; gross_margin_pct?: string | null;
 }
 export interface SalesResponse { rows: SalesRow[]; total_revenue: string; group_by: string }
 
@@ -24,7 +26,7 @@ export interface Contest {
   id: string; name: string; metric: string; period_start: string; period_end: string;
   brands: string[]; participants: string[]; payout_rule: Record<string, unknown>; status: string;
 }
-export interface LeaderRow { rep_key: string; rep_label: string; rank: number; value: string; value_complete: boolean }
+export interface LeaderRow { rep_key: string; rep_label: string; rank: number; value: string | null; value_complete: boolean }
 export interface Payout {
   id: string; participant: string; amount: string; basis: string; status: string;
   requested_by: string; approved_by: string | null;

@@ -58,9 +58,11 @@ def retail_category(label):
 
 
 def ny_site(row, today):
+    if not isinstance(row, dict) or not isinstance(row.get("georeference"), dict):
+        return None
     expiry, effective = day(row.get("expirationdate")), day(row.get("effectivedate"))
     category = retail_category(row.get("description"))
-    point = (row.get("georeference") or {}).get("coordinates")
+    point = row["georeference"].get("coordinates")
     permit = str(row.get("licensepermitid") or "")
     name, street = row.get("dba") or row.get("legalname"), row.get("actualaddressofpremises")
     zip_code = postal(row.get("zipcode"))
@@ -70,7 +72,7 @@ def ny_site(row, today):
         return None
     try:
         lng, lat = map(float, point)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
     if not (40 <= lat <= 46 and -80 <= lng <= -71):
         return None
@@ -134,26 +136,30 @@ def opportunities(target, peer_reps, invoices, catalog, today):
         account = str(_get(invoice, "customer_id") or "")
         if account not in accounts:
             continue
+        # Conflicting versions (including voids) must fail closed regardless of row order.
+        status = norm(_get(invoice, "status"))
+        if status in {"credit", "credit memo"}:
+            continue  # Credit memos use a separate transaction ID namespace.
+        ident = str(_get(invoice, "qb_id") or _get(invoice, "id") or "").strip()
+        if ident:
+            if ident in seen:
+                incomplete.update((account, seen[ident]))
+                continue
+            seen[ident] = account
         when = day(_get(invoice, "date"))
         if not when:
             incomplete.add(account)
             continue
         if not today-timedelta(days=365) <= when <= today:
             continue
-        status = norm(_get(invoice, "status"))
-        if status in {"void", "voided", "cancelled", "canceled", "deleted", "draft", "credit", "credit memo"}:
+        if status in {"void", "voided", "cancelled", "canceled", "deleted", "draft"}:
             continue
         if status not in {"paid", "open", "overdue", "unpaid", "partial", "partially paid", "closed", "sent"}:
             incomplete.add(account)
             continue
-        ident = str(_get(invoice, "qb_id") or _get(invoice, "id") or "")
         if not ident or _get(invoice, "line_items_observed") is not True:
             incomplete.add(account)
             continue
-        if ident in seen:
-            incomplete.update((account, seen[ident]))
-            continue
-        seen[ident] = account
         lines = _get(invoice, "line_items") or []
         if not lines:
             incomplete.add(account)
@@ -172,9 +178,10 @@ def opportunities(target, peer_reps, invoices, catalog, today):
                     incomplete.add(account)
                     continue
                 bought[account].add(sku)
-                if qty > 0 and when >= today-timedelta(days=90):
-                    recent[account].add(sku)
-        observed.add(account)
+                if qty > 0:
+                    observed.add(account)
+                    if when >= today-timedelta(days=90):
+                        recent[account].add(sku)
     if target in incomplete or target not in observed:
         return {"reason": "Target invoice history is incomplete.", "items": []}
     peers = {key: rep for key, rep in peer_reps.items() if key in observed and key not in incomplete and recent[key]}

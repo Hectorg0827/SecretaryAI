@@ -38,8 +38,10 @@ class ProspectingTest(unittest.TestCase):
                    actualaddressofpremises="10 Main", georeference={"coordinates": [-73.9, 40.7]},
                    expirationdate="2027-01-01", effectivedate="2026-01-01")
         self.assertIsNotNone(ny_site(row, TODAY))
+        self.assertIsNone(ny_site(None, TODAY))
         for patch in [{"expirationdate":"2026-01-01"},{"effectivedate":"2027-01-01"},
-                      {"description":"WHOLESALE LIQUOR"},{"georeference":None},{"expirationdate":None}]:
+                      {"description":"WHOLESALE LIQUOR"},{"georeference":None},
+                      {"georeference":"invalid"},{"georeference":[1,2]},{"expirationdate":None}]:
             self.assertIsNone(ny_site({**row, **patch}, TODAY))
 
     def test_opportunity_uses_active_catalog_multiple_reps_and_missing_target(self):
@@ -57,6 +59,26 @@ class ProspectingTest(unittest.TestCase):
         self.assertFalse(opportunities("mine", peers, rows+[inv("mine","unknown",2,observed=False)],catalog,TODAY)["items"])
         self.assertFalse(opportunities("mine", {"a":"R1","b":"R1","c":"R1","d":"R1","e":"R1"}, rows,catalog,TODAY)["items"])
         self.assertFalse(opportunities("mine", peers, rows+[inv("c","unknown",2,observed=False)],catalog,TODAY)["items"])
+
+    def test_no_placement_signal_from_zero_or_return_only_target(self):
+        peers = {"a": "R1", "b": "R1", "c": "R2", "d": "R2", "e": "R3"}
+        rows = [inv(p, "new") for p in peers]
+        for qty in (0, -1):
+            with self.subTest(qty=qty):
+                result = opportunities("mine", peers, rows + [inv("mine", "old", qty=qty)],
+                                       [{"id": "new", "name": "New"}], TODAY)
+                self.assertFalse(result["items"])
+
+    def test_void_and_paid_versions_of_one_invoice_are_ambiguous_in_either_order(self):
+        peers = {"a": "R1", "b": "R1", "c": "R2", "d": "R2", "e": "R3"}
+        rows = [inv("mine", "old")] + [inv(p, "new") for p in peers]
+        catalog = [{"id": "new", "name": "New"}]
+        self.assertTrue(opportunities("mine", peers, rows, catalog, TODAY)["items"])
+        for paid in rows[:2]:
+            void = {**paid, "status": "void", "line_items": []}
+            for order in (rows + [void], [void] + rows):
+                with self.subTest(account=paid["customer_id"], first=order[0]["status"]):
+                    self.assertFalse(opportunities("mine", peers, order, catalog, TODAY)["items"])
 
     def test_voided_and_old_peers_do_not_qualify(self):
         peers = {"a":"R1","b":"R1","c":"R2","d":"R2","e":"R3"}

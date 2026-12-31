@@ -97,7 +97,14 @@ class LogisticsModule:
         self,
         company_id: str,
         config: Optional[LogisticsConfig] = None,
+        vessel_adapter=None,
+        company_name: str = "",
     ):
+        """``company_name``: the buyer, who signs letters to suppliers.
+
+        ``vessel_adapter``: optional Stage 5 tracking backend, e.g.
+        ``vessel_tracking.ProviderVesselAdapter`` (Terminal49/Vizion). Without
+        one, transit tracking reports that no live feed is configured."""
         self.company_id = company_id
         self.config = config or LogisticsConfig()
 
@@ -110,6 +117,7 @@ class LogisticsModule:
         self._po_gen = POGenerator(
             company_id=company_id,
             ship_to_address="",   # set per-PO via supplier_configs["ship_to_address"]
+            company_name=company_name,
         )
 
         # Stage 3
@@ -118,12 +126,14 @@ class LogisticsModule:
             company_id=company_id,
             follow_up_hours_overseas=cfg.overseas_response_sla_hours,
             follow_up_hours_domestic=cfg.domestic_response_sla_hours,
+            company_name=company_name,
         )
 
         # Stages 4–5
         self._freight_capture = FreightCostCapture(company_id=company_id)
         self._transit_tracker = TransitTracker(
             company_id=company_id,
+            vessel_adapter=vessel_adapter,
             delay_alert_days=cfg.delay_alert_days,
         )
 

@@ -106,6 +106,13 @@ def _load_scoring_config(industry_module=None) -> dict:
     }
 
 
+# A customer who bought before and has now been silent this long is dormant,
+# whatever the rest of the score says: six of their usual order cycles, and
+# never less than about six months.
+DORMANT_CYCLES = 6
+DORMANT_MIN_DAYS = 180
+
+
 def score_account(
     account_id: str,
     account_name: str,
@@ -190,6 +197,10 @@ def score_account(
     if current_balance > cfg["balance_threshold"]:
         flags.append(f"High outstanding balance: ${current_balance:,.2f}")
         score -= cfg["balance_penalty"]
+
+    if last_order_date is not None and days_since > max(DORMANT_MIN_DAYS, cycle * DORMANT_CYCLES):
+        flags.append("Dormant: no order for months")
+        score = min(score, cfg["status_at_risk"] - 1)
 
     # Classify using module-defined status boundaries
     score = max(0, score)

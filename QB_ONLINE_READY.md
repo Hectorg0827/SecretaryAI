@@ -6,8 +6,8 @@ Your SecretaryAI + QuickBooks Online integration is ready for Mac development.
 
 ### 1. **Intuit Credentials** (`backend/.env`)
 ```
-INTUIT_CLIENT_ID=ABuH2jRPl2YGs8kgbLjZiUtYf6hPruUUGKceK3pDZ4LBSoDANS
-INTUIT_CLIENT_SECRET=P40BQz5o53KzdzAfzAbve9DUKK7rYqUj0JMwVOZI
+INTUIT_CLIENT_ID=<your sandbox Client ID>
+INTUIT_CLIENT_SECRET=<your sandbox Client Secret>
 INTUIT_ENVIRONMENT=sandbox
 INTUIT_REDIRECT_URI=http://localhost:8000/auth/qbo/callback
 ```

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
+import { CustomsPortal } from './CustomsPortal';
 import {
   BUTTON_PRIMARY, CARD, ErrorNote, Field, INPUT, INVENTORY_VIEW_ROLES, WarningNote, roleAllowed,
 } from './logisticsShared';
@@ -197,6 +198,7 @@ export function LogisticsTools() {
     return <p className="p-4 sm:p-6 text-sm text-slate-600">These tools are not available for your role.</p>;
   }
   return <section className="p-4 sm:p-6 space-y-4" aria-label="Customs and seasonality tools">
+    <CustomsPortal />
     <BrokerEmailParser />
     <SeasonalIndices />
   </section>;

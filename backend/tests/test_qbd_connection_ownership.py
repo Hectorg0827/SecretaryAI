@@ -108,7 +108,7 @@ class TestManualAttachRequiresOwnership:
         _no_clash(db)
         with patch("app.api.setup.settings") as st, patch(
             "app.api.setup._conductor_get",
-            new=AsyncMock(return_value={"id": "end_usr_mine", "sourceId": COMPANY_A}),
+            new=AsyncMock(return_value={"id": "end_usr_mine", "sourceId": COMPANY_A, "status": "ok"}),
         ):
             st.conductor_api_key = "ck_test"
             response = self._post(client, end_user_id="end_usr_mine")
@@ -157,7 +157,7 @@ class TestSetupWizardDoesNotReuseAForeignId:
             "app.api.setup._conductor_get",
             new=AsyncMock(return_value={"id": "end_usr_foreign", "sourceId": COMPANY_B}),
         ), patch("app.api.setup._conductor_post", new=fake_post):
-            st.conductor_api_key = "ck_test"
+            st.conductor_api_key, st.conductor_publishable_key = "ck_test", "pk_test"
             response = client.post("/api/setup/qb-desktop/start", headers=_headers())
         assert response.status_code == 200, response.text
         assert response.json()["end_user_id"] == "end_usr_new"
@@ -168,18 +168,74 @@ class TestSetupWizardDoesNotReuseAForeignId:
         db.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {
             "conductor_end_user_id": "end_usr_mine"
         }
-        posts: list[str] = []
+        posts: list[tuple[str, dict]] = []
 
         async def fake_post(path, body):
-            posts.append(path)
+            posts.append((path, body))
             return {"authFlowUrl": "https://conductor.example/auth", "connectionId": "conn_1"}
 
         with patch("app.api.setup.settings") as st, patch(
             "app.api.setup._conductor_get",
             new=AsyncMock(return_value={"id": "end_usr_mine", "sourceId": COMPANY_A}),
         ), patch("app.api.setup._conductor_post", new=fake_post):
-            st.conductor_api_key = "ck_test"
+            st.conductor_api_key, st.conductor_publishable_key = "ck_test", "pk_test"
             response = client.post("/api/setup/qb-desktop/start", headers=_headers())
         assert response.status_code == 200, response.text
         assert response.json()["end_user_id"] == "end_usr_mine"
-        assert posts == ["/end-users/end_usr_mine/auth-sessions"]
+        assert posts == [("/auth-sessions", {"publishableKey": "pk_test", "endUserId": "end_usr_mine"})]
+
+
+def _company(db, **row):
+    base = {"qb_type": None, "qb_connection_status": "disconnected", "conductor_end_user_id": "end_usr_mine"}
+    db.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {**base, **row}
+
+
+class TestConnectedMeansQuickBooksAnswered:
+    def _status(self, client, *, answers):
+        with patch("app.api.setup.settings") as st, patch(
+            "app.api.setup.quickbooks_desktop_answers", new=AsyncMock(return_value=answers),
+        ) as check:
+            st.conductor_api_key = "ck_test"
+            response = client.get("/api/setup/qb-desktop/status", headers=_headers())
+        assert response.status_code == 200, response.text
+        return response.json(), check
+
+    def test_starting_setup_is_not_being_connected(self, client, db):
+        _company(db)
+        body, _ = self._status(client, answers=False)
+        assert (body["connected"], body["status"], body["has_books"]) == (False, "pending", False)
+        db.table.return_value.update.assert_not_called()
+        db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+            {"qb_type": None, "conductor_end_user_id": "end_usr_mine"}]
+        shown = client.get("/api/settings/integrations", headers=_headers()).json()
+        assert shown["quickbooks_desktop"]["connected"] is False
+
+    def test_first_answer_switches_the_company_to_desktop(self, client, db):
+        _company(db)
+        body, _ = self._status(client, answers=True)
+        assert body["connected"] is True
+        db.table.return_value.update.assert_called_once_with({"qb_type": "desktop", "qb_connection_status": "connected"})
+
+    def test_an_online_company_is_never_switched_or_trapped_in_setup(self, client, db):
+        _company(db, qb_type="online", qb_connection_status="connected", qbo_realm_id="r")
+        body, check = self._status(client, answers=True)
+        assert (body["connected"], body["has_books"]) == (False, True)
+        check.assert_not_awaited()
+        db.table.return_value.update.assert_not_called()
+
+    def test_quickbooks_being_closed_does_not_send_a_desktop_company_back_to_setup(self, client, db):
+        _company(db, qb_type="desktop", qb_connection_status="connected")
+        body, _ = self._status(client, answers=False)
+        assert (body["connected"], body["has_books"]) == (False, True)
+
+    def test_disconnecting_desktop_only_touches_desktop_companies(self, client, db):
+        assert client.delete("/api/settings/integrations/qbd", headers=_headers()).status_code == 200
+        update = db.table.return_value.update
+        assert [c.args[0] for c in update.call_args_list] == [
+            {"qb_type": None, "qb_connection_status": "disconnected"}, {"conductor_end_user_id": None}]
+        update.return_value.eq.return_value.eq.assert_called_once_with("qb_type", "desktop")
+
+
+def test_a_plain_worker_reads_the_refresh_queue():
+    from celery_app import app as worker
+    assert {q.name for q in worker.amqp.queues.values()} >= {"celery", "dashboard_refresh"}

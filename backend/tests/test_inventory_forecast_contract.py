@@ -197,9 +197,15 @@ async def test_inventory_list_and_alerts_expose_unassessed_stock():
     assert alerts == {"alerts": [], "count": 0, "unassessed_count": 1}
 
 
-@pytest.mark.parametrize("qty,rate", [(None, 10), ("NaN", 10), (-1, 10), (10, "Infinity"), (10, -1)])
+@pytest.mark.parametrize("qty,rate", [(None, 10), ("NaN", 10), (10, "Infinity"), (10, -1)])
 def test_invalid_inventory_measurement_fails_closed(qty, rate):
     from app.api.inventory import _inventory_status
     with pytest.raises(HTTPException) as error:
         _inventory_status({"total_qty": qty, "weekly_sell_rate": rate, "weekly_sell_rate_observed": True})
     assert error.value.status_code == 503
+
+
+def test_negative_count_needs_checking_and_never_alerts():
+    from app.api.inventory import _inventory_status
+    status = _inventory_status({"total_qty": -1, "weekly_sell_rate": 10, "weekly_sell_rate_observed": True})
+    assert status.status == "unassessed" and not status.needs_po and "Count needs checking" in status.message

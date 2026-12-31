@@ -12,7 +12,14 @@ state regulator websites, FAA Act / 27 CFR.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Optional
+
+# None of the values in this file has been checked by a person against an
+# official source. They are UNVERIFIED seeds for the DB-backed rulebook
+# (app.intelligence.compliance.department.rulebook). Lola and reports must
+# never present them as fact.
+VERIFICATION_STATUS = "unverified"
 
 
 @dataclass
@@ -24,12 +31,29 @@ class FranchiseLaw:
     notes: str = ""
 
 
+def _to_decimal(value) -> Decimal:
+    """Exact conversion of a literal rate (via str, never binary float)."""
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
+
+
 @dataclass
 class ExciseTaxRates:
-    """Per-US-gallon excise tax rates (state only, not federal)."""
-    wine_per_gallon: float = 0.0
-    spirits_per_gallon: float = 0.0
-    beer_per_gallon: float = 0.0
+    """Per-US-gallon excise tax rates (state only, not federal).
+
+    UNVERIFIED seed values, stored as exact Decimal. A zero means "no value
+    known" (for example control-state spirits), not "no tax".
+    """
+    wine_per_gallon: Decimal = Decimal("0")
+    spirits_per_gallon: Decimal = Decimal("0")
+    beer_per_gallon: Decimal = Decimal("0")
+    status: str = VERIFICATION_STATUS
+
+    def __post_init__(self) -> None:
+        self.wine_per_gallon = _to_decimal(self.wine_per_gallon)
+        self.spirits_per_gallon = _to_decimal(self.spirits_per_gallon)
+        self.beer_per_gallon = _to_decimal(self.beer_per_gallon)
 
 
 @dataclass

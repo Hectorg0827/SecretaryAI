@@ -60,7 +60,7 @@ export function StockReconciliation() {
     <div>
       <h3 className="font-semibold text-slate-900">Stock check against QuickBooks</h3>
       <p className="text-sm text-slate-600">
-        Compares the stock SecretaryAI has booked from approved deliveries with QuickBooks. Read-only: nothing is changed in either system.
+        Compares the stock Lion BI has booked from approved deliveries with QuickBooks. Read-only: nothing is changed in either system.
       </p>
     </div>
     <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void lookUp(); }}>
@@ -79,9 +79,9 @@ export function StockReconciliation() {
         <div><dt className="text-slate-600">Available ({result.unit}s)</dt><dd className="font-semibold">{result.ledger_quantities.available}</dd></div>
         <div><dt className="text-slate-600">Damaged</dt><dd className="font-semibold">{result.ledger_quantities.damaged}</dd></div>
         <div><dt className="text-slate-600">Held for inspection</dt><dd className="font-semibold">{result.ledger_quantities.quarantined}</dd></div>
-        <div><dt className="text-slate-600">SecretaryAI total</dt><dd className="font-semibold">{result.ledger_total}</dd></div>
+        <div><dt className="text-slate-600">Lion BI total</dt><dd className="font-semibold">{result.ledger_total}</dd></div>
         <div><dt className="text-slate-600">QuickBooks quantity</dt><dd className="font-semibold">{result.qb_quantity ?? 'Not compared'}</dd></div>
-        <div><dt className="text-slate-600">Difference (QuickBooks − SecretaryAI)</dt>
+        <div><dt className="text-slate-600">Difference (QuickBooks − Lion BI)</dt>
           <dd className="font-semibold">{result.indicative_quantity_difference ?? 'Not compared'}</dd></div>
         <div><dt className="text-slate-600">Last stock update</dt><dd>{formatDateTime(result.latest_ledger_update)}</dd></div>
         <div><dt className="text-slate-600">Reconciled</dt><dd>{result.reconciled ? 'Yes' : 'No'}</dd></div>

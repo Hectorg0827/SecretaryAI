@@ -14,6 +14,7 @@ This script will:
 4. Verify OAuth redirect URI
 """
 
+from getpass import getpass
 import os
 import sys
 import argparse
@@ -99,8 +100,9 @@ def setup_qbo(env_path: str = "backend/.env"):
     
     # Intuit QB Online credentials
     intuit_creds = {
-        "INTUIT_CLIENT_ID": "ABuH2jRPl2YGs8kgbLjZiUtYf6hPruUUGKceK3pDZ4LBSoDANS",
-        "INTUIT_CLIENT_SECRET": "P40BQz5o53KzdzAfzAbve9DUKK7rYqUj0JMwVOZI",
+        # Never written in this file: anyone who can open the code can read it.
+        "INTUIT_CLIENT_ID": env_vars.get("INTUIT_CLIENT_ID") or input("Sandbox Client ID from developer.intuit.com: ").strip(),
+        "INTUIT_CLIENT_SECRET": env_vars.get("INTUIT_CLIENT_SECRET") or getpass("Sandbox Client Secret (hidden while you paste): ").strip(),
         "INTUIT_ENVIRONMENT": "sandbox",
         "INTUIT_REDIRECT_URI": "http://localhost:8000/auth/qbo/callback",
     }
@@ -169,8 +171,8 @@ def verify_setup(env_path: str = "backend/.env"):
     env_vars = load_env_file(env_path)
     
     required = {
-        "INTUIT_CLIENT_ID": "ABuH2jRPl2YGs8kgbLjZiUtYf6hPruUUGKceK3pDZ4LBSoDANS",
-        "INTUIT_CLIENT_SECRET": "P40BQz5o53KzdzAfzAbve9DUKK7rYqUj0JMwVOZI",
+        "INTUIT_CLIENT_ID": None,
+        "INTUIT_CLIENT_SECRET": None,
         "INTUIT_ENVIRONMENT": "sandbox",
     }
     
@@ -179,10 +181,10 @@ def verify_setup(env_path: str = "backend/.env"):
     all_ok = True
     for key, expected in required.items():
         value = env_vars.get(key, "")
-        if value == expected:
+        if value and expected in (None, value):
             print(f"  ✓ {key}: configured correctly")
         else:
-            print(f"  ✗ {key}: NOT configured (expected: {expected[:20]}...)")
+            print(f"  ✗ {key}: NOT configured")
             all_ok = False
     
     redirect_uri = env_vars.get("INTUIT_REDIRECT_URI", "")

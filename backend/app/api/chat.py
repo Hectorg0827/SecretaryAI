@@ -10,6 +10,7 @@ Full pipeline:
   6. Persist the new turn to Supabase
   7. Detect any action proposals in the response
 """
+import asyncio
 import json
 import logging
 import uuid
@@ -20,10 +21,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
+from app.i18n import personal_language, resolve_user_language, t
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user, require_permission
+from app.config import get_settings
 from app.ai.secretary import classify_intent, stream_chat, chat as ai_chat, detect_action_in_response
 from app.ai.data_summarizer import build_query_context
+from app.ai.switchboard import AIUnavailable
+from app.ai.usage import AISpendingLimitReached, ai_company
 from app.memory.account_memory import load_account_memory, extract_and_save_memory
 from app.memory.conversation_summary import load_recent_summaries, summarise_and_save
 
@@ -69,6 +74,8 @@ class ChatRequest(BaseModel):
     @field_validator("message")
     @classmethod
     def validate_message_length(cls, v: str) -> str:
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError("Message cannot be empty")
         if len(v) > 4000:
             raise ValueError("Message too long (max 4000 characters)")
         return v
@@ -111,16 +118,46 @@ def _load_history(db, conversation_id: str, company_id: str, user_id: str) -> li
     ]
 
 
+def _normalize_history(history: list[dict]) -> list[dict]:
+    """Ensure Anthropic role invariants: starts with 'user' and strictly alternates."""
+    cleaned: list[dict] = []
+    for msg in history:
+        role = msg.get("role")
+        content = msg.get("content")
+        if role not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
+            continue
+        if not cleaned:
+            if role != "user":
+                continue
+            cleaned.append({"role": role, "content": content})
+        elif cleaned[-1]["role"] == role:
+            # Coalesce consecutive same-role messages from interrupted legacy turns
+            cleaned[-1] = {"role": role, "content": f"{cleaned[-1]['content']}\n\n{content}"}
+        else:
+            cleaned.append({"role": role, "content": content})
+    # History precedes the new current user message, so if it ends on an orphan
+    # user message without an assistant reply, drop the trailing orphan user turn.
+    while cleaned and cleaned[-1]["role"] == "user":
+        cleaned.pop()
+    return cleaned
+
+
 def _trim_history(history: list[dict]) -> list[dict]:
-    """Trim history to stay within context limits, keeping most recent turns."""
+    """Trim history to stay within context limits, keeping complete user/assistant pairs."""
     if not history:
-        return history
-    total_chars = sum(len(m.get("content", "")) for m in history)
-    while len(history) > 2 and total_chars > MAX_CONTEXT_CHARS:
-        # Drop the oldest turn pair (user + assistant)
-        dropped = history.pop(0)
-        total_chars -= len(dropped.get("content", ""))
-    return history
+        return []
+    normalized = _normalize_history(history)
+    total_chars = sum(len(m.get("content", "")) for m in normalized)
+    while len(normalized) > 2 and total_chars > MAX_CONTEXT_CHARS:
+        # Drop the oldest complete turn pair (user + assistant) so history[0] stays 'user'
+        dropped_first = normalized.pop(0)
+        total_chars -= len(dropped_first.get("content", ""))
+        if normalized and normalized[0].get("role") == "assistant":
+            dropped_second = normalized.pop(0)
+            total_chars -= len(dropped_second.get("content", ""))
+    while normalized and normalized[0].get("role") != "user":
+        normalized.pop(0)
+    return normalized
 
 
 def _save_turn(db, conversation_id: str, company_id: str, user_id: str,
@@ -242,7 +279,29 @@ def _account_snapshot(customer, billed: list) -> dict:
     return account
 
 
-async def _verified_compliance_context(user: dict, db) -> dict:
+def _rulebook_answers(question: str, company_id: str, db) -> list[str]:
+    """Official rules that match the question, saying which this company confirmed."""
+    from app.intelligence.compliance.department import confirmed, official
+    from app.intelligence.compliance.department.rulebook import resolve
+
+    wanted = official.relevant(question)
+    if not wanted:
+        return []
+    rules = confirmed.read_own_rules(db, company_id)
+    lines = []
+    for rule in wanted:
+        found = resolve(rules, rule_key=rule.rule_key, jurisdiction_code=rule.jurisdiction, product_category=rule.category,
+                        company_id=company_id)
+        own = found.usable and found.rule is not None and found.rule.jurisdiction_code == rule.jurisdiction
+        text = official.shown_value(rule)
+        if own:
+            text = found.rule.value_text or (f"${found.rule.value_decimal.normalize():f}" if found.rule.value_decimal is not None else text)
+        status = "CONFIRMED by this company" if own else f"NOT CONFIRMED (read from the official page on {official.READ_ON})"
+        lines.append(f"[{status}] {rule.title}: {text} Source: {rule.source_url}")
+    return lines
+
+
+async def _verified_compliance_context(user: dict, db, question: str = "") -> dict:
     """Load company-scoped, persisted compliance evidence for Lola.
 
     Only owner/manager may request business-wide regulatory records. The
@@ -283,8 +342,14 @@ async def _verified_compliance_context(user: dict, db) -> dict:
     if not isinstance(raw_alerts, list) or not isinstance(alerts.get("count"), int):
         raise HTTPException(status_code=503, detail="Compliance alerts are unavailable")
 
+    try:
+        rule_answers = _rulebook_answers(question, user["company_id"], db) if question else []
+    except Exception as exc:
+        log.warning("Rulebook unavailable for chat (%s)", type(exc).__name__)
+        rule_answers = ["The rulebook could not be read. Do not state any rule, rate or deadline."]
     return {
         "compliance": {
+            "rules": rule_answers,
             "source": "company-scoped Lion BI compliance registry",
             "source_quality": "registry_observed_not_regulator_verified",
             "is_setup": setup["is_setup"],
@@ -305,6 +370,25 @@ async def _verified_compliance_context(user: dict, db) -> dict:
     }
 
 
+async def _read_ahead(intent: str, adapter) -> None:
+    """Read side by side what the summary below asks for one by one; it then finds each page ready.
+
+    A failed read is left for the summary to meet and report in its own way.
+    """
+    from app.connectors.unified_adapter import read_invoice_summaries
+    from app.intelligence.net_sales import read_sales_documents
+
+    reads = []
+    if intent in ("account_status", "sales_report", "general_question"):
+        reads += [adapter.get_all_customers(), read_invoice_summaries(adapter, 365)]
+    if intent in ("sales_report", "general_question"):
+        today = date.today()
+        reads.append(read_sales_documents(adapter, today - timedelta(days=29), today))
+    if intent in ("inventory_check", "general_question"):
+        reads.append(adapter.get_inventory_qb())
+    await asyncio.gather(*reads, return_exceptions=True)
+
+
 async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
     """Fetch authorized provider records; a source outage must never masquerade as no data."""
     from fastapi import HTTPException
@@ -313,6 +397,11 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
     from app.intelligence.sales_analytics import compute_period_sales
 
     data: dict = {}
+    if getattr(adapter, "recent_reads_on", False) is True:
+        await _read_ahead(intent, adapter)
+    if not getattr(adapter, "_qb", True) and intent in ("inventory_check", "account_status", "sales_report", "general_question"):
+        # Without QuickBooks Lola can still talk, explain and answer from company documents.
+        return {"quickbooks_not_connected": True}
     try:
         if intent == "customs_status":
             data["customs"] = await adapter.get_customs_status()
@@ -321,6 +410,8 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
             data["distributor_orders"] = await adapter.get_ordering_system_data(message)
 
         elif intent == "inventory_check":
+            from app.ai.veteran_intelligence import compute_cross_department_diagnostics
+
             items = await adapter.get_inventory_merged()
             data["inventory"] = [
                 {
@@ -328,17 +419,27 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     "total_qty": i.get("total_qty", 0),
                     "stock_status": _qty_to_status(i),
                     "weeks_remaining": _weeks_remaining(i),
+                    "reorder_point": i.get("reorder_point"),
                 }
                 for i in items
             ]
+            # Exclude purchase_cost & gross_margin_pct on inventory_check because
+            # sales_rep has access to inventory_check without financial/pricing scope.
+            data["veteran_diagnostics"] = compute_cross_department_diagnostics(
+                raw_inventory=data["inventory"],
+                include_cost_and_margins=False,
+            )
 
         elif intent in ("account_status", "sales_report", "general_question"):
+            from app.ai.veteran_intelligence import compute_cross_department_diagnostics
+
             # The UI uses the QBO header-only path. A bad item Qty must not
             # prevent account/financial analysis, but must never become a
             # fabricated SKU quantity.
             customers = await adapter.get_all_customers()
             invoices = await read_invoice_summaries(adapter, 365)
             billable, by_customer = _validated_account_rows(customers, invoices)
+            full_snapshots: list[dict] = []
 
             if intent == "account_status":
                 matches = _match_accounts(customers, message)
@@ -346,7 +447,9 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     customer = matches[0]
                     cid = _field(customer, "qb_id")
                     account_invoices = by_customer.get(cid, [])
-                    data["account"] = _account_snapshot(customer, account_invoices)
+                    single_snap = _account_snapshot(customer, account_invoices)
+                    data["account"] = single_snap
+                    full_snapshots.append(single_snap)
                     data["orders"] = [
                         {"order_date": r["date"], "total_amount": r["total"]}
                         for r in sorted(account_invoices,
@@ -363,6 +466,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                             snapshot = _account_snapshot(
                                 customer, by_customer.get(_field(customer, "qb_id"), [])
                             )
+                            full_snapshots.append(snapshot)
                             data["accounts"].append({
                                 "name": snapshot["name"],
                                 "health_status": snapshot["health_status"],
@@ -375,13 +479,18 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                                 "name": _field(customer, "name"),
                                 "health_status": "unknown", "health_score": None,
                             })
+                if "ambiguous_accounts" not in data:
+                    data["veteran_diagnostics"] = compute_cross_department_diagnostics(
+                        customers=customers,
+                        billable_invoices=billable,
+                        account_snapshots=full_snapshots,
+                    )
             else:
                 data["accounts"] = []
                 for customer in customers:
-                    if len(data["accounts"]) >= 100:
-                        break
                     try:
                         snapshot = _account_snapshot(customer, by_customer.get(_field(customer, "qb_id"), []))
+                        full_snapshots.append(snapshot)
                         data["accounts"].append({
                             "name": snapshot["name"], "health_status": snapshot["health_status"],
                             "health_score": snapshot["health_score"],
@@ -404,11 +513,41 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     "source": "QuickBooks invoice headers",
                     "product_breakdown_available": False,
                 }
+                # The dashboard's figure, so Lola and the dashboard always agree.
+                try:
+                    from app.intelligence.net_sales import read_sales_documents
+                    documents = await read_sales_documents(adapter, period_start, today)
+                    customers_total: dict[str, list] = {}
+                    for document in documents:
+                        entry = customers_total.setdefault(document.customer_name or "No customer name", [Decimal("0"), 0])
+                        entry[0] += document.amount
+                        entry[1] += document.is_order
+                    best = sorted(customers_total.items(), key=lambda row: row[1][0], reverse=True)[:5]
+                    data["sales_summary"].update(
+                        net_sales=float(sum((d.amount for d in documents), Decimal("0"))),
+                        net_order_count=sum(1 for d in documents if d.is_order),
+                        top_accounts=[{"name": name, "revenue": float(total), "order_count": orders}
+                                      for name, (total, orders) in best],
+                    )
+                except Exception as exc:
+                    log.warning("Net sales unavailable for Lola; giving invoices only (%s)", type(exc).__name__)
+                diag_inventory: list[dict] = []
                 if intent == "general_question":
                     try:
                         items = await adapter.get_inventory_merged()
                         data["inventory"] = [
                             {
+                                "product_name": i.get("product_name", ""),
+                                "total_qty": i.get("total_qty", 0),
+                                "stock_status": _qty_to_status(i),
+                                "weeks_remaining": _weeks_remaining(i),
+                                "reorder_point": i.get("reorder_point"),
+                            }
+                            for i in items
+                        ]
+                        diag_inventory = [
+                            {
+                                **(i if isinstance(i, dict) else {}),
                                 "product_name": i.get("product_name", ""),
                                 "total_qty": i.get("total_qty", 0),
                                 "stock_status": _qty_to_status(i),
@@ -419,6 +558,12 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     except Exception:
                         log.warning("Inventory unavailable in general business chat")
                         data["inventory_unavailable"] = True
+                data["veteran_diagnostics"] = compute_cross_department_diagnostics(
+                    customers=customers,
+                    billable_invoices=billable,
+                    account_snapshots=full_snapshots,
+                    raw_inventory=diag_inventory,
+                )
 
     except HTTPException:
         raise
@@ -539,13 +684,129 @@ def _verified_finance_chat_context(user: dict, db) -> str:
         "ledger_reconciled": workspace["ledger_reconciled"],
         "sections": workspace["sections"],
         "guardrail": (
-            "Aggregate staging snapshot counts only; balances are NOT GL-reconciled "
+            "Aggregate snapshot counts only; balances are NOT GL-reconciled "
             "and external collection communications require human approval (DRAFT AND WAIT)."
         ),
     }, ensure_ascii=False, default=str)
 
 
+async def _finance_chat_context(user: dict, adapter, db) -> str:
+    """Who owes what, read from QuickBooks now. The morning snapshot is only extra.
+
+    The snapshot is a day old at most, so on weekends it used to be the reason
+    this question had no answer.
+    """
+    from app.ai.veteran_intelligence import VeteranToolRuntime
+
+    try:
+        snapshot = _verified_finance_chat_context(user, db)
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        snapshot = ""
+    live = ""
+    runtime = VeteranToolRuntime(user=user, adapter=adapter, db=db)
+    if getattr(adapter, "_qb", True) and "inspect_ar_aging_and_collections" in runtime.authorized_tool_names():
+        from app.api.finance_planning import load_settings
+        live = await runtime.execute("inspect_ar_aging_and_collections",
+                                     {"confirmed_currency": load_settings(db, user["company_id"]).get("currency")})
+        if live.startswith("[SOURCE UNAVAILABLE]"):
+            live = ""
+    if not snapshot and not live:
+        raise HTTPException(
+            status_code=503,
+            detail="QuickBooks could not be read right now, so no balances were given. Please try again in a few minutes.",
+        )
+    return "\n\n".join(part for part in (live, snapshot) if part)
+
+
+def _switched_off(what: str) -> str:
+    return (f"[Not available] This server does not have {what} switched on, so no records were read. "
+            "Tell the user plainly that this part of Lion BI is not switched on yet. Do not guess any record or status.")
+
+
+def _part_of_day(hour: int) -> str:
+    return "morning" if 5 <= hour < 12 else "afternoon" if 12 <= hour < 17 else "evening" if 17 <= hour < 22 else "night"
+
+
+def _company_profile(db, company_id: str) -> dict:
+    """Company name, time zone and today's date there. Never fails the chat."""
+    from app.scheduler.briefing_schedule import company_zone
+
+    row: dict = {}
+    try:
+        found = db.table("companies").select("id,name,timezone").eq("id", company_id).limit(1).execute().data
+        if isinstance(found, list) and found and isinstance(found[0], dict):
+            row = found[0]
+    except Exception:
+        log.warning("Company profile lookup failed; using defaults")
+    zone = company_zone(row)
+    name = row.get("name")
+    local = datetime.now(zone)
+    return {"name": name if isinstance(name, str) and name.strip() else "your company", "timezone": zone.key,
+            "today": f"{local:%A, %B %d, %Y} ({_part_of_day(local.hour)})"}
+
+
+def _start_conversation(db, conversation_id: str, company_id: str, user_id: str) -> None:
+    db.table("conversations").insert({
+        "id": conversation_id, "company_id": company_id, "user_id": user_id, "messages": [],
+    }).execute()
+
+
+def _industry_config(db, company_id: str) -> dict | None:
+    """The token company's industry package choice, for Lola's prompts.
+
+    Reads only ``industry_module`` for the authenticated company (never a
+    client-supplied id) and returns a minimal config without any credentials.
+    Any failure returns None, which means the default module: choosing an
+    industry package must never be able to break chat.
+    """
+    try:
+        rows = (db.table("companies").select("industry_module")
+                .eq("id", company_id).limit(1).execute().data)
+    except Exception:
+        log.warning("Industry package lookup failed; using the default module")
+        return None
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    value = rows[0].get("industry_module")
+    return {"industry_module": value} if isinstance(value, str) and value else None
+
+
+def _company_knowledge_context(db, company_id: str, role: str, question: str) -> str:
+    """Role-visible company docs for Lola's grounding (BM25, cited, data-only)."""
+    from app.auth.rbac import ROLE_PERMISSIONS
+    from app.intelligence.team import knowledge, role_home
+
+    if "use_team_workspace" not in ROLE_PERMISSIONS.get(role, set()):
+        return ""
+    try:
+        docs = (db.table("knowledge_docs")
+                .select("id,company_id,title,body,category,visible_roles,archived_at")
+                .eq("company_id", company_id).is_("archived_at", "null")
+                .limit(500).execute().data)
+    except Exception:
+        log.warning("Company knowledge base unavailable for chat grounding")
+        return ""
+    if not isinstance(docs, list):
+        return ""
+    docs = [d for d in docs if isinstance(d, dict) and d.get("company_id") == company_id]
+    block = knowledge.chat_context(docs, question, role=role)
+    return f"{block}\n{role_home.lola_scope_note(role)}" if block else ""
+
+
 # ─── Endpoints ────────────────────────────────────────────────────────────────
+
+def _notice_events(conversation_id: str | None, language: str, notice: str = "ai.limit_reached"):
+    """Tell the person plainly why Lola cannot answer.
+
+    Nothing is saved, so a brand-new conversation gets no id: handing one out
+    would make the next message fail as "Conversation not found".
+    """
+    ref = {"conversation_id": conversation_id} if conversation_id else {}
+    yield f"data: {json.dumps({'text': t(notice, language), **ref})}\n\n"
+    yield f"data: {json.dumps({'done': True, **ref})}\n\n"
+
 
 @router.post("/message")
 async def send_message(
@@ -574,6 +835,8 @@ async def send_message(
 
     # 2. Validate navigation context before using it to disambiguate an intent.
     # Neither a page label nor an entity name is a verified business record.
+    if callable(getattr(type(adapter), "reuse_recent_reads", None)):
+        adapter.reuse_recent_reads()
     role = user.get("role", "viewer")
     ui_context = request.context
     if ui_context is not None:
@@ -601,14 +864,30 @@ async def send_message(
     focus = ""
     if ui_context and ui_context.entity_label:
         focus = f"Regarding the {ui_context.workspace} item named {ui_context.entity_label}: "
-    intent = await classify_intent(focus + request.message)
+    industry_config = _industry_config(db, company_id)
+    company = _company_profile(db, company_id)
+    try:
+        with ai_company(company_id, user_id):
+            intent = await classify_intent(focus + request.message, company_config=industry_config)
+    except AISpendingLimitReached:
+        return StreamingResponse(_notice_events(request.conversation_id, resolve_user_language(db, user)),
+                                 media_type="text/event-stream")
+    except AIUnavailable:
+        return StreamingResponse(
+            _notice_events(request.conversation_id, resolve_user_language(db, user), "ai.unavailable"),
+            media_type="text/event-stream")
     log.debug("Intent classified: %s for message: %.60s", intent, request.message)
 
     # 3. Authorize the data scope BEFORE retrieving records. Sales reps have
     # view_inventory but no verified account assignment or financial scope.
     # A general-question intent previously loaded all company invoices and
     # customers; never let it do that for a rep.
-    if role == "sales_rep" and intent not in {"inventory_check", "general_question"}:
+    # A rep asking about THEIR OWN accounts or orders gets a context built only
+    # from accounts assigned to them (app/api/sales_ops/lola.py); company-wide
+    # questions keep failing closed.
+    from app.api.sales_ops.lola import is_own_scope_question, is_order_status_question
+    rep_own_scope = role == "sales_rep" and is_own_scope_question(request.message)
+    if role == "sales_rep" and intent not in {"inventory_check", "general_question"} and not rep_own_scope:
         raise HTTPException(status_code=403, detail="This business data requires a higher permission")
     # Route logistics questions to provenance-backed shipment records, while
     # preserving the independently hardened compliance registry lookup.
@@ -620,24 +899,52 @@ async def send_message(
         bool(ui_context and ui_context.workspace == "finance")
         and intent == "general_question"
     )
-    if role == "sales_rep" and intent == "general_question":
+    if rep_own_scope:
+        from app.api.sales_ops.lola import rep_scoped_chat_context
+        data_summary = await rep_scoped_chat_context(user, adapter, db, request.message)
+    elif role == "sales_rep" and intent == "general_question":
         data_summary = build_query_context(intent, {})
+    elif intent == "compliance_check" and not get_settings().compliance_enabled:
+        data_summary = _switched_off("compliance: licenses, permits and state rules")
+    elif logistics_lookup and not get_settings().logistics_enabled:
+        data_summary = _switched_off("logistics: containers, customs and shipments")
     elif intent == "compliance_check":
-        data = await _verified_compliance_context(user, db)
+        data = await _verified_compliance_context(user, db, request.message)
         data_summary = build_query_context(intent, data)
     elif logistics_lookup:
         data_summary = _verified_logistics_chat_context(user, db, focus + request.message)
     elif finance_lookup:
-        data_summary = _verified_finance_chat_context(user, db)
+        data_summary = await _finance_chat_context(user, adapter, db)
     else:
         data = await _fetch_data_for_intent(intent, focus + request.message, adapter)
         data_summary = build_query_context(intent, data)
-    if role == "sales_rep" and intent == "general_question":
+    if rep_own_scope:
+        pass
+    elif role == "sales_rep" and intent == "general_question":
         data_summary = (
             "No business data was retrieved for this question. "
             "Do not infer or invent company-wide sales, customer, account, or financial records. "
             "The user's verified data scope is inventory only."
         )
+    elif role in {"owner", "manager"}:
+        from app.ai.veteran_intelligence import enrich_cross_department_context
+
+        extra_dept_context = await enrich_cross_department_context(
+            primary_intent=intent,
+            message=focus + request.message,
+            user=user,
+            adapter=adapter,
+            db=db,
+        )
+        if extra_dept_context:
+            data_summary = f"{data_summary}\n\n{extra_dept_context}"
+        if is_order_status_question(request.message):
+            from app.api.sales_ops.lola import order_status_chat_context
+            data_summary = f"{data_summary}\n\n{order_status_chat_context(user, db, request.message)}"
+
+    # Company knowledge base: only documents this role may see, as delimited
+    # data with [doc:<id>] citations. Never fails the chat if unavailable.
+    data_summary += _company_knowledge_context(db, company_id, role, focus + request.message)
 
     if ui_context is not None:
         data_summary += (
@@ -651,12 +958,19 @@ async def send_message(
 
     # 4. Build company context for system prompt
     company_context = {
-        "company_name": user.get("company_name", "your company"),
+        "company_name": company["name"],
+        "today": company["today"],
         "business_type": user.get("business_type", "importer/distributor"),
         "user_role": user.get("role", "viewer"),
-        "timezone": user.get("timezone", "America/New_York"),
-        "preferred_language": user.get("preferred_language", "English"),
+        "timezone": company["timezone"],
+        # The session token does not carry a language, so read the person's
+        # own preference, then the company's, then English. Never raises.
+        "preferred_language": resolve_user_language(db, user),
     }
+
+    if role in ("owner", "manager"):
+        from app.leadership.agent import personal_context
+        data_summary += personal_context(db, company_id, user_id)
 
     # Load memory context
     # Sales reps must not inherit historical company-wide summaries or
@@ -673,15 +987,45 @@ async def send_message(
             memory_context += f"\n\n[Account memory]\n{account_mem}"
         data_summary = data_summary + memory_context
 
-    # 5. Collect the full response text while streaming
+    # 5. Collect the full response text while streaming (with RBAC-scoped read-only tools)
+    from app.ai.veteran_intelligence import VeteranToolRuntime, veteran_tool_scope
+
+    tool_runtime = (
+        None
+        if (role == "sales_rep" and (intent == "general_question" or rep_own_scope))
+        else VeteranToolRuntime(user=user, adapter=adapter, db=db)
+    )
     full_response: list[str] = []
+    from app.team_link.chat_hook import team_link_chat_suggestion
+    team_link_offer = team_link_chat_suggestion(db, user, request.message)
 
     async def generate():
-        async for chunk in stream_chat(
-            request.message, history, data_summary, company_context
-        ):
-            full_response.append(chunk)
-            yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"
+        if not request.conversation_id:
+            # Saved before the answer, so a failed first answer can be retried.
+            try:
+                _start_conversation(db, conversation_id, company_id, user_id)
+            except Exception:
+                yield f"data: {json.dumps({'error': 'Conversation could not be saved'})}\n\n"
+                return
+        # The limit was checked when this question arrived; an answer that has
+        # started is always finished and saved.
+        with ai_company(company_id, user_id, limit_checked=True), veteran_tool_scope(tool_runtime):
+            try:
+                async for chunk in stream_chat(
+                    request.message, history, data_summary, company_context, industry_config,
+                ):
+                    full_response.append(chunk)
+                    yield f"data: {json.dumps({'text': chunk, 'conversation_id': conversation_id})}\n\n"
+            except AIUnavailable:
+                language = company_context["preferred_language"]
+                if not "".join(full_response).strip():
+                    for event in _notice_events(request.conversation_id, language, "ai.unavailable"):
+                        yield event
+                    return
+                # Keep the part already on screen, say why it stops, and save it.
+                notice = "\n\n" + t("ai.unavailable", language)
+                full_response.append(notice)
+                yield f"data: {json.dumps({'text': notice, 'conversation_id': conversation_id})}\n\n"
 
         # 6. Persist conversation turn
         assistant_text = "".join(full_response)
@@ -715,6 +1059,10 @@ async def send_message(
         if action:
             log.info("Action detected in chat response: %s", action.get("action_type"))
             yield f"data: {json.dumps({'action': action, 'conversation_id': conversation_id})}\n\n"
+
+        # 8. Team Link: offer to ask a teammate who holds this data (never auto-sent).
+        if team_link_offer:
+            yield f"data: {json.dumps({'team_link': team_link_offer, 'conversation_id': conversation_id})}\n\n"
 
         yield f"data: {json.dumps({'done': True, 'conversation_id': conversation_id})}\n\n"
 
@@ -761,6 +1109,8 @@ async def list_conversations(
     rows = result.data or []
     for row in rows[:limit]:
         messages = row.get("messages") or []
+        if not messages:
+            continue  # its first answer never finished, so there is nothing to open
         first_user = next((m.get("content", "") for m in messages
                            if isinstance(m, dict) and m.get("role") == "user"), "")
         convos.append({
@@ -768,7 +1118,7 @@ async def list_conversations(
             "preview": (row.get("title") or first_user)[:80],
             "created_at": row.get("created_at"),
         })
-    return {"conversations": convos, "has_more": len(rows) > limit, "next_offset": offset + len(convos)}
+    return {"conversations": convos, "has_more": len(rows) > limit, "next_offset": offset + min(len(rows), limit)}
 
 
 
@@ -785,6 +1135,14 @@ async def delete_conversation(
              .eq("user_id", user["sub"]).limit(1).execute())
     if not owned.data:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    # Lola's own summary of this chat goes first: if that fails, nothing is
+    # removed and the person can try again.
+    try:
+        (db.table("conversation_summaries").delete().eq("conversation_id", conversation_id)
+         .eq("company_id", user["company_id"]).eq("user_id", user["sub"]).execute())
+    except Exception as exc:
+        log.error("Conversation summary could not be deleted (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The conversation could not be deleted. Please try again.") from None
     deleted = (db.table("conversations").delete()
                .eq("id", conversation_id)
                .eq("company_id", user["company_id"])
@@ -818,16 +1176,21 @@ def _whisper_language(preferred_language: str | None) -> str | None:
     return _WHISPER_LANGUAGES.get(normalized)
 
 
+MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB Whisper limit
+
+
 @router.post("/transcribe")
 async def transcribe_audio(
     audio: UploadFile,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("view_own_accounts")),
+    db=Depends(get_db),
 ):
     """
     Transcribe an audio file to text using OpenAI Whisper.
     Accepts any audio format supported by Whisper (m4a, mp3, wav, webm, ogg).
     Returns: { "text": "transcribed text" }
     """
+    import os
     from app.config import get_settings
     cfg = get_settings()
     if not cfg.openai_api_key:
@@ -836,15 +1199,23 @@ async def transcribe_audio(
             detail="Speech-to-text is not configured. Set OPENAI_API_KEY in your environment.",
         )
 
+    audio_bytes = await audio.read(MAX_AUDIO_UPLOAD_BYTES + 1)
+    if len(audio_bytes) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Audio file exceeds 25 MB limit.")
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Audio file is empty.")
+
     try:
         import openai
         client = openai.AsyncOpenAI(api_key=cfg.openai_api_key)
-        audio_bytes = await audio.read()
-        # Whisper requires a file-like object with a name attribute for format detection
+        # Whisper requires a file-like object with a sanitized basename for format detection
         import io
         audio_file = io.BytesIO(audio_bytes)
-        audio_file.name = audio.filename or "audio.m4a"
-        language = _whisper_language(user.get("preferred_language"))
+        safe_name = os.path.basename(audio.filename or "audio.m4a") or "audio.m4a"
+        audio_file.name = safe_name[:120]
+        # The session token carries no language: use the person's saved choice
+        # (no choice keeps Whisper's automatic language detection).
+        language = _whisper_language(personal_language(db, user))
         create_kwargs = {
             "model": "whisper-1",
             "file": audio_file,
@@ -853,6 +1224,6 @@ async def transcribe_audio(
             create_kwargs["language"] = language
         transcript = await client.audio.transcriptions.create(**create_kwargs)
         return {"text": transcript.text}
-    except Exception:
-        log.exception("Whisper transcription failed")
+    except Exception as exc:
+        log.error("Whisper transcription failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Transcription failed. Please try again.")

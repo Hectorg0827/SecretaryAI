@@ -58,45 +58,13 @@ class FileWatcher:
 
         log.info("FileWatcher: ingesting %s", path)
         try:
-            from app.file_ingestion.parsers import (
-                detect_report_type,
-                normalize_inventory_report,
-                normalize_order_report,
-                parse_csv,
-                parse_excel,
-                parse_pdf_text,
-            )
+            # One parsing path for the watcher, the scheduler and the task.
+            from app.file_ingestion.parsers import parse_file
 
-            suffix = file.suffix.lower()
-            rows: list[dict] = []
-            raw_text: str = ""
-
-            if suffix == ".csv":
-                rows = parse_csv(path)
-            elif suffix in {".xlsx", ".xls"}:
-                rows = parse_excel(path)
-            elif suffix == ".pdf":
-                raw_text = parse_pdf_text(path)
-
-            headers = list(rows[0].keys()) if rows else []
-            report_type = detect_report_type(file.name, headers)
-
-            normalized: list[dict] = []
-            if report_type == "inventory":
-                normalized = normalize_inventory_report(rows)
-            elif report_type == "orders":
-                normalized = normalize_order_report(rows)
-            else:
-                normalized = rows
-
-            result = {
-                "company_id": self._company_id,
-                "filename": file.name,
-                "report_type": report_type,
-                "rows": normalized,
-                "raw_text": raw_text,
-                "row_count": len(normalized),
-            }
+            parsed = parse_file(path)
+            if parsed is None:
+                return
+            result = dict(parsed, company_id=self._company_id)
             await self._on_file(self._company_id, result)
 
         except Exception as exc:

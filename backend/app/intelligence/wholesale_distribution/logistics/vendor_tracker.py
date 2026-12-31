@@ -270,8 +270,11 @@ class VendorTracker:
         company_id: str,
         follow_up_hours_overseas: int = 72,
         follow_up_hours_domestic: int = 24,
+        company_name: str = "",
     ):
+        """``company_name`` signs letters to suppliers: they come from the buyer, not from Lion BI."""
         self.company_id = company_id
+        self.company_name = company_name.strip()
         self.follow_up_hours_overseas = follow_up_hours_overseas
         self.follow_up_hours_domestic = follow_up_hours_domestic
         self._parser = VendorResponseParser()
@@ -364,7 +367,7 @@ class VendorTracker:
                     "hours_since_sent": round(hours_elapsed, 1),
                     "action": "draft_follow_up",
                     "subject": f"Follow-up: Purchase Order {po.po_number}",
-                    "body": self._follow_up_body(po, attempt=1),
+                    "body": self._follow_up_body(po, attempt=1, company_name=self.company_name),
                     "severity": "yellow",
                 })
             elif follow_up_count == 1:
@@ -375,7 +378,7 @@ class VendorTracker:
                     "hours_since_sent": round(hours_elapsed, 1),
                     "action": "send_final_follow_up",
                     "subject": f"URGENT Follow-up: Purchase Order {po.po_number}",
-                    "body": self._follow_up_body(po, attempt=2),
+                    "body": self._follow_up_body(po, attempt=2, company_name=self.company_name),
                     "severity": "red",
                 })
             else:
@@ -395,7 +398,8 @@ class VendorTracker:
         return escalations
 
     @staticmethod
-    def _follow_up_body(po: PurchaseOrder, attempt: int) -> str:
+    def _follow_up_body(po: PurchaseOrder, attempt: int, company_name: str = "") -> str:
+        signature = f",\n{company_name}" if company_name else "."
         urgency = "URGENT — " if attempt >= 2 else ""
         if po.language == "es":
             return (
@@ -404,12 +408,12 @@ class VendorTracker:
                 f"enviada anteriormente. Por favor confirme su recepción e indique la fecha "
                 f"estimada de envío.\n\n"
                 f"Total del pedido: ${po.total_value:,.2f} ({po.total_cases} cajas).\n\n"
-                f"Muchas gracias,\nSecretaryAI Logistics"
+                f"Muchas gracias{signature}"
             )
         return (
             f"Dear {po.supplier_name},\n\n"
             f"{urgency}We are following up on Purchase Order {po.po_number} sent previously. "
             f"Please confirm receipt and provide your estimated shipping date.\n\n"
             f"Order total: ${po.total_value:,.2f} ({po.total_cases} cases).\n\n"
-            f"Thank you,\nSecretaryAI Logistics"
+            f"Thank you{signature}"
         )

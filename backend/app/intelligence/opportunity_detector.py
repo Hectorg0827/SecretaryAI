@@ -60,14 +60,17 @@ def detect_opportunities(
     customers: list,
     invoices: list,
     inventory: list[dict],
+    *,
+    open_invoices: list | None = None,
 ) -> list[dict]:
     """
     Run all detectors and return feed event dicts.
+    ``open_invoices``: every unpaid invoice; ``invoices`` covers recent days only.
     Each dict matches the feed_events table schema (minus id/company_id/created_at).
     """
     events: list[dict] = []
     events.extend(_detect_dormant_accounts(customers, invoices))
-    events.extend(_detect_overdue_invoices(invoices))
+    events.extend(_detect_overdue_invoices(invoices if open_invoices is None else open_invoices))
     events.extend(_detect_low_stock_no_po(inventory))
     return events
 
@@ -134,10 +137,14 @@ def _detect_overdue_invoices(invoices) -> list[dict]:
                 "priority": "high" if overdue_days > 30 else "medium",
                 "action_label": "Draft Reminder",
                 "action_type": "draft_customer_email",
-                "action_data": {"account_name": name, "invoice_id": inv_id, "balance": float(balance)},
+                "action_data": {"account_name": name, "invoice_id": inv_id, "balance": float(balance),
+                                **({"customer_id": _field(inv, "customer_id")}
+                                   if _field(inv, "customer_id") else {})},
                 "entity_id": inv_id,
                 "entity_name": name,
             })
+    # Largest first, so the cap never hides the money that matters most.
+    events.sort(key=lambda e: -e["action_data"]["balance"])
     return events[:10]  # cap to avoid flooding
 
 

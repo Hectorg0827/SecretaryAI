@@ -88,7 +88,7 @@ Once Step A2 passes and the three pieces above are merged:
 6. **[Claude]** Re-runs the read-only safety verification to confirm all **85** tables have Row-Level Security on, client `TRUNCATE` is `0`, `companies` / `logistics_events` `DELETE` is `0`, and both restricted roles have zero admin privileges.
 
 ### Exact 56-file production migration manifest (for audit reference — do not paste by hand)
-Production receives **one exact, version-ordered 56-file set** (verified automatically in GitHub Actions workflow `.github/workflows/finance-canonical-local-replay.yml`):
+A new database first receives **one exact, version-ordered 56-file set**, and then the newer files listed in point 3. The 56 are listed here (verified automatically in GitHub Actions workflow `.github/workflows/finance-canonical-local-replay.yml`):
 
 1. **46 Canonical Core Migrations** (`docs/ops/finance_canonical_replay_20261119/migrations/`, verified by `materialize.py` SHA-1/MD5 provenance):
    - `20240101000000_initial_schema.sql`
@@ -148,12 +148,53 @@ Production receives **one exact, version-ordered 56-file set** (verified automat
    - `backend/supabase/migrations/20261115050000_price_posting_accounting_observations.sql`
    - `backend/supabase/migrations/20261115060000_price_posting_capture_bindings.sql`
    - `supabase/migrations/20261129130000_product_brand_overrides.sql` *(powers brand grouping in the v1 Insights YoY Sales Report)*
-3. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
+3. **35 newer files** (applied after the set above, in this order; `backend/tests/test_deploy_guide_is_complete.py` fails when one is missing here):
+   - `backend/supabase/migrations/20261221010000_lola_alert_actions_learning.sql`
+   - `backend/supabase/migrations/20261221020000_owner_goals_watch_research.sql`
+   - `backend/supabase/migrations/20261221030000_alert_delivery_channels.sql`
+   - `backend/supabase/migrations/20261221040000_user_preferred_language.sql`
+   - `backend/supabase/migrations/20261221050000_finance_planning_settings.sql`
+   - `backend/supabase/migrations/20261221060000_pricing_integrity_inputs.sql`
+   - `backend/supabase/migrations/20261221070000_logistics_company_delete_restrict.sql`
+   - `backend/supabase/migrations/20261221071000_import_inventory_traceability.sql`
+   - `backend/supabase/migrations/20261221080000_sales_ops.sql`
+   - `backend/supabase/migrations/20261221090000_compliance_department.sql`
+   - `backend/supabase/migrations/20261221090100_compliance_rulebook_seed.sql`
+   - `backend/supabase/migrations/20261221100000_email_communications.sql`
+   - `backend/supabase/migrations/20261221110000_department_staff_roles.sql`
+   - `backend/supabase/migrations/20261221110100_team_workspace.sql`
+   - `backend/supabase/migrations/20261221120000_automation_kill_switch.sql`
+   - `backend/supabase/migrations/20261221120100_tamper_evident_action_log.sql`
+   - `backend/supabase/migrations/20261221120200_outbound_recipient_allowlist.sql`
+   - `backend/supabase/migrations/20261221120300_feature_builder_recipes.sql`
+   - `backend/supabase/migrations/20261221120400_atomic_kill_switch_change.sql`
+   - `backend/supabase/migrations/20261221130000_team_link.sql`
+   - `backend/supabase/migrations/20261221140000_brand_portfolio_intelligence.sql`
+   - `backend/supabase/migrations/20261221150000_pricing_tiers_and_entitlements.sql`
+   - `backend/supabase/migrations/20261221150100_company_industry_module.sql`
+   - `backend/supabase/migrations/20261222160000_pricing_update_2026_12_22.sql`
+   - `backend/supabase/migrations/20261222170000_sales_order_channel.sql`
+   - `backend/supabase/migrations/20261222190000_connector_registration_codes.sql`
+   - `backend/supabase/migrations/20261222200000_approved_draft_email_delivery.sql`
+   - `backend/supabase/migrations/20261224100000_pricing_autopilot.sql`
+   - `backend/supabase/migrations/20261224110000_supplier_bill_backs.sql`
+   - `backend/supabase/migrations/20261224120000_ai_usage.sql`
+   - `backend/supabase/migrations/20261224121000_drafts_can_expire.sql`
+   - `backend/supabase/migrations/20261224130000_user_email_verification.sql`
+   - `backend/supabase/migrations/20261228100000_google_meet_connections.sql`
+   - `backend/supabase/migrations/20261228140000_mail_center.sql` (after email communications, before the API, worker and Beat rollout). Monitoring starts off. See [email acceptance checks](mail-center.md).
+   - `backend/supabase/migrations/20261228160000_lola_assignments.sql` before deploying the API, worker, Beat and web client. On staging, confirm a chat proposal on Home as a manager and verify a scheduled check within 15 minutes with a connected test company. Verify that pausing prevents further checks and that sales reps cannot access assignments. To roll back, stop the schedule and revert all four services together. Retain the tables for recovery. Test personal default isolation and a conditional investigation with synthetic inputs. Test the settlement RPC on a disposable database with synthetic claim and credit records. Verify exactly one settlement and audit event after replay. Do not post a live settlement during deployment.
+   - `backend/supabase/migrations/20261230100000_order_entry.sql` (after sales ops). Gathering starts off.
+   - `backend/supabase/migrations/20261230230000_field_sales.sql` (apply before the server update; the Field sales tab needs it).
+   - `backend/supabase/migrations/20261231100000_bill_back_requests.sql` (after supplier bill backs). Reading and sending start off.
+4. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 
 ---
 
 ## Part B — Create the 5 production services (Railway)
+
+> **Already done (checked 2026-12-23).** `SecretaryAI-Production` has all five services online. They follow the default branch, so **merging a pull request updates the live server automatically**, without waiting for GitHub's checks. Apply any database migration a change needs before merging it.
 
 Production runs **five** services inside one new Railway project: **Redis**, **Server (`api`)**, **Background Worker (`worker`)**, **Scheduler (`beat`)**, and **Website (`web`)**.
 
@@ -181,7 +222,7 @@ Production runs **five** services inside one new Railway project: **Redis**, **S
        celery -A celery_app worker --loglevel=info --concurrency=2
        ```
      - **Do not** generate a public domain for `worker`.
-6. **[You]** **Service 4 — Scheduler (`beat`)** *(do not skip — this triggers the 7 AM morning briefing)*:
+6. **[You]** **Service 4 — Scheduler (`beat`)** *(do not skip — this triggers the morning briefing, weekdays at 6 AM in each company's own time zone)*:
    - Click **+ Create → GitHub Repo → `Hectorg0827/SecretaryAI`** a third time.
    - Click the card → **Settings**:
      - Rename the service to **`beat`**.
@@ -237,14 +278,39 @@ Only the website's sign-up page uses this login. Keeping it off `worker` and `be
 
 The app refuses to start in production with the sign-up login switched on unless `SECRETARYAI_ENFORCE_RUNTIME_DB_ROLE_AUDIT` is `true`, and it only talks to the sign-up login over an encrypted connection.
 
+#### Approve-and-send login — **`api` and `worker`** (not `beat`)
+`api` uses it to approve customer replies, purchase orders and payment reminders; `worker` uses it to send them. Without it, clicking **Approve** on one of these shows an error and the draft stays pending.
+1. **[You]** In your password manager, generate a new password (letters and numbers only).
+2. **[You]** In Supabase (production) → **SQL Editor** → **New query**, run this with your password inside the quotes, then delete the query:
+   ```sql
+   ALTER ROLE secretary_executor WITH LOGIN PASSWORD 'PASTE_EXECUTOR_DB_PASSWORD_HERE';
+   ```
+3. **[You]** In Railway, click **`worker`** → **Variables** → **New Variable**, and add the one below. Then do the same on **`api`**. Do not add it to Shared Variables:
+
+| Variable | Exact value to enter |
+|---|---|
+| `SECRETARYAI_EXECUTION_DATABASE_URL` | `postgresql://secretary_executor.<PROD_REF>:EXECUTOR_DB_PASSWORD@<POOLER_HOST>:5432/postgres?sslmode=require` |
+
+4. **[You]** Emails are sent only when both switches below are on. Add them to **`worker`** when you are ready for real emails to go out. Until then approved emails wait in line and nothing is lost:
+
+| Variable | Exact value to enter |
+|---|---|
+| `SECRETARYAI_EMAIL_DELIVERY_MODE` | `live` |
+| `SECRETARYAI_LIVE_EMAIL_DELIVERY_APPROVED` | `1` |
+
+`SECRETARYAI_DEPLOYMENT_ENV` must also be `production` on **`worker`**.
+
+Use port `5432` (Supabase's session pooler), not `6543`: this connection uses prepared statements, which the transaction pooler doesn't support.
+
 #### Web addresses & version 1 module switches
 | Variable | Exact value to enter | Why |
 |---|---|---|
-| `FRONTEND_URL` | `https://app.<your-domain>` | Used after QuickBooks OAuth finishes |
+| `FRONTEND_URL` | `https://app.<your-domain>` | Used after QuickBooks OAuth finishes, and for the links in password reset and team invitation emails. Enter only the address, with nothing after the domain |
 | `CORS_ORIGINS` | `https://app.<your-domain>,tauri://localhost,http://tauri.localhost` | Allows only your website and the desktop app to call the API. `tauri://localhost` is the Mac app and `http://tauri.localhost` is the Windows app; without them the desktop app can't sign in |
 | `LOGISTICS_ENABLED` | `false` | Switched off in v1 (`docs/ACTION_PLAN_TO_LAUNCH.md` Step 0A.1 / 1.6) |
 | `COMPLIANCE_ENABLED` | `false` | Switched off in v1 pending legal sign-off |
 | `COMPUTER_USE_ENABLED` | `false` | Switched off in v1 (Issue #53) |
+| `SECRETARYAI_EMERGENCY_STOP` | `false` | Platform-wide kill switch: set to `true` and restart the API and worker to stop ALL automation for EVERY company at once (reads keep working). Each company also has its own Stop button in Settings → Stop automation. |
 | `SECRETARYAI_AR_PAYMENT_PREVIEW_ENABLED` | `false` | Staging-only preview stays off in production |
 
 #### Briefing emails (SendGrid — Launch Check 7)
@@ -252,6 +318,22 @@ The app refuses to start in production with the sign-up login switched on unless
 |---|---|
 | `SENDGRID_API_KEY` | Your SendGrid API key (`SG....`) |
 | `FROM_EMAIL` | Your verified sender email in SendGrid (for example `briefings@<your-domain>`) |
+
+#### Password reset and team invitation emails
+| Variable | Exact value to enter |
+|---|---|
+| `SECRETARYAI_INVITE_DELIVERY_ENABLED` | `true` |
+
+Set it on **`api`**. It uses the same email key and sender as above. Until it is `true`, "Forgot password" says reset emails are not switched on yet, and invitations are refused. Each company can send 20 invitations a day. `SECRETARYAI_INVITE_EMAIL_RECIPIENT` is for staging only; leave it out here.
+
+#### Microsoft Outlook (optional)
+| Variable | Exact value to enter |
+|---|---|
+| `MS_CLIENT_ID` | Microsoft Entra → App registrations → your app → Application (client) ID |
+| `MS_CLIENT_SECRET` | Same app → Certificates & secrets → the secret **Value** |
+| `MS_REDIRECT_URI` | `https://api.<your-domain>/auth/outlook/callback` *(must match the Entra app character-for-character)* |
+
+Set all three together on **`api`** and **`worker`**: the server refuses to start with only some of them.
 
 #### QuickBooks Online Production (Launch Check 6)
 | Variable | Exact value to enter |
@@ -264,6 +346,14 @@ The app refuses to start in production with the sign-up login switched on unless
 
 **[You]** In `developer.intuit.com` → your app → **Keys & credentials (Production) → Redirect URIs**, add `https://api.<your-domain>/auth/qbo/callback` and click **Save**.
 
+#### QuickBooks Desktop (optional)
+| Variable | Exact value to enter |
+|---|---|
+| `CONDUCTOR_API_KEY` | Conductor dashboard → your project → API keys → **Secret key** (`sk_...`) |
+| `CONDUCTOR_PUBLISHABLE_KEY` | Same page → **Publishable key** (`pk_...`) |
+
+Set both on **`api`** and **`worker`**. QuickBooks Desktop setup cannot start without both.
+
 #### Billing (Stripe — Launch Checks 8 & 9)
 Choose **one** of these two modes depending on your Decision `0A.3`:
 
@@ -273,7 +363,15 @@ Choose **one** of these two modes depending on your Decision `0A.3`:
   | `BILLING_ENABLED` | `true` |
   | `STRIPE_SECRET_KEY` | `sk_live_...` (Stripe Dashboard → Live mode → Developers → API keys) |
   | `STRIPE_PUBLISHABLE_KEY` | `pk_live_...` (same page) |
-  | `STRIPE_WEBHOOK_SECRET` | `whsec_...` (Stripe Dashboard → Developers → Webhooks → Add endpoint `https://api.<your-domain>/webhooks/stripe` → Signing secret) |
+  | `STRIPE_WEBHOOK_SECRET` | `whsec_...` (Stripe Dashboard → Developers → Webhooks → Add endpoint `https://api.<your-domain>/api/billing/webhook` → Signing secret) |
+  | `STRIPE_PRICE_STARTER_MONTHLY` | `price_...` (Stripe Dashboard → Product catalog → Starter → the monthly price → copy the Price ID) |
+  | `STRIPE_PRICE_STARTER_YEARLY` | `price_...` (Stripe Dashboard → Product catalog → Starter → the yearly price → copy the Price ID) |
+  | `STRIPE_PRICE_PROFESSIONAL_MONTHLY` | `price_...` (Stripe Dashboard → Product catalog → Professional → the monthly price → copy the Price ID) |
+  | `STRIPE_PRICE_PROFESSIONAL_YEARLY` | `price_...` (Stripe Dashboard → Product catalog → Professional → the yearly price → copy the Price ID) |
+  | `STRIPE_PRICE_ENTERPRISE_MONTHLY` | `price_...` (Stripe Dashboard → Product catalog → Enterprise → the monthly price → copy the Price ID) |
+  | `STRIPE_PRICE_ENTERPRISE_YEARLY` | `price_...` (Stripe Dashboard → Product catalog → Enterprise → the yearly price → copy the Price ID) |
+  
+  Without the six `STRIPE_PRICE_...` settings nobody can buy a plan. Set everything in this table on **`api`** and **`worker`**.
 
 - **Option 2 — Free pilot for first 1–3 friendly importers (`BILLING_ENABLED=false`):**
   | Variable | Exact value to enter |
@@ -352,3 +450,12 @@ Only run Part E **after Part D prints `RESULT: GREEN`**, because `https://api.<y
 3. **[You]** Click **Edit** on the draft → scroll down → click **Publish release** *(publishing freezes the files permanently)*.
 4. **[You]** Open the public release page in an incognito window (signed out of GitHub) and download one installer (**Launch Check 2**).
 5. **[Both]** Install on a clean Windows PC and a clean Mac, record your screen confirming zero security warnings, open the app, and sign in (**Launch Checks 3, 4, and 12**).
+
+## Lola assignment staging checks
+
+After independent staging approval, apply the assignment migration once after the supplier and goal migrations. Deploy the web and API from the same reviewed revision. Use a dedicated Railway cron service rooted at `/backend` with the backend dependencies, the isolated snapshot sandbox settings and `LOLA_STAGING_ASSIGNMENTS=enabled`. Run `python -m tasks.staging_lola_assignments` every 15 minutes (`*/15 * * * *` UTC), restart policy Never. Keep the dashboard worker and snapshot job separate. Leave the general Beat schedule disabled in staging.
+
+1. Confirm the service uses the allowlisted staging project, database, sandbox company and Redis instance. Keep all outbound actions disabled. Check the deployment SHA on each service.
+2. Confirm a proposed investigation on Home. Verify the next run writes dated evidence, that a repeated proposal leaves one open plan, and that pause prevents further checks. Test the partial-data branch with one missing measurement alongside a known risk.
+3. Use only synthetic settlement documents. A wrong, missing or conflicting claim reference must never enable assignment approval. A single matching document may be confirmed once. Verify the audit record and replay rejection. Verify a second user cannot read personal defaults.
+4. Disable the dedicated cron to stop the pilot. Revert the web and API together and retain assignment history. Keep staging results separate from production approval.

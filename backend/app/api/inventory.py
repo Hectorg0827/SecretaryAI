@@ -6,7 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import get_adapter
 from app.auth.rbac import require_permission
-from app.intelligence.inventory_monitor import InventoryStatus, evaluate_inventory
+from app.intelligence.inventory_monitor import (
+    InventoryStatus, at_or_below_reorder_point, count_needs_checking, evaluate_inventory,
+)
 from app.intelligence.demand_forecasting import forecast_product
 
 log = logging.getLogger(__name__)
@@ -17,7 +19,7 @@ def _inventory_status(item: dict) -> InventoryStatus:
     """Keep missing velocity distinct from a measured zero and retain fractions."""
     try:
         qty = Decimal(str(item.get("total_qty")))
-        if not qty.is_finite() or qty < 0:
+        if not qty.is_finite():
             raise ValueError
         rate = None
         if item.get("weekly_sell_rate_observed") is True:
@@ -33,11 +35,21 @@ def _inventory_status(item: dict) -> InventoryStatus:
         warehouse_2_qty=0,
         weekly_sell_rate=rate if rate is not None else Decimal(0),
     )
+    if qty < 0:
+        # One wrong count must not hide every other product.
+        status.status = "unassessed"
+        status.needs_po = False
+        status.weeks_remaining = None
+        status.message = "Count needs checking: QuickBooks shows less than zero in stock."
+        return status
     if rate is None and qty > 0:
         status.status = "unassessed"
         status.needs_po = False
         status.weeks_remaining = None
         status.message = "Sales rate unavailable; stock coverage has not been assessed."
+    if status.status in ("unassessed", "healthy") and at_or_below_reorder_point(qty, item.get("reorder_point")):
+        status.status = "low"
+        status.message = "At or below the reorder point set in QuickBooks."
     return status
 
 
@@ -54,6 +66,7 @@ def _build_alert_dict(item: dict, status) -> dict:
         "weeks_remaining": float(status.weeks_remaining) if status.weeks_remaining is not None else None,
         "stock_status":   status.status,                   # was `status`
         "needs_po":       status.status in ("critical", "out_of_stock"),
+        "reorder_point":  item.get("reorder_point"),
     }
 
 
@@ -72,6 +85,7 @@ async def list_inventory(
     """
     inventory = await adapter.get_inventory_merged()
     results = []
+    can_view_cost = user.get("role") in ("owner", "manager", "back_office", "pricing_billbacks")
 
     for item in inventory:
         status = _inventory_status(item)
@@ -85,7 +99,8 @@ async def list_inventory(
             "total_qty":      item.get("total_qty", 0),
             "reorder_point":  item.get("reorder_point"),
             "unit_price":     item.get("unit_price", 0),
-            "purchase_cost":  item.get("purchase_cost", 0),
+            "purchase_cost":  item.get("purchase_cost", 0) if can_view_cost else None,
+            "count_needs_checking": count_needs_checking(item.get("total_qty")),
             "weekly_sell_rate_observed": item.get("weekly_sell_rate_observed") is True,
             "stock_status":   status.status,               # was `status`
             "weeks_remaining": float(status.weeks_remaining) if status.weeks_remaining is not None else None,

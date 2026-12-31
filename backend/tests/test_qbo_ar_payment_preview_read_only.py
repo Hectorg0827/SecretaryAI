@@ -133,7 +133,7 @@ async def test_payment_query_is_bounded_get_only_and_preserves_links():
     assert rows[0]["allocations"] == [{"invoice_id": "inv-1", "amount": "60.00"}]
     qb._query.assert_awaited_once()
     sql = qb._query.await_args.args[0]
-    assert sql == "SELECT * FROM Payment STARTPOSITION 1 MAXRESULTS 1000"
+    assert sql == "SELECT * FROM Payment ORDERBY Id STARTPOSITION 1 MAXRESULTS 1000"
     qb._post.assert_not_awaited()
 
 
@@ -427,7 +427,7 @@ async def test_real_sandbox_get_readers_forward_verified_single_currency_context
         payments = await qb.get_ar_payment_evidence_read_only(currency_context=ctx)
     assert invoices[0]["currency"] == "DOP"
     assert payments[0]["currency"] == "DOP"
-    assert [x.args[0].split(" STARTPOSITION")[0] for x in qb._query.await_args_list] == [
+    assert [x.args[0].split(" ORDERBY")[0] for x in qb._query.await_args_list] == [
         "SELECT * FROM Invoice", "SELECT * FROM Payment",
     ]
     qb._post.assert_not_awaited()

@@ -14,14 +14,26 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { getPendingActions, approveAction, rejectAction, Draft } from '../api/actions';
+import { getPendingActions, approveAction, rejectAction, Draft, type ApprovalQuestions } from '../api/actions';
 import { COLORS, RADIUS, SHADOW } from '../theme';
 
+/** What will be sent, in plain words. Internal fields and lists are not shown raw. */
+function readableContent(content: Record<string, unknown>): [string, string][] {
+  const labels: [string, string][] = [
+    ['to', 'To'], ['to_email', 'To'], ['customer_name', 'Customer'], ['vendor_name', 'Vendor'], ['product_name', 'Product'],
+    ['qty', 'Quantity'], ['subtotal', 'Subtotal'], ['subject', 'Subject'], ['body', 'Message'], ['notes', 'Notes'],
+  ];
+  return labels.filter(([key]) => ['string', 'number'].includes(typeof content[key]) && String(content[key]).trim() !== '')
+    .map(([key, label]) => [label, String(content[key])]);
+}
+
 const ACTION_LABELS: Record<string, string> = {
-  draft_email: 'Draft Email',
-  draft_po: 'Purchase Order',
-  send_report: 'Send Report',
-  update_record: 'Update Record',
+  email_reply: 'Email',
+  draft_customer_email: 'Email',
+  purchase_order: 'Purchase Order',
+  draft_purchase_order: 'Purchase Order',
+  draft_collection_reminder: 'Payment Reminder',
+  generate_external_report: 'Report',
 };
 
 function DraftCard({
@@ -35,9 +47,7 @@ function DraftCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const label = ACTION_LABELS[draft.action_type] ?? draft.action_type;
-  const preview = typeof draft.content === 'object'
-    ? JSON.stringify(draft.content, null, 2)
-    : String(draft.content);
+  const rows = readableContent(draft.content ?? {});
 
   return (
     <View style={styles.card}>
@@ -51,19 +61,19 @@ function DraftCard({
       </View>
 
       {/* Content preview */}
-      {draft.content && typeof draft.content === 'object' ? (
+      {rows.length > 0 ? (
         <View style={styles.contentBox}>
-          {Object.entries(draft.content).slice(0, expanded ? undefined : 3).map(([k, v]) => (
-            <View key={k} style={styles.contentRow}>
+          {rows.slice(0, expanded ? undefined : 3).map(([k, v]) => (
+            <View key={`${k}-${v}`} style={styles.contentRow}>
               <Text style={styles.contentKey}>{k}</Text>
               <Text style={styles.contentValue} numberOfLines={expanded ? undefined : 2}>
-                {String(v)}
+                {v}
               </Text>
             </View>
           ))}
-          {Object.keys(draft.content).length > 3 && (
+          {rows.length > 3 && (
             <TouchableOpacity onPress={() => setExpanded(!expanded)}>
-              <Text style={styles.expandBtn}>{expanded ? 'Show less' : `+${Object.keys(draft.content).length - 3} more fields`}</Text>
+              <Text style={styles.expandBtn}>{expanded ? 'Show less' : `+${rows.length - 3} more fields`}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -97,6 +107,10 @@ export default function ApprovalsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [rejectModal, setRejectModal] = useState<{ id: string } | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [question, setQuestion] = useState<{
+    text: string; keyboard: 'number-pad' | 'email-address'; resolve: (value: string | null) => void;
+  } | null>(null);
+  const [answer, setAnswer] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -115,18 +129,38 @@ export default function ApprovalsScreen() {
 
   useEffect(() => { load(); }, [load]);
 
-  const handleApprove = async (id: string) => {
-    Alert.alert('Approve Draft', 'Authorize this draft for the execution queue? This does not confirm the provider completed the action.', [
+  // Android has no built-in text prompt, so the question is our own small window.
+  const ask: ApprovalQuestions['ask'] = (text, keyboard) => new Promise((resolve) => {
+    setAnswer('');
+    setQuestion({ text, keyboard, resolve });
+  });
+  const confirm: ApprovalQuestions['confirm'] = (text) => new Promise((resolve) => {
+    Alert.alert('Please check', text, [
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+      { text: 'Yes, send', onPress: () => resolve(true) },
+    ], { cancelable: false });
+  });
+  const answerQuestion = (value: string | null) => {
+    const resolve = question?.resolve;
+    setQuestion(null);
+    // iPhones drop an alert opened while this window is still closing.
+    setTimeout(() => resolve?.(value), 450);
+  };
+
+  const handleApprove = (id: string) => {
+    const draft = drafts.find((d) => d.id === id);
+    if (!draft) return;
+    Alert.alert('Approve this draft?', 'It will be queued to send. You can check on the website whether it was delivered.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Approve',
         style: 'default',
         onPress: async () => {
           try {
-            await approveAction(id);
-            setDrafts((prev) => prev.filter((d) => d.id !== id));
+            const result = await approveAction(draft, { ask, confirm });
+            if (result) setDrafts((prev) => prev.filter((d) => d.id !== id));
           } catch (err) {
-            Alert.alert('Error', err instanceof Error ? err.message : 'Approval failed');
+            Alert.alert('Not approved', err instanceof Error ? err.message : 'Approval failed');
           }
         },
       },
@@ -199,6 +233,32 @@ export default function ApprovalsScreen() {
           </View>
         )}
       />
+
+      <Modal visible={!!question} transparent animationType="fade" onRequestClose={() => answerQuestion(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>One more detail</Text>
+            <Text style={styles.modalSubtitle}>{question?.text}</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={answer}
+              onChangeText={setAnswer}
+              keyboardType={question?.keyboard}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={[styles.modalBtn, styles.modalCancelBtn]} onPress={() => answerQuestion(null)}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.modalBtn, styles.approveBtn]} onPress={() => answerQuestion(answer)}>
+                <Text style={styles.approveBtnText}>Continue</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Reject Modal */}
       <Modal visible={!!rejectModal} transparent animationType="fade">

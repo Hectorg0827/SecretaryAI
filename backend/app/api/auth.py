@@ -17,7 +17,7 @@ import json
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, field_validator
@@ -306,6 +306,12 @@ async def gmail_callback(
     Google redirects here after the user approves or denies access.
     Stores encrypted access + refresh tokens, then redirects back to the app.
     """
+    from app.api import meet
+
+    if state.startswith(meet.STATE_PREFIX):   # one person connecting Google Meet
+        connected = await meet.finish_connection(state, code, error)
+        return RedirectResponse(url=f"{_app_base_url()}/email?meet={'connected' if connected else 'error'}")
+
     if error:
         reason = _safe_oauth_reason(error)
         log.warning("Google OAuth error: %s", reason)
@@ -610,7 +616,7 @@ async def refresh_token(body: RefreshRequest):
 
     # Enforce revocation (logout / prior rotation): a blacklisted token is dead.
     try:
-        revoked = bool(jti and is_token_revoked(jti))
+        revoked = bool(jti and is_token_revoked(jti, payload.get("iat")))
     except Exception as exc:
         from app.auth.jwt import RevocationStoreUnavailable
         if not isinstance(exc, RevocationStoreUnavailable):
@@ -760,7 +766,7 @@ class RegisterRequest(BaseModel):
 
 
 @router.post("/register", status_code=201)
-async def register(body: RegisterRequest, _=Depends(require_rate_limit(login_limiter))):
+async def register(body: RegisterRequest, background: BackgroundTasks = None, _=Depends(require_rate_limit(login_limiter))):
     """Atomically create company, security defaults and owner or create nothing.
 
     Unlike the previous multi-request Supabase path, this flow never needs a
@@ -839,6 +845,11 @@ async def register(body: RegisterRequest, _=Depends(require_rate_limit(login_lim
         )
     except Exception:
         pass
+
+    # Reply first; a slow or switched-off mail provider never blocks sign-up.
+    from app.api.account_security import send_verification_email
+    if background is not None:
+        background.add_task(send_verification_email, str(user["id"]), str(company_id), body.email)
 
     return {
         "access_token": token,
@@ -1018,4 +1029,4 @@ def _app_base_url() -> str:
         return settings.frontend_url.rstrip("/")
     if settings.debug:
         return "http://localhost:5173"
-    return "https://app.secretaryai.com"
+    return "https://lionbi.app"

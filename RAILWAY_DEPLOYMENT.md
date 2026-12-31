@@ -16,7 +16,7 @@ Railway is an excellent choice for deploying Dockerized monorepos. SecretaryAI r
 > The beat scheduler is not optional and was missing from an earlier version of
 > this guide. The worker only executes work that something enqueues; beat is
 > what enqueues it on a schedule. Without beat, nothing in
-> `celery_app.py`'s `beat_schedule` ever fires — no 7 AM morning briefing, no
+> `celery_app.py`'s `beat_schedule` ever fires — no 6 AM (company local time) morning briefing, no
 > 2 AM overnight scan, no 4-hourly sync check. The deployment looks healthy
 > and silently does nothing, which defeats GA exit criterion 7.
 

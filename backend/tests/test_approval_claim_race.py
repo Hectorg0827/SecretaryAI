@@ -28,6 +28,8 @@ async def test_queue_rejects_losing_conditional_approval(edited):
 async def test_losing_concurrent_approval_never_repeats_external_action():
     """An idempotent durable RPC, not the legacy PostgREST queue, decides the race."""
     db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+        {"kind": "email", "value": "a@example.invalid"}]  # already confirmed by a person
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = [
         {"id": "draft1", "status": "pending", "action_type": "email_reply",
          "content": {"to": "a@example.invalid", "body": "Synthetic only"}}
@@ -49,7 +51,7 @@ async def test_losing_concurrent_approval_never_repeats_external_action():
          patch.object(actions.ApprovalQueue, "approve", new_callable=AsyncMock) as legacy, \
          patch.object(actions, "write_audit_event") as audit:
         response = await actions.approve_draft(
-            "draft1", actions.ApprovalRequest(),
+            "draft1", actions.ApprovalRequest(recipient_approved=True),
             user={"company_id": "co1", "sub": "owner1"}, db=db, adapter=adapter,
         )
     assert response["already_processed"] is True

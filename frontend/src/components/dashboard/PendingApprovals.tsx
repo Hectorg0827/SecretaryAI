@@ -1,56 +1,79 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle, XCircle, Mail, ShoppingCart, FileText, Loader2, ClipboardList } from 'lucide-react';
+import { CheckCircle, XCircle, Mail, ShoppingCart, FileText, Loader2, ClipboardList, BellRing } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { api, Draft } from '../../lib/api';
-import { approvalNotice } from '../../lib/approvalStatus';
+import { api, Draft, type RecentDelivery } from '../../lib/api';
+import { approveWithNotice, recipientOf } from '../../lib/approveDraft';
+import { deliveryNotice } from '../../lib/approvalStatus';
+import { draftTotal } from '../../lib/draftTotal';
 import { verifiedPendingDrafts } from '../../lib/sourceEvidence';
 import { Card, CardHeader } from '../ui/Card';
 import { useAuth } from '../../hooks/useAuth';
+import { formatCurrency, localeFor, tr, useT, type TranslationKey } from '../../lib/i18n';
 
-const ACTION_META: Record<string, { label: string; icon: React.ElementType; color: string }> = {
-  draft_customer_email:    { label: 'Email',          icon: Mail,          color: 'text-blue-600'   },
-  draft_purchase_order:    { label: 'Purchase Order',  icon: ShoppingCart,  color: 'text-emerald-600'},
-  generate_external_report:{ label: 'External Report', icon: FileText,      color: 'text-purple-600' },
+const ACTION_META: Record<string, { label: TranslationKey; icon: React.ElementType; color: string }> = {
+  draft_customer_email:    { label: 'approvals.type.email',  icon: Mail,          color: 'text-blue-600'   },
+  draft_purchase_order:    { label: 'approvals.type.po',     icon: ShoppingCart,  color: 'text-emerald-600'},
+  generate_external_report:{ label: 'approvals.type.report', icon: FileText,      color: 'text-purple-600' },
+  // Draft types that are emailed after approval.
+  email_reply:               { label: 'approvals.type.email',    icon: Mail,         color: 'text-blue-600'   },
+  purchase_order:            { label: 'approvals.type.po',       icon: ShoppingCart, color: 'text-emerald-600'},
+  draft_collection_reminder: { label: 'approvals.type.reminder', icon: BellRing,     color: 'text-amber-600'  },
 };
 
+const EMAILED_TYPES = new Set(['email_reply', 'purchase_order', 'draft_collection_reminder']);
+
 function DraftPreview({ draft }: { draft: Draft }) {
+  const { t, lang } = useT();
   const c = draft.content;
+  if (EMAILED_TYPES.has(draft.action_type)) {
+    return (
+      <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 space-y-0.5 mt-2">
+        <div><span className="text-slate-400">{t('approvals.to')}</span> {recipientOf(c) || '—'}</div>
+        <div><span className="text-slate-400">{t('approvals.subject')}</span> {String(c.subject ?? '')}</div>
+        <div className="line-clamp-2 text-slate-500 mt-1 whitespace-pre-line">{String(c.body ?? '')}</div>
+      </div>
+    );
+  }
   if (draft.action_type === 'draft_customer_email') {
     return (
       <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 space-y-0.5 mt-2">
-        <div><span className="text-slate-400">To:</span> {String(c.to ?? '')}</div>
-        <div><span className="text-slate-400">Subject:</span> {String(c.subject ?? '')}</div>
+        <div><span className="text-slate-400">{t('approvals.to')}</span> {String(c.to ?? '')}</div>
+        <div><span className="text-slate-400">{t('approvals.subject')}</span> {String(c.subject ?? '')}</div>
         <div className="line-clamp-2 text-slate-500 mt-1">{String(c.body ?? '')}</div>
       </div>
     );
   }
   if (draft.action_type === 'draft_purchase_order') {
+    const total = draftTotal(c);
     return (
       <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 space-y-0.5 mt-2">
-        <div><span className="text-slate-400">Vendor:</span> {String(c.vendor_name ?? '')}</div>
-        <div><span className="text-slate-400">Total:</span> <span className="font-medium">${Number(c.subtotal ?? 0).toLocaleString()}</span></div>
+        <div><span className="text-slate-400">{t('approvals.vendor')}</span> {String(c.vendor_name || t('approvals.notKnown'))}</div>
+        <div><span className="text-slate-400">{t('approvals.total')}</span> <span className="font-medium">{total === null ? t('approvals.notKnown') : formatCurrency(lang, total)}</span></div>
       </div>
     );
   }
   return null;
 }
 
-function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (id: string) => void; canApprove: boolean }) {
+function DraftCard({ draft, onRemove, canApprove, onApproved }: {
+  draft: Draft; onRemove: (id: string) => void; canApprove: boolean; onApproved?: () => void;
+}) {
+  const { t, lang } = useT();
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
-  const meta = ACTION_META[draft.action_type] ?? { label: draft.action_type, icon: FileText, color: 'text-slate-600' };
+  const known = ACTION_META[draft.action_type];
+  const meta = known
+    ? { ...known, label: t(known.label) }
+    : { label: draft.action_type, icon: FileText, color: 'text-slate-600' };
   const Icon = meta.icon;
 
   const approve = async () => {
-    if (!window.confirm('Approve this draft? Approval may queue an external action. Delivery must be verified separately.')) return;
+    if (!window.confirm(tr('approvals.confirm'))) return;
     setBusy('approve');
-    try {
-      const result = await api.actions.approve(draft.id);
-      const notice = approvalNotice(result);
-      if (notice.severity === 'success') toast.success(notice.message);
-      else toast(notice.message);
-      onRemove(draft.id);
-    } catch { toast.error('Could not approve'); }
-    finally   { setBusy(null); }
+    const approved = await approveWithNotice(draft.id, draft.content);
+    setBusy(null);
+    if (approved === null) return;
+    onRemove(draft.id);
+    onApproved?.();
   };
 
   const reject = async () => {
@@ -58,7 +81,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
     try {
       await api.actions.reject(draft.id);
       onRemove(draft.id);
-    } catch { toast.error('Could not reject'); }
+    } catch { toast.error(tr('approvals.rejectFailed')); }
     finally   { setBusy(null); }
   };
 
@@ -68,7 +91,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
         <Icon size={13} className={meta.color} />
         <span className="text-xs font-semibold text-slate-700">{meta.label}</span>
         <span className="ml-auto text-xs text-slate-400">
-          {new Date(draft.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          {new Date(draft.created_at).toLocaleTimeString(localeFor(lang), { hour: '2-digit', minute: '2-digit' })}
         </span>
       </div>
       <DraftPreview draft={draft} />
@@ -80,7 +103,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
             className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors disabled:opacity-50"
           >
             {busy === 'approve' ? <Loader2 size={11} className="animate-spin" /> : <CheckCircle size={11} />}
-            Approve
+            {t('approvals.approve')}
           </button>
           <button
             onClick={reject}
@@ -88,7 +111,7 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
             className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors disabled:opacity-50"
           >
             {busy === 'reject' ? <Loader2 size={11} className="animate-spin" /> : <XCircle size={11} />}
-            Reject
+            {t('approvals.reject')}
           </button>
         </div>
       )}
@@ -96,7 +119,69 @@ function DraftCard({ draft, onRemove, canApprove }: { draft: Draft; onRemove: (i
   );
 }
 
+const TONE_CLASS = {
+  success: 'bg-emerald-50 text-emerald-700',
+  pending: 'bg-amber-50 text-amber-700',
+  problem: 'bg-red-50 text-red-700',
+} as const;
+
+/** Approved drafts and whether each email was sent (queued, sent, failed with a reason). */
+export function RecentDeliveries({ refreshKey = 0 }: { refreshKey?: number }) {
+  const { t } = useT();
+  const [items, setItems] = useState<RecentDelivery[] | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      Promise.resolve()
+        .then(() => api.actions.recent())
+        .then((r) => {
+          if (!alive) return;
+          if (!r || !Array.isArray(r.items)) throw new Error('incomplete');
+          setItems(r.items);
+          setPaused(r.automation_paused === true);
+          setError(false);
+        })
+        .catch(() => { if (alive) { setItems(null); setError(true); } });
+    };
+    load();
+    const timer = setInterval(load, 30_000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [refreshKey]);
+
+  if (error) {
+    return <p className="px-5 py-3 text-xs text-slate-500" role="status">{t('delivery.unavailable')}</p>;
+  }
+  if (!items || items.length === 0) return null;
+  return (
+    <section className="border-t border-slate-100" aria-label={t('delivery.title')}>
+      <h3 className="px-5 pt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('delivery.title')}</h3>
+      {paused && <p className="px-5 pt-1 text-xs text-amber-700" role="status">{t('delivery.paused')}</p>}
+      <ul className="divide-y divide-slate-100">
+        {items.map((item) => {
+          const notice = deliveryNotice(item);
+          return (
+            <li key={item.draft_id} className="px-5 py-2 text-xs" data-testid="recent-delivery">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-slate-700">{item.subject || item.recipient}</span>
+                <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 font-medium ${TONE_CLASS[notice.tone]}`}>
+                  {notice.label}
+                </span>
+              </div>
+              <div className="text-slate-400 truncate">{item.recipient}</div>
+              {notice.reason && <div className="text-slate-600 mt-0.5">{notice.reason}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function PendingApprovals() {
+  const { t } = useT();
   const [drafts,  setDrafts]  = useState<Draft[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -121,37 +206,42 @@ export function PendingApprovals() {
       return;
     }
     fetch();
-    const t = setInterval(fetch, 30_000);
-    return () => clearInterval(t);
+    const timer = setInterval(fetch, 30_000);
+    return () => clearInterval(timer);
   }, [canApprove]);
 
   const remove = (id: string) => setDrafts((p) => p.filter((d) => d.id !== id));
+  const [approvedCount, setApprovedCount] = useState(0);
 
   return (
     <Card>
-      <CardHeader title="Pending Approvals" count={canApprove ? drafts.length || undefined : undefined} />
+      <CardHeader title={t('dash.pendingApprovals')} count={canApprove ? drafts.length || undefined : undefined} />
       {!canApprove ? (
         <p className="px-5 py-4 text-sm text-slate-600" role="status">
-          Approval details are restricted to authorized reviewers.
+          {t('approvals.restricted')}
         </p>
       ) : loading ? (
         <div className="flex items-center gap-2 px-5 py-4 text-xs text-slate-400">
-          <Loader2 size={13} className="animate-spin" /> Loading…
+          <Loader2 size={13} className="animate-spin" /> {t('common.loading')}
         </div>
       ) : error ? (
         <p className="px-5 py-4 text-sm text-amber-800 bg-amber-50" role="alert">
-          Approvals source unavailable. Pending status is unknown.
+          {t('approvals.unavailable')}
         </p>
       ) : drafts.length === 0 ? (
         <div className="flex items-center gap-2 px-5 py-4 text-sm text-slate-400">
           <ClipboardList size={15} className="opacity-50" />
-          Nothing waiting for approval
+          {t('approvals.empty')}
         </div>
       ) : (
         <div className="divide-y divide-slate-100">
-          {drafts.map((d) => <DraftCard key={d.id} draft={d} onRemove={remove} canApprove={canApprove} />)}
+          {drafts.map((d) => (
+            <DraftCard key={d.id} draft={d} onRemove={remove} canApprove={canApprove}
+              onApproved={() => setApprovedCount((n) => n + 1)} />
+          ))}
         </div>
       )}
+      {canApprove && <RecentDeliveries refreshKey={approvedCount} />}
     </Card>
   );
 }

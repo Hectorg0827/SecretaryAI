@@ -6,7 +6,6 @@ End-to-end tests for every gap implementation:
   - PII redaction in safety layer
   - Agent sync + upload endpoints
 """
-import io
 import os
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key-32-chars-long!!x")
@@ -33,7 +32,7 @@ def _make_db(company_row=None):
     company_row = company_row or {
         "id": "co-1",
         "name": "Test Co",
-        "qbd_end_user_id": "eu_test123",
+        "conductor_end_user_id": "eu_test123",
         "qbo_access_token": None,
         "qbo_refresh_token": None,
         "google_access_token": None,
@@ -201,7 +200,7 @@ class TestMorningBriefing:
         mock_response.content = [MagicMock(text="Good morning! Here's your briefing.")]
 
         with (
-            patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic") as mock_anthropic,
+            patch("anthropic.AsyncAnthropic") as mock_anthropic,
             patch("app.scheduler.morning_briefing.SendGridAPIClient") as mock_sg,
             patch("app.api.deps.get_db", return_value=mock_db),
             patch("app.scheduler.morning_briefing.settings") as mock_settings,
@@ -237,7 +236,7 @@ class TestMorningBriefing:
         mock_response.content = [MagicMock(text="Morning briefing text")]
 
         with (
-            patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic") as mock_anthropic,
+            patch("anthropic.AsyncAnthropic") as mock_anthropic,
             patch("app.scheduler.morning_briefing.SendGridAPIClient"),
             patch("app.api.deps.get_db", return_value=mock_db),
             patch("app.scheduler.morning_briefing.settings") as mock_settings,
@@ -266,7 +265,7 @@ class TestMorningBriefing:
         mock_response.content = [MagicMock(text="Briefing text")]
 
         with (
-            patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic") as mock_anthropic,
+            patch("anthropic.AsyncAnthropic") as mock_anthropic,
             patch("app.scheduler.morning_briefing.SendGridAPIClient") as mock_sg,
             patch("app.api.deps.get_db", return_value=mock_db),
             patch("app.scheduler.morning_briefing.settings") as mock_settings,
@@ -407,11 +406,8 @@ class TestPIIRedaction:
 
     def _make_tiny_png(self, width=50, height=50) -> bytes:
         """Create a minimal valid PNG for testing."""
-        from PIL import Image
-        img = Image.new("RGB", (width, height), color=(128, 128, 128))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return buf.getvalue()
+        from app.computer_use.screenshot_manager import blank_png
+        return blank_png(width, height)
 
     def test_clean_screenshot_passes_through_unchanged(self):
         """A screenshot with no PII should be returned unchanged."""
@@ -422,9 +418,8 @@ class TestPIIRedaction:
         assert result == png
 
     def test_credit_card_pattern_triggers_redaction(self):
-        """A PNG whose bytes contain a credit-card-like number should trigger blur."""
+        """A PNG whose bytes contain a credit-card-like number should suppress the frame."""
         from app.computer_use.safety import ComputerUseSafety
-        from PIL import Image
         safety = ComputerUseSafety({})
 
         # Craft bytes that contain a CC-like pattern in the latin-1 decode
@@ -434,14 +429,9 @@ class TestPIIRedaction:
         cc_pattern = b" 4111 1111 1111 1111 "
         poisoned = base_png + cc_pattern
 
-        # It won't be valid PNG but the regex check runs before PIL opens it
-        # The safety layer should attempt blur and fall back gracefully if PIL fails
-        try:
-            result = safety.check_screenshot_for_pii(poisoned)
-            # If it didn't raise, it either blurred or passed through
-            assert isinstance(result, bytes)
-        except Exception:
-            pytest.fail("check_screenshot_for_pii should never raise")
+        result = safety.check_screenshot_for_pii(poisoned)
+        assert result.startswith(b"\x89PNG")
+        assert result != poisoned and cc_pattern not in result
 
     def test_ssn_pattern_in_metadata(self):
         """SSN pattern in raw bytes should be detected."""
@@ -481,33 +471,33 @@ class TestAgentSyncEndpoint:
     """Tests for POST /api/agent/sync."""
 
     @pytest.mark.asyncio
-    async def test_sync_triggers_qb_fetch(self):
-        """Sync should call QBDesktopConnector and update last-sync timestamp."""
-        mock_db = _make_db()
-        user = _make_user()
+    @pytest.mark.parametrize("answers,old,status,refreshes", [
+        (True, True, "connected", 1), (True, False, "connected", 0), (False, True, "error", 0),
+    ])
+    async def test_sync_keeps_the_status_true_and_refreshes_old_numbers(self, answers, old, status, refreshes):
+        from fastapi import HTTPException
+        from app.api.agent import trigger_sync
 
-        mock_qbd = AsyncMock()
-        mock_qbd.get_customers = AsyncMock(return_value=[{"id": "c1"}, {"id": "c2"}])
-        mock_qbd.get_invoices = AsyncMock(return_value=[{"id": "i1"}])
-
+        mock_db = _make_db({"id": "co-1", "qb_type": "desktop", "qb_connection_status": "unknown",
+                            "conductor_end_user_id": "eu_1"})
         with (
-            patch("app.api.agent.settings") as mock_settings,
-            patch("app.api.agent.QBDesktopAdapter", return_value=mock_qbd),
+            patch("app.api.setup.quickbooks_desktop_answers", new=AsyncMock(return_value=answers)),
+            patch("app.api.agent._numbers_are_old", return_value=old),
+            patch("app.api.webhooks._queue_refresh", return_value=True) as refresh,
         ):
-            mock_settings.conductor_api_key = "cond-test-key"
-
-            from app.api.agent import trigger_sync
-            result = await trigger_sync(user=user, db=mock_db)
-
-            assert result["status"] == "ok"
-            assert "2" in result["message"]  # 2 accounts
-            mock_qbd.get_customers.assert_called_once()
-            mock_qbd.get_invoices.assert_called_once()
+            if answers:
+                assert (await trigger_sync(user=_make_user(), db=mock_db))["refreshing"] is old
+            else:
+                with pytest.raises(HTTPException) as error:
+                    await trigger_sync(user=_make_user(), db=mock_db)
+                assert error.value.status_code == 502
+        mock_db.table.return_value.update.assert_called_once_with({"qb_connection_status": status})
+        assert refresh.call_count == refreshes
 
     @pytest.mark.asyncio
     async def test_sync_skipped_when_qbd_not_connected(self):
-        """Sync should return 'skipped' if qbd_end_user_id is not set."""
-        company_row = {"id": "co-1", "name": "Test", "qbd_end_user_id": None}
+        """Sync should return 'skipped' if QuickBooks Desktop is not connected."""
+        company_row = {"id": "co-1", "name": "Test", "conductor_end_user_id": None}
         mock_db = _make_db(company_row)
         user = _make_user()
 

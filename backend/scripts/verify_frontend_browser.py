@@ -71,6 +71,23 @@ def _mock_internal_api(context, modules=None):
         path = route.request.url.split("?", 1)[0]
         if path.endswith("/api/settings/modules"):
             payload = module_switches
+        elif path.endswith("/api/dashboard/summary"):
+            payload = {
+                "accounts": {"healthy": 12, "slowing": 3, "at_risk": 1, "dormant": 1, "unknown": 2},
+                "inventory_alerts": [], "inventory_unassessed": 2, "inventory_count_errors": 0,
+                "pending_actions": 2, "unread_emails": 4,
+                "generated_at": "2026-12-29T12:00:00Z", "snapshot_stale": False,
+            }
+        elif path.endswith("/api/dashboard/sales"):
+            payload = {
+                "total_revenue": 15000, "order_count": 30, "avg_order_value": 500,
+                "vs_prior_period_pct": 8, "top_account": "Synthetic example account",
+                "chart_data": [
+                    {"date": "2026-12-01", "revenue": 3000, "order_count": 6},
+                    {"date": "2026-12-02", "revenue": 5000, "order_count": 10},
+                    {"date": "2026-12-03", "revenue": 7000, "order_count": 14},
+                ],
+            }
         elif path.endswith("/api/compliance/setup-status"):
             payload = {
                 "is_setup": False, "missing": ["federal_permit", "state_license"],
@@ -108,10 +125,10 @@ def _login_and_register(browser, engine: str, base: str, artifacts: Path, width:
     background = page.locator(".min-h-dvh").first.evaluate(
         "(element) => getComputedStyle(element).backgroundColor"
     )
-    # Lion BI uses its approved deep navy login surface, not the former
+    # Lion BI uses its approved light surface on login too, not the former
     # SecretaryAI slate theme. Validate the actual rendered background.
-    assert background == "rgb(8, 14, 28)", (
-        "Lion BI navy login background missing: " + background
+    assert background == "rgb(247, 248, 250)", (
+        "Lion BI light login background missing: " + background
     )
     assert page.get_by_text("LION BUSINESS INTELLIGENCE", exact=True).is_visible()
     page.screenshot(path=str(artifacts / (engine + "-login-" + str(width) + ".png")), full_page=True)
@@ -157,14 +174,22 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
         close_button = page.get_by_role("button", name="Close navigation", exact=True)
         assert close_button.evaluate("(element) => document.activeElement === element"), "Drawer must focus close control on open"
         page.keyboard.press("Shift+Tab")
-        assert page.get_by_role("button", name="Sign out").evaluate("(element) => document.activeElement === element"), (
+        assert aside.locator("summary").evaluate("(element) => document.activeElement === element"), (
             "Shift+Tab leaked out of navigation modal"
         )
         page.keyboard.press("Tab")
         assert close_button.evaluate("(element) => document.activeElement === element"), "Tab did not wrap to first control"
         page.wait_for_function("document.querySelector('#secretaryai-sidebar').getBoundingClientRect().left >= -1")
         page.screenshot(path=str(artifacts / (engine + "-navigation-open-" + str(width) + ".png")))
-        page.get_by_role("link", name="Logistics").click()
+        # Sign out sits inside the account section and must work by keyboard too.
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Enter")
+        sign_out = aside.get_by_role("button", name="Sign out")
+        assert sign_out.is_visible(), "Account section did not open from the keyboard"
+        close_button.focus()
+        page.keyboard.press("Shift+Tab")
+        assert sign_out.evaluate("(element) => document.activeElement === element"), "Sign out is not reachable by keyboard"
+        aside.get_by_role("link", name="Operations", exact=True).click()
         assert open_btn.get_attribute("aria-expanded") == "false"
         assert open_btn.evaluate("(element) => document.activeElement === element"), "Route dismissal did not restore opener focus"
         assert aside.evaluate("(element) => element.inert") is True
@@ -174,6 +199,9 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
         assert open_btn.get_attribute("aria-expanded") == "false", "Escape did not close mobile navigation"
         assert open_btn.evaluate("(element) => document.activeElement === element"), "Escape dismissal did not restore opener focus"
         assert aside.evaluate("(element) => element.inert") is True
+        # Every other screen of the area is one tap away in its tabs.
+        page.get_by_role("navigation", name="Operations screens").get_by_role("link", name="Logistics").click()
+        page.get_by_role("heading", name="Logistics Manager").wait_for(state="visible", timeout=5000)
     else:
         assert page.get_by_role("button", name="Open navigation").is_hidden()
         assert aside.evaluate("(element) => element.inert") is False, (
@@ -197,7 +225,7 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
 
     page.get_by_role("button", name="Purchase Orders").click()
     # Correct tab switch is verified through the changed active button styling.
-    assert "bg-slate-800" in page.get_by_role("button", name="Purchase Orders").get_attribute("class")
+    assert "bg-blue-600" in page.get_by_role("button", name="Purchase Orders").get_attribute("class")
     _measure(page, "logistics " + str(width))
     page.screenshot(path=str(artifacts / (engine + "-logistics-" + str(width) + ".png")))
 
@@ -243,16 +271,12 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
     page.get_by_role("button", name="Automatic Lola voice greeting on").click()
     assert page.get_by_role("button", name="Automatic Lola voice greeting off").is_visible()
     assert page.get_by_label("Ask Lola").is_visible()
-    home_brand = page.locator(".lola-home__brand")
+    assert page.get_by_text("I'm Lola").is_visible(), "Home must introduce Lola by name"
+    assert page.locator(".lola-home .lionbi-brand").count() == 0, (
+        "Lola Home must not duplicate the Lion BI brand"
+    )
     if mobile:
-        assert home_brand.is_hidden(), (
-            "Mobile Lola Home must not duplicate the global Lion BI brand bar"
-        )
         assert page.get_by_role("button", name="Open navigation").is_visible()
-    else:
-        assert home_brand.is_visible(), (
-            "Desktop Lola Home must retain its own page-level brand"
-        )
     _measure(page, "lola home " + str(width))
     page.screenshot(path=str(artifacts / (engine + "-lola-home-" + str(width) + ".png")), full_page=True)
 
@@ -284,6 +308,90 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
     context.close()
 
 
+def _reports_layout(browser, engine: str, base: str, artifacts: Path, width: int, height: int):
+    """Exercise the actual compiled command center, role-filtered report links and search."""
+    context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
+    context.add_init_script(
+        "localStorage.setItem('secretary_token', " + json.dumps(_fake_user_role("owner")) + ");"
+    )
+    _mock_internal_api(context, modules=MODULES_OFF)
+    try:
+        page = context.new_page()
+        page.goto(base + "/dashboard", wait_until="networkidle")
+        assert page.get_by_role("heading", name="Command center", exact=True).is_visible()
+        assert page.locator("#secretaryai-sidebar a[href='/dashboard']").count() == 1
+        sales = page.get_by_role("region", name="Sales performance")
+        assert sales.get_by_text("Synthetic example account", exact=True).is_visible()
+        assert sales.locator(".recharts-surface").count() >= 1
+        assert page.get_by_role("navigation", name="Quick reports").get_by_role(
+            "link", name="Sales detail", exact=True
+        ).get_attribute("href") == "/insights/sales-report"
+        briefing = page.get_by_text("Morning briefing & weekly report", exact=True)
+        disclosure = briefing.locator("xpath=ancestor::details")
+        assert disclosure.evaluate("(element) => !element.open")
+        assert sales.evaluate(
+            "(element) => element.compareDocumentPosition(document.querySelector('main details')) & Node.DOCUMENT_POSITION_FOLLOWING"
+        )
+        _measure(page, "command center " + str(width))
+        page.screenshot(path=str(artifacts / (engine + "-command-center-" + str(width) + ".png")))
+        briefing.click()
+        assert disclosure.evaluate("(element) => element.open")
+        briefing.click()
+        # Navigate via the visible Report library button, not a direct URL.
+        page.locator("main header a[href='/insights']").click()
+        page.get_by_role("heading", name="Report library", exact=True).wait_for()
+        search = page.get_by_role("searchbox", name="Find a report")
+        search.fill("no-match-for-this-report-98765")
+        assert page.get_by_text("No matching reports.", exact=True).is_visible()
+        assert page.locator("main a[href^='/insights/']").count() == 0
+        search.fill("")
+        assert page.locator("main a[href='/insights/sales-report']").count() == 1
+        page.get_by_role("combobox", name="Category").select_option("Finance")
+        assert page.locator("main section[aria-label='Finance']").count() == 1
+        category = page.get_by_role("combobox", name="Category")
+        # Long categories must remain reachable inside the overflow-hidden app shell.
+        category.select_option("Growth")
+        library = page.get_by_role("region", name="Report library", exact=True)
+        growth_links = library.locator("section[aria-label='Growth'] a[href^='/insights/']")
+        assert growth_links.count() >= 10, "Growth fixture must exercise a long list"
+        assert library.evaluate("""element => {
+          const overflow = getComputedStyle(element).overflowY;
+          return ['auto', 'scroll'].includes(overflow) && element.scrollHeight > element.clientHeight;
+        }"""), "Report library must have a bounded vertical scroll region"
+        last = growth_links.last
+        last.scroll_into_view_if_needed()
+        assert library.evaluate("element => element.scrollTop > 0"), "Long report list did not scroll"
+        assert last.evaluate("""element => {
+          const rect = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return hit !== null && element.contains(hit);
+        }"""), "Last Growth report is not reachable by pointer after scrolling"
+        library.evaluate("element => { element.scrollTop = 0; }")
+        category.select_option("")
+        _measure(page, "report library " + str(width))
+        page.screenshot(path=str(artifacts / (engine + "-report-library-" + str(width) + ".png")))
+    finally:
+        context.close()
+
+    # Existing viewer UI may open the dashboard, but cannot display the owner
+    # chart, owner-only quick links or report-library links.
+    context = browser.new_context(viewport={"width": width, "height": height})
+    context.add_init_script(
+        "localStorage.setItem('secretary_token', " + json.dumps(_fake_user_role("viewer")) + ");"
+    )
+    _mock_internal_api(context, modules=MODULES_OFF)
+    try:
+        page = context.new_page()
+        page.goto(base + "/dashboard", wait_until="networkidle")
+        assert page.get_by_role("heading", name="Command center", exact=True).is_visible()
+        assert page.get_by_role("region", name="Sales performance").count() == 0
+        assert page.get_by_role("navigation", name="Quick reports").count() == 0
+        assert page.locator("main a[href='/insights']").count() == 0
+        _measure(page, "viewer command center " + str(width))
+    finally:
+        context.close()
+
+
 def _switched_off_modules_are_hidden(browser, base: str, width: int, height: int):
     """v1 default: Logistics and Compliance are hidden and old bookmarks go home."""
     context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
@@ -301,7 +409,11 @@ def _switched_off_modules_are_hidden(browser, base: str, width: int, height: int
         assert aside.get_by_role("link", name=label, exact=True).count() == 0, (
             label + " must be hidden from the menu when the server switches it off"
         )
-    assert aside.get_by_role("link", name="Insights", exact=True).count() == 1
+    # With both off, the area is named after its one remaining screen.
+    assert aside.locator("a", has_text="Inventory").count() == 1
+    page.goto(base + "/tools", wait_until="networkidle")
+    assert page.locator("main a[href='/logistics'], main a[href='/compliance']").count() == 0
+    assert page.locator("main a[href='/insights']").count() == 1
     context.close()
 
 
@@ -324,12 +436,13 @@ def main():
                     _login_and_register(browser, engine, base, artifacts, width, height)
                     _authenticated_navigation(browser, engine, base, artifacts, width, height)
                     _switched_off_modules_are_hidden(browser, base, width, height)
+                    _reports_layout(browser, engine, base, artifacts, width, height)
                 print("PASS: " + engine + " mobile/desktop, keyboard and layout checks")
             finally:
                 browser.close()
     print("PASS: local Chromium, Firefox and WebKit browser acceptance (6 viewports), "
           "login/register, modal keyboard focus, protected navigation, switched-off module hiding, "
-          "CSS and overflow")
+          "CSS and overflow, command center and report library")
     print("Screenshots are evidence for manual comparison, NOT approved visual baselines")
 
 

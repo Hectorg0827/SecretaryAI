@@ -238,7 +238,7 @@ def main() -> None:
                             page.get_by_role("heading", name=name).wait_for()
                         page.get_by_text("Partial briefing — not a complete daily digest", exact=False).wait_for()
                         page.get_by_role("region", name="3 · Opportunities").get_by_text("not covered", exact=False).wait_for()
-                        page.get_by_role("region", name="6 · Actions & failures").get_by_text("No verified execution receipts", exact=False).wait_for()
+                        page.get_by_role("region", name="6 · Actions & failures").get_by_text("Completed actions are not covered", exact=False).wait_for()
                         page.get_by_role("heading", name="Account Health").wait_for()
                         page.get_by_role("button", name="Unknown 0 0%").wait_for()
                         assert page.get_by_role("region", name="3 · Opportunities").get_by_text("Synthetic opportunity (QA only)").count() == 0
@@ -269,7 +269,7 @@ def main() -> None:
                 try:
                     page = canonical_outage.new_page()
                     page.goto(PREVIEW, wait_until="domcontentloaded")
-                    page.get_by_role("alert").get_by_text("Canonical briefing unavailable", exact=False).wait_for()
+                    page.get_by_role("alert").get_by_text("Your morning briefing isn’t available right now", exact=False).wait_for()
                     for title in ("1 · Red flags", "4 · Scoreboard", "6 · Actions & failures"):
                         page.get_by_role("region", name=title).get_by_role("status").wait_for()
                     assert page.get_by_text("0 at-risk accounts").count() == 0
@@ -311,7 +311,7 @@ def main() -> None:
                         page.get_by_role("region", name=title).get_by_role("status").wait_for()
                     decisions = page.get_by_role("region", name="5 · Today’s decisions")
                     decisions.get_by_role("status").wait_for()
-                    page.get_by_role("alert").get_by_text("Canonical briefing unavailable", exact=False).wait_for()
+                    page.get_by_role("alert").get_by_text("Your morning briefing isn’t available right now", exact=False).wait_for()
                     assert decisions.get_by_text("1 drafts waiting for human approval", exact=False).count() == 0
                     for warning in ("Sales analytics source unavailable", "Insights source unavailable",
                                     "Follow-up source unavailable"):

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../lib/api';
+import { tl } from '../lib/i18n';
 
 export type ItemType = 'email' | 'alert' | 'approval' | 'health_event';
 export type Priority = 'high' | 'medium' | 'low';
@@ -70,7 +71,7 @@ export const useInboxStore = create<InboxState>((set, get) => ({
     } catch (err) {
       if (requestId === latestFetchRequest) {
         console.error('inbox fetch failed', err);
-        set({ items: [], unread_count: null, selectedId: null, error: 'Inbox data could not be loaded. No empty-state conclusion is available.' });
+        set({ items: [], unread_count: null, selectedId: null, error: tl('Inbox data could not be loaded. This does not mean it is empty.', 'No se pudo cargar la bandeja. No significa que esté vacía.') });
       }
     } finally {
       if (requestId === latestFetchRequest) set({ loading: false });
@@ -102,7 +103,7 @@ export const useInboxStore = create<InboxState>((set, get) => ({
         mutationError: null,
       }));
     } catch {
-      set({ mutationError: 'Could not mark the item as read. It remains unread.' });
+      set({ mutationError: tl('Could not mark the item as read. It remains unread.', 'No se pudo marcar como leído. Sigue sin leer.') });
     }
   },
 }));

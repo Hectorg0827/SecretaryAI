@@ -163,6 +163,10 @@ async def start_session(
     if user.get("role") not in ("owner", "manager"):
         raise HTTPException(status_code=403, detail="Not authorized to start a Computer Use session")
 
+    from app.safety.kill_switch import KillSwitch
+    if KillSwitch(db).is_paused(user["company_id"]):
+        raise HTTPException(status_code=423, detail="Automation is paused for your company")
+
     company = db.table("companies").select("*").eq("id", user["company_id"]).execute()
     if not company.data:
         raise HTTPException(status_code=404, detail="Company not found")
@@ -243,16 +247,26 @@ async def reject_action(req: ApprovalRequest, user: dict = Depends(get_current_u
 
 async def _run_engine(state: _SessionState, company_config: dict, db) -> None:
     try:
+        from app.ai.usage import ai_company
         from app.computer_use.engine import ComputerUseEngine
         engine = ComputerUseEngine(company_config)
-        result = await engine.extract_data(app_name=state.app_name, task=state.task)
+        with ai_company(state.company_id):
+            result = await engine.extract_data(app_name=state.app_name, task=state.task)
         await _write(state.session_id, status="done", result=json.dumps(result))
         log.info("CU session %s completed successfully", state.session_id)
         try:
             db.table("action_log").insert({
-                "company_id": state.company_id, "session_id": state.session_id,
-                "event": "computer_use_complete", "app_name": state.app_name,
-                "task": state.task, "status": "success",
+                "company_id": state.company_id,
+                "actor": "computer_use",
+                "action_type": "computer_use_complete",
+                "autonomy_level": "notify",
+                "description": f"{state.app_name}: {state.task}"[:500],
+                "data_involved": {
+                    "session_id": state.session_id,
+                    "app_name": state.app_name,
+                    "task": state.task,
+                },
+                "status": "executed",
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }).execute()
         except Exception as exc:

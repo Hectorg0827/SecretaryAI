@@ -97,14 +97,16 @@ def locked_task(task_name, ttl_seconds: int = 3600):
 
 
 def get_active_companies(db: Client) -> list[dict]:
-    """Fetch all companies with an active QB connection."""
+    """Companies with an active QuickBooks connection and a live subscription."""
+    from app.middleware.subscription_guard import companies_with_access
+
     result = (
         db.table("companies")
         .select("*")
         .neq("qb_connection_status", "disconnected")
         .execute()
     )
-    return result.data or []
+    return companies_with_access(db, result.data or [])
 
 
 def _refresh_qbo_if_needed(company: dict, cfg: dict, db) -> None:
@@ -173,6 +175,8 @@ def build_adapter(company: dict) -> UnifiedDataAdapter:
         cfg["ms_refresh_token"] = decrypt(cfg["ms_refresh_token"], settings.secret_key)
     if cfg.get("ms_client_secret"):
         cfg["ms_client_secret"] = decrypt(cfg["ms_client_secret"], settings.secret_key)
+    from app.connectors.saved_keys import open_saved_keys
+    open_saved_keys(cfg, settings.secret_key)
     cfg["ms_client_id"] = cfg.get("ms_client_id") or getattr(settings, "ms_client_id", "")
     cfg["ms_client_secret"] = cfg.get("ms_client_secret") or getattr(settings, "ms_client_secret", "")
 
@@ -213,3 +217,20 @@ def build_adapter(company: dict) -> UnifiedDataAdapter:
     cfg.setdefault("conductor_api_key", settings.conductor_api_key)
 
     return UnifiedDataAdapter(cfg)
+
+
+# ── Kill switch for scheduled tasks ───────────────────────────────────────────
+
+def automation_paused_for(db, company_id: str, task_name: str) -> bool:
+    """True if the company's automation is paused (or its state is unreadable).
+
+    Every Celery task that acts or notifies calls this per company and skips
+    the company when it returns True. Reads elsewhere are unaffected.
+    """
+    from app.safety.kill_switch import KillSwitch
+
+    state = KillSwitch(db).state(company_id)
+    if state.paused:
+        log.info("%s skipped for a paused company (%s)", task_name, state.source)
+        return True
+    return False

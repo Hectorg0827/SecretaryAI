@@ -66,7 +66,7 @@ export default function App() {
     return (
       <SafeAreaProvider>
         <View style={{ flex: 1, justifyContent: 'center', padding: 24 }} accessible accessibilityRole="alert">
-          <Text style={{ fontSize: 20, fontWeight: '700' }}>SecretaryAI server not configured</Text>
+          <Text style={{ fontSize: 20, fontWeight: '700' }}>Lion BI server not configured</Text>
           <Text style={{ marginTop: 12 }}>A secure API connection is required. Contact your administrator or install a correctly configured build.</Text>
         </View>
       </SafeAreaProvider>

@@ -44,7 +44,25 @@ def summarize_inventory(inventory_rows: list[dict], industry_module=None) -> str
     terms = _get_terminology(industry_module)
     unit = terms.get("unit_of_measure", "units")
 
+    from app.intelligence.inventory_monitor import at_or_below_reorder_point
+
+    def point_note(item: dict) -> str:
+        if "reorder_point" not in item:
+            return ""  # not supplied is not the same as not set
+        point = item["reorder_point"]
+        if not point:
+            return "; no reorder point set in QuickBooks"
+        reached = at_or_below_reorder_point(item.get("total_qty"), point)
+        return f"; QuickBooks reorder point {float(point):,.10g} ({'REACHED' if reached else 'not reached'})"
+
     lines = ["Current inventory levels:"]
+    with_point = [i for i in inventory_rows if i.get("reorder_point")]
+    reached = [i for i in with_point if at_or_below_reorder_point(i.get("total_qty"), i.get("reorder_point"))]
+    if any("reorder_point" in i for i in inventory_rows):
+        lines.append(
+            f"  QuickBooks reorder points: set on {len(with_point)} of these {len(inventory_rows)} product(s); "
+            f"{len(reached)} at or below their reorder point."
+        )
     critical = [i for i in inventory_rows if i.get("stock_status") in ("critical", "out_of_stock")]
     low = [i for i in inventory_rows if i.get("stock_status") == "low"]
     healthy = [i for i in inventory_rows if i.get("stock_status") == "healthy"]
@@ -54,20 +72,20 @@ def summarize_inventory(inventory_rows: list[dict], industry_module=None) -> str
         weeks = item.get("weeks_remaining")
         wks_str = f"~{float(weeks):.1f} wks" if weeks else "—"
         lines.append(
-            f"  [CRITICAL] {item['product_name']}: {item['total_qty']} {unit}, {wks_str} supply"
+            f"  [CRITICAL] {item['product_name']}: {item['total_qty']} {unit}, {wks_str} supply{point_note(item)}"
         )
 
     for item in low:
         weeks = item.get("weeks_remaining")
         wks_str = f"~{float(weeks):.1f} wks" if weeks else "—"
         lines.append(
-            f"  [LOW] {item['product_name']}: {item['total_qty']} {unit}, {wks_str} supply"
+            f"  [LOW] {item['product_name']}: {item['total_qty']} {unit}, {wks_str} supply{point_note(item)}"
         )
 
     for item in unassessed:
         lines.append(
             f"  [UNASSESSED] {item['product_name']}: {item['total_qty']} {unit}; "
-            "weekly sell-through was not verified, so stock coverage is unknown"
+            f"weekly sell-through was not verified, so stock coverage is unknown{point_note(item)}"
         )
     lines.append(f"  {len(healthy)} products at verified healthy stock levels.")
     if unassessed:
@@ -150,6 +168,8 @@ def summarize_accounts_overview(accounts: list[dict], industry_module=None) -> s
         f"  At risk: {by_status.get('at_risk', 0)}",
         f"  Dormant: {by_status.get('dormant', 0)}",
         f"  Unknown / unscored: {by_status.get('unknown', 0)}",
+        f"  Dormant here means no order for about six months. These scores do not show which {account_term}s "
+        "stopped ordering sooner than that, so never answer \"nobody stopped ordering\" from them.",
     ]
 
     at_risk = [a for a in accounts if a.get("health_status") in ("slowing", "at_risk", "dormant")]
@@ -286,14 +306,37 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
                 f"  [ALERT] {alert.get('priority', 'unknown')}: "
                 f"{alert.get('item_name', '')} ({alert.get('state_code', '')})"
             )
+        rules = compliance.get("rules") or []
+        if rules:
+            lines.append("Rules that match the question. State a CONFIRMED rule as fact with its source link. For a NOT CONFIRMED rule, "
+                         "give it with its link and say someone must confirm it in Compliance before relying on it. Never add rules, "
+                         "rates or dates that are not in this list:")
+            lines.extend("  - " + str(rule) for rule in rules)
         lines.append(
             "Do not say the business, its products, or a shipment is licensed, "
-            "approved, or compliant without complete authoritative evidence."
+            "approved, or compliant without complete authoritative evidence. "
+            "A missing record or a count of zero means only that nothing is on file in Lion BI. "
+            "It does not show that no approval exists, so never say from it that importing or "
+            "selling is illegal, prohibited or blocked. Say the status is unverified and name the "
+            "TTB or state record to check."
         )
         return chr(10).join(lines)
 
     if intent == "inventory_check":
-        return summarize_inventory(data.get("inventory", []), industry_module)
+        base = summarize_inventory(data.get("inventory", []), industry_module)
+        vet_diag = data.get("veteran_diagnostics")
+        if isinstance(vet_diag, dict) and vet_diag:
+            from app.ai.veteran_intelligence import summarize_veteran_cross_department
+
+            vet_text = summarize_veteran_cross_department(vet_diag)
+            if vet_text:
+                return f"{base}\n\n{vet_text}"
+        return base
+
+    if data.get("quickbooks_not_connected"):
+        return ("QuickBooks is not connected yet, so there are no customers, sales or stock to read. If the user asks for "
+                "business figures, say so and explain that the owner can connect it in Settings, under Integrations. "
+                "Never invent figures. Greetings and general questions can be answered normally.")
 
     if intent == "account_status":
         ambiguous = data.get("ambiguous_accounts")
@@ -302,8 +345,17 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
                     ". Ask which account the user means. Do not select one or invent sales data.")
         account = data.get("account")
         if account:
-            return summarize_account(account, data.get("orders", []), industry_module)
-        return summarize_accounts_overview(data.get("accounts", []), industry_module)
+            base = summarize_account(account, data.get("orders", []), industry_module)
+        else:
+            base = summarize_accounts_overview(data.get("accounts", []), industry_module)
+        vet_diag = data.get("veteran_diagnostics")
+        if isinstance(vet_diag, dict) and vet_diag:
+            from app.ai.veteran_intelligence import summarize_veteran_cross_department
+
+            vet_text = summarize_veteran_cross_department(vet_diag)
+            if vet_text:
+                return f"{base}\n\n{vet_text}"
+        return base
 
     if intent in ("receivables_aging", "collections_priority"):
         return summarize_receivables_aging(
@@ -316,13 +368,18 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
         sales = data.get("sales_summary")
         if sales:
             parts.append(
+                f"Sales from {sales['period_start']} to {sales['period_end']}: "
+                f"${_format_money(sales['net_sales'])} across {sales['net_order_count']} orders. This is the same "
+                "figure as the dashboard: invoices plus sales receipts, minus credits and refunds, before sales tax. "
+                "Source: QuickBooks. NOT recognized revenue; this summary covers only these dates and has no product breakdown."
+                if sales.get("net_sales") is not None else
                 f"Verified gross billed invoices ({sales['period_start']} to {sales['period_end']}): "
                 f"${_format_money(sales['gross_billed_amount'])} across {sales['order_count']} billable invoices. "
                 "Source: QuickBooks invoice headers. This is gross billed amount, NOT recognized revenue; "
                 "SKU/product sales breakdown is unavailable with header-only data."
             )
             if sales.get("top_accounts"):
-                parts.append("Top billed accounts in this period: " +
+                parts.append("Top accounts in this period: " +
                     "; ".join(f"{a['name']}: ${_format_money(a['revenue'])} ({a['order_count']} invoices)"
                               for a in sales["top_accounts"]))
         if data.get("receivables_aging"):
@@ -338,6 +395,13 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
             parts.append(summarize_inventory(data["inventory"], industry_module))
         if data.get("inventory_unavailable"):
             parts.append("Inventory source is unavailable; do not infer inventory or sell-through.")
+        vet_diag = data.get("veteran_diagnostics")
+        if isinstance(vet_diag, dict) and vet_diag:
+            from app.ai.veteran_intelligence import summarize_veteran_cross_department
+
+            vet_text = summarize_veteran_cross_department(vet_diag)
+            if vet_text:
+                parts.append(vet_text)
         return "\n\n".join(parts) if parts else "No data available for this query."
 
     return "Data context not available for this query type."

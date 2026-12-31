@@ -54,6 +54,27 @@ def _load_thresholds(industry_module=None) -> tuple[Decimal, Decimal, str]:
     return critical, low, unit
 
 
+def count_needs_checking(quantity) -> bool:
+    """QuickBooks shows less than zero in stock: the count itself is wrong."""
+    try:
+        return Decimal(str(quantity)) < 0
+    except (ArithmeticError, TypeError, ValueError):
+        return False
+
+
+def at_or_below_reorder_point(quantity, reorder_point) -> bool:
+    """The company's own QuickBooks reorder point has been reached.
+
+    This needs no sales rate, so it still works for a new company. A missing or
+    zero reorder point means none was set: the answer is then False, not "fine".
+    """
+    try:
+        qty, point = Decimal(str(quantity)), Decimal(str(reorder_point))
+        return qty.is_finite() and point.is_finite() and point > 0 and qty <= point
+    except (ArithmeticError, TypeError, ValueError):
+        return False
+
+
 def evaluate_inventory(
     item_id: str,
     product_name: str,

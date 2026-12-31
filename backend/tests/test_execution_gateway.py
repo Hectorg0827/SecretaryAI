@@ -84,6 +84,8 @@ def test_missing_dedicated_connection_fails_closed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_coordinator_uses_gateway_enqueue_claim_and_finish():
+    from unittest.mock import MagicMock
+    from app.safety.outbound_watchdog import OutboundMessage
     from app.workflows.approved_execution import run_approved_external_action
 
     enqueue_conn = connection(result={"execution_id": "exec-7", "state": "queued"})
@@ -102,6 +104,10 @@ async def test_coordinator_uses_gateway_enqueue_claim_and_finish():
             company_id="tenant-1", draft_id="draft-1",
             idempotency_key="business-key", worker_id="worker-1",
             external_action=effect,
+            outbound=OutboundMessage(company_id="tenant-1", channel="email",
+                                     recipients=("buyer@example.test",),
+                                     approval_id="draft-1"),
+            watchdog=MagicMock(),
         )
     assert receipt.state == "completed"
     effect.assert_awaited_once()

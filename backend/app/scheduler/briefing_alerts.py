@@ -134,8 +134,14 @@ def build_briefing_alerts(
     company_id: str,
     now: datetime,
     history: dict[str, datetime] | None = None,
+    relevance_weights: dict | None = None,
 ) -> dict:
-    """Return the new/ongoing split plus the history to save afterwards."""
+    """Return the new/ongoing split plus the history to save afterwards.
+
+    ``relevance_weights`` (from ``alert_relevance.load_company_weights``) only
+    reorders alerts of the SAME severity: a type the team keeps marking "Not
+    relevant" sinks below its peers, but never below a more severe alert.
+    """
     anomalies = inventory_alerts_to_anomalies(inventory_alerts, today=now.date())
 
     # Pass 1: everything currently active, duplicates merged.
@@ -160,6 +166,10 @@ def build_briefing_alerts(
     new_alerts = [a for a in current["active_alerts"] if a["fingerprint"] in new_fps]
     ongoing = [a for a in current["active_alerts"] if a["fingerprint"] not in new_fps]
 
+    if relevance_weights:
+        new_alerts = _order_by_relevance(new_alerts, relevance_weights)
+        ongoing = _order_by_relevance(ongoing, relevance_weights)
+
     # Length cap: new alerts take priority over ongoing ones; both lists are
     # already sorted most-severe first.
     shown_new = new_alerts[:BRIEFING_MAX_ALERTS]
@@ -181,21 +191,39 @@ def build_briefing_alerts(
     }
 
 
-def alerts_to_text(result: dict) -> str:
+_SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def _order_by_relevance(alerts: list[dict], weights: dict) -> list[dict]:
+    """Stable sort: severity first, then higher learned weight first."""
+    from app.intelligence.alert_relevance import weight_for
+
+    def weight(alert: dict):
+        kind = str(alert.get("anomaly_type") or "")
+        if kind not in weights and kind.startswith("inventory_"):
+            kind = "low_stock"  # same family as the feed's stock alerts
+        return weight_for(weights, kind).weight
+
+    return sorted(alerts, key=lambda a: (_SEVERITY_ORDER.get(a.get("severity"), 9), -weight(a)))
+
+
+def alerts_to_text(result: dict, language: str = "English") -> str:
     """Plain-text section appended to the briefing data for the model."""
+    from app.i18n import t
+
     new = result.get("new") or []
     ongoing = result.get("ongoing") or []
     if not new and not ongoing:
-        return "Proactive alerts: none active."
-    lines = ["Proactive alerts (duplicates merged, most severe first):"]
+        return t("alerts.none", language)
+    lines = [t("alerts.header", language)]
     if new:
-        lines.append("NEW since the last briefing:")
+        lines.append(t("alerts.new", language))
         lines += [f"- [{a['severity']}] {a['entity_name']}: {a['description']}" for a in new]
     if ongoing:
-        lines.append("STILL OPEN (already reported, not yet resolved):")
+        lines.append(t("alerts.ongoing", language))
         lines += [f"- [{a['severity']}] {a['entity_name']}: {a['description']}" for a in ongoing]
     if result.get("omitted_count"):
-        lines.append(f"(+{result['omitted_count']} more alerts not listed)")
+        lines.append(t("alerts.omitted", language, count=result["omitted_count"]))
     return "\n".join(lines)
 
 

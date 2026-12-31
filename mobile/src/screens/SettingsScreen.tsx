@@ -343,7 +343,7 @@ export default function SettingsScreen() {
           <SettingRow icon="log-out" label="Sign out" onPress={handleLogout} danger />
         </View>
 
-        <Text style={styles.footer}>Secretary AI · Access is controlled by your account permissions</Text>
+        <Text style={styles.footer}>Lion BI · Access is controlled by your account permissions</Text>
       </ScrollView>
 
       <Modal
@@ -354,7 +354,7 @@ export default function SettingsScreen() {
       >
         <View style={styles.dialogBackdrop}>
           <View style={styles.dialogCard} accessibilityViewIsModal>
-            <Text style={styles.dialogTitle}>Sign out of SecretaryAI?</Text>
+            <Text style={styles.dialogTitle}>Sign out of Lion BI?</Text>
             <Text style={styles.dialogBody}>You will need to sign in again to access your workspace.</Text>
             {signOutError ? <Text accessibilityRole="alert" style={styles.dialogError}>{signOutError}</Text> : null}
             <View style={styles.dialogActions}>

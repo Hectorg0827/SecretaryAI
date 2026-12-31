@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ summary: vi.fn() }));
@@ -37,7 +38,7 @@ async function render() {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => { root?.render(<Dashboard />); });
+  await act(async () => { root?.render(<MemoryRouter initialEntries={['/dashboard']}><Dashboard /></MemoryRouter>); });
   return container;
 }
 
@@ -66,6 +67,11 @@ describe('dashboard summary source and reload sequence (synthetic only)', () => 
     const node = await render();
     expect(node.textContent).toContain('Unread Emails: Unavailable');
     expect(node.textContent).not.toContain('Unread Emails: 0');
+  });
+
+  it('says there may be more when counting stopped at the limit', async () => {
+    mocks.summary.mockResolvedValue({ ...validSummary(50), unread_emails_capped: true });
+    expect((await render()).textContent).toContain('Unread Emails: 50+');
   });
 
   it('uses a read-only summary GET when manually reloading', async () => {

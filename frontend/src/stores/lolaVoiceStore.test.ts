@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLolaVoiceStore } from './lolaVoiceStore';
+import { useLanguageStore } from '../lib/i18n';
 
 type MockUtterance = {
   text: string;
@@ -40,6 +41,20 @@ afterEach(() => {
   useLolaVoiceStore.getState().stop();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe('Lola voice language', () => {
+  it('speaks in the selected app language, or an explicit one', () => {
+    useLanguageStore.setState({ lang: 'en' });
+    useLolaVoiceStore.getState().speak('Good morning');
+    expect(utterances[utterances.length - 1].lang).toBe('en-US');
+    useLanguageStore.setState({ lang: 'es' });
+    useLolaVoiceStore.getState().speak('Buenos días');
+    expect(utterances[utterances.length - 1].lang).toBe('es-419');
+    useLolaVoiceStore.getState().speak('Hello', { lang: 'en' });
+    expect(utterances[utterances.length - 1].lang).toBe('en-US');
+    useLanguageStore.setState({ lang: 'en' });
+  });
 });
 
 describe('Lola voice state reflects actual browser speech callbacks', () => {

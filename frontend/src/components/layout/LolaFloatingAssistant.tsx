@@ -6,10 +6,12 @@ import { workspaceFromPath, type LolaContext } from '../../lib/lolaContext';
 import { useLolaPanelStore } from '../../stores/lolaPanelStore';
 import { LolaGlyph } from '../lola/LolaGlyph';
 import { ChatInterface } from '../chat/ChatInterface';
+import { tl, useT } from '../../lib/i18n';
 import './lola-floating.css';
 
 /** One floating entry point for operational pages; never a second chat system. */
 export function LolaFloatingAssistant() {
+  useT();
   const { pathname } = useLocation();
   const { canAccessChat } = useAuth();
   const open = useLolaPanelStore((state) => state.open);
@@ -54,17 +56,17 @@ export function LolaFloatingAssistant() {
   return (
     <>
       <button type="button" ref={launcherRef} className="lola-float__launcher"
-        aria-label={open ? 'Lola assistant is open' : 'Ask Lola about this page'}
+        aria-label={open ? tl('Lola assistant is open', 'Lola está abierta') : tl('Ask Lola about this page', 'Preguntar a Lola sobre esta página')}
         aria-expanded={open} aria-controls="lola-contextual-panel"
         onClick={() => open ? close() : openPanel(pageContext)}>
         <LolaGlyph size={27} /><span>Lola</span>
       </button>
       {open && (
         <aside id="lola-contextual-panel" ref={panelRef} role="dialog" aria-modal="false"
-          aria-label="Lola contextual assistant" className="lola-float__panel">
+          aria-label={tl('Lola contextual assistant', 'Asistente Lola')} className="lola-float__panel">
           <ChatInterface compact onClose={close} context={context ?? pageContext} />
           <button type="button" className="lola-float__mobile-close" onClick={close}
-            aria-label="Close Lola assistant"><X size={16} /> Close</button>
+            aria-label={tl('Close Lola assistant', 'Cerrar Lola')}><X size={16} /> {tl('Close', 'Cerrar')}</button>
         </aside>
       )}
     </>

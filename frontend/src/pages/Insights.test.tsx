@@ -68,6 +68,42 @@ describe('insights page', () => {
     expect(page.textContent).toContain('nothing here sends, orders or changes anything');
   });
 
+  it('provides a labelled keyboard-focusable scrolling region for the report library', async () => {
+    setTestRole('owner');
+    const page = await render('/insights');
+    const library = page.querySelector<HTMLElement>('[role="region"][aria-labelledby="report-library-heading"]');
+    expect(library).not.toBeNull();
+    expect(library?.tabIndex).toBe(0);
+    expect(library?.classList.contains('h-full')).toBe(true);
+    expect(library?.classList.contains('overflow-y-auto')).toBe(true);
+    expect(library?.querySelector('#report-library-heading')?.textContent?.trim()).toBe('Report library');
+  });
+
+  it('searches only permitted reports, then restores them when cleared', async () => {
+    setTestRole('owner');
+    const page = await render('/insights');
+    const input = page.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const permitted = insightsForRole('owner');
+    expect(permitted.length).toBeGreaterThan(0);
+    const change = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    await change('no-match-for-this-report-98765');
+    expect(page.querySelectorAll('a[href^="/insights/"]')).toHaveLength(0);
+    await change('');
+    expect(page.querySelectorAll('a[href^="/insights/"]')).toHaveLength(permitted.length);
+    const select = page.querySelector('select')!;
+    await act(async () => {
+      select.value = permitted[0].meta.group;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect([...page.querySelectorAll('a[href^="/insights/"]')].map((a) => a.getAttribute('href')).sort())
+      .toEqual(permitted.filter((m) => m.meta.group === select.value).map((m) => '/insights/' + m.meta.slug).sort());
+  });
+
   it('refuses an unknown or disallowed insight instead of rendering it', async () => {
     setTestRole('owner');
     const page = await render('/insights/not-a-real-insight');

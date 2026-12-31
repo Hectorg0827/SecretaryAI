@@ -107,6 +107,9 @@ async def send_push_notifications(
     """
     if not get_settings().secretaryai_push_delivery_enabled:
         return False
+    from app.safety.kill_switch import KillSwitch
+    if KillSwitch(db).is_paused(company_id):
+        return False
     if user_ids is not None and not user_ids:
         return False
     query = db.table("device_push_tokens").select("token").eq("company_id", company_id)
@@ -190,6 +193,16 @@ async def send_push_to_company_leaders(
         .execute()
     )
     user_ids = [row["id"] for row in (result.data or []) if row.get("id")]
+    if not user_ids:
+        return False
+    # Quiet hours: routine alerts for a user in quiet time are held for their
+    # morning; urgent ones go now. No saved preferences = send now, as before.
+    from app.scheduler.alert_routing import route_recipients
+    routed = route_recipients(
+        db, company_id, user_ids, title=title, body=body, data=data,
+        alert_type=str((data or {}).get("type") or "alert"),
+    )
+    user_ids = routed["immediate"]
     if not user_ids:
         return False
     return await send_push_notifications(

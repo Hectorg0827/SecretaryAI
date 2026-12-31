@@ -174,7 +174,7 @@ export function PricePostingReadinessPanel({ programs }: { programs: PricePostin
           </fieldset>
           <button type="button" disabled={!selectedIds.length || !programKey || !effectiveDate || checking}
             onClick={() => void checkReadiness()}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
+            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
             {checking ? 'Checking sources…' : 'Check internal evidence — no filing'}
           </button>
         </>

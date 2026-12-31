@@ -64,7 +64,7 @@ def test_other_roles_denied(role):
 
 @pytest.mark.parametrize("role", ["finance_controller", "ar_specialist", "ap_specialist", "pricing_billbacks"])
 def test_department_roles_have_no_broad_access(role):
-    expected_permissions = {"view_finance_workspace"}
+    expected_permissions = {"view_finance_workspace", "use_team_workspace"}
     if role == "pricing_billbacks":
         expected_permissions.add("view_pricing")  # narrowly scoped read; no view_financials
     assert ROLE_PERMISSIONS[role] == expected_permissions
@@ -157,11 +157,44 @@ def test_current_db_role_and_tenant_must_match_token():
 
 
 @pytest.mark.asyncio
-async def test_production_never_reads_finance_workspace_data():
+async def test_undeployed_server_never_reads_finance_workspace_data():
     with patch("app.api.finance_workspace.get_settings") as settings:
-        settings.return_value.secretaryai_deployment_env = "production"
+        settings.return_value.secretaryai_deployment_env = ""
         with pytest.raises(HTTPException) as exc:
             await get_finance_workspace(
                 Response(), user={"role": "owner", "sub": "a", "company_id": "c"}, db=None,
             )
     assert exc.value.status_code == 404
+
+
+def test_pricing_and_bill_back_pages_are_open_only_to_the_roles_that_use_them():
+    from app.middleware.department_role_boundary import department_endpoint_allowed as department
+    from app.middleware.finance_role_boundary import finance_endpoint_allowed as finance
+
+    assert finance("pricing_billbacks", "PUT", "/api/pricing-desk/products")
+    assert finance("pricing_billbacks", "POST", "/api/bill-backs/claims")
+    assert finance("finance_controller", "GET", "/api/pricing-desk/proposals")
+    assert not finance("finance_controller", "POST", "/api/pricing-desk/proposals")
+    assert finance("ap_specialist", "GET", "/api/bill-backs")
+    assert not finance("ap_specialist", "GET", "/api/pricing-desk/products")
+    assert not finance("ar_specialist", "GET", "/api/bill-backs")
+    assert not finance("pricing_billbacks", "GET", "/api/pricing-desk/../settings/users")
+    assert department("compliance", "POST", "/api/pricing-desk/proposals/1/posted")
+    assert not department("compliance", "PUT", "/api/pricing-desk/settings")
+    assert not department("warehouse", "GET", "/api/pricing-desk/products")
+
+
+@pytest.mark.parametrize("day,hour,ok", [
+    ("2026-11-10", 5, True), ("2026-11-09", 0, True),   # a refresh that crossed midnight
+    ("2026-11-09", 5, False), ("2026-11-08", 0, False), ("2026-11-11", 5, False),
+])
+def test_invoice_counts_from_another_day_are_not_shown_as_current(day, hour, ok):
+    taken = OBSERVED.replace(hour=hour)
+    data = snapshot()
+    data["generated_at"] = taken.isoformat()
+    data["payload"]["finance_document_coverage"]["as_of"] = day
+    if ok:
+        assert build_finance_workspace(role="owner", snapshot=data, now=taken)["sections"]["ar"]["open_count"] == 8
+    else:
+        with pytest.raises(ValueError, match="another day"):
+            build_finance_workspace(role="owner", snapshot=data, now=taken)

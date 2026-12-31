@@ -264,7 +264,7 @@ export function CsvImportModal({ entityType, onImported, onClose }: Props) {
                 {!parsed ? (
                   <button
                     onClick={handleParse}
-                    className="px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-sm font-semibold rounded-lg transition-colors"
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors"
                   >
                     Parse
                   </button>

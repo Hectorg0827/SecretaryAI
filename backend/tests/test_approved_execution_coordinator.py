@@ -3,6 +3,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from unittest.mock import MagicMock
+
+from app.safety.outbound_watchdog import OutboundMessage
 from app.workflows.approved_execution import (
     ExecutionReconciliationRequired,
     run_approved_external_action,
@@ -23,6 +26,12 @@ async def run(g, action):
         gateway=g, company_id="tenant-a", draft_id="draft-1",
         idempotency_key="draft-1", worker_id="worker-a",
         external_action=action,
+        # The outbound watchdog's own rules are covered in
+        # tests/test_outbound_watchdog.py; here it passes.
+        outbound=OutboundMessage(company_id="tenant-a", channel="email",
+                                 recipients=("buyer@example.test",),
+                                 approval_id="draft-1"),
+        watchdog=MagicMock(),
     )
 
 

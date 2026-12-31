@@ -25,11 +25,11 @@ function Trend({ pct }: { pct: number }) {
 
 export function StatStrip({ stats }: { stats: StatItem[] }) {
   return (
-    <div className="grid grid-cols-4 gap-4">
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       {stats.map((s) => (
-        <div key={s.label} className="bg-white rounded-xl border border-slate-200 shadow-card px-5 py-4">
-          <div className="text-xs font-medium text-slate-400 uppercase tracking-wide mb-1">{s.label}</div>
-          <div className={clsx('text-2xl font-bold text-slate-900', s.accent && ACCENT_CLS[s.accent])}>
+        <div key={s.label} className="bg-white rounded-xl border border-slate-200 min-w-0 shadow-card px-3 py-3 sm:px-4">
+          <div className="text-xs font-medium text-slate-600 uppercase tracking-wide mb-1">{s.label}</div>
+          <div className={clsx('text-xl sm:text-2xl font-bold text-slate-900', s.accent && ACCENT_CLS[s.accent])}>
             {s.value}
           </div>
           <div className="flex items-center gap-2 mt-1">

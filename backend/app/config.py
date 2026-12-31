@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings
 from pydantic import model_validator
+from decimal import Decimal
 from functools import lru_cache
 from urllib.parse import urlsplit
 import re
@@ -66,9 +67,19 @@ class Settings(BaseSettings):
     # claude-haiku-4-5-20251001 via model_router.py and is not overridable here
     # (prevents accidental cost blowout from operator misconfiguration).
     claude_model: str = "claude-sonnet-4-6"
+    # AI cost tracking and the monthly spending limit (app/ai/usage.py).
+    ai_usage_tracking_enabled: bool = True
+    # Per company, per calendar month (UTC), in US dollars. 0 = no limit. A row
+    # in ai_spending_limits overrides it for one company.
+    ai_monthly_limit_usd: Decimal = Decimal("175")
+    # Comma-separated company ids whose owner also sees AI cost in dollars.
+    # Everyone else sees only the share of the allowance used.
+    ai_cost_visible_company_ids: str = ""
 
     # Conductor (QB Desktop)
     conductor_api_key: str = ""
+    # Conductor's publishable key (pk_...). Its sign-in page needs both keys.
+    conductor_publishable_key: str = ""
     # Never reuse the operator's Conductor API key to authenticate inbound webhooks.
     conductor_webhook_secret: str = ""
     # The separately installed local QuickBooks Desktop connector (connector/).
@@ -122,9 +133,36 @@ class Settings(BaseSettings):
     # v1 module switches — off by default until module-specific launch gates pass
     logistics_enabled: bool = False
     compliance_enabled: bool = False
+    # Pricing desk: let companies that switch it on send product names, codes and
+    # approved prices to QuickBooks. Off until proven on a practice company.
+    quickbooks_product_sync_enabled: bool = False
+    # Order entry: let companies that switch it on create an estimate in
+    # QuickBooks for each order a person approves. Off until proven.
+    quickbooks_order_entry_enabled: bool = False
+    # Bill backs: let companies that switch it on make the supplier's invoice in
+    # QuickBooks, attach the documents and have QuickBooks email it, one
+    # approval at a time. Off until proven.
+    quickbooks_bill_backs_enabled: bool = False
+    # Pricing desk: monthly review of tax, tariff and fee pages (reads public
+    # .gov pages only). The review is recorded in the app for each company.
+    rate_review_enabled: bool = True
+    # Finance: create AR collection-reminder DRAFTS in the approval queue.
+    # Off by default. Drafts are never sent automatically.
+    finance_collection_reminder_drafts_enabled: bool = False
+
+    # Ocean container tracking (Logistics v1.1). Off by default; also requires
+    # logistics_enabled. Keys come only from the environment, never the client.
+    vessel_tracking_enabled: bool = False
+    vessel_tracking_provider: str = "terminal49"   # terminal49 | vizion
+    terminal49_api_key: str = ""
+    vizion_api_key: str = ""
 
     # Computer Use safety (off by default in v1; see issue #53)
     computer_use_enabled: bool = False
+    # Background research for owner watch items (reads public RSS/Atom feeds
+    # the owner configured). Off by default; findings stay unverified until a
+    # person confirms them.
+    research_watch_enabled: bool = False
     computer_use_max_steps: int = 50
     computer_use_screenshot_width: int = 1280
     computer_use_screenshot_height: int = 720
@@ -135,6 +173,14 @@ class Settings(BaseSettings):
 
     # OpenAI (optional — used for Whisper speech-to-text transcription)
     openai_api_key: str = ""
+    # OpenAI also answers for Lola when Claude fails (app/ai/switchboard.py).
+    ai_backup_enabled: bool = True
+    # Claude's discount for instructions that repeat between questions.
+    ai_prompt_cache_enabled: bool = True
+    ai_backup_small_model: str = "gpt-6-luna"
+    ai_backup_strong_model: str = "gpt-6.2-sol"
+    # Practice run: send everything the backup can do to OpenAI. Leave off.
+    ai_backup_drill: bool = False
 
     # Industry Module — controls which intelligence module is loaded
     default_industry_module: str = "wholesale_distribution"
@@ -167,6 +213,37 @@ class Settings(BaseSettings):
     # API docs — set to a secret string to expose /docs in production behind X-Docs-Key header
     # Leave empty to disable /docs entirely in production (docs still available in debug mode)
     docs_api_key: str = ""
+
+    # Alert delivery channels (app/alert_delivery). Internal alerts to the
+    # company's own users only. Every outside channel is OFF by default; all
+    # provider keys come from the environment only.
+    email_alerts_enabled: bool = False
+    sms_alerts_enabled: bool = False
+    whatsapp_alerts_enabled: bool = False
+    whatsapp_alert_provider: str = "twilio"  # "twilio" or "meta"
+    telegram_alerts_enabled: bool = False
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_sms_from: str = ""          # E.164 sender number
+    twilio_whatsapp_from: str = ""     # E.164 WhatsApp Business sender
+    # Approved Twilio Content template SIDs (HX...). WhatsApp alerts and codes
+    # are only sent through these; blank means WhatsApp-via-Twilio stays off.
+    twilio_whatsapp_alert_content_sid: str = ""   # variables {{1}} title, {{2}} details
+    twilio_whatsapp_code_content_sid: str = ""    # variable {{1}} the 6-digit code
+    meta_whatsapp_access_token: str = ""
+    meta_whatsapp_phone_number_id: str = ""
+    meta_whatsapp_app_secret: str = ""
+    meta_whatsapp_verify_token: str = ""
+    meta_whatsapp_alert_template: str = ""   # Meta-approved template name
+    meta_whatsapp_code_template: str = ""    # Meta-approved authentication template
+    meta_whatsapp_graph_version: str = "v21.0"
+    telegram_bot_token: str = ""
+    telegram_bot_username: str = ""
+    telegram_webhook_secret: str = ""
+    # Public base URL the providers call (Twilio signs the exact URL).
+    alert_webhook_base_url: str = ""
+    alert_user_channel_max_per_hour: int = 10
+    alert_company_text_max_per_hour: int = 200
 
     class Config:
         env_file = ".env"

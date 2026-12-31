@@ -13,7 +13,7 @@ async def test_missing_inbox_and_approval_sources_are_unknown_not_zero():
     db = MagicMock()
     db.table.side_effect = RuntimeError("fixture pending queue down")
     adapter = AsyncMock()
-    adapter.get_emails.side_effect = RuntimeError("fixture email offline")
+    adapter.count_emails.side_effect = RuntimeError("fixture email offline")
     healthy_snapshot = {
         "payload": {
             "accounts": {"healthy": 1, "slowing": 0, "at_risk": 0, "dormant": 0, "total": 1},
@@ -71,7 +71,7 @@ async def test_old_scoring_policy_is_recomputed_for_authorized_owner():
         "source_quality": "partial", "source_read_status": "completed",
     }
     adapter = AsyncMock()
-    adapter.get_emails.return_value = []
+    adapter.count_emails.return_value = 0
     with patch("app.api.dashboard.read_snapshot", return_value=old), \
          patch("app.api.dashboard.compute_dashboard_payload",
                new=AsyncMock(return_value=corrected)) as compute, \
@@ -185,7 +185,7 @@ async def test_company_wide_account_aggregates_respect_server_side_rbac(
 ):
     db = MagicMock()
     adapter = AsyncMock()
-    adapter.get_emails.return_value = []
+    adapter.count_emails.return_value = 0
     snap = {
         "payload": {
             "accounts": {
@@ -228,6 +228,7 @@ async def test_unprivileged_missing_snapshot_does_not_trigger_provider_reads_or_
     assert error.value.status_code == 503
     compute.assert_not_awaited()
     save.assert_not_called()
+    adapter.count_emails.assert_not_awaited()
     adapter.get_emails.assert_not_awaited()
 
 
@@ -253,6 +254,7 @@ async def test_dashboard_does_not_fetch_inbox_or_approvals_for_unauthorized_role
         )
     assert result["pending_actions"] is None
     assert result["unread_emails"] is None
+    adapter.count_emails.assert_not_awaited()
     adapter.get_emails.assert_not_awaited()
     db.table.assert_not_called()
 
@@ -262,7 +264,7 @@ async def test_authorized_owner_can_compute_missing_snapshot_and_fetch_live_coun
     db = MagicMock()
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.count = 0
     adapter = AsyncMock()
-    adapter.get_emails.return_value = []
+    adapter.count_emails.return_value = 0
     payload = {
         "accounts": {"healthy": 0, "slowing": 0, "at_risk": 0,
                      "dormant": 0, "total": 0},
@@ -279,10 +281,19 @@ async def test_authorized_owner_can_compute_missing_snapshot_and_fetch_live_coun
         )
     compute.assert_awaited_once_with(adapter)
     save.assert_called_once()
-    adapter.get_emails.assert_awaited_once()
+    adapter.count_emails.assert_awaited_once()
     assert result["pending_actions"] == 0
     assert result["unread_emails"] == 0
+    assert result["unread_emails_capped"] is False
     assert result["accounts"]["total"] == 0
+
+    adapter.count_emails.return_value = 50
+    with patch("app.api.dashboard.read_snapshot", return_value=None), \
+         patch("app.api.dashboard.compute_dashboard_payload", new=AsyncMock(return_value=payload)), \
+         patch("app.api.dashboard.store_snapshot"):
+        full = await get_dashboard_summary(
+            user={"company_id": "tenant-fixture", "sub": "owner", "role": "owner"}, adapter=adapter, db=db)
+    assert (full["unread_emails"], full["unread_emails_capped"]) == (50, True)
 
 
 @pytest.mark.asyncio
@@ -292,7 +303,7 @@ async def test_authorized_owner_can_compute_missing_snapshot_and_fetch_live_coun
 ])
 async def test_unassessed_inventory_count_follows_inventory_rbac(role, sees_inventory):
     adapter = AsyncMock()
-    adapter.get_emails.return_value = []
+    adapter.count_emails.return_value = 0
     snap = {
         "payload": {
             "accounts": {"healthy": 1, "slowing": 0, "at_risk": 0, "dormant": 0, "total": 1},

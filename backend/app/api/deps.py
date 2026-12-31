@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException
 from app.auth.rbac import get_current_user
 from app.config import get_settings
 from app.utils.encryption import decrypt, encrypt
+from app.utils.steady_db import steady
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ def get_db():
     if _db_client is None:
         from supabase import create_client
         settings = get_settings()
-        _db_client = create_client(settings.supabase_url, settings.supabase_service_role_key)
+        _db_client = steady(create_client(settings.supabase_url, settings.supabase_service_role_key))
     return _db_client
 
 
@@ -75,6 +76,8 @@ def get_adapter(
         cfg["ms_refresh_token"] = decrypt(cfg["ms_refresh_token"], settings.secret_key)
     if cfg.get("ms_client_secret"):
         cfg["ms_client_secret"] = decrypt(cfg["ms_client_secret"], settings.secret_key)
+    from app.connectors.saved_keys import open_saved_keys
+    open_saved_keys(cfg, settings.secret_key)
     cfg["ms_client_id"] = cfg.get("ms_client_id") or getattr(settings, "ms_client_id", "")
     cfg["ms_client_secret"] = cfg.get("ms_client_secret") or getattr(settings, "ms_client_secret", "")
 

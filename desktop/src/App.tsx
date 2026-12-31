@@ -16,7 +16,9 @@ import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import CaptureIndicator from './components/CaptureIndicator';
 import { API_URL } from './config';
-import { loadToken, authFetch } from './auth';
+import { clearToken, loadToken, authFetch } from './auth';
+import { clearOfflineCopies } from './offline';
+import { clearPendingLanguage } from './i18n/sync';
 
 type AppState = 'loading' | 'login' | 'setup' | 'app';
 
@@ -38,7 +40,8 @@ export function App() {
       }
       if (res.ok) {
         const data = await res.json();
-        setState(data.connected ? 'app' : 'setup');
+        // has_books: QuickBooks Online is connected, or Desktop is only closed now.
+        setState(data.connected || data.has_books === true ? 'app' : 'setup');
       } else {
         // Backend reachable but errored — let the user into setup rather than a blank screen.
         setState('setup');
@@ -59,18 +62,25 @@ export function App() {
     route();
   }, [route]);
 
+  const signOut = useCallback(async () => {
+    await clearToken();
+    await clearOfflineCopies();
+    clearPendingLanguage();
+    setState('login');
+  }, []);
+
   let content: React.ReactNode;
   if (state === 'loading') {
     content = (
       <div style={loadingStyles.container}>
-        <div style={loadingStyles.logo}>SecretaryAI</div>
+        <div style={loadingStyles.logo}>Lion BI</div>
         <div style={loadingStyles.spinner} />
       </div>
     );
   } else if (state === 'login') {
     content = <Login onSuccess={route} />;
   } else if (state === 'setup') {
-    content = <Setup onComplete={() => setState('app')} />;
+    content = <Setup onComplete={() => setState('app')} onSkip={() => setState('app')} onSignOut={signOut} />;
   } else {
     content = <Dashboard onSignOut={() => setState('login')} />;
   }
@@ -87,7 +97,7 @@ export function App() {
 const loadingStyles: Record<string, React.CSSProperties> = {
   container: {
     minHeight: '100vh',
-    background: '#0f172a',
+    background: '#f7f8fa',
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
@@ -100,13 +110,13 @@ const loadingStyles: Record<string, React.CSSProperties> = {
     fontWeight: 700,
     letterSpacing: '0.1em',
     textTransform: 'uppercase' as const,
-    color: '#6366f1',
+    color: '#2457e6',
   },
   spinner: {
     width: '28px',
     height: '28px',
-    border: '3px solid #1e293b',
-    borderTop: '3px solid #6366f1',
+    border: '3px solid #e4e7ec',
+    borderTop: '3px solid #2457e6',
     borderRadius: '50%',
     animation: 'spin 1s linear infinite',
   },

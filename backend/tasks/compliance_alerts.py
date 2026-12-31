@@ -2,36 +2,47 @@
 import asyncio
 import logging
 from celery_app import app
-from tasks.base import get_supabase, task_lock, locked_task
+from tasks.base import get_supabase, task_lock, locked_task, automation_paused_for
 
 log = logging.getLogger(__name__)
 
 
-async def _notify_compliance(db, company_id: str, critical: int, warning: int) -> None:
+async def _notify_compliance(
+    db, company_id: str, critical: int, warning: int, language: str = "English"
+) -> None:
     """
     Send a push notification to all devices in the company when there are
-    critical or warning compliance alerts.
+    critical or warning compliance alerts. Text follows the company's
+    preferred language (English or Spanish).
     """
-    from app.api.notifications import send_push_notifications
+    from app.i18n import t
+    from app.scheduler.alert_routing import dispatch_company_alert
+
+    async def _routed_push(*, db, company_id, title, body, data):
+        # Honours each user's quiet hours; critical alerts are urgent and go now.
+        await dispatch_company_alert(db, company_id, title=title, body=body,
+                                     data=data, alert_type="compliance_alert")
 
     if critical > 0:
-        parts = [f"{critical} critical"]
+        parts = [t("compliance.critical.part", language, count=critical)]
         if warning > 0:
-            parts.append(f"{warning} warning")
-        body = f"{', '.join(parts)} alert{'s' if (critical + warning) > 1 else ''} require your attention."
-        await send_push_notifications(
+            parts.append(t("compliance.warning.part", language, count=warning))
+        plural = "many" if (critical + warning) > 1 else "one"
+        body = t(f"compliance.critical.body.{plural}", language, parts=", ".join(parts))
+        await _routed_push(
             db=db,
             company_id=company_id,
-            title="Compliance alerts",
+            title=t("compliance.critical.title", language),
             body=body,
             data={"type": "compliance_alert", "critical": critical, "warning": warning},
         )
     elif warning > 0:
-        await send_push_notifications(
+        plural = "many" if warning > 1 else "one"
+        await _routed_push(
             db=db,
             company_id=company_id,
-            title="Compliance reminders",
-            body=f"{warning} compliance item{'s' if warning > 1 else ''} need attention soon.",
+            title=t("compliance.warning.title", language),
+            body=t(f"compliance.warning.body.{plural}", language, count=warning),
             data={"type": "compliance_alert", "critical": 0, "warning": warning},
         )
 
@@ -47,7 +58,7 @@ def check_all(self):
     db = get_supabase()
 
     # Fetch all companies (compliance applies regardless of QB connection status)
-    companies_result = db.table("companies").select("id,name").execute()
+    companies_result = db.table("companies").select("id,name,preferred_language").execute()
     companies = companies_result.data or []
 
     summary = {"processed": 0, "errors": 0, "total_critical": 0, "total_warning": 0, "notified": 0}
@@ -55,6 +66,8 @@ def check_all(self):
     from app.scheduler.compliance_alert_check import check_compliance_alerts
 
     for company in companies:
+        if automation_paused_for(db, company["id"], "compliance_alerts"):
+            continue
         try:
             result = asyncio.run(
                 check_compliance_alerts(
@@ -82,7 +95,10 @@ def check_all(self):
             # Push notifications for companies with actionable alerts
             if critical > 0 or warning > 0:
                 try:
-                    asyncio.run(_notify_compliance(db, company["id"], critical, warning))
+                    asyncio.run(_notify_compliance(
+                        db, company["id"], critical, warning,
+                        language=company.get("preferred_language") or "English",
+                    ))
                     summary["notified"] += 1
                 except Exception as exc:
                     log.warning(

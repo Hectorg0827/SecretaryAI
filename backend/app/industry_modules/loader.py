@@ -14,10 +14,13 @@ Adding a new industry:
 from __future__ import annotations
 
 import importlib
+import logging
 from functools import lru_cache
 from typing import Optional
 
 from app.industry_modules.base import IndustryModule
+
+log = logging.getLogger(__name__)
 
 
 # ─── Registry ─────────────────────────────────────────────────────────────────
@@ -26,8 +29,8 @@ from app.industry_modules.base import IndustryModule
 
 _REGISTRY: dict[str, str] = {
     "wholesale_distribution": "app.industry_modules.wholesale_distribution.WholesaleDistributionModule",
+    "food_import":            "app.industry_modules.food_import.FoodImportModule",
     # Future modules — add new industries here:
-    # "food_import":        "app.industry_modules.food_import.FoodImportModule",
     # "auto_parts":         "app.industry_modules.auto_parts.AutoPartsModule",
     # "building_materials": "app.industry_modules.building_materials.BuildingMaterialsModule",
 }
@@ -57,12 +60,22 @@ def get_module(slug: str) -> IndustryModule:
     return cls()
 
 
+def is_registered(slug: object) -> bool:
+    """True when ``slug`` names a registered industry module."""
+    return isinstance(slug, str) and slug in _REGISTRY
+
+
 def get_module_for_company(company_config: dict) -> IndustryModule:
     """
-    Load the industry module configured for a specific company.
-    Falls back to the default module if none is set.
+    Load the industry module configured for a specific company
+    (``companies.industry_module``, set from Settings by the owner).
+    Falls back to the default module if none is set, or if the stored
+    value no longer names a registered module, so Lola keeps working.
     """
-    slug = company_config.get("industry_module") or DEFAULT_MODULE
+    slug = (company_config or {}).get("industry_module") or DEFAULT_MODULE
+    if not is_registered(slug):
+        log.warning("Company industry module is not registered; using %s", DEFAULT_MODULE)
+        slug = DEFAULT_MODULE
     return get_module(slug)
 
 

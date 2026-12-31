@@ -13,7 +13,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.rbac import get_current_user
@@ -58,6 +58,16 @@ def _sort_key(item: InboxItem) -> tuple:
 
 # ── GET /api/inbox ─────────────────────────────────────────────────────────────
 
+def _draft_total(content: dict):
+    """The total saved on an order draft; None when it is not known yet."""
+    from decimal import Decimal, InvalidOperation
+    try:
+        total = Decimal(str(content.get("subtotal")))
+    except InvalidOperation:
+        return None
+    return total if total.is_finite() else None
+
+
 @router.get("", response_model=InboxFeed)
 async def get_inbox_feed(
     filter_type: Optional[str] = Query(None, alias="filter"),
@@ -80,7 +90,7 @@ async def get_inbox_feed(
         try:
             res = (
                 db.table("drafts")
-                .select("id, action_type, content, created_at")
+                .select("id, action_type, content, created_at, expires_at")
                 .eq("company_id", company_id)
                 .eq("status", "pending")
                 .order("created_at", desc=True)
@@ -88,16 +98,18 @@ async def get_inbox_feed(
                 .execute()
             )
             for d in res.data or []:
+                if is_expired(d):
+                    continue
                 atype   = d.get("action_type", "")
                 content = d.get("content") or {}
                 if "email" in atype:
                     title    = f"Email draft — {content.get('to', 'unknown recipient')}"
                     subtitle = content.get("subject", "No subject")
                 elif "purchase_order" in atype:
-                    vendor   = content.get("vendor_name", "Unknown vendor")
-                    total    = content.get("total_amount", 0)
+                    vendor   = content.get("vendor_name") or content.get("product_name") or "Unknown vendor"
+                    total    = _draft_total(content)
                     title    = f"PO draft — {vendor}"
-                    subtitle = f"${total:,.2f} awaiting approval" if total else "Review required"
+                    subtitle = f"${total:,.2f} awaiting approval" if total is not None else "Review required"
                 else:
                     title    = atype.replace("_", " ").title()
                     subtitle = "Awaiting your approval"
@@ -113,7 +125,7 @@ async def get_inbox_feed(
                     payload={"draft_id": d["id"], "action_type": atype, "content": content},
                 ))
         except Exception as exc:
-            log.warning("inbox: approvals load failed: %s", exc)
+            log.warning("inbox: approvals load failed (%s)", type(exc).__name__)
 
     # ── 2. Inventory alerts ────────────────────────────────────────────────
     if role in ("owner", "manager", "back_office", "sales_rep"):
@@ -154,36 +166,35 @@ async def get_inbox_feed(
                     },
                 ))
         except Exception as exc:
-            log.warning("inbox: inventory load failed: %s", exc)
+            log.warning("inbox: inventory load failed (%s)", type(exc).__name__)
 
     # ── 3. Priority emails (high + medium only) ────────────────────────────
     if role in ("owner", "manager"):
         try:
-            # Pull cached email analysis from the companies/emails table
+            # Mail already sorted by the Email page (email_triage).
             res = (
-                db.table("emails")
-                .select("id, thread_id, from_name, from_email, subject, ai_priority, ai_summary, ai_action_needed, received_at, is_read")
+                db.table("email_triage")
+                .select("id, from_name, from_email, subject, snippet, priority, category, suggested_action, created_at, reviewed_at")
                 .eq("company_id", company_id)
-                .in_("ai_priority", ["high", "medium"])
-                .order("received_at", desc=True)
+                .eq("status", "open")
+                .in_("priority", ["high", "medium"])
+                .order("created_at", desc=True)
                 .limit(20)
                 .execute()
             )
             for email in res.data or []:
-                ai_priority = email.get("ai_priority", "medium")
                 items.append(InboxItem(
-                    id=f"email:{email.get('id', email.get('thread_id', ''))}",
+                    id=f"email:{email['id']}",
                     type="email",
-                    priority=ai_priority,
-                    title=email.get("from_name") or email.get("from_email", "Unknown sender"),
-                    subtitle=email.get("subject", "(no subject)"),
-                    timestamp=email.get("received_at", now_iso),
-                    is_read=email.get("is_read", False),
+                    priority=email["priority"],
+                    title=email.get("from_name") or email.get("from_email") or "Unknown sender",
+                    subtitle=email.get("subject") or "(no subject)",
+                    timestamp=email.get("created_at") or now_iso,
+                    is_read=email.get("reviewed_at") is not None,
                     payload=email,
                 ))
         except Exception as exc:
-            # emails table may not exist yet — fall back gracefully
-            log.debug("inbox: emails load failed (table may not exist): %s", exc)
+            log.warning("inbox: emails load failed (%s)", type(exc).__name__)
 
     # ── 4. Account health events (at_risk / dormant) ───────────────────────
     if role in ("owner", "manager"):
@@ -218,7 +229,13 @@ async def get_inbox_feed(
                     },
                 ))
         except Exception as exc:
-            log.warning("inbox: health events load failed: %s", exc)
+            log.warning("inbox: health events load failed (%s)", type(exc).__name__)
+
+    # ── Hide items this user snoozed ("Remind me later") until the time set ─
+    from app.api.alert_actions import active_snoozes
+    snoozed = active_snoozes(db, company_id, str(user.get("sub") or ""), datetime.now(timezone.utc))
+    if snoozed:
+        items = [i for i in items if ("inbox", i.id) not in snoozed]
 
     # ── Filter + sort + paginate ───────────────────────────────────────────
     if filter_type and filter_type != "all":
@@ -242,12 +259,19 @@ async def mark_inbox_item_read(
     user: dict = Depends(get_current_user),
 ):
     """Mark an inbox item as read. Handles email, approval, and health_event types."""
+    from app.utils.log_safety import sanitize_log_value
+
+    role = user.get("role", "viewer")
+    if role == "viewer":
+        raise HTTPException(status_code=403, detail="Viewers cannot modify inbox state")
     company_id: str = user["company_id"]
 
     if not item_id or ":" not in item_id:
         return {"ok": True}
 
     item_type = item_id.split(":")[0]
+    if item_type == "email" and role not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to modify priority email state")
 
     from supabase import create_client
     settings = get_settings()
@@ -256,13 +280,11 @@ async def mark_inbox_item_read(
     try:
         if item_type == "email":
             email_id = item_id.split(":", 1)[1]
-            db.table("emails").update({"is_read": True}).eq("id", email_id).eq("company_id", company_id).execute()
-        elif item_type == "health":
-            # Mark health events as acknowledged via a flag on accounts
-            account_id = item_id.split(":", 1)[1]
-            db.table("accounts").update({"health_event_acknowledged": True}).eq("id", account_id).eq("company_id", company_id).execute()
-        # alerts and approvals don't have a "read" state to persist — they clear when resolved
+            db.table("email_triage").update({
+                "reviewed_at": datetime.now(timezone.utc).isoformat(), "reviewed_by": user["sub"],
+            }).eq("id", email_id).eq("company_id", company_id).is_("reviewed_at", "null").execute()
+        # health, alerts, and approvals don't have a persisted "read" column in v1 — they clear when resolved
     except Exception as exc:
-        log.warning("inbox: mark_read failed for %s: %s", item_id, exc)
+        log.warning("inbox: mark_read failed for %s (%s)", sanitize_log_value(item_id), type(exc).__name__)
 
     return {"ok": True}

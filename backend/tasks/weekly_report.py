@@ -12,7 +12,7 @@ import logging
 from datetime import date, datetime, timezone
 
 from celery_app import app
-from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task  # noqa: F401
+from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for  # noqa: F401
 from app.scheduler.weekly_report import (
     WeeklyReportGenerationFailed,
     collect_weekly_figures,
@@ -38,6 +38,8 @@ def send_weekly_report_all(self):
 
     summary = {"stored": 0, "failed": 0, "notified": 0}
     for company in companies:
+        if automation_paused_for(db, company["id"], "weekly_report"):
+            continue
         outcome = run_company_weekly_report(
             company, db=db, adapter_factory=build_adapter, today=today,
         )
@@ -91,8 +93,11 @@ def run_company_weekly_report(company: dict, *, db, adapter_factory, today: date
                 company_id=company_id,
                 company_name=company.get("name") or "your company",
                 preferred_language=language,
-                data_summary=figures_to_text(
-                    collected, period_start=period_start, period_end=period_end,
+                data_summary=_with_goal_progress(
+                    figures_to_text(
+                        collected, period_start=period_start, period_end=period_end,
+                    ),
+                    db=db, company_id=company_id, adapter=adapter, today=today,
                 ),
                 period_start=period_start,
                 period_end=period_end,
@@ -125,6 +130,22 @@ def run_company_weekly_report(company: dict, *, db, adapter_factory, today: date
         log.warning("Weekly report: could not record successful run")
 
     return {"status": "stored", "notified": _notify_ready(db, company_id)}
+
+
+def _with_goal_progress(text: str, *, db, company_id: str, adapter, today: date) -> str:
+    """Append active goals' progress; a goal-data outage never blocks the report."""
+    from app.leadership.goals import goals_progress_text, list_goals, progress_for_goals
+
+    try:
+        goals = list_goals(db, company_id)
+        progress = asyncio.run(
+            progress_for_goals(goals, adapter=adapter, db=db, company_id=company_id, today=today)
+        )
+        extra = goals_progress_text(goals, progress)
+    except Exception:
+        log.warning("Weekly report: goal progress unavailable")
+        extra = "Company goal progress: not available this week."
+    return f"{text}\n{extra}" if extra else text
 
 
 def _notify_ready(db, company_id: str) -> bool:

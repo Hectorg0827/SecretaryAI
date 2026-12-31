@@ -1,7 +1,9 @@
 /// <reference types="vite/client" />
 import type { LolaContext } from './lolaContext';
+import { tl } from './i18n';
+import { useAccountNoticeStore } from '../stores/accountNoticeStore';
 /**
- * API client for the SecretaryAI backend.
+ * API client for the Lion BI backend.
  * All requests are authenticated via JWT Bearer token.
  */
 
@@ -35,10 +37,64 @@ async function _tryRefresh(): Promise<string | null> {
   return null;
 }
 
+const LOGOUT_TIMEOUT_MS = 5000;
+
+/**
+ * End the current session on the server, so a copy of its token stops working.
+ *
+ * An expired token can still be renewed for a while, and the server only
+ * revokes a live one, so on a 401 it is renewed once and the new token revoked.
+ * Nothing is written to storage here. Resolves false when the server did not
+ * confirm; the caller still clears this device either way.
+ */
+async function endServerSession(): Promise<boolean> {
+  const token = getToken();
+  if (!token) return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOGOUT_TIMEOUT_MS);
+  const revoke = (bearer: string) => fetch(`${API_BASE}/auth/logout`, {
+    ...requestInit('POST', bearer), keepalive: true, signal: controller.signal,
+  });
+  try {
+    const first = await revoke(token);
+    if (first.status !== 401) return first.ok;
+    const renewed = await fetch(`${API_BASE}/auth/refresh`, {
+      ...requestInit('POST', null, { access_token: token }), keepalive: true, signal: controller.signal,
+    });
+    // The server refuses to renew it: the session is already over.
+    if (renewed.status === 401) return true;
+    if (!renewed.ok) return false;
+    const { access_token: fresh } = await renewed.json();
+    return Boolean(fresh) && (await revoke(fresh)).ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function responseError(response: Response): Promise<Error> {
   const payload = await response.json().catch(() => null);
   const detail = payload?.detail;
-  if (typeof detail === 'string') return new Error(detail);
+  if (response.status === 402) useAccountNoticeStore.getState().report('subscriptionEnded');
+  if (payload?.error === 'qbo_reconnect_required') {
+    useAccountNoticeStore.getState().report('quickBooksExpired');
+    return Object.assign(new Error(tl('QuickBooks needs to be reconnected in Settings.', 'Hay que reconectar QuickBooks en Configuración.')),
+      { code: 'qbo_reconnect_required', status: response.status });
+  }
+  if (typeof detail === 'string') return Object.assign(new Error(detail), { status: response.status });
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)
+      && typeof (detail as { message?: unknown }).message === 'string') {
+    // Structured refusals such as plan_upgrade_required keep their fields so
+    // the UI can show an upgrade prompt instead of a bare error.
+    const error = new Error((detail as { message: string }).message) as Error & {
+      code?: string; detail?: Record<string, unknown>; status?: number;
+    };
+    error.code = typeof (detail as { code?: unknown }).code === 'string' ? (detail as { code: string }).code : undefined;
+    error.detail = detail as Record<string, unknown>;
+    error.status = response.status;
+    return error;
+  }
   if (Array.isArray(detail)) {
     const messages = detail.map((item: { msg?: unknown }) => item.msg)
       .filter((message: unknown): message is string => typeof message === 'string');
@@ -63,7 +119,8 @@ function requestInit(method: string, token: string | null, body?: unknown): Requ
   };
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown,
+  read: (response: Response) => Promise<unknown> = (r) => r.json()): Promise<T> {
   const token = getToken();
   const response = await fetch(`${API_BASE}${path}`, requestInit(method, token, body));
 
@@ -76,7 +133,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     if (newToken) {
       // Retry the original request with the new token
       const retry = await fetch(`${API_BASE}${path}`, requestInit(method, newToken, body));
-      if (retry.ok) return retry.status === 204 ? undefined as T : retry.json();
+      if (retry.ok) return retry.status === 204 ? undefined as T : (await read(retry)) as T;
       // A valid refreshed session can still lack permissions or a subscription.
       if (retry.status !== 401) throw await responseError(retry);
     }
@@ -92,7 +149,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw await responseError(response);
   }
 
-  return response.status === 204 ? undefined as T : response.json();
+  return response.status === 204 ? undefined as T : (await read(response)) as T;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -109,6 +166,8 @@ export interface FeedEvent {
   entity_name: string | null;
   is_read: boolean;
   created_at: string;
+  /** Lola's 3-line finding with source links (added by the server). */
+  finding?: import('./alertActions').Finding;
 }
 
 export interface DashboardSummary {
@@ -116,8 +175,12 @@ export interface DashboardSummary {
   inventory_alerts: InventoryAlert[];
   /** Products with stock on hand but no verified sell rate; null means coverage is unknown or access is masked. */
   inventory_unassessed: number | null;
+  /** Products QuickBooks shows below zero; null when unknown or masked. */
+  inventory_count_errors?: number | null;
   pending_actions: number | null;
   unread_emails: number | null;
+  /** True when there may be more: counting stops at this number. */
+  unread_emails_capped?: boolean;
   /** ISO timestamp of when the QB-derived data was last computed by the scheduler */
   generated_at: string | null;
   /** true when data came from the shared snapshot cache (not recomputed live) */
@@ -230,6 +293,8 @@ export interface InventoryAlert {
   weeks_remaining: number | null;
   stock_status: 'low' | 'critical' | 'out_of_stock';
   needs_po: boolean;
+  /** Reorder point set in QuickBooks; null when none is set. */
+  reorder_point?: number | null;
 }
 
 export interface PriorityEmail {
@@ -271,9 +336,11 @@ export interface Account {
   health_status: 'healthy' | 'slowing' | 'at_risk' | 'dormant' | 'unknown';
   health_score: number;
   last_order_date: string | null;
-  current_balance: number;
+  /** null when QuickBooks did not report a balance. */
+  current_balance: number | null;
   avg_order_value: number;
   assigned_rep: string | null;
+  assigned_rep_id?: string | null;
 }
 
 export interface Draft {
@@ -289,6 +356,33 @@ export interface ActionApprovalResult {
   status: string;
   execution_status?: string;
   already_processed?: boolean;
+}
+
+/** Body of POST /api/actions/approve/{id}. */
+export interface ActionApprovalRequest {
+  edited_content?: Record<string, unknown>;
+  /** The approver agreed to share the money amounts in this message with its outside recipient. */
+  financial_disclosure_approved?: boolean;
+  /** The approver checked an outside address that was never emailed before. */
+  recipient_approved?: boolean;
+}
+
+export type DeliveryStatus =
+  | 'not_queued' | 'queued' | 'paused' | 'sending' | 'retrying'
+  | 'sent' | 'failed' | 'needs_check' | 'unknown';
+
+/** One approved draft and whether its email went out (GET /api/actions/recent). */
+export interface RecentDelivery {
+  draft_id: string;
+  action_type: string;
+  recipient: string;
+  subject: string;
+  approved_at: string | null;
+  delivery_status: DeliveryStatus;
+  reason_code: string | null;
+  attempts: number;
+  next_attempt_at: string | null;
+  sent_at: string | null;
 }
 
 export interface AgentStatus {
@@ -313,6 +407,41 @@ export interface IntegrationStatus {
   connected_at?: string | null;
   realm_id?: string | null;
   end_user_id?: string | null;
+}
+
+export interface CompanySettingsData {
+  timezone?: string | null;
+  preferred_language?: string | null;
+  morning_briefing_enabled?: boolean | null;
+  alert_email?: string | null;
+}
+
+export interface OnboardingStepItem {
+  id: 'accounting' | 'briefing' | 'compliance' | 'team';
+  title: string;
+  description: string;
+  completed: boolean;
+  detail: string;
+}
+
+export interface DesktopDownloadLinks {
+  version: string;
+  release_page: string;
+  windows_exe: string;
+  windows_msi: string;
+  mac_apple_silicon_dmg: string;
+  mac_intel_dmg: string;
+}
+
+export interface OnboardingStatusResponse {
+  completed_steps: number;
+  total_steps: number;
+  is_complete: boolean;
+  owner_email: string;
+  alert_email: string;
+  preferred_language: string;
+  steps: OnboardingStepItem[];
+  desktop_downloads: DesktopDownloadLinks;
 }
 
 export interface IntegrationsResponse {
@@ -344,7 +473,8 @@ export interface ComplianceDeadline { deadline_type: string; state_code: string;
 export interface ComplianceDigest { date: string; critical_alerts: ComplianceAlert[]; warning_alerts: ComplianceAlert[]; upcoming_deadlines: ComplianceDeadline[]; state_status: Record<string,string>; cost_estimate_q: { licenses: number; brand_registrations: number; grand_total: number } }
 export interface ShipmentCheckRequest { product_id: string; state_code: string; quantity_cases: number }
 export interface ComplianceIssue { severity: string; issue: string; action: string; fee: number; state_code: string; category: string }
-export interface ComplianceCheckResult { approved: boolean; issues: ComplianceIssue[]; fees: Record<string,number>; total_compliance_cost: number }
+export interface ComplianceCheckResult { rules_confirmed?: boolean;
+  approved: boolean; issues: ComplianceIssue[]; fees: Record<string,number>; total_compliance_cost: number }
 export interface StateInfo { state_code: string; state_name: string; is_control_spirits: boolean; is_control_wine: boolean; brand_registration_required: boolean; priority_tier: number; regulator_url: string }
 export interface StateRules { state_code: string; state_name: string; regulator_name: string; franchise_law: { exists: boolean; termination: string; notice_days: number }; excise_tax_per_gallon: Record<string,number>; is_control_spirits: boolean; is_control_wine: boolean }
 export interface FeeEstimate { licenses: number; brand_registrations: number; grand_total: number; by_state: Record<string, Record<string,number>> }
@@ -626,6 +756,8 @@ export const api = {
   delete:         <T>(path: string)               => request<T>('DELETE', path),
   deleteWithBody: <T>(path: string, body: unknown) => request<T>('DELETE', path, body),
   /** Multipart file upload; the browser sets the Content-Type boundary. */
+  /** A file, such as an Excel sheet. */
+  download: (path: string) => request<Blob>('GET', path, undefined, (r) => r.blob()),
   upload: <T>(path: string, form: FormData) => request<T>('POST', path, form),
 
   connectors: {
@@ -662,8 +794,9 @@ export const api = {
 
   actions: {
     pending: () => api.get<{ drafts: Draft[] }>('/api/actions/pending'),
-    approve: (id: string, edits?: Record<string, unknown>) =>
+    approve: (id: string, edits?: ActionApprovalRequest) =>
       api.post<ActionApprovalResult>(`/api/actions/approve/${id}`, edits ?? {}),
+    recent:  () => api.get<{ items: RecentDelivery[]; automation_paused: boolean }>('/api/actions/recent'),
     reject:  (id: string, reason?: string) =>
       api.post<void>(`/api/actions/reject/${id}`, { reason: reason ?? 'Rejected by user' }),
   },
@@ -677,7 +810,7 @@ export const api = {
   },
 
   accounts: {
-    list: () => api.get<{ accounts: Account[]; total: number }>('/api/accounts/'),
+    list: () => api.get<{ accounts: Account[]; total: number }>('/api/accounts/?limit=5000'),
   },
 
   inventory: {
@@ -689,7 +822,18 @@ export const api = {
   },
 
   settings: {
+    getCompany: () =>
+      api.get<{ settings: CompanySettingsData; company_id: string }>('/api/settings/'),
+    updateCompany: (patch: CompanySettingsData) =>
+      api.patch<{ status: string; settings: CompanySettingsData }>('/api/settings/', patch),
     integrations: () => api.get<IntegrationsResponse>('/api/settings/integrations'),
+    getMyLanguage: () =>
+      api.get<{ preferred_language: string }>('/api/settings/me/language'),
+    updateMyLanguage: (preferred_language: 'English' | 'Spanish') =>
+      api.patch<{ status: string; preferred_language: string }>(
+        '/api/settings/me/language', { preferred_language },
+      ),
+    onboarding: () => api.get<OnboardingStatusResponse>('/api/settings/onboarding'),
     qboConnectUrl: () => api.get<{ url: string }>('/auth/qbo/connect-url'),
     qboDisconnect: () => api.delete<{ status: string }>('/auth/qbo/disconnect'),
     gmailConnectUrl: () => api.get<{ url: string }>('/auth/gmail/connect-url'),
@@ -732,6 +876,7 @@ export const api = {
       api.post<{ access_token: string; token_type: string; company_id: string; role: string }>(
         '/auth/login', { pre_auth_token, totp_code },
       ),
+    logout: endServerSession,
   },
 
   // ── Compliance types ──────────────────────────────────────────────────────────
@@ -914,7 +1059,7 @@ export const api = {
             continue;
           }
           if (typeof payload.error === 'string') {
-            throw new Error('Lola could not complete the response.');
+            throw Object.assign(new Error(payload.error), { code: 'lola_failed' });
           }
           if (payload.done === true) completed = true;
           const conversationId = typeof payload.conversation_id === 'string'

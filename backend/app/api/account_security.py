@@ -1,9 +1,9 @@
-"""Staging-only password recovery and password changes for existing accounts.
+"""Password recovery and password changes for existing accounts.
 
 Uses the current `users.hashed_password` field, not the older Pass 4 database
 layout. Reset links are short-lived, single-use opaque tokens held only as
-SHA-256 digests in Redis. No provider call is made outside the configured
-staging mailbox allowlist.
+SHA-256 digests in Redis. Staging only ever emails its one approved mailbox;
+production emails account holders once account email is switched on.
 """
 from __future__ import annotations
 
@@ -14,15 +14,17 @@ import logging
 import re
 import secrets
 from uuid import UUID
-from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.jwt import create_access_token, hash_password, password_session_version, verify_password
 from app.auth.rbac import get_current_user
 from app.config import get_settings
+from app.utils.deployment import (
+    deployed_environment, identity_email_allowed, product_name, trusted_web_origin,
+)
 from app.utils.qbo_token_store import create_qbo_client
 from app.utils.rate_limiter import RedisRateLimiter, require_rate_limit
 
@@ -50,7 +52,7 @@ def _is_plausible_email(value: str) -> bool:
 
 def _settings():
     settings = get_settings()
-    if settings.secretaryai_deployment_env.strip().lower() != "staging":
+    if not deployed_environment(settings):
         raise HTTPException(status_code=404, detail="Not found")
     return settings
 
@@ -84,25 +86,24 @@ def _reset_key(token: str) -> str:
 
 
 def _reset_url(token: str, settings) -> str:
-    address = urlsplit(settings.frontend_url)
-    if (address.scheme != "https" or address.hostname != "secretaryai-web-staging.up.railway.app"
-            or address.username or address.password or address.port is not None
-            or address.query or address.fragment):
+    origin = trusted_web_origin(settings)
+    if origin is None:
         raise HTTPException(status_code=503, detail="Recovery URL not configured safely")
     # The fragment stays in the browser and is not sent in the HTTP request.
-    return f"https://{address.hostname}/reset-password#token={token}"
+    return f"{origin}/reset-password#token={token}"
 
 
 def _send_reset_mail(email: str, url: str, settings) -> None:
-    if (not settings.secretaryai_invite_delivery_enabled
-            or email != settings.secretaryai_invite_email_recipient.strip().lower()):
-        raise HTTPException(status_code=403, detail="Password recovery email disabled")
-    message = (
-        "Someone requested a password reset for your Lion BI staging account.\n\n"
+    _send_identity_mail(email, f"{product_name(settings)} — Reset your password", (
+        f"Someone requested a password reset for your {product_name(settings)} account.\n\n"
         "Open this link within 30 minutes to choose a new password:\n"
         f"{url}\n\nIf you didn't request this, you can ignore this email.\n\nLion BI"
-    )
-    subject = "Lion BI staging — Reset your password"
+    ), settings)
+
+
+def _send_identity_mail(email: str, subject: str, message: str, settings) -> None:
+    if not identity_email_allowed(settings, email):
+        raise HTTPException(status_code=403, detail="Account emails are disabled")
     resend_key = settings.resend_api_key or settings.resed_api_key
     if resend_key:
         import httpx
@@ -113,7 +114,7 @@ def _send_reset_mail(email: str, url: str, settings) -> None:
             timeout=10.0,
         )
         if response.status_code not in (200, 201, 202):
-            raise RuntimeError("Mail provider rejected password reset")
+            raise RuntimeError("Mail provider rejected the account email")
         return
     if settings.sendgrid_api_key:
         from sendgrid import SendGridAPIClient
@@ -123,9 +124,9 @@ def _send_reset_mail(email: str, url: str, settings) -> None:
                  plain_text_content=message)
         )
         if response.status_code not in (200, 201, 202):
-            raise RuntimeError("Mail provider rejected password reset")
+            raise RuntimeError("Mail provider rejected the account email")
         return
-    raise RuntimeError("No staging identity email provider configured")
+    raise RuntimeError("No identity email provider configured")
 
 
 def _require_audit(db, *, company_id: str, actor_id: str, event_type: str) -> None:
@@ -134,7 +135,7 @@ def _require_audit(db, *, company_id: str, actor_id: str, event_type: str) -> No
         audit_id = write_audit_event(
             db, company_id=company_id, event_type=event_type,
             actor_id=actor_id, action_class="commit", capability="account_security",
-            path_used="api", metadata={"gate": "staging_password_security"},
+            path_used="api", metadata={"gate": "password_security"},
         )
     except Exception:
         audit_id = None
@@ -177,26 +178,43 @@ class ChangePasswordRequest(BaseModel):
 
 
 @router.post("/forgot-password", dependencies=[Depends(require_rate_limit(_IP_LIMITER))])
-async def forgot_password(body: ForgotPasswordRequest):
+async def forgot_password(body: ForgotPasswordRequest, background: BackgroundTasks = None):
     settings = _settings()
     generic = {"status": "ok", "message": "If that email has an account, a reset link is on its way."}
     email = body.email.strip().lower()
+    if (deployed_environment(settings) == "production"
+            and not settings.secretaryai_invite_delivery_enabled):
+        # Same answer for every address, so it reveals nothing about accounts,
+        # and nobody waits for an email that cannot be sent.
+        raise HTTPException(
+            status_code=503,
+            detail="Password reset emails are not switched on yet. Please contact support.",
+        )
     # Staging: never email an unapproved test mailbox or reveal whether it exists.
-    if (not _is_plausible_email(email) or not settings.secretaryai_invite_delivery_enabled
-            or email != settings.secretaryai_invite_email_recipient.strip().lower()):
+    if not _is_plausible_email(email) or not identity_email_allowed(settings, email):
         return generic
     if not _EMAIL_LIMITER.is_allowed(email):
         return generic
-    db = _db()
+    if background is None:
+        await _issue_reset_link(email, settings)
+    else:
+        # Reply first: otherwise a slower answer would show that an account exists.
+        background.add_task(_issue_reset_link, email, settings)
+    return generic
+
+
+async def _issue_reset_link(email: str, settings) -> None:
+    """Email a one-use link if the account exists. Never raises or reports back."""
     try:
+        db = _db()
         rows = db.table("users").select("id,company_id,hashed_password,is_active").eq(
             "email", email
         ).limit(2).execute().data
     except Exception:
         log.warning("Password recovery lookup unavailable")
-        return generic
+        return
     if len(rows or []) != 1 or rows[0].get("is_active") is not True or not rows[0].get("hashed_password"):
-        return generic
+        return
     row = rows[0]
     try:
         _require_audit(db, company_id=row["company_id"], actor_id=row["id"],
@@ -217,7 +235,6 @@ async def forgot_password(body: ForgotPasswordRequest):
             raise
     except Exception:
         log.warning("Password recovery request could not be delivered")
-    return generic
 
 
 @router.post("/reset-password", dependencies=[Depends(require_rate_limit(_IP_LIMITER))])
@@ -312,3 +329,93 @@ async def change_password(body: ChangePasswordRequest, actor: dict = Depends(get
         "sub": user["id"], "company_id": user["company_id"], "role": user["role"],
         "pwd": password_session_version(user["id"], new_hash),
     }), "token_type": "bearer"}
+
+
+# ── Confirming that a new owner really has the email address they typed ──────
+
+_VERIFY_SECONDS = 48 * 60 * 60
+_VERIFY_PREFIX = "lionbi_verify_email:"
+_VERIFY_LIMITER = RedisRateLimiter(max_calls=3, window_seconds=60 * 60, prefix="rl:verify-email")
+
+
+def _verify_key(token: str) -> str:
+    # The token is 32 random bytes, so one SHA-256 is enough to store it safely.
+    return _VERIFY_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def send_verification_email(user_id: str, company_id: str, email: str) -> bool:
+    """Email a one-use link. False when account emails are off or it could not go."""
+    settings = get_settings()
+    try:
+        origin = trusted_web_origin(settings)
+        if origin is None or not deployed_environment(settings) or not identity_email_allowed(settings, email):
+            return False
+        token = secrets.token_urlsafe(32)
+        if not _redis().setex(_verify_key(token), _VERIFY_SECONDS,
+                              json.dumps({"user_id": user_id, "company_id": company_id, "email": email})):
+            return False
+        await run_in_threadpool(_send_identity_mail, email, f"{product_name(settings)} — Confirm your email", (
+            f"Welcome to {product_name(settings)}.\n\nOpen this link within 48 hours to confirm your email address:\n"
+            f"{origin}/verify-email#token={token}\n\nIf you did not create this account, ignore this email.\n\nLion BI"
+        ), settings)
+        return True
+    except Exception as exc:
+        log.warning("Email confirmation could not be sent (%s)", type(exc).__name__)
+        return False
+
+
+class VerifyEmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=200)
+
+
+@router.post("/verify-email", dependencies=[Depends(require_rate_limit(_IP_LIMITER))])
+async def verify_email(body: VerifyEmailRequest):
+    from datetime import datetime, timezone
+
+    _settings()
+    bad = HTTPException(status_code=400, detail="This link is invalid or expired. Sign in and ask for a new one.")
+    try:
+        raw = _redis().getdel(_verify_key(body.token))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Email confirmation is temporarily unavailable") from None
+    if not raw:
+        raise bad
+    try:
+        link = json.loads(raw)
+        user_id, company_id, email = str(UUID(link["user_id"])), str(UUID(link["company_id"])), str(link["email"])
+    except (ValueError, TypeError, KeyError):
+        raise bad from None
+    try:
+        # The address is checked too: a link never confirms a different address.
+        updated = _db().table("users").update({"email_verified_at": datetime.now(timezone.utc).isoformat()}).eq(
+            "id", user_id).eq("company_id", company_id).eq("email", email).execute().data
+    except Exception:
+        raise HTTPException(status_code=503, detail="Email confirmation is temporarily unavailable") from None
+    if len(updated or []) != 1:
+        raise bad
+    return {"status": "ok", "message": "Your email address is confirmed."}
+
+
+@router.get("/verify-email/status")
+async def verification_status(actor: dict = Depends(get_current_user)):
+    try:
+        rows = _db().table("users").select("email,email_verified_at").eq("id", actor["sub"]).eq(
+            "company_id", actor["company_id"]).limit(1).execute().data
+    except Exception:
+        raise HTTPException(status_code=503, detail="Account temporarily unavailable") from None
+    if not rows:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return {"email": rows[0].get("email"), "verified": bool(rows[0].get("email_verified_at"))}
+
+
+@router.post("/verify-email/send")
+async def resend_verification(actor: dict = Depends(get_current_user)):
+    state = await verification_status(actor)
+    if state["verified"]:
+        return {"status": "already_verified"}
+    if not _VERIFY_LIMITER.is_allowed(actor["sub"]):
+        raise HTTPException(status_code=429, detail="Too many emails requested. Please wait an hour.")
+    if not await send_verification_email(actor["sub"], actor["company_id"], state["email"]):
+        raise HTTPException(status_code=503, detail="The email could not be sent. Please try again later or contact support.")
+    return {"status": "sent"}

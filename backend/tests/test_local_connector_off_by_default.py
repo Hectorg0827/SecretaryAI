@@ -81,11 +81,16 @@ def test_switch_defaults_to_off():
         "company_id": COMPANY, "connector_type": "qb_desktop", "connector_id": "pc-1",
         "version": "1.0", "install_secret": "synthetic-secret",
     }, "owner"),
+    ("POST", "/api/connectors/registration-code", {}, "owner"),
+    ("POST", "/api/connectors/register-with-code", {
+        "company_id": COMPANY, "connector_type": "qb_desktop", "connector_id": "pc-1",
+        "version": "1.0", "registration_code": "lbrc_" + "a" * 43,
+    }, "none"),
     ("POST", "/api/connectors/heartbeat", {"registration_id": "reg-1"}, "connector"),
     ("GET", "/api/connectors/tasks", None, "connector"),
 ])
 def test_when_off_nothing_can_set_up_or_feed_a_connector(db, switch_off, method, path, body, auth):
-    headers = _owner() if auth == "owner" else _connector()
+    headers = {"owner": _owner, "connector": _connector, "none": dict}[auth]()
     response = TestClient(app).request(method, path, json=body, headers=headers)
     assert response.status_code == 403, (path, response.status_code, response.text)
     assert "disabled" in response.json()["detail"]

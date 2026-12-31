@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { safeExternalHref } from '../../lib/safeUrl';
 import {
   api,
   type PricePostingRuleProgram,
@@ -151,10 +152,14 @@ export function PricePostingReviewPanel() {
             </span>
           </div>
           <p className="text-sm">
-            <a href={rule.authority_url} target="_blank" rel="noopener noreferrer"
-              className="text-blue-700 underline">
-              Open official source: {rule.authority_title}
-            </a>
+            {safeExternalHref(rule.authority_url) ? (
+              <a href={safeExternalHref(rule.authority_url)!} target="_blank" rel="noopener noreferrer"
+                className="text-blue-700 underline">
+                Open official source: {rule.authority_title}
+              </a>
+            ) : (
+              <span className="text-slate-600">Official source: {rule.authority_title}</span>
+            )}
           </p>
           <p className="text-xs text-amber-800">
             {rule.filing_deadline_rule == null ? 'Filing deadline not verified' : 'Deadline rule requires independent review'}
@@ -203,7 +208,7 @@ export function PricePostingReviewPanel() {
                 I understand this records documentary review only; it does not authorize filing.
               </label>
               <button type="button" disabled={!canSubmit} onClick={() => void recordHumanReview()}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-40">
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-40">
                 {submitting ? 'Recording audit…' : 'Record human source review'}
               </button>
             </div>

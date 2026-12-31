@@ -57,4 +57,29 @@ SELECT pg_temp.expect_error($$SELECT settle_bill_back_claim('88888888-8888-4888-
 SELECT settle_bill_back_claim('88888888-8888-4888-8888-888888888801','88888888-8888-4888-8888-888888888851','88888888-8888-4888-8888-888888888811','credit',50,'CM8','2026-12-01',false,'VC8',80);
 SELECT pg_temp.expect_error($$SELECT settle_bill_back_claim('88888888-8888-4888-8888-888888888801','88888888-8888-4888-8888-888888888852','88888888-8888-4888-8888-888888888811','credit',50,'CM8','2026-12-01',false,'VC8',80)$$,'credit used twice');
 SELECT settle_bill_back_claim('88888888-8888-4888-8888-888888888801','88888888-8888-4888-8888-888888888852','88888888-8888-4888-8888-888888888811','credit',30,'CM8','2026-12-01',false,'VC8',80);
+-- The $50 remaining on F1 may be settled once, by a current leader on the same tenant.
+DO $test$
+DECLARE
+  co uuid := '88888888-8888-4888-8888-888888888801';
+  actor uuid := '88888888-8888-4888-8888-888888888811';
+  other_actor uuid := '88888888-8888-4888-8888-888888888821';
+  assignment uuid;
+  evidence jsonb := '{"claim_number":"BB-000000F1","supplier":"Bodega","amount":"50.00","reference":"CM9","quickbooks_id":"VC9","received_on":"2026-12-02","method":"credit"}';
+BEGIN
+  INSERT INTO lola_assignments(company_id,created_by,title,kind,source_id,mode,cadence_hours,checked_at,finding)
+  VALUES (co,actor,'Test','claim','88888888-8888-4888-8888-888888888851','draft',24,now(),
+          jsonb_build_object('match',evidence)) RETURNING id INTO assignment;
+  PERFORM pg_temp.expect_error(format('SELECT confirm_lola_claim(%L,%L,%L,0,%L)',co,other_actor,assignment,evidence),'wrong tenant');
+  PERFORM pg_temp.expect_error(format('SELECT confirm_lola_claim(%L,%L,%L,1,%L)',co,actor,assignment,evidence),'old revision');
+  PERFORM pg_temp.expect_error(format('SELECT confirm_lola_claim(%L,%L,%L,0,%L)',co,actor,assignment,evidence - 'reference'),'changed evidence');
+  PERFORM confirm_lola_claim(co,actor,assignment,0,evidence);
+  PERFORM pg_temp.expect_error(format('SELECT confirm_lola_claim(%L,%L,%L,0,%L)',co,actor,assignment,evidence),'replay');
+  IF (SELECT count(*) FROM bill_back_settlements WHERE company_id=co AND source_id='VC9') <> 1
+      OR (SELECT state FROM lola_assignments WHERE id=assignment) <> 'verified'
+      OR (SELECT count(*) FROM audit_events WHERE company_id=co AND event_type='bill_back_settled') <> 5
+      THEN RAISE EXCEPTION 'Settlement and audit must commit together'; END IF;
+  IF has_function_privilege('authenticated','confirm_lola_claim(uuid,uuid,uuid,integer,jsonb)','execute')
+      OR has_table_privilege('authenticated','lola_preferences','select')
+      OR has_table_privilege('anon','lola_assignments','select') THEN RAISE EXCEPTION 'Browser grants too broad'; END IF;
+END $test$;
 ROLLBACK;

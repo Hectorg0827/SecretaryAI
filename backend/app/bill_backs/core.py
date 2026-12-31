@@ -135,6 +135,11 @@ def letter(claim: dict, company: str) -> str:
         "", company])
 
 
+def claim_references(document: dict) -> set[str]:
+    text = f"{document.get('reference') or ''} {document.get('memo') or ''}".upper()
+    return set(re.findall(r"(?<![A-Z0-9])BB-[0-9A-F]{8}(?![A-Z0-9])", text))
+
+
 def matches(claim: dict, received: list[dict], used: dict[tuple[str, str], Decimal]) -> list[dict]:
     """QuickBooks credits and checks that look like payment of this claim.
 
@@ -148,8 +153,10 @@ def matches(claim: dict, received: list[dict], used: dict[tuple[str, str], Decim
         if total is None or total <= 0:
             continue
         free = total - used.get((row["kind"], row["id"]), ZERO)
-        text = f"{row.get('reference')} {row.get('memo')}".upper()
-        named = claim["claim_number"] in text
+        references = claim_references(row)
+        if references and references != {claim["claim_number"]}:
+            continue
+        named = bool(references)
         when = day(row.get("date"))
         same_supplier = key(row.get("supplier")) == key(claim["supplier_ref"])
         if free <= 0 or not (named or (same_supplier and when and sent and when >= sent)):

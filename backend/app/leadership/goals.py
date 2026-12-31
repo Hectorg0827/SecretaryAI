@@ -229,6 +229,8 @@ def _update(db, company_id: str, goal_id: str, changes: dict) -> dict:
         raise GoalStoreUnavailable("Goal could not be updated") from exc
     if len(rows) != 1 or rows[0].get("company_id") != company_id:
         raise GoalNotFound(goal_id)
+    from app.leadership.assignments import wake
+    wake(db, company_id, "goal", goal_id)
     return rows[0]
 
 
@@ -314,7 +316,7 @@ def goal_window(goal: dict, today: date) -> tuple[date, date]:
         anchor = deadline or today
         start = date(anchor.year, 1, 1)
     end = min(deadline, today) if deadline else today
-    return start, max(start, end) if end >= start else start
+    return start, end
 
 
 @dataclass
@@ -352,6 +354,9 @@ def compute_goal_progress(goal: dict, inputs: SalesInputs | None, *, today: date
             1 for b in goal.get("blockers") or [] if isinstance(b, dict) and not b.get("resolved")
         ),
     }
+    if start > today:
+        return {**base, "state": "scheduled", "window": {"start": start.isoformat(), "end": None},
+                "explanation": "Measurement begins on the scheduled start date."}
     if inputs is None:
         return {**base, "state": "unavailable",
                 "explanation": "Sales data could not be read; progress is not shown rather than guessed."}
@@ -497,6 +502,9 @@ async def progress_for_goals(goals: list[dict], *, adapter, db, company_id: str,
     if not measurable:
         return []
     windows = [goal_window(g, today) for g in measurable]
+    windows = [(start, end) for start, end in windows if start <= today]
+    if not windows:
+        return [compute_goal_progress(g, None, today=today) for g in measurable]
     earliest = date(today.year - 2, 1, 1)
     start = max(min(w[0] for w in windows), earliest)
     end = max(w[1] for w in windows)

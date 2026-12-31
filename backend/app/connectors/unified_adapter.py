@@ -9,9 +9,11 @@ Decision logic:
   Google Sheets   → Sheets connector
   Portals/files   → AccessRouter selects least-fragile path automatically
 """
+import asyncio
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from app.connectors.errors import QuickBooksNotConnected
 from app.connectors.base import Customer, Invoice, InventoryItem, Payment, PurchaseOrder, QuickBooksAdapter
 from app.connectors.qb_desktop import QBDesktopAdapter
 from app.connectors.qb_online import QBOnlineAdapter
@@ -50,7 +52,7 @@ class UnifiedDataAdapter:
 
         # QB connector — Desktop or Online
         qb_type = cfg.get("qb_type")
-        if qb_type == "desktop":
+        if qb_type == "desktop" and cfg.get("conductor_end_user_id"):
             self._qb = QBDesktopAdapter(
                 api_key=cfg["conductor_api_key"],
                 end_user_id=cfg["conductor_end_user_id"],
@@ -97,19 +99,22 @@ class UnifiedDataAdapter:
             )
 
         # Shopify connector
-        if cfg.get("shopify_shop_domain") and cfg.get("shopify_access_token"):
+        if cfg.get("shopify_shop_domain") and (
+                cfg.get("shopify_access_token") or cfg.get("shopify_client_secret")):
             self._shopify = ShopifyConnector(
                 shop_domain=cfg["shopify_shop_domain"],
-                access_token=cfg["shopify_access_token"],
+                access_token=cfg.get("shopify_access_token") or "",
+                client_id=cfg.get("shopify_client_id") or "",
+                client_secret=cfg.get("shopify_client_secret") or "",
             )
 
         # Shipment tracking connector (credentials optional)
         self._shiptrack = ShipTrackConnector(
-            fedex_api_key=cfg.get("fedex_api_key", ""),
-            fedex_secret_key=cfg.get("fedex_secret_key", ""),
-            ups_client_id=cfg.get("ups_client_id", ""),
-            ups_client_secret=cfg.get("ups_client_secret", ""),
-            dhl_api_key=cfg.get("dhl_api_key", ""),
+            fedex_api_key=cfg.get("fedex_api_key") or "",
+            fedex_secret_key=cfg.get("fedex_secret_key") or "",
+            ups_client_id=cfg.get("ups_client_id") or "",
+            ups_client_secret=cfg.get("ups_client_secret") or "",
+            dhl_api_key=cfg.get("dhl_api_key") or "",
         )
 
         # Computer Use Engine — kept as last-resort fallback inside AccessRouter
@@ -203,6 +208,13 @@ class UnifiedDataAdapter:
             log.error("Outlook token refresh could not be persisted")
             raise RuntimeError("Outlook token refresh could not be persisted") from exc
 
+    @property
+    def google_sheets(self) -> Optional[GoogleSheetsConnector]:
+        """Sheets uses the same Google sign-in as Gmail; None when Google is not connected."""
+        if self._sheets is None and self._gmail is not None:
+            return GoogleSheetsConnector(credentials=self._gmail._creds_dict)
+        return self._sheets
+
     def set_db(self, db) -> None:
         """Attach a DB client so the AccessRouter can log path decisions."""
         from app.router.access_router import AccessRouter
@@ -220,14 +232,22 @@ class UnifiedDataAdapter:
     # QuickBooks data
     # ------------------------------------------------------------------
 
+    recent_reads_on = False
+
+    def reuse_recent_reads(self) -> None:
+        """For chat: skip downloading QuickBooks records that have not changed in the last minutes."""
+        if isinstance(self._qb, QBOnlineAdapter) and self._config.get("id"):
+            self._qb.reuse_recent_reads(str(self._config["id"]))
+            self.recent_reads_on = True
+
     async def get_all_customers(self) -> list[Customer]:
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.get_customers()
 
     async def get_orders_last_n_days(self, days: int = 30) -> list[Invoice]:
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         date_to = date.today()
         date_from = date_to - timedelta(days=days)
         return await self._qb.get_invoices(date_from, date_to)
@@ -239,17 +259,55 @@ class UnifiedDataAdapter:
         product line detail. Desktop still uses its existing strict source.
         """
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         date_to = date.today()
         date_from = date_to - timedelta(days=days)
+        return await self.get_invoice_summaries_between(date_from, date_to)
+
+    async def get_invoice_summaries_between(self, date_from: date, date_to: date) -> list[Invoice]:
+        """Use the same validated headers for selection and follow-up checks."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
         if isinstance(self._qb, QBOnlineAdapter):
             return await self._qb.get_invoice_summaries(date_from, date_to)
         return await self._qb.get_invoices(date_from, date_to)
 
 
+    async def get_sales_documents_between(self, date_from: date, date_to: date) -> tuple[list, list, list]:
+        """(invoices, sales receipts, credits) for app.intelligence.net_sales."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        invoices = (await self._qb.get_invoice_summaries(date_from, date_to)
+                    if isinstance(self._qb, QBOnlineAdapter)
+                    else await self._qb.get_invoices(date_from, date_to))
+        return (invoices, await self._qb.get_sales_receipts_read_only(date_from, date_to),
+                await self._qb.get_sales_credits_read_only(date_from, date_to))
+
+    async def get_detailed_sales_between(self, date_from: date, date_to: date) -> tuple[list, list, list]:
+        """The same documents with their product lines, read side by side."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        invoices, receipts, credits = await asyncio.gather(
+            self._qb.get_invoices(date_from, date_to),
+            self._qb.get_sales_receipts_read_only(date_from, date_to),
+            self._qb.get_sales_credits_read_only(date_from, date_to))
+        return invoices, receipts, credits
+
+    async def get_bill_lines_read_only(self, date_from: date) -> Optional[list[dict]]:
+        """Supplier bills since ``date_from`` with product lines; None when this source has none to give."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        if not isinstance(self._qb, QBOnlineAdapter):
+            return None
+        return await self._qb.get_bill_lines_read_only(date_from)
+
+    async def get_open_invoice_summaries(self) -> list[Invoice]:
+        """Every unpaid invoice, however old."""
+        return await self._finance_read("get_open_invoice_summaries")
+
     async def get_inventory_qb(self) -> list[InventoryItem]:
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.get_inventory()
 
     async def get_qbo_bill_read_only(self, bill_id: str) -> dict:
@@ -262,12 +320,16 @@ class UnifiedDataAdapter:
         return await self._qb.get_bill_read_only(bill_id)
 
     async def get_qbo_finance_document_headers_read_only(self, entity: str) -> list:
-        """Staging sandbox only; QBO invoice/bill headers for aggregate counts."""
+        """Read-only QBO invoice/bill headers for aggregate counts.
+
+        Live books only from the production server; otherwise the sandbox.
+        """
         from app.config import get_settings
-        if get_settings().intuit_environment != "sandbox":
-            raise RuntimeError("Finance document coverage requires QuickBooks sandbox")
+        from app.utils.deployment import quickbooks_document_counts_allowed
+        if not quickbooks_document_counts_allowed(get_settings()):
+            raise RuntimeError("Finance document coverage requires production or QuickBooks sandbox")
         if not isinstance(self._qb, QBOnlineAdapter):
-            raise RuntimeError("QuickBooks Online sandbox connection unavailable")
+            raise RuntimeError("QuickBooks Online connection unavailable")
         if entity == "ar":
             return await self._qb.get_invoice_headers_read_only()
         if entity == "ap":
@@ -380,20 +442,29 @@ class UnifiedDataAdapter:
     ) -> dict:
         """Read-only inputs for the year-over-year sales report.
 
-        Invoices for both periods (with line items and the QBO 'Sales Rep'
-        invoice field), product names/SKUs with an auto brand hint, and
+        Invoices, sales receipts and credits (credit memos and refunds) for both
+        periods, with line items and the QBO 'Sales Rep' field; product names/SKUs with an auto brand hint, and
         whether the Sales Rep field is configured. Nothing is written.
         """
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         current_invoices = await self._qb.get_invoices(*current)
         prior_invoices = await self._qb.get_invoices(*prior)
+        returns = {
+            f"{name}_{kind}": await read(*period)
+            for name, period in (("current", current), ("prior", prior))
+            for kind, read in (("receipts", self._qb.get_sales_receipts_read_only),
+                               ("credits", self._qb.get_sales_credits_read_only))
+        }
         if isinstance(self._qb, QBOnlineAdapter):
             items = await self._qb.get_item_brand_hints()
             try:
                 rep_field = await self._qb.get_sales_rep_field_status()
             except Exception:
                 rep_field = "unknown"
+            # Preferences do not list fields made with QuickBooks' current custom fields page.
+            if any(i.sales_rep for i in current_invoices) or any(i.sales_rep for i in prior_invoices):
+                rep_field = "configured"
         else:
             items = {
                 str(i.qb_id): {"name": i.name, "sku": i.sku or "", "brand": None}
@@ -403,8 +474,23 @@ class UnifiedDataAdapter:
         return {
             "current_invoices": current_invoices,
             "prior_invoices": prior_invoices,
+            **returns,
             "items": items,
             "rep_field": rep_field,
+        }
+
+    async def get_item_brand_hints(self) -> dict[str, dict]:
+        """Read-only item id -> {name, sku, brand} (QBO parent/category brand).
+
+        QuickBooks Desktop has no brand hint here, so brand is None for it.
+        """
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        if isinstance(self._qb, QBOnlineAdapter):
+            return await self._qb.get_item_brand_hints()
+        return {
+            str(i.qb_id): {"name": i.name, "sku": i.sku or "", "brand": None}
+            for i in await self._qb.get_inventory()
         }
 
     async def get_qbo_profit_loss_read_only(self, date_from: date, date_to: date) -> dict:
@@ -416,9 +502,134 @@ class UnifiedDataAdapter:
             raise RuntimeError("QuickBooks Online sandbox connection unavailable")
         return await self._qb.get_profit_loss_report_read_only(date_from, date_to)
 
+    # ------------------------------------------------------------------
+    # Finance planning (read-only QuickBooks Online / Desktop)
+    # ------------------------------------------------------------------
+
+    def finance_source_system(self) -> str:
+        if isinstance(self._qb, QBOnlineAdapter):
+            return "quickbooks_online"
+        if isinstance(self._qb, QBDesktopAdapter):
+            return "quickbooks_desktop"
+        raise QuickBooksNotConnected()
+
+    async def _finance_read(self, method: str, *args):
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        reader = getattr(self._qb, method, None)
+        if reader is None:
+            raise RuntimeError("This QuickBooks connection cannot provide that finance data")
+        return await reader(*args)
+
+    async def get_home_currency_read_only(self) -> str | None:
+        """Home currency from QuickBooks; None when this connection cannot say."""
+        if self._qb and getattr(self._qb, "get_home_currency_read_only", None) is None:
+            return None
+        return await self._finance_read("get_home_currency_read_only")
+
+    async def get_open_bills_read_only(self) -> list[dict]:
+        return await self._finance_read("get_open_bills_read_only")
+
+    async def get_vendor_credits_read_only(self) -> list[dict]:
+        return await self._finance_read("get_vendor_credits_read_only")
+
+    async def get_bank_balances_read_only(self) -> list[dict]:
+        return await self._finance_read("get_bank_balances_read_only")
+
+    async def get_customer_payments_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        return await self._finance_read("get_customer_payments_read_only", date_from, date_to)
+
+    async def get_credit_memos_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        return await self._finance_read("get_credit_memos_read_only", date_from, date_to)
+
+    async def get_item_costs_read_only(self) -> dict[str, dict]:
+        return await self._finance_read("get_item_costs_read_only")
+
+    async def get_tax_sales_read_only(self, date_from: date, date_to: date) -> list[dict]:
+        """Sales and returns with quantities and delivery state, for tax reports."""
+        return await self._finance_read("get_tax_sales_read_only", date_from, date_to)
+
+    async def get_product_items(self) -> list[dict]:
+        """Products as QuickBooks holds them, for the pricing desk sync."""
+        return await self._finance_read("get_product_items")
+
+    async def get_customer_addresses(self) -> list[dict]:
+        """Customers with their delivery address, for matching orders."""
+        return await self._finance_read("get_customer_addresses")
+
+    def can_create_estimates(self) -> bool:
+        return callable(getattr(self._qb, "create_estimate", None))
+
+    async def create_estimate(self, values: dict, *, request_id: str) -> dict:
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.create_estimate(values, request_id=request_id)
+
+    async def find_estimate(self, marker: str, since: date) -> Optional[dict]:
+        return await self._finance_read("find_estimate", marker, since)
+
+    async def get_suppliers(self) -> list[dict]:
+        """Active suppliers with id, name and email."""
+        return await self._finance_read("get_suppliers")
+
+    async def get_item_suppliers(self) -> dict[str, list[str]]:
+        """Product id -> the suppliers that sell it to us."""
+        return await self._finance_read("get_item_suppliers")
+
+    def supplier_invoices(self):
+        """The QuickBooks Online connection for bill back invoices; None elsewhere."""
+        return self._qb if isinstance(self._qb, QBOnlineAdapter) else None
+
+    async def get_order_catalog(self) -> list[dict]:
+        """Products with name, item number and price, for matching orders."""
+        return await self._finance_read("get_order_catalog")
+
+    async def create_product_item(self, values: dict, *, idempotency_key: str) -> dict:
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.create_product_item(values, idempotency_key=idempotency_key)
+
+    async def update_product_item(self, item_id: str, values: dict) -> dict:
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.update_product_item(item_id, values)
+
+    async def get_open_purchase_orders_read_only(self) -> list[dict]:
+        return await self._finance_read("get_open_purchase_orders_read_only")
+
+    async def get_invoices_between(self, date_from: date, date_to: date) -> list[Invoice]:
+        """Full invoices (with product lines) issued in [date_from, date_to]."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.get_invoices(date_from, date_to)
+
+    async def get_supplier_names(self) -> list[str]:
+        """Active QuickBooks supplier names (read-only)."""
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        return await self._qb.get_vendor_names_read_only()
+
+    async def get_supplier_money_received(self, date_from: date) -> list[dict]:
+        """Supplier credits, plus supplier checks deposited in QuickBooks Online.
+
+        QuickBooks Desktop deposits are not readable here, so a check there is
+        recorded by a person.
+        """
+        if not self._qb:
+            raise QuickBooksNotConnected()
+        start = date_from.isoformat()
+        rows = [{"kind": "credit", "id": c["source_credit_id"], "supplier": c["vendor_name"], "amount": c["total"],
+                 "date": c.get("txn_date"), "reference": c.get("reference") or "", "memo": c.get("memo") or ""}
+                for c in await self._qb.get_vendor_credits_read_only() if str(c.get("txn_date") or "") >= start]
+        if hasattr(self._qb, "get_vendor_deposits_read_only"):
+            rows += [{"kind": "check", "id": d["source_id"], "supplier": d["vendor_name"], "amount": d["total"],
+                      "date": d["txn_date"], "reference": d["reference"], "memo": d["memo"]}
+                     for d in await self._qb.get_vendor_deposits_read_only(date_from)]
+        return rows
+
     async def get_purchase_orders(self) -> list[PurchaseOrder]:
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.get_purchase_orders()
 
     async def create_purchase_order(
@@ -430,7 +641,7 @@ class UnifiedDataAdapter:
     ) -> PurchaseOrder:
         """Create a PO in QuickBooks (Desktop or Online)."""
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.create_purchase_order(
             vendor_id=vendor_id,
             line_items=line_items,
@@ -445,7 +656,7 @@ class UnifiedDataAdapter:
     ) -> Invoice:
         """Update invoice status in QuickBooks (currently supports 'void')."""
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         return await self._qb.update_invoice_status(invoice_id=invoice_id, status=status)
 
     async def create_payment(
@@ -458,7 +669,7 @@ class UnifiedDataAdapter:
     ) -> Payment:
         """Record a customer payment in QuickBooks."""
         if not self._qb:
-            raise RuntimeError("No QB connector configured")
+            raise QuickBooksNotConnected()
         from decimal import Decimal
         return await self._qb.create_payment(
             customer_id=customer_id,
@@ -527,7 +738,7 @@ class UnifiedDataAdapter:
         ):
             raise RuntimeError("Required independent warehouse source unavailable or stale")
 
-        # Load weekly_sell_rate from Supabase inventory table (populated by Celery sync)
+        # Load weekly_sell_rate from Supabase inventory table (written by the overnight scan)
         sell_rate_by_qb_id: dict[str, float] = {}
         sell_rate_source_status = "missing"
         if self._db:
@@ -552,6 +763,8 @@ class UnifiedDataAdapter:
                 "sku": item.sku,
                 "qb_qty": float(item.quantity_on_hand),
                 "warehouse_qty": 0,
+                # QuickBooks can report less than zero in stock (sold before it
+                # was received). The number is kept, but no conclusion is drawn.
                 "total_qty": float(item.quantity_on_hand),
                 "reorder_point": float(item.reorder_point) if item.reorder_point else None,
                 "unit_price": float(item.unit_price),
@@ -643,10 +856,34 @@ class UnifiedDataAdapter:
     # Email
     # ------------------------------------------------------------------
 
-    async def get_emails(self, query: str = "", max_results: int = 20) -> list[dict]:
-        """Get emails — routes to Gmail or Outlook depending on what's configured."""
+    async def get_shopify_orders_for_queue(self, days: int = 7) -> list[dict]:
+        """Read-only Shopify orders with line items for the order queue."""
+        if not self._shopify:
+            raise RuntimeError("Shopify is not connected")
+        return await self._shopify.get_recent_orders_with_lines(days=days)
+
+    def email_provider(self) -> Optional[str]:
+        """Which mailbox get_emails() reads: 'gmail', 'outlook' or None."""
         if self._gmail:
-            return await self._gmail.get_recent_emails(query=query, max_results=max_results)
+            return "gmail"
+        if self._outlook:
+            return "outlook"
+        return None
+
+    async def count_emails(self, query: str, up_to: int) -> int:
+        """How many emails match, up to a maximum."""
+        if self._gmail:
+            return await self._gmail.count_emails(query, up_to)
+        return len(await self.get_emails(query=query, max_results=up_to))
+
+    async def get_emails(self, query: str = "", max_results: int = 20, known_ids=()) -> list[dict]:
+        """
+        Get emails — routes to Gmail or Outlook depending on what's configured.
+
+        Gmail does not download ``known_ids`` again (it returns only their id).
+        """
+        if self._gmail:
+            return await self._gmail.get_recent_emails(query=query, max_results=max_results, known_ids=known_ids)
         if self._outlook:
             return await self._outlook.get_emails(query=query, max_results=max_results)
         raise RuntimeError("No email connector configured")

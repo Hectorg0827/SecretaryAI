@@ -115,11 +115,13 @@ async def test_invalid_invoice_money_cannot_become_zero_or_billings(bad_total):
 
 @pytest.mark.asyncio
 async def test_missing_customer_balance_is_not_zero():
-    with pytest.raises(ValueError, match="current_balance"):
-        await list_accounts(
-            limit=50, user={"role": "owner"},
-            adapter=_adapter(customers=[_customer(balance=None)]),
-        )
+    result = await list_accounts(
+        limit=50, user={"role": "owner"},
+        adapter=_adapter(customers=[_customer(balance=None)]),
+    )
+    account = result["accounts"][0]
+    assert account["current_balance"] is None and account["health_status"] == "unknown"
+    assert account["health_data_quality"] == "balance_not_reported"
 
 
 @pytest.mark.asyncio
@@ -163,13 +165,12 @@ async def test_unobserved_average_and_health_are_marked_as_incomplete():
 
 @pytest.mark.asyncio
 async def test_sales_rep_total_excludes_unowned_accounts_even_with_limit():
-    from types import SimpleNamespace
+    from rep_fakes import AssignmentsDB
 
-    owned = SimpleNamespace(**{**_customer("owned").__dict__, "assigned_rep_id": "rep-1"})
-    other = SimpleNamespace(**{**_customer("other").__dict__, "assigned_rep_id": "rep-2"})
+    owned, other = _customer("owned"), _customer("other")
     result = await list_accounts(
-        limit=1, user={"role": "sales_rep", "sub": "rep-1"},
-        adapter=_adapter(customers=[owned, other]),
+        limit=1, user={"role": "sales_rep", "sub": "rep-1", "company_id": "co-1"},
+        adapter=_adapter(customers=[owned, other]), db=AssignmentsDB({"owned": "rep-1", "other": "rep-2"}),
     )
     assert result["total"] == 1
     assert [row["id"] for row in result["accounts"]] == ["owned"]

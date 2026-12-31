@@ -6,13 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   summary: vi.fn(),
+  refresh: vi.fn(),
   sendMessage: vi.fn(),
   beginContext: vi.fn(),
   role: 'owner',
 }));
 
 vi.mock('../lib/api', () => ({
-  api: { get: mocks.get, dashboard: { summary: mocks.summary } },
+  api: { get: mocks.get, dashboard: { summary: mocks.summary, refresh: mocks.refresh } },
 }));
 vi.mock('../hooks/useAuth', () => ({
   useAuth: () => ({
@@ -37,6 +38,9 @@ import { LolaHome } from './LolaHome';
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+
+/** The "Do next" step that leads to the stock page. */
+const stockStep = (node: HTMLElement) => node.querySelector('a[href="/inventory"]')?.closest('li')?.textContent ?? '';
 
 async function renderHome() {
   container = document.createElement('div');
@@ -68,6 +72,46 @@ afterEach(async () => {
 });
 
 describe('Lola-first homepage (synthetic data only)', () => {
+  const button = (node: HTMLElement, text: string) =>
+    Array.from(node.querySelectorAll('button')).find((b) => b.textContent === text) as HTMLButtonElement | undefined;
+  const snapshot = (generated_at: string, alerts: number) => ({
+    accounts: null, inventory_unassessed: 0, pending_actions: 0, unread_emails: null, snapshot_stale: false, cached: true,
+    generated_at, inventory_alerts: Array.from({ length: alerts }, (_, i) => ({ item_id: String(i), product_name: `P${i}`,
+      total_qty: 1, weeks_remaining: null, stock_status: 'low', needs_po: false })),
+  });
+
+  it('refreshes the numbers on request and waits for the new ones', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.refresh.mockResolvedValue({ status: 'refresh_queued' });
+      mocks.summary.mockResolvedValue(snapshot('2026-12-29T01:55:00Z', 0));
+      const node = await renderHome();
+      await act(async () => { button(node, 'Refresh now')?.click(); });
+      expect(button(node, 'Updating…')?.disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); }); // still the old summary
+      expect(node.textContent).not.toContain('Updated just now');
+      mocks.summary.mockResolvedValue(snapshot('2026-12-29T04:50:00Z', 29));
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(node.textContent).toContain('Updated just now');
+      expect(stockStep(node)).toMatch(/\b29\b/);
+      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('says so when the refresh fails, and keeps the old numbers', async () => {
+    mocks.refresh.mockRejectedValue(new Error('503'));
+    mocks.summary.mockResolvedValue(snapshot('2026-12-29T01:55:00Z', 4));
+    const node = await renderHome();
+    await act(async () => { button(node, 'Refresh now')?.click(); });
+    expect(node.textContent).toContain('could not be updated');
+    expect(stockStep(node)).toMatch(/\b4\b/);
+  });
+
+  it('does not offer a refresh to a role the server would refuse', async () => {
+    mocks.role = 'viewer';
+    expect(button(await renderHome(), 'Refresh now')).toBeUndefined();
+  });
+
   it('opens with an off-by-default voice greeting and a central Lola assistant', async () => {
     const node = await renderHome();
     const orb = node.querySelector<HTMLButtonElement>('button[aria-label="Open Lola conversation"]');
@@ -128,7 +172,10 @@ describe('Lola-first homepage (synthetic data only)', () => {
     mocks.summary.mockRejectedValue(new Error('offline'));
     const node = await renderHome();
     expect(node.textContent).toContain('Business snapshot unavailable');
-    expect(node.textContent).toContain('Not verified');
+    // No list of things to do, and no all-clear either.
+    expect(node.textContent).toContain('this list may be incomplete');
+    expect(node.textContent).not.toContain('Nothing needs you right now');
+    expect(node.textContent).toContain('This does not mean they are zero');
     expect(node.textContent).not.toContain('Inventory alerts 0');
   });
 

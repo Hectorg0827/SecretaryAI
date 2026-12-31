@@ -14,8 +14,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-import anthropic
-
+from app.ai.switchboard import Switchboard
 from app.config import get_settings
 from app.computer_use.safety import ComputerUseSafety
 
@@ -54,7 +53,7 @@ class ComputerUseEngine:
     """
 
     def __init__(self, company_config: dict, db=None):
-        self.client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        self.client = Switchboard(company_config.get("id"))
         self.company_config = company_config
         self.safety = ComputerUseSafety(company_config)
         self._db = db
@@ -79,6 +78,10 @@ class ComputerUseEngine:
         Returns:
             Extracted data as a structured dict, or {} if extraction failed.
         """
+        # Kill switch: no screen control at all while automation is paused.
+        from app.safety.kill_switch import AutomationPausedError, ensure_automation_allowed
+        ensure_automation_allowed(self.company_config.get("id"), "computer_use", db=self._db)
+
         await self._audit("computer_use_start", {"app": app_name, "task": task})
         log.info("ComputerUse: starting task on %s — %s", app_name, task)
 
@@ -119,6 +122,7 @@ class ComputerUseEngine:
                 break
 
             response = await self.client.messages.create(
+                task="computer_use",
                 model=settings.claude_model,
                 max_tokens=4096,
                 tools=tools,
@@ -161,6 +165,16 @@ class ComputerUseEngine:
                         "content": f"ACTION BLOCKED: {reason}. Please try a different approach.",
                     })
                     continue
+
+                # Kill switch again, right before every click/keystroke, so a
+                # pause also stops a session that is already running.
+                try:
+                    ensure_automation_allowed(
+                        self.company_config.get("id"), "computer_use_action", db=self._db)
+                except AutomationPausedError:
+                    await self._audit("computer_use_stopped_by_kill_switch",
+                                      {"app": app_name, "steps": steps})
+                    raise
 
                 # Execute the action
                 from app.computer_use.action_executor import ActionExecutor
@@ -301,9 +315,13 @@ You have the current screenshot above. Begin."""
             from app.api.deps import get_db
             db = get_db()
             db.table("action_log").insert({
-                "event": event,
-                "data": data,
                 "company_id": self.company_config.get("id"),
+                "actor": "computer_use",
+                "action_type": event,
+                "autonomy_level": "notify",
+                "description": event,
+                "data_involved": data,
+                "status": "executed",
                 "created_at": __import__("datetime").datetime.now(
                     __import__("datetime").timezone.utc
                 ).isoformat(),

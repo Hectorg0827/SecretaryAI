@@ -53,7 +53,7 @@ export default function LoginScreen() {
       <View style={styles.logoBox}>
         <Text style={styles.logoLetter}>S</Text>
       </View>
-      <Text style={styles.brandName}>Secretary AI</Text>
+      <Text style={styles.brandName}>Lion BI</Text>
     </View>
   );
 

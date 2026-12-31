@@ -140,7 +140,7 @@ def build_sell_rate_history(
         for item in inv.get("items", []):
             name = str(item.get("name", "")).lower()
             if product_name_lower in name or name in product_name_lower:
-                qty = float(item.get("quantity", 0))
+                qty = float(item.get("quantity") or 0)
                 weekly_totals[week_idx] = weekly_totals.get(week_idx, 0) + qty
 
     return [weekly_totals[w] for w in range(weeks)]

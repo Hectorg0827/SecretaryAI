@@ -11,6 +11,8 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-shell";
 import { authFetch } from "../auth";
+import { tr, useT } from "../i18n";
+import QbDesktopHelper, { safeAuthFlowUrl } from "../components/QbDesktopHelper";
 
 // ── API base ──────────────────────────────────────────────────────────────────
 // Uses the shared vault-backed client (token from the OS credential store),
@@ -46,14 +48,19 @@ interface GuidanceResp {
 interface SetupProps {
   /** Called when QB is confirmed connected so the parent can navigate away. */
   onComplete?: () => void;
+  /** Go to the dashboard without connecting QuickBooks Desktop. */
+  onSkip?: () => void;
+  onSignOut?: () => Promise<void>;
 }
 
-export default function Setup({ onComplete }: SetupProps = {}) {
+export default function Setup({ onComplete, onSkip, onSignOut }: SetupProps = {}) {
+  const { t } = useT();
   const [step, setStep] = useState<Step>("checking");
   const [authFlowUrl, setAuthFlowUrl] = useState<string>("");
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [guidance, setGuidance] = useState<GuidanceResp | null>(null);
   const [error, setError] = useState<string>("");
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const guidanceRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -88,7 +95,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         setStep("not_found");
       }
     } catch {
-      setError("Could not verify QuickBooks Desktop installation on this computer.");
+      setError(tr('setup.errVerify'));
       setStep("error");
     }
   }
@@ -99,14 +106,12 @@ export default function Setup({ onComplete }: SetupProps = {}) {
     setError("");
     try {
       const data = await apiFetch("/api/setup/qb-desktop/start", { method: "POST" });
-      const url = new URL(data.auth_flow_url);
-      if (url.protocol !== "https:" || url.username || url.password) {
-        throw new Error("The provider returned an unsafe setup link. Contact support.");
-      }
-      setAuthFlowUrl(url.toString());
+      const url = safeAuthFlowUrl(data.auth_flow_url);
+      if (!url) throw new Error(tr('setup.errUnsafe'));
+      setAuthFlowUrl(url);
       setStep("open");
     } catch (e: any) {
-      setError(e.message ?? "Could not start QuickBooks setup.");
+      setError(e.message ?? tr('setup.errStart'));
       setStep("error");
     }
   }
@@ -121,7 +126,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
       startPolling();
       startGuidancePolling();
     } catch {
-      setError("Unable to open the provider setup page. Please retry.");
+      setError(tr('setup.errOpen'));
       setStep("error");
     }
   }
@@ -137,7 +142,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         if (status.status === "error") {
           if (pollRef.current) clearInterval(pollRef.current);
           stopGuidance();
-          setError(status.message || "The provider connection is unavailable.");
+          setError(status.message || tr('setup.errProvider'));
           setStep("error");
           return;
         }
@@ -151,7 +156,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         if (failures >= 3) {
           if (pollRef.current) clearInterval(pollRef.current);
           stopGuidance();
-          setError("Connection verification is unavailable after repeated attempts. Please retry.");
+          setError(tr('setup.errRepeated'));
           setStep("error");
         }
       }
@@ -163,10 +168,7 @@ export default function Setup({ onComplete }: SetupProps = {}) {
   // opted into AI setup guidance by reaching this step and confirming, and it
   // auto-stops (inactivity timeout in Rust + explicit stop below).
   async function startGuidancePolling() {
-    const consented = window.confirm(
-      "Allow SecretaryAI to view this screen to guide you through QuickBooks setup?\n\n" +
-        "Capture runs only during setup and stops automatically.",
-    );
+    const consented = window.confirm(tr('setup.consent'));
     if (!consented) return;
 
     const activated = await invoke<boolean>("activate_computer_use").catch(() => false);
@@ -194,14 +196,14 @@ export default function Setup({ onComplete }: SetupProps = {}) {
   return (
     <div style={styles.container}>
       <div style={styles.card}>
-        <div style={styles.logo}>SecretaryAI</div>
-        <h1 style={styles.title}>Connect QuickBooks Desktop</h1>
+        <div style={styles.logo}>Lion BI</div>
+        <h1 style={styles.title}>{t('setup.title')}</h1>
 
         {step === "checking" && (
           <WizardStep
             icon="🔍"
-            heading="Checking your computer..."
-            body="Looking for QuickBooks Desktop installation."
+            heading={t('setup.checking')}
+            body={t('setup.checkingBody')}
             showSpinner
           />
         )}
@@ -209,14 +211,14 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "not_found" && (
           <WizardStep
             icon="⚠️"
-            heading="QuickBooks Desktop not found"
-            body="SecretaryAI requires QuickBooks Desktop to be installed on this computer. Please install QuickBooks and re-launch the setup."
+            heading={t('setup.notFound')}
+            body={t('setup.notFoundBody')}
           >
             <button style={styles.btnSecondary} onClick={() => open("https://quickbooks.intuit.com/desktop/")}>
-              Download QuickBooks
+              {t('setup.download')}
             </button>
             <button style={styles.btnPrimary} onClick={detectQB}>
-              Try Again
+              {t('setup.tryAgain')}
             </button>
           </WizardStep>
         )}
@@ -224,33 +226,36 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "connect" && (
           <WizardStep
             icon="🔗"
-            heading="Authorize a QuickBooks connection"
-            body="Starting setup creates or reuses a Conductor connection identity for your company and requests an authorization session. Nothing will be created until you choose to start."
+            heading={t('setup.connect')}
+            body={t('setup.connectBody')}
           >
             <button style={styles.btnPrimary} onClick={startSetup}>
-              Start authorization
+              {t('setup.start')}
             </button>
+            {/* One-click path: opens the same authorization page, also starts
+                the bundled QuickBooks helper, and waits for the connection. */}
+            <QbDesktopHelper onConnected={() => setStep("done")} />
           </WizardStep>
         )}
 
         {step === "starting" && (
-          <WizardStep icon="⏳" heading="Preparing authorization…" body="Waiting for the provider to create the setup session." showSpinner />
+          <WizardStep icon="⏳" heading={t('setup.preparing')} body={t('setup.preparingBody')} showSpinner />
         )}
 
         {step === "open" && (
           <WizardStep
             icon="🔗"
-            heading="Ready to authorize"
-            body="A secure setup page will open in your system browser. Follow the provider's instructions to authorize access in QuickBooks."
+            heading={t('setup.ready')}
+            body={t('setup.readyBody')}
           >
             <div style={styles.steps}>
-              <StepBadge n={1} text="A browser window will open" />
-              <StepBadge n={2} text="Download the .QWC file when prompted" />
-              <StepBadge n={3} text="Open the file — QuickBooks will ask for permission" />
-              <StepBadge n={4} text='Click "Yes, always allow access"' />
+              <StepBadge n={1} text={t('setup.step1')} />
+              <StepBadge n={2} text={t('setup.step2')} />
+              <StepBadge n={3} text={t('setup.step3')} />
+              <StepBadge n={4} text={t('setup.step4')} />
             </div>
             <button style={styles.btnPrimary} onClick={openAuthFlow}>
-              Open Setup →
+              {t('setup.open')}
             </button>
           </WizardStep>
         )}
@@ -258,21 +263,21 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "authorize" && (
           <WizardStep
             icon="⏳"
-            heading="Waiting for QuickBooks..."
-            body={statusMessage || "Complete the steps in the browser window, then authorize access in QuickBooks when prompted."}
+            heading={t('setup.waiting')}
+            body={statusMessage || t('setup.waitingBody')}
             showSpinner
           >
             {guidance && (
               <div style={styles.guidanceBox}>
-                <div style={styles.guidanceLabel}>AI Assistant</div>
+                <div style={styles.guidanceLabel}>{t('setup.assistant')}</div>
                 <div style={styles.guidanceText}>{guidance.instruction}</div>
                 {guidance.detected_state && (
-                  <div style={styles.guidanceState}>I can see: {guidance.detected_state}</div>
+                  <div style={styles.guidanceState}>{t('setup.iCanSee', { state: guidance.detected_state })}</div>
                 )}
               </div>
             )}
             <button style={styles.btnSecondary} onClick={openAuthFlow}>
-              Re-open setup page
+              {t('setup.reopen')}
             </button>
           </WizardStep>
         )}
@@ -280,11 +285,11 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "done" && (
           <WizardStep
             icon="✅"
-            heading="Provider connection active"
-            body="Conductor reports an active QuickBooks Desktop connection. A completed first data sync, record freshness, and financial correctness have not yet been verified."
+            heading={t('setup.done')}
+            body={t('setup.doneBody')}
           >
             <button style={styles.btnPrimary} onClick={() => onComplete ? onComplete() : window.location.replace("/")}>
-              Continue to Dashboard →
+              {t('setup.continue')}
             </button>
           </WizardStep>
         )}
@@ -292,14 +297,27 @@ export default function Setup({ onComplete }: SetupProps = {}) {
         {step === "error" && (
           <WizardStep
             icon="❌"
-            heading="Something went wrong"
-            body={error || "An unexpected error occurred. Please try again."}
+            heading={t('setup.error')}
+            body={error || t('setup.errorBody')}
           >
             <button style={styles.btnPrimary} onClick={detectQB}>
-              Try Again
+              {t('setup.tryAgain')}
             </button>
           </WizardStep>
         )}
+
+        {step !== "done" && (onSkip || onSignOut) && (
+          <div style={{ display: "flex", gap: "10px", marginTop: "24px" }}>
+            {onSkip && <button style={styles.btnSecondary} onClick={onSkip}>{t('setup.skip')}</button>}
+            {onSignOut && (
+              <button style={styles.btnSecondary}
+                onClick={() => { setSignOutFailed(false); onSignOut().catch(() => setSignOutFailed(true)); }}>
+                {t('dash.signOut')}
+              </button>
+            )}
+          </div>
+        )}
+        {signOutFailed && <p role="alert" style={styles.stepBody}>{t('dash.signOutFailed')}</p>}
       </div>
     </div>
   );
@@ -345,7 +363,7 @@ function StepBadge({ n, text }: { n: number; text: string }) {
 const styles: Record<string, React.CSSProperties> = {
   container: {
     minHeight: "100vh",
-    background: "linear-gradient(135deg, #0f172a 0%, #1e293b 100%)",
+    background: "#f7f8fa",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -358,20 +376,20 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "48px 40px",
     maxWidth: "480px",
     width: "100%",
-    boxShadow: "0 25px 50px rgba(0,0,0,0.4)",
+    border: "1px solid #e4e7ec",
   },
   logo: {
     fontSize: "13px",
     fontWeight: 700,
     letterSpacing: "0.12em",
     textTransform: "uppercase" as const,
-    color: "#6366f1",
+    color: "#2457e6",
     marginBottom: "8px",
   },
   title: {
     fontSize: "22px",
     fontWeight: 700,
-    color: "#0f172a",
+    color: "#101828",
     margin: "0 0 32px",
   },
   stepContainer: {
@@ -385,12 +403,12 @@ const styles: Record<string, React.CSSProperties> = {
   stepHeading: {
     fontSize: "18px",
     fontWeight: 600,
-    color: "#0f172a",
+    color: "#101828",
     margin: 0,
   },
   stepBody: {
     fontSize: "14px",
-    color: "#64748b",
+    color: "#475467",
     lineHeight: 1.6,
     margin: "0 0 8px",
     maxWidth: "360px",
@@ -398,8 +416,8 @@ const styles: Record<string, React.CSSProperties> = {
   spinner: {
     width: "28px",
     height: "28px",
-    border: "3px solid #e2e8f0",
-    borderTop: "3px solid #6366f1",
+    border: "3px solid #e4e7ec",
+    borderTop: "3px solid #2457e6",
     borderRadius: "50%",
     animation: "spin 1s linear infinite",
     margin: "8px auto",
@@ -412,7 +430,7 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: "8px",
   },
   btnPrimary: {
-    background: "#6366f1",
+    background: "#2457e6",
     color: "#fff",
     border: "none",
     borderRadius: "8px",
@@ -424,8 +442,8 @@ const styles: Record<string, React.CSSProperties> = {
   },
   btnSecondary: {
     background: "transparent",
-    color: "#6366f1",
-    border: "1.5px solid #6366f1",
+    color: "#2457e6",
+    border: "1.5px solid #2457e6",
     borderRadius: "8px",
     padding: "11px 24px",
     fontSize: "14px",
@@ -439,7 +457,7 @@ const styles: Record<string, React.CSSProperties> = {
     gap: "8px",
     width: "100%",
     textAlign: "left" as const,
-    background: "#f8fafc",
+    background: "#f7f8fa",
     borderRadius: "10px",
     padding: "16px",
     marginTop: "4px",
@@ -450,7 +468,7 @@ const styles: Record<string, React.CSSProperties> = {
     gap: "10px",
   },
   stepNum: {
-    background: "#6366f1",
+    background: "#2457e6",
     color: "#fff",
     borderRadius: "50%",
     width: "22px",
@@ -464,12 +482,12 @@ const styles: Record<string, React.CSSProperties> = {
   },
   stepText: {
     fontSize: "13px",
-    color: "#374151",
+    color: "#101828",
     lineHeight: 1.4,
   },
   guidanceBox: {
-    background: "#eff6ff",
-    border: "1.5px solid #bfdbfe",
+    background: "#e8eefd",
+    border: "1.5px solid #c7d5fb",
     borderRadius: "10px",
     padding: "14px 16px",
     textAlign: "left" as const,
@@ -481,18 +499,18 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: 700,
     letterSpacing: "0.08em",
     textTransform: "uppercase" as const,
-    color: "#3b82f6",
+    color: "#1a43b8",
     marginBottom: "6px",
   },
   guidanceText: {
     fontSize: "14px",
-    color: "#1e40af",
+    color: "#1a43b8",
     lineHeight: 1.5,
     fontWeight: 500,
   },
   guidanceState: {
     fontSize: "12px",
-    color: "#64748b",
+    color: "#475467",
     marginTop: "6px",
     fontStyle: "italic",
   },

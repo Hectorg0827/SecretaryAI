@@ -87,7 +87,7 @@ export function CreatePurchaseOrderForm({ onCreated, onCancel }: {
     onSubmit={(event) => { event.preventDefault(); review(); }}>
     <h3 className="font-semibold text-slate-900">New draft purchase order</h3>
     <p className="text-sm text-slate-600">
-      Saves a draft in SecretaryAI only. Nothing is sent to the supplier or QuickBooks.
+      Saves a draft in Lion BI only. Nothing is sent to the supplier or QuickBooks.
     </p>
     {warehouseError ? <ErrorNote error={warehouseError} fallback="Unable to load warehouses." /> :
       warehouses === null ? <p role="status" className="text-sm">Loading warehouses…</p> :
@@ -143,7 +143,7 @@ export function CreatePurchaseOrderForm({ onCreated, onCancel }: {
         {' '}{pending.lines.length} product line{pending.lines.length === 1 ? '' : 's'}, {totalCases} cases in total.
       </p>
       <p>
-        This only saves a draft in SecretaryAI. It is not sent to the supplier, does not change stock and is not
+        This only saves a draft in Lion BI. It is not sent to the supplier, does not change stock and is not
         written to QuickBooks. A different owner or manager must approve the draft before deliveries can be recorded.
         Product lines cannot be edited after saving.
       </p>

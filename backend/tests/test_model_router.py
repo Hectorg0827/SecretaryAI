@@ -181,7 +181,7 @@ class TestMorningBriefingModel:
         mock_client = AsyncMock()
         mock_client.messages.create.return_value = mock_response
 
-        with patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic",
+        with patch("anthropic.AsyncAnthropic",
                    return_value=mock_client):
             from app.scheduler.morning_briefing import generate_morning_briefing
             await generate_morning_briefing(
@@ -209,7 +209,7 @@ class TestWeeklyReportModel:
         mock_client = AsyncMock()
         mock_client.messages.create.return_value = mock_response
 
-        with patch("app.scheduler.weekly_report.anthropic.AsyncAnthropic",
+        with patch("anthropic.AsyncAnthropic",
                    return_value=mock_client):
             from app.scheduler.weekly_report import generate_weekly_report
             await generate_weekly_report(

@@ -131,7 +131,7 @@ class TestMorningBriefing:
         mock_client = AsyncMock()
         mock_client.messages.create.return_value = mock_response
 
-        with patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic", return_value=mock_client):
+        with patch("anthropic.AsyncAnthropic", return_value=mock_client):
             result = await generate_morning_briefing(
                 company_id="co-1",
                 company_name="Test Co",
@@ -153,7 +153,7 @@ class TestMorningBriefing:
         mock_client = AsyncMock()
         mock_client.messages.create.return_value = mock_response
 
-        with patch("app.scheduler.morning_briefing.anthropic.AsyncAnthropic", return_value=mock_client):
+        with patch("anthropic.AsyncAnthropic", return_value=mock_client):
             await generate_morning_briefing(
                 company_id="co-1",
                 company_name="Acme Corp",

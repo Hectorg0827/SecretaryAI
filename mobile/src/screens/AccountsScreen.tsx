@@ -14,7 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { getAccounts, Account } from '../api/accounts';
 import { AccountsStackParamList } from '../navigation/types';
-import { COLORS, RADIUS, SHADOW } from '../theme';
+import { COLORS, RADIUS, SHADOW, localDay } from '../theme';
 
 type Props = NativeStackScreenProps<AccountsStackParamList, 'AccountsList'>;
 
@@ -41,7 +41,7 @@ function AccountCard({ account, onPress }: { account: Account; onPress: () => vo
       <View style={styles.statsRow}>
         <View style={styles.stat}>
           <Text style={styles.statLabel}>Balance</Text>
-          <Text style={styles.statValue}>${account.current_balance.toLocaleString()}</Text>
+          <Text style={styles.statValue}>{account.current_balance == null ? '—' : `$${account.current_balance.toLocaleString()}`}</Text>
         </View>
         <View style={styles.stat}>
           <Text style={styles.statLabel}>Avg Order</Text>
@@ -51,7 +51,7 @@ function AccountCard({ account, onPress }: { account: Account; onPress: () => vo
           <Text style={styles.statLabel}>Last Order</Text>
           <Text style={styles.statValue}>
             {account.last_order_date
-              ? new Date(account.last_order_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+              ? localDay(account.last_order_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
               : '—'}
           </Text>
         </View>

@@ -119,7 +119,7 @@ function headlineDetail(data: SyncHealthResponse): string {
   const mismatchTotal = data.checks.reduce((sum, check) => sum + check.mismatch_count, 0);
   switch (data.state) {
     case 'never_run':
-      return 'SecretaryAI compares QuickBooks with your other connected systems on a schedule. '
+      return 'Lion BI compares QuickBooks with your other connected systems on a schedule. '
         + 'No check has been recorded for your company yet, so we cannot tell whether your systems agree.';
     case 'in_sync':
       return 'The most recent check compared your systems and found no differences.';

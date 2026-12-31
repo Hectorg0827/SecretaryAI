@@ -27,6 +27,27 @@ log = logging.getLogger(__name__)
 _GRACE_PERIOD_DAYS = 7
 
 
+def companies_with_access(db, companies: list[dict]) -> list[dict]:
+    """Leave out companies whose subscription ended, by the same rule as the app.
+
+    Background work (briefings, reports, scans) costs money for each company.
+    When a subscription cannot be read, the company keeps its service.
+    """
+    if not get_settings().billing_enabled:
+        return companies
+    check, allowed = require_active_subscription(), []
+    for company in companies:
+        try:
+            check(user={"company_id": company["id"]}, db=db)
+        except HTTPException as exc:
+            if exc.status_code == 402:
+                continue
+        except Exception:
+            log.warning("Subscription could not be read for a scheduled task; keeping the company")
+        allowed.append(company)
+    return allowed
+
+
 def require_active_subscription():
     """
     FastAPI dependency factory.

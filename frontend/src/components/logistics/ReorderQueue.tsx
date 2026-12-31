@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, ClipboardList, Package, XCircle } from 'lucide-react';
 import { api, InventoryAlert } from '../../lib/api';
+import { tl, useT } from '../../lib/i18n';
 import { BUTTON_SECONDARY, ErrorNote } from './logisticsShared';
 
 const STATUS: Record<InventoryAlert['stock_status'], {
@@ -26,14 +27,16 @@ function runway(weeks: number | null): string {
 }
 
 const SOURCE_NOTE =
-  'Based on QuickBooks stock levels and recorded sales rates. Products without a recorded sales rate only appear here once they run out.';
+  'Products at or below the reorder point set in QuickBooks, running low at their recorded sales rate, or out of stock.';
 
 /**
  * Products that need reordering, from GET /api/inventory/alerts. A failed read
  * is shown as an error, never as an empty queue.
  */
 export function ReorderQueue({ onCountChange }: { onCountChange?: (count: number | null) => void }) {
+  useT();
   const [alerts, setAlerts] = useState<InventoryAlert[]>([]);
+  const [unassessed, setUnassessed] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [revision, setRevision] = useState(0);
@@ -42,9 +45,11 @@ export function ReorderQueue({ onCountChange }: { onCountChange?: (count: number
     let current = true;
     setLoading(true);
     setError(null);
-    api.get<{ alerts: InventoryAlert[]; count: number }>('/api/inventory/alerts').then((data) => {
+    api.get<{ alerts: InventoryAlert[]; count: number; unassessed_count?: number }>('/api/inventory/alerts').then((data) => {
       if (!Array.isArray(data?.alerts)) throw new Error('The reorder list is unavailable.');
-      if (current) setAlerts(sortReorderAlerts(data.alerts));
+      if (!current) return;
+      setAlerts(sortReorderAlerts(data.alerts));
+      setUnassessed(typeof data.unassessed_count === 'number' ? data.unassessed_count : null);
     }).catch((reason: unknown) => {
       if (!current) return;
       setAlerts([]);
@@ -84,14 +89,16 @@ export function ReorderQueue({ onCountChange }: { onCountChange?: (count: number
           <div className="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center">
             <ClipboardList className="w-6 h-6 text-slate-400" />
           </div>
-          <p className="text-sm font-medium text-slate-700">No products are low or out of stock right now.</p>
+          <p className="text-sm font-medium text-slate-700">{unassessed === 0
+            ? 'No products are low or out of stock right now.'
+            : 'No product is at its reorder point or out of stock, but not every product could be checked.'}</p>
         </div>
       ) : (
         <div className="overflow-x-auto border border-slate-200 rounded-xl">
           <table className="w-full">
             <thead className="bg-white border-b border-slate-100">
               <tr>
-                {['Product', 'Status', 'Qty on Hand', 'Est. Runway', 'Needs a PO'].map((h) => (
+                {['Product', 'Status', 'Qty on Hand', 'Reorder point', 'Est. Runway', 'Needs a PO'].map((h) => (
                   <th key={h} className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider whitespace-nowrap">
                     {h}
                   </th>
@@ -115,14 +122,22 @@ export function ReorderQueue({ onCountChange }: { onCountChange?: (count: number
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-sm text-slate-700">{Number(alert.total_qty).toLocaleString()} units</td>
+                    <td className="px-5 py-3.5 text-sm text-slate-700">{alert.reorder_point ? Number(alert.reorder_point).toLocaleString() : '—'}</td>
                     <td className="px-5 py-3.5 text-sm text-slate-700">{runway(alert.weeks_remaining)}</td>
-                    <td className="px-5 py-3.5 text-sm text-slate-700">{alert.needs_po ? 'Yes' : 'Not yet'}</td>
+                    <td className="px-5 py-3.5 text-sm text-slate-700">{alert.needs_po ? 'Yes'
+                      : alert.reorder_point && Number(alert.total_qty) <= alert.reorder_point ? 'Time to order' : 'Not yet'}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
+      )}
+      {!loading && !error && unassessed != null && unassessed > 0 && (
+        <p role="status" className="text-sm text-amber-700">
+          {tl(`${unassessed} other ${unassessed === 1 ? 'product has' : 'products have'} no sales rate yet, so we cannot tell how long that stock will last.`,
+            `${unassessed} ${unassessed === 1 ? 'producto más no tiene' : 'productos más no tienen'} ritmo de ventas todavía, así que no sabemos cuánto durarán esas existencias.`)}
+        </p>
       )}
     </section>
   );

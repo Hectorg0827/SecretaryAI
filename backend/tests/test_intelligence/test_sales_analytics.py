@@ -153,7 +153,6 @@ def test_equal_product_names_with_different_item_ids_stay_separate():
 
 @pytest.mark.parametrize("bad_item", [
     {"name": "Fixture", "quantity": 1},
-    {"name": "Fixture", "amount": 10},
     {"name": "Fixture", "quantity": float("nan"), "amount": 10},
     {"name": "Fixture", "quantity": 1, "amount": "Infinity"},
 ])

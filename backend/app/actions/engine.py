@@ -6,12 +6,16 @@ Autonomy levels are code-enforced, not prompt-enforced.
 V2 addition: Computer Use actions get their own autonomy tier.
 Reading/navigating is autonomous; submitting/modifying always requires approval.
 """
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
 from app.actions.audit import log_action
 from app.actions.schemas import ActionValidationError, validate_action_payload
+from app.utils.log_safety import sanitize_log_value
+
+log = logging.getLogger(__name__)
 
 
 class ActionProhibitedError(Exception):
@@ -43,8 +47,11 @@ class ActionEngine:
 
         # ── DRAFT AND WAIT — AI prepares, human must approve ──────────────────
         "draft_customer_email": "draft_and_wait",
+        "email_reply": "draft_and_wait",
+        "purchase_order": "draft_and_wait",
         "draft_purchase_order": "draft_and_wait",
         "draft_rep_assignment": "draft_and_wait",
+        "draft_collection_reminder": "draft_and_wait",
         "generate_external_report": "draft_and_wait",
         # Computer Use — any action that changes data or submits a form
         "cu_submit_form": "draft_and_wait",
@@ -79,6 +86,22 @@ class ActionEngine:
         user_id: str,
     ) -> dict[str, Any]:
         level = self.AUTONOMY_RULES.get(action_type, "prohibited")
+
+        # Kill switch: when the owner has paused automation, nothing Lola
+        # proposes is executed, notified or drafted. Fails closed.
+        from app.safety.kill_switch import AutomationPausedError, KillSwitch
+        state = KillSwitch(self._db).state(company_id)
+        if state.paused:
+            try:
+                await log_action(
+                    self._db, company_id=company_id, actor="system",
+                    action_type=action_type, autonomy_level=level,
+                    payload={"blocked_by": "kill_switch", "source": state.source},
+                    status="blocked", reason="Automation is paused",
+                )
+            except Exception:
+                log.warning("Could not audit kill-switch block for %s", action_type)
+            raise AutomationPausedError(company_id, action_type, state.source)
 
         await log_action(
             self._db,
@@ -184,14 +207,14 @@ class ActionEngine:
             try:
                 self._db.table("accounts").upsert({
                     "company_id": company_id,
-                    "qb_id": account_id,
+                    "qb_customer_id": account_id,
                     "name": account_name,
                     "health_status": result.status,
                     "health_score": result.score,
                     "last_health_check": datetime.now(timezone.utc).isoformat(),
-                }, on_conflict="company_id,qb_id").execute()
-            except Exception:
-                pass
+                }, on_conflict="company_id,qb_customer_id").execute()
+            except Exception as exc:
+                log.warning("accounts health upsert failed for %s: %s", sanitize_log_value(company_id), type(exc).__name__)
             return {"status": "ok", "health_status": result.status, "health_score": result.score}
 
         elif action_type == "update_inventory_count":
@@ -199,11 +222,11 @@ class ActionEngine:
             new_qty = payload.get("quantity", 0)
             try:
                 self._db.table("inventory").update({
-                    "warehouse_qty": int(new_qty),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }).eq("company_id", company_id).eq("qb_id", item_id).execute()
-            except Exception:
-                pass
+                    "warehouse_1_qty": int(new_qty),
+                    "last_updated": datetime.now(timezone.utc).isoformat(),
+                }).eq("company_id", company_id).eq("qb_item_id", item_id).execute()
+            except Exception as exc:
+                log.warning("inventory count update failed for %s: %s", sanitize_log_value(company_id), type(exc).__name__)
             return {"status": "ok", "item_id": item_id, "new_qty": new_qty}
 
         handlers = {

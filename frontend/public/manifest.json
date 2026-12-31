@@ -4,12 +4,12 @@
   "description": "Lion Business Intelligence, with Lola as your AI assistant",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b1020",
-  "theme_color": "#0b1020",
+  "background_color": "#f7f8fa",
+  "theme_color": "#f7f8fa",
   "orientation": "any",
   "icons": [
     {
-      "src": "/brand/lion-bi-emblem-approved.webp",
+      "src": "/brand/lion-bi-official-icon.webp",
       "sizes": "220x220",
       "type": "image/webp",
       "purpose": "any"

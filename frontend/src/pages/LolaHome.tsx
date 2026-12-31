@@ -1,76 +1,88 @@
-import { useEffect, useRef, useState } from 'react';
+import { LolaAssignments } from '../components/lola/LolaAssignments';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Link } from 'react-router-dom';
 import { ChatInterface } from '../components/chat/ChatInterface';
+import { OnboardingChecklist } from '../components/onboarding/OnboardingChecklist';
+import { RoleHomePanel } from '../components/workspace/RoleHomePanel';
 import { LolaOrb } from '../components/lola/LolaOrb';
 import { LolaGlyph } from '../components/lola/LolaGlyph';
 import { LionUIIcon } from '../components/lola/LionUIIcon';
+import { LolaFindings } from '../components/lola/LolaFindings';
+import { WhatLolaChecked } from '../components/lola/WhatLolaChecked';
 import { BRAND_LABELS } from '../lib/brand';
 import { useAuth } from '../hooks/useAuth';
+import { useDictation } from '../hooks/useDictation';
 import { useLolaVoiceStore } from '../stores/lolaVoiceStore';
 import { api, type DashboardSummary } from '../lib/api';
+import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
-import { useServerModules } from '../lib/modules';
+import { currentLang, tl, translate, useT, localeFor, type Lang } from '../lib/i18n';
+import { homeKind, useFigures } from './home/figures';
+import { TodayBody, TodayHeadline, type MailCount } from './home/RoleToday';
 import './lola-home.css';
 
-type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
-type BrowserSpeechRecognizer = {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((event: SpeechResult) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-};
-type SpeechBrowser = Window & {
-  SpeechRecognition?: new () => BrowserSpeechRecognizer;
-  webkitSpeechRecognition?: new () => BrowserSpeechRecognizer;
-};
+/** Wait between checks, and how many: about 90 seconds in all. */
+const REFRESH_WAIT_MS = 3000;
+const REFRESH_ATTEMPTS = 30;
 
-function greeting(): string {
+function greeting(lang: Lang = currentLang()): string {
   const hour = new Date().getHours();
-  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return translate(lang, hour < 12 ? 'home.goodMorning' : hour < 17 ? 'home.goodAfternoon' : 'home.goodEvening');
 }
 
-function welcomeText(quality: 'ready' | 'missing' | 'unknown'): string {
-  const intro = quality === 'ready'
-    ? "I'm Lola. Your business snapshot is ready to review."
+function welcomeText(quality: 'ready' | 'missing' | 'unknown', lang: Lang = currentLang()): string {
+  const intro = translate(lang, quality === 'ready'
+    ? 'home.introReady'
     : quality === 'missing'
-      ? "I'm Lola. I couldn't verify your business snapshot just now."
-      : "I'm Lola. Your workspace is ready.";
-  return `${greeting()}. ${intro}`;
+      ? 'home.introMissing'
+      : 'home.introUnknown');
+  return `${greeting(lang)}. ${intro}`;
 }
 
-const workspaces = [
-  { label: 'Finance', to: '/finance', roles: ['owner', 'manager', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks'] },
-  { label: 'Sales & accounts', to: '/accounts', roles: ['owner', 'manager', 'back_office'] },
-  { label: 'Inventory', to: '/inventory', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
-  { label: 'Logistics', to: '/logistics', roles: ['owner', 'manager', 'back_office'], module: 'logistics' },
-  { label: 'Compliance', to: '/compliance', roles: ['owner', 'manager'], module: 'compliance' },
-  { label: 'Insights', to: '/insights', roles: ['owner', 'manager', 'sales_rep', 'back_office'] },
-] as const;
+/** Emails that need an answer, checked every five minutes. Undefined: still reading. Null: could not be read. */
+function useMailCount(on: boolean): MailCount | null | undefined {
+  const [brief, setBrief] = useState<MailCount | null>();
+  useEffect(() => {
+    if (!on) return undefined;
+    let active = true;
+    async function check() {
+      try {
+        const result = await api.get<MailCount>('/api/communications/center/summary');
+        if (active) setBrief(result && Number.isInteger(result.open) ? result : null);
+      } catch {
+        if (active) setBrief(null);
+      }
+    }
+    void check();
+    const timer = window.setInterval(() => void check(), 300000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [on]);
+  return brief;
+}
 
 export function LolaHome() {
   const { role, hasPermission, canAccessChat, canApprove } = useAuth();
-  const { modules } = useServerModules();
+  const { t, lang } = useT();
   const canReadSnapshot = hasPermission('view_dashboard');
   const canSeeInventory = hasPermission('view_inventory') || hasPermission('view_all');
   const canSeeAccounts = hasPermission('view_customers') || hasPermission('view_all');
   const [name, setName] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
   const [preferenceKey, setPreferenceKey] = useState<string | null>(null);
   const [voiceGreeting, setVoiceGreeting] = useState(false);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const [snapshotLoading, setSnapshotLoading] = useState(canReadSnapshot);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const kind = homeKind(role);
+  const { figures, reload } = useFigures(role);
+  const mail = useMailCount(kind === 'owner');
   const [prompt, setPrompt] = useState('');
   const [conversationActive, setConversationActive] = useState(false);
   const [historyRequested, setHistoryRequested] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [micError, setMicError] = useState('');
   const greetingAttempted = useRef(false);
-  const recognitionRef = useRef<BrowserSpeechRecognizer | null>(null);
   const chatBusy = useChatStore((state) => state.isStreaming);
   const sendMessage = useChatStore((state) => state.sendMessage);
   const beginContext = useChatStore((state) => state.beginContext);
@@ -88,6 +100,7 @@ export function LolaHome() {
         if (cancelled) return;
         setName(user.full_name?.trim() || user.name?.trim() || null);
         if (user.id) {
+          setUserId(user.id);
           const key = `lionbi:lola:voice-greeting:${user.id}`;
           setPreferenceKey(key);
           setVoiceGreeting(localStorage.getItem(key) === 'on');
@@ -95,6 +108,39 @@ export function LolaHome() {
       }).catch(() => { /* A failed profile read is not consent to auto-play audio. */ });
     return () => { cancelled = true; };
   }, []);
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  // The refresh runs in the background, so wait for a summary with a new time.
+  const refreshNow = async () => {
+    if (refreshing) return;
+    const before = summary?.generated_at ?? null;
+    setRefreshing(true);
+    setRefreshNote(null);
+    try {
+      await api.dashboard.refresh();
+      for (let attempt = 0; attempt < REFRESH_ATTEMPTS && mounted.current; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, REFRESH_WAIT_MS));
+        const next = await api.dashboard.summary().then(verifiedDashboardSummary).catch(() => null);
+        if (!mounted.current) return;
+        if (next?.generated_at && next.generated_at !== before) {
+          setSummary(next);
+          setRefreshNote(tl('Updated just now.', 'Actualizado ahora mismo.'));
+          return;
+        }
+      }
+      if (mounted.current) setRefreshNote(tl('Still updating. The new numbers will show here in a few minutes.',
+        'Todavía se está actualizando. Los números nuevos aparecerán aquí en unos minutos.'));
+    } catch {
+      if (mounted.current) setRefreshNote(tl('The numbers could not be updated. Please try again in a few minutes.',
+        'No se pudieron actualizar los números. Intente de nuevo en unos minutos.'));
+    } finally {
+      if (mounted.current) setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     if (!canReadSnapshot) {
@@ -104,8 +150,10 @@ export function LolaHome() {
     let cancelled = false;
     api.dashboard.summary().then((value) => {
       if (!cancelled) setSummary(verifiedDashboardSummary(value));
-    }).catch(() => {
-      if (!cancelled) setSummary(null);
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      setSummary(null);
+      setNeedsQuickBooks(isQuickBooksNotConnected(error));
     }).finally(() => {
       if (!cancelled) setSnapshotLoading(false);
     });
@@ -117,13 +165,13 @@ export function LolaHome() {
   useEffect(() => {
     if (!preferenceKey || snapshotLoading || !voiceGreeting || greetingAttempted.current) return;
     greetingAttempted.current = true;
-    speak(welcomeText(summary ? 'ready' : canReadSnapshot ? 'missing' : 'unknown'));
-  }, [preferenceKey, snapshotLoading, voiceGreeting, summary, canReadSnapshot, speak]);
+    speak(welcomeText(summary ? 'ready' : canReadSnapshot ? 'missing' : 'unknown', lang), { lang });
+  }, [lang, preferenceKey, snapshotLoading, voiceGreeting, summary, canReadSnapshot, speak]);
 
-  useEffect(() => () => {
-    try { recognitionRef.current?.stop(); } catch { /* recognition may already be stopped */ }
-    stopSpeaking();
-  }, [stopSpeaking]);
+  useEffect(() => () => stopSpeaking(), [stopSpeaking]);
+
+  const addDictation = useCallback((text: string) => setPrompt((previous) => previous ? `${previous} ${text}` : text), []);
+  const { listening, micError, toggle: toggleMicrophone } = useDictation(addDictation, stopSpeaking);
 
 
   const toggleGreeting = () => {
@@ -147,92 +195,53 @@ export function LolaHome() {
     void sendMessage(cleaned);
   };
 
-  const toggleMicrophone = () => {
-    setMicError('');
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
-    }
-    const browser = window as SpeechBrowser;
-    const Recognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-    if (!Recognition) {
-      setMicError('Voice dictation is unavailable in this browser. You can type to Lola instead.');
-      return;
-    }
-    stopSpeaking();
-    const recognition = new Recognition();
-    recognitionRef.current = recognition;
-    recognition.lang = 'en-US';
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript;
-      if (transcript) setPrompt((previous) => previous ? `${previous} ${transcript}` : transcript);
-    };
-    recognition.onerror = () => {
-      setListening(false);
-      setMicError('Microphone access was unavailable. Check browser permissions or type your request.');
-    };
-    recognition.onend = () => setListening(false);
-    try {
-      recognition.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-      setMicError('Voice dictation could not start. Please type your request.');
-    }
-  };
-
-  const freshness = summary?.generated_at ? new Date(summary.generated_at).toLocaleString() : null;
+  const freshness = summary?.generated_at ? new Date(summary.generated_at).toLocaleString(localeFor(lang)) : null;
   const stale = summary?.snapshot_stale !== false;
-  const availableWorkspaces = workspaces.filter((item) =>
-    (item.roles as readonly string[]).includes(role)
-    && (!('module' in item) || modules[item.module]));
   const firstName = name?.split(/\s+/)[0];
 
   const tiles: Array<{ label: string; value: string; detail: string; link: string }> = [];
   if (canApprove && canReadSnapshot) tiles.push({
-    label: 'Pending approvals',
+    label: t('home.tile.approvals'),
     value: summary?.pending_actions == null ? '—' : String(summary.pending_actions),
-    detail: summary?.pending_actions == null ? 'Not verified' : 'From the latest snapshot',
+    detail: summary?.pending_actions == null ? t('home.notVerified') : t('home.fromSnapshot'),
     link: '/inbox',
   });
   if (canSeeInventory && canReadSnapshot) tiles.push({
-    label: 'Inventory alerts',
-    value: summary ? String(summary.inventory_alerts.length) : '—',
-    detail: summary ? 'From the latest snapshot' : 'Not verified',
+    label: t('home.tile.inventory'),
+    // Zero alerts means nothing when the products were never checked.
+    value: summary && (summary.inventory_alerts.length > 0 || summary.inventory_unassessed === 0)
+      ? String(summary.inventory_alerts.length) : '—',
+    detail: !summary ? t('home.notVerified')
+      : summary.inventory_unassessed ? tl(
+        `${summary.inventory_unassessed} not checked yet: no sales rate`,
+        `${summary.inventory_unassessed} sin revisar: falta el ritmo de ventas`)
+        : summary.inventory_unassessed === null ? t('home.notVerified') : t('home.fromSnapshot'),
     link: '/inventory',
   });
   if (canSeeAccounts && canReadSnapshot) tiles.push({
-    label: 'Accounts needing review',
+    label: t('home.tile.accounts'),
     value: summary?.accounts ? String(summary.accounts.at_risk + summary.accounts.dormant) : '—',
-    detail: summary?.accounts ? 'At-risk + dormant (partial)' : 'Not verified',
+    detail: summary?.accounts ? t('home.atRiskDormant') : t('home.notVerified'),
     link: '/accounts',
   });
 
-  return (
-    <div className="lola-home">
-      <header className="lola-home__header">
-        <div className="lola-home__brand" aria-label="Lola executive workspace">
-          <LolaGlyph size={28} className="lola-home__nameplate-glyph" />
-          <span className="lola-home__nameplate">
-            <strong>LOLA</strong>
-            <small>YOUR INTELLIGENCE PARTNER</small>
-          </span>
-        </div>
-        <div className="lola-home__header-actions">
-          <span className="lola-home__private"><LionUIIcon kind="compliance" size={14} /> Your access level: {role.replace(/_/g, ' ')}</span>
-          <button className="lola-home__voice-toggle" type="button" aria-label={`Automatic Lola voice greeting ${voiceGreeting ? 'on' : 'off'}`} aria-pressed={voiceGreeting} onClick={toggleGreeting}>
-            {voiceGreeting ? <LionUIIcon kind="voice" size={16} /> : <LionUIIcon kind="voice-off" size={16} />}
-            <span>{BRAND_LABELS.voiceGreeting}</span>
-            <span className={`lola-home__switch ${voiceGreeting ? 'lola-home__switch--on' : ''}`} aria-hidden="true"><i /></span>
-          </button>
-        </div>
-      </header>
+  const sourceLine = (
+    <div className="lola-home__source-line" role="status">
+      {snapshotLoading ? t('home.checkingSnapshot') : summary
+        ? `${t('home.snapshotLine', { time: freshness ?? t('home.timeUnavailable') })} ${stale ? t('home.staleNote') : t('home.currentNote')}`
+        : needsQuickBooks ? t('quickbooks.notConnectedTitle') : t('home.snapshotUnavailable')}
+      {!snapshotLoading && !needsQuickBooks && hasPermission('run_reports') && <>{' '}
+        <button type="button" className="lola-home__refresh" onClick={() => void refreshNow()} disabled={refreshing}>
+          {refreshing ? tl('Updating…', 'Actualizando…') : tl('Refresh now', 'Actualizar ahora')}
+        </button></>}
+      {refreshNote && <span> {refreshNote}</span>}
+    </div>
+  );
 
+  return (
+    <div className={`lola-home ${kind ? 'lola-home--today' : ''}`}>
       {conversationActive && canAccessChat ? (
-        <main className="lola-home__conversation" aria-label="Lola conversation workspace">
+        <main className="lola-home__conversation" aria-label={t('home.conversationRegion')}>
           <div className="lola-home__conversation-content">
             <ChatInterface context={{ workspace: 'home' }} initialHistoryOpen={historyRequested}
               onBack={() => { setHistoryRequested(false); setConversationActive(false); }} />
@@ -242,67 +251,72 @@ export function LolaHome() {
       <div className="lola-home__scroll">
         <div className="lola-home__inner">
           <section className="lola-home__hero" aria-labelledby="lola-hero-title">
-            <div className="lola-home__eyebrow"><span /> BUSINESS INTELLIGENCE, WITH LOLA</div>
-            <LolaOrb
-              state={listening ? 'listening' : voiceStatus === 'speaking' ? 'speaking' : chatBusy ? 'thinking' : undefined}
-              audioLevel={listening ? 0 : voiceLevel}
-              micEnabled={listening}
-              onActivate={canAccessChat ? () => { setHistoryRequested(false); setConversationActive(true); } : undefined}
-            />
-            <h1 id="lola-hero-title">{greeting()}{firstName ? `, ${firstName}` : ''}<span className="lola-home__period">.</span></h1>
-            <p className="lola-home__hero-lead">I'm Lola. What can I help you accomplish today?</p>
+            <div className="lola-home__top">
+              <div className="lola-home__greeting">
+                <LolaOrb
+                  state={listening ? 'listening' : voiceStatus === 'speaking' ? 'speaking' : chatBusy ? 'thinking' : undefined}
+                  audioLevel={listening ? 0 : voiceLevel}
+                  micEnabled={listening}
+                  onActivate={canAccessChat ? () => { setHistoryRequested(false); setConversationActive(true); } : undefined}
+                />
+                <div>
+                  <h1 id="lola-hero-title">{greeting(lang)}{firstName ? `, ${firstName}` : ''}</h1>
+                  <p className="lola-home__hero-lead">{t('home.lead')}</p>
+                </div>
+              </div>
+              <button className="lola-home__voice-toggle" type="button" aria-label={voiceGreeting ? t('home.voiceGreetingOn') : t('home.voiceGreetingOff')} aria-pressed={voiceGreeting} onClick={toggleGreeting}>
+                {voiceGreeting ? <LionUIIcon kind="voice" size={16} /> : <LionUIIcon kind="voice-off" size={16} />}
+                <span>{lang === 'en' ? BRAND_LABELS.voiceGreeting : t('home.voiceGreeting')}</span>
+                <span className={`lola-home__switch ${voiceGreeting ? 'lola-home__switch--on' : ''}`} aria-hidden="true"><i /></span>
+              </button>
+            </div>
+            {kind && <TodayHeadline kind={kind} role={role} figures={figures} reload={reload} />}
 
             {canAccessChat ? (
               <>
                 <form className="lola-home__composer" onSubmit={(event) => { event.preventDefault(); submit(prompt); }}>
                   <LolaGlyph size={20} className="lola-home__composer-spark" />
-                  <label className="sr-only" htmlFor="lola-question">Ask Lola</label>
+                  <label className="sr-only" htmlFor="lola-question">{t('home.askLola')}</label>
                   <input id="lola-question" value={prompt} onChange={(event) => setPrompt(event.target.value)}
-                    placeholder="Ask Lola anything about your business..."
+                    placeholder={t('home.askPlaceholder')}
                     autoComplete="off" disabled={chatBusy} maxLength={4000} />
-                  <button type="button" aria-label={listening ? 'Stop voice dictation' : 'Start voice dictation'} aria-pressed={listening}
+                  <button type="button" aria-label={listening ? t('home.stopDictation') : t('home.startDictation')} aria-pressed={listening}
                     className={`lola-home__mic ${listening ? 'lola-home__mic--active' : ''}`}
                     onClick={toggleMicrophone}>{listening ? <LionUIIcon kind="microphone-off" size={19} /> : <LionUIIcon kind="microphone" size={19} />}</button>
-                  <button type="submit" className="lola-home__send" aria-label="Send to Lola" disabled={!prompt.trim() || chatBusy}><LionUIIcon kind="arrow" size={19} /></button>
+                  <button type="submit" className="lola-home__send" aria-label={t('home.send')} disabled={!prompt.trim() || chatBusy}><LionUIIcon kind="arrow" size={19} /></button>
                 </form>
-                <div className="lola-home__history-link">
-                  <button type="button" onClick={() => { setHistoryRequested(true); setConversationActive(true); }}>
-                    <LionUIIcon kind="history" size={16} /> Past conversations
-                  </button>
-                  <span>Conversations save automatically after each completed response.</span>
-                </div>
                 {micError && <p className="lola-home__hint" role="status">{micError}</p>}
-                <div className="lola-home__suggestions" aria-label="Suggested questions">
-                  {['What needs my attention?', 'Review my business priorities', 'Show inventory risks'].map((question) => (
+                <div className="lola-home__suggestions" aria-label={t('home.suggestionsRegion')}>
+                  {[t('home.suggest1'), t('home.suggest2'), t('home.suggest3')].map((question) => (
                     <button key={question} type="button" onClick={() => submit(question)} disabled={chatBusy}>
-                      {question} <LionUIIcon kind="chevron" size={13} />
+                      {question}
                     </button>
                   ))}
+                  <button type="button" className="lola-home__past" title={t('home.autosave')}
+                    onClick={() => { setHistoryRequested(true); setConversationActive(true); }}>
+                    <LionUIIcon kind="history" size={15} /> {t('home.pastConversations')}
+                  </button>
                 </div>
               </>
-            ) : (
+            ) : !kind && (
               <div className="lola-home__restricted" role="status">
-                Lola's conversational tools are not yet enabled for this role. Your authorized workspaces are available below.
+                {t('home.restricted')}
               </div>
             )}
           </section>
 
-          <section className="lola-home__overview" aria-labelledby="lola-overview-title">
+          {kind && <TodayBody kind={kind} figures={figures} mail={mail} summary={kind === 'owner' ? summary : null}
+            summaryMissing={kind === 'owner' && !snapshotLoading && !summary
+              ? sourceLine : null} />}
+          {kind === 'owner' && canReadSnapshot && !snapshotLoading && summary && sourceLine}
+
+          {!kind && canReadSnapshot && <section className="lola-home__overview" aria-labelledby="lola-overview-title">
             <div className="lola-home__section-heading">
-              <div>
-                <p className="lola-home__section-kicker">AT A GLANCE</p>
-                <h2 id="lola-overview-title">Your business, in focus.</h2>
-              </div>
-              {canReadSnapshot && <Link to="/dashboard" className="lola-home__subtle-link">Open detailed dashboard <LionUIIcon kind="arrow" size={15} /></Link>}
+              <h2 id="lola-overview-title">{t('home.atAGlance')}</h2>
+              <Link to="/dashboard" className="lola-home__subtle-link">{t('home.openDashboard')} <LionUIIcon kind="arrow" size={15} /></Link>
             </div>
 
-            {canReadSnapshot && (
-              <div className="lola-home__source-line" role="status">
-                {snapshotLoading ? 'Checking authorized business snapshot…' : summary
-                  ? `Snapshot ${freshness ?? 'time unavailable'}. ${stale ? 'Freshness is not verified; figures may be historical.' : 'Backend reports snapshot current.'}`
-                  : 'Business snapshot unavailable. No missing number should be interpreted as zero.'}
-              </div>
-            )}
+            {sourceLine}
             {tiles.length > 0 && <div className="lola-home__stat-grid">
               {tiles.map((tile) => (
                 <Link to={tile.link} key={tile.label} className="lola-home__stat">
@@ -312,34 +326,23 @@ export function LolaHome() {
                 </Link>
               ))}
             </div>}
+          </section>}
 
-            <div className="lola-home__action-panel">
-              <div className="lola-home__action-icon"><LionUIIcon kind="notification" size={20} /></div>
-              <div className="lola-home__action-copy">
-                <h3>Executive briefing</h3>
-                <p>{canReadSnapshot
-                  ? summary ? 'Review source-backed alerts, priorities and approvals. Lola can explain the details.'
-                    : 'The briefing is available when its underlying source can be verified.'
-                  : 'Open an authorized workspace to review business activity.'}</p>
-              </div>
-              {canReadSnapshot && <Link to="/dashboard" className="lola-home__action-link">View briefing <LionUIIcon kind="arrow" size={16} /></Link>}
-            </div>
-          </section>
+          {(role === 'owner' || role === 'manager') && <LolaAssignments key={userId} />}
+          {role === 'owner' && <OnboardingChecklist userId={userId} />}
 
-          <section className="lola-home__workspaces" aria-labelledby="lola-workspaces-title">
-            <div className="lola-home__section-heading">
-              <div>
-                <p className="lola-home__section-kicker">YOUR WORKSPACE</p>
-                <h2 id="lola-workspaces-title">Explore when you need the details.</h2>
-              </div>
-            </div>
-            <div className="lola-home__workspaces-grid">
-              {availableWorkspaces.map((item) => (
-                <Link key={item.to} to={item.to}>{item.label}<LionUIIcon kind="arrow" size={15} /></Link>
-              ))}
-            </div>
-          </section>
-          <footer className="lola-home__footer">LION BI <span>·</span> Intelligence with oversight. All business actions remain subject to your permissions and approval policies.</footer>
+          {kind === 'owner' && <div className="mb-4"><LolaFindings /></div>}
+          {kind && hasPermission('use_team_workspace') ? (
+            // Opened by the person, so what is inside is only read when it is wanted.
+            <details className="today__more" onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
+              <summary>{tl('Show more', 'Ver más')}</summary>
+              {moreOpen && <>
+                {canReadSnapshot && <Link to="/dashboard" className="lola-home__subtle-link">{t('home.openDashboard')} <LionUIIcon kind="arrow" size={15} /></Link>}
+                {kind === 'owner' && <div className="my-4"><WhatLolaChecked /></div>}
+                <RoleHomePanel />
+              </>}
+            </details>
+          ) : hasPermission('use_team_workspace') && <RoleHomePanel />}
         </div>
       </div>
       )}

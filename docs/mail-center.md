@@ -1,0 +1,17 @@
+# Lola email Action Center
+
+The Email page, home counts and Lola's inspect_mail_actions tool read the same company queue. An action is a suggestion. Completing or dismissing one records a human decision. It never proves that a payment was received, an order was fulfilled or revenue was earned.
+
+## Staging acceptance
+
+1. Run scripts/validate_schema.sh on an empty disposable database. Use the normal reviewed migration process for 20261228140000_mail_center.sql after 20261221100000_email_communications.sql. Deploy API, worker, Beat and frontend at one revision. The default celery queue and one Beat scheduler are required. No production rollout is implied.
+2. In a test tenant, connect a test mailbox. Only an active owner may enable monitoring. The setting covers the company's connected inbox and sent folder. Results, including snippets and derived financial information, are visible to active owners and managers. Keep private employee mailboxes disconnected. Start with Observe. Prepare suggests editable text, Coordinate enables delegation, and Execute routes new urgent actions to the enabling owner. No level approves sends or accounting changes.
+3. Exercise Gmail and Outlook separately. Check a sent quote followed by a reply in the same thread, a Spanish payment promise, a changed bank instruction, a promotion spreadsheet and an order with a labeled SKU and quantity. Confirm a reply supersedes the waiting reminder without closing a payment. Check matched and mismatched customers against a test QuickBooks company. A balance is an observation. Verify the applied transaction separately.
+4. Check the same items on home, chat, and Email. Snooze and restore one, delegate one, close and reopen one, and replay the scan. Check the service-only mail_activity history. Closing the entire source closes outstanding work for that message. Verify another tenant and a sales rep cannot access it. Remove the owner's authority and confirm the worker stops.
+5. Simulate an unavailable provider. Check the old watermark is retained. Reconnect and check replay. Test the kill switch. Keep outbound delivery disabled during testing. To pause, disable monitoring. Stored actions and existing draft approvals are independent of that switch.
+
+## Interpretation and limits
+
+Every ten minutes the worker reads up to 50 messages per folder initially. Later scans overlap by two minutes, with 20 pages per folder before failing the scan. This is a recent window, not historical backfill. Review older correspondence separately. Triage uses up to 1,000 characters of body or the provider preview. Up to three eligible TXT, CSV or XLSX files are considered among the first three attachments, 512 KiB each, 8,000 extracted characters combined. Only the first worksheet and first 100 rows by 30 columns are considered. Use the original for verification. Other document formats still require manual review.
+
+Review dates and monthly counts use Eastern time. The center lists up to 500 recent open actions and 100 recent closures from open messages. The scanner rechecks the latest 500 triaged messages plus newly imported overflow. Sender and thread matching is conservative. A suggested two-weekday review is not a contractual deadline. A recent snapshot may omit older settled invoices. No inferred amount is included in realized ROI. Monthly counts refer to actions created this month or currently closed with a change this month.

@@ -125,7 +125,7 @@ async def test_synthetic_data_reaches_authorized_six_section_briefing_through_ca
     db = TenantSnapshotStore()
 
     normalized = await compute_dashboard_payload(adapter)
-    assert adapter.calls == ["customers", "orders-365", "inventory", "orders-30"]
+    assert adapter.calls == ["customers", "orders-365", "inventory", "orders-29"]
     assert normalized["source_read_status"] == "completed"
     assert normalized["source_quality"] == "partial"
     assert normalized["accounts"]["total"] == 2

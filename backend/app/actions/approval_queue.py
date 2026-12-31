@@ -2,9 +2,29 @@
 Approval Queue — manages DRAFT_AND_WAIT actions waiting for human review.
 The AI can create drafts; only humans can approve and execute them.
 """
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
+
+log = logging.getLogger(__name__)
+
+
+# How long a draft may wait for a person. A payment reminder states an amount
+# that changes as soon as the customer pays, so it goes stale sooner.
+DEFAULT_EXPIRES_HOURS = 24 * 7
+EXPIRES_HOURS = {"draft_collection_reminder": 48}
+
+
+def is_expired(draft: dict, now: Optional[datetime] = None) -> bool:
+    """A draft past its expiry must not be approved, even before the nightly clean-up."""
+    try:
+        expires = datetime.fromisoformat(str(draft.get("expires_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return False  # older drafts have no expiry
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    return expires <= (now or datetime.now(timezone.utc))
 
 
 class ApprovalQueue:
@@ -23,10 +43,12 @@ class ApprovalQueue:
         content: dict,
         created_by: str = "ai",
         workflow_run_id: Optional[str] = None,
-        expires_hours: int = 48,
+        expires_hours: Optional[int] = None,
     ) -> str:
         """Add a draft to the approval queue. Returns the draft ID."""
         from datetime import timedelta
+        if expires_hours is None:
+            expires_hours = EXPIRES_HOURS.get(action_type, DEFAULT_EXPIRES_HOURS)
         draft_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc)
         record = {
@@ -58,7 +80,7 @@ class ApprovalQueue:
                 .order("created_at", desc=True)
                 .execute()
             )
-            return result.data or []
+            return [d for d in result.data or [] if not is_expired(d)]
         return []
 
     async def approve(self, draft_id: str, reviewed_by: str, company_id: str) -> dict:
@@ -142,5 +164,6 @@ class ApprovalQueue:
                 .execute()
             )
             return len(result.data) if result.data else 0
-        except Exception:
+        except Exception as exc:
+            log.error("Old drafts could not be expired (%s)", type(exc).__name__)
             return 0

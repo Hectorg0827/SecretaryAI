@@ -80,7 +80,10 @@ def test_qbo_void_marker_is_preserved_in_header_and_full_invoice_readers():
 @pytest.mark.asyncio
 async def test_account_and_sales_routes_use_headers_but_product_detail_stays_strict():
     qb = _online()
-    qb._query = AsyncMock(return_value={"QueryResponse": {"Invoice": [_provider_invoice()]}})
+    async def query(sql):
+        return {"QueryResponse": {"Invoice": [_provider_invoice()]} if "FROM Invoice" in sql else {"totalCount": 0}}
+
+    qb._query = query
     adapter = UnifiedDataAdapter.__new__(UnifiedDataAdapter)
     adapter._qb = qb
     adapter.get_all_customers = AsyncMock(return_value=[Customer(
@@ -125,7 +128,7 @@ async def test_dashboard_chart_and_prior_period_ignore_void_draft_and_cancelled_
     previous = [invoice("prior", 20, "paid", 40),
                 invoice("prior-cancel", 1000, "cancelled", 42)]
     adapter = AsyncMock()
-    adapter.get_orders_last_n_days.side_effect = [current, current + previous]
+    adapter.get_orders_last_n_days.return_value = current + previous
     result = await get_sales_data(days=30, user={"role": "owner"}, adapter=adapter)
     assert result["total_revenue"] == 40
     assert result["order_count"] == 1

@@ -36,10 +36,11 @@ async function renderTeam() {
   return container;
 }
 
-describe('staging-only role invitations', () => {
+describe('role invitations', () => {
   it('labels finance permissions and submits the explicitly selected role only', async () => {
     const node = await renderTeam();
     expect(node.textContent).toContain('read-only finance department specialist');
+    expect(node.textContent).not.toMatch(/staging/i);
     const role = node.querySelector<HTMLSelectElement>('#team-role')!;
     const name = node.querySelector<HTMLInputElement>('#team-name')!;
     const email = node.querySelector<HTMLInputElement>('#team-email')!;
@@ -82,7 +83,7 @@ describe('staging-only role invitations', () => {
       Array.from(node.querySelectorAll('button')).find((b) => b.textContent === 'Save role')!.click();
     });
     expect(mocks.patch).toHaveBeenCalledWith(`/api/team/members/${staffId}/role`, { role: 'ar_specialist' });
-    expect(node.textContent).toContain('old session can no longer access');
+    expect(node.textContent).toContain('asked to sign in again');
 
     await act(async () => {
       Array.from(node.querySelectorAll('button')).find((b) => b.textContent === 'Disable')!.click();
@@ -95,4 +96,14 @@ describe('staging-only role invitations', () => {
     expect(node.textContent).toContain('disabled');
     expect(node.querySelectorAll('select[id^="member-role-"]')).toHaveLength(0);
   });
+});
+
+it('turns a disabled person back on', async () => {
+  mocks.get.mockResolvedValue({ members: [{ id: 'm1', full_name: 'Ana', email: 'a@x.com', role: 'sales_rep', is_active: false }] });
+  mocks.post.mockResolvedValue({ status: 'active' });
+  const node = await renderTeam();
+  const button = Array.from(node.querySelectorAll('button')).find((b) => b.textContent === 'Turn back on');
+  await act(async () => { button?.click(); });
+  expect(mocks.post).toHaveBeenCalledWith('/api/team/members/m1/reactivate', {});
+  expect(node.textContent).toContain('can sign in again');
 });

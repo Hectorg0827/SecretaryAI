@@ -3,8 +3,13 @@ Connector configuration — read from environment variables or a .env file.
 
 Required on first run:
   SECRETARY_CLOUD_URL       e.g. https://your-backend-host
-  SECRETARY_INSTALL_SECRET  one-time secret from Settings > Connectors
   SECRETARY_COMPANY_ID      company UUID from the web app
+  and ONE of:
+  SECRETARY_REGISTRATION_CODE  one-time code the Lion BI desktop app passes
+                               when it starts the helper (preferred; expires
+                               in minutes, works once)
+  SECRETARY_INSTALL_SECRET     one-time secret from Settings > Connectors,
+                               used with SECRETARY_USER_TOKEN (manual setup)
 
 Optional:
   SECRETARY_CONNECTOR_ID    stable machine identifier (defaults to hostname)
@@ -60,6 +65,9 @@ class ConnectorConfig:
         self.cloud_url: str = _require("SECRETARY_CLOUD_URL").rstrip("/")
         self.company_id: str = _require("SECRETARY_COMPANY_ID")
         self.install_secret: str = os.environ.get("SECRETARY_INSTALL_SECRET", "")
+        # One-time code from the desktop app. Read once, then removed from this
+        # process's environment so child processes and crash dumps never see it.
+        self.registration_code: str = os.environ.pop("SECRETARY_REGISTRATION_CODE", "")
         self.connector_id: str = os.environ.get(
             "SECRETARY_CONNECTOR_ID", socket.gethostname()
         )

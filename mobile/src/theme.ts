@@ -1,18 +1,18 @@
 export const COLORS = {
-  primary: '#2563eb',
-  primaryDark: '#1d4ed8',
-  primaryLight: '#eff6ff',
+  primary: '#2457e6',
+  primaryDark: '#1a43b8',
+  primaryLight: '#e8eefd',
   success: '#16a34a',
   successLight: '#dcfce7',
   warning: '#d97706',
   warningLight: '#fef3c7',
   danger: '#dc2626',
   dangerLight: '#fee2e2',
-  background: '#f8fafc',
+  background: '#f7f8fa',
   surface: '#ffffff',
-  border: '#e2e8f0',
-  text: '#0f172a',
-  textSecondary: '#475569',
+  border: '#e4e7ec',
+  text: '#101828',
+  textSecondary: '#475467',
   textMuted: '#94a3b8',
 };
 
@@ -45,3 +45,9 @@ export const SHADOW = {
     elevation: 3,
   },
 };
+
+/** A plain date (2026-12-24) is a local calendar day; read as UTC it shows the day before in the Americas. */
+export function localDay(value: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(value);
+}

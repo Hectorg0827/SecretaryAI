@@ -40,25 +40,19 @@ CASES = [
     (
         "Redis token revocation fail-open",
         "backend/app/auth/jwt.py",
-        '''def is_token_revoked(jti: str) -> bool:
-    """Return True if the JTI is on the Redis blacklist."""
-    try:
-        import redis as redis_lib
-        r = redis_lib.from_url(settings.redis_url, decode_responses=True)
-        return r.exists(f"{_REVOKE_PREFIX}{jti}") == 1
-    except Exception as exc:
-        _revocation_alarm("is_token_revoked", exc)
+        '''        _revocation_alarm("is_token_revoked", exc)
         raise RevocationStoreUnavailable("Redis revocation store unavailable") from exc''',
-        '''def is_token_revoked(jti: str) -> bool:
-    """Return True if the JTI is on the Redis blacklist."""
-    try:
-        import redis as redis_lib
-        r = redis_lib.from_url(settings.redis_url, decode_responses=True)
-        return r.exists(f"{_REVOKE_PREFIX}{jti}") == 1
-    except Exception as exc:
-        _revocation_alarm("is_token_revoked", exc)
+        '''        _revocation_alarm("is_token_revoked", exc)
         return False''',
         "test_redis_revocation_outage_always_blocks_and_emits_alarm",
+        1,
+    ),
+    (
+        "logged-out session revived by a Redis restart",
+        "backend/app/auth/jwt.py",
+        "        return _predates_revocation_store(r, issued_at)",
+        "        return False",
+        "test_redis_restart_cannot_revive_an_older_session",
         1,
     ),
     (

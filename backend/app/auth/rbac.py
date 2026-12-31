@@ -16,29 +16,46 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "view_financials", "trigger_actions", "run_reports", "draft_purchase_orders",
         "view_inventory", "view_orders", "view_customers", "view_own_accounts",
         "view_dashboard", "manage_inventory", "view_finance_workspace", "view_pricing",
+        "use_team_workspace", "manage_team_tasks", "manage_knowledge",
+        "manage_compliance", "enter_orders",
     },
     "manager": {
         "view_all", "approve_actions", "trigger_actions", "view_financials",
         "run_reports", "draft_purchase_orders", "view_inventory", "view_orders",
         "view_customers", "view_own_accounts", "view_dashboard", "manage_inventory",
         "view_finance_workspace", "view_pricing",
+        "use_team_workspace", "manage_team_tasks", "manage_knowledge",
+        "manage_compliance", "enter_orders",
     },
     "sales_rep": {
-        "view_own_accounts", "view_inventory",
+        "view_own_accounts", "view_inventory", "use_team_workspace",
     },
     "back_office": {
         "view_inventory", "view_orders", "run_reports", "view_customers",
-        "draft_purchase_orders",
+        "draft_purchase_orders", "use_team_workspace",
+        # Review orders in order entry. Sales reps and warehouse never have it.
+        "enter_orders",
     },
     "viewer": {
         "view_dashboard",
     },
     # Deliberately no view_all, view_financials, action or connector rights.
     # These identities must not inherit the broad back_office permissions.
-    "finance_controller": {"view_finance_workspace"},
-    "ar_specialist": {"view_finance_workspace"},
-    "ap_specialist": {"view_finance_workspace"},
-    "pricing_billbacks": {"view_finance_workspace", "view_pricing"},
+    # The team workspace (own tasks, company documents) holds no finance data.
+    "finance_controller": {"view_finance_workspace", "use_team_workspace"},
+    "ar_specialist": {"view_finance_workspace", "use_team_workspace"},
+    "ap_specialist": {"view_finance_workspace", "use_team_workspace"},
+    "pricing_billbacks": {"view_finance_workspace", "view_pricing", "use_team_workspace"},
+    # Department staff roles (2026-12-21). Each is least-privilege and is also
+    # confined to an explicit endpoint allowlist by DepartmentRoleBoundary
+    # middleware, so a legacy route that only authenticates cannot leak data.
+    # warehouse: receipts, inbound purchase orders, stock and pick/count tools.
+    "warehouse": {"view_inventory", "view_orders", "use_team_workspace"},
+    # compliance: the Compliance page, its records, tasks and company docs.
+    # Confirming a legal rule still needs approve_actions (owner/manager).
+    "compliance": {"view_compliance_calendar", "manage_compliance", "use_team_workspace"},
+    # accounting: AR/AP document counts only (finance scopes ar + ap).
+    "accounting": {"view_finance_workspace", "use_team_workspace"},
 }
 
 
@@ -65,7 +82,7 @@ def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
         )
     jti = payload.get("jti")
     try:
-        revoked = bool(jti and is_token_revoked(jti))
+        revoked = bool(jti and is_token_revoked(jti, payload.get("iat")))
         # Legacy user JWTs without a JTI cannot be safely checked.
         if not jti:
             revoked = True

@@ -44,8 +44,8 @@ def qbo_invoice(**changes):
 
 def desktop_line(**changes):
     line = {
-        "id": "line-1", "itemId": "item-1", "name": "Fixture Item",
-        "quantity": "5", "amount": "25.00", "unitPrice": "5.00",
+        "id": "line-1", "item": {"id": "item-1", "fullName": "Fixture Item"},
+        "quantity": 5, "amount": "25.00", "rate": "5.00",
     }
     line.update(changes)
     return line
@@ -54,8 +54,9 @@ def desktop_line(**changes):
 def desktop_invoice(**changes):
     invoice = {
         "id": "desktop-inv-1", "transactionDate": "2026-10-01",
-        "totalAmount": "25.00", "balanceRemaining": "20.00",
-        "lineItems": [desktop_line()],
+        "subtotal": "25.00", "salesTaxTotal": None, "balanceRemaining": "20.00",
+        "customer": {"id": "c-1", "fullName": "Bodega:Uptown"}, "lineGroups": [],
+        "lines": [desktop_line()],
     }
     invoice.update(changes)
     return invoice
@@ -80,7 +81,7 @@ def test_qbo_missing_required_line_field_not_a_zero_or_skipped_sale(field):
         qbo()._normalize_invoice(qbo_invoice(Line=[bad]))
 
 
-@pytest.mark.parametrize("field", ["Qty", "ItemRef"])
+@pytest.mark.parametrize("field", ["ItemRef"])
 def test_qbo_missing_nested_quantity_or_identity_is_not_a_sale_of_zero(field):
     bad = qbo_line()
     del bad["SalesItemLineDetail"][field]
@@ -90,7 +91,7 @@ def test_qbo_missing_nested_quantity_or_identity_is_not_a_sale_of_zero(field):
 
 @pytest.mark.parametrize("field,value", [
     ("Amount", "NaN"), ("Amount", "Infinity"), ("Amount", "not money"),
-    ("Qty", "NaN"), ("Qty", None), ("UnitPrice", "Infinity"),
+    ("Qty", "NaN"), ("UnitPrice", "Infinity"),
 ])
 def test_qbo_invalid_line_amount_quantity_or_price_fail_closed(field, value):
     bad = qbo_line()
@@ -180,7 +181,7 @@ def test_qbo_balance_cannot_exceed_invoice_total():
 
 @pytest.mark.parametrize("connector,raw", [
     (qbo, qbo_invoice(Line=None)), (qbo, qbo_invoice(Line=[])),
-    (desktop, desktop_invoice(lineItems=None)), (desktop, desktop_invoice(lineItems=[])),
+    (desktop, desktop_invoice(lines=None)), (desktop, desktop_invoice(lines=[])),
 ])
 def test_positive_invoice_with_absent_or_empty_line_feed_is_incomplete(connector, raw):
     with pytest.raises(ValueError, match="line"):
@@ -189,7 +190,7 @@ def test_positive_invoice_with_absent_or_empty_line_feed_is_incomplete(connector
 
 def test_explicit_zero_invoices_can_have_no_sold_items():
     qi = qbo()._normalize_invoice(qbo_invoice(TotalAmt="0", Balance="0", Line=[]))
-    di = desktop()._normalize_invoice(desktop_invoice(totalAmount="0", balanceRemaining="0", lineItems=[]))
+    di = desktop()._normalize_invoice(desktop_invoice(subtotal="0", balanceRemaining="0", lines=[]))
     assert qi.total == di.total == Decimal("0")
     assert qi.line_items == di.line_items == []
 
@@ -204,10 +205,8 @@ def test_desktop_invoice_lines_mapped_to_normalized_contract():
 
 def test_desktop_nested_item_identity_and_missing_rate_are_preserved():
     raw = desktop_line()
-    raw.pop("itemId")
-    raw.pop("unitPrice")
-    raw["item"] = {"id": "item-1", "name": "Nested Item"}
-    line = desktop()._normalize_invoice(desktop_invoice(lineItems=[raw])).line_items[0]
+    raw["rate"] = None
+    line = desktop()._normalize_invoice(desktop_invoice(lines=[raw])).line_items[0]
     assert line["item_id"] == "item-1"
     assert line["unit_price"] is None
 
@@ -217,24 +216,69 @@ def test_desktop_balance_exceeding_total_is_not_verified_ar():
         desktop()._normalize_invoice(desktop_invoice(balanceRemaining="99"))
 
 
-@pytest.mark.parametrize("field", ["itemId", "quantity", "amount"])
+@pytest.mark.parametrize("field", ["item", "amount"])
 def test_desktop_missing_line_identity_or_money_rejected(field):
     bad = desktop_line()
     del bad[field]
     with pytest.raises(ValueError, match="line"):
-        desktop()._normalize_invoice(desktop_invoice(lineItems=[bad]))
+        desktop()._normalize_invoice(desktop_invoice(lines=[bad]))
 
 
 @pytest.mark.parametrize("field,value", [
-    ("quantity", "NaN"), ("amount", "Infinity"), ("amount", None), ("unitPrice", "NaN"),
+    ("quantity", "NaN"), ("amount", "Infinity"), ("amount", None), ("rate", "NaN"),
 ])
 def test_desktop_invalid_line_money_or_quantity_rejected(field, value):
     with pytest.raises(ValueError, match="line"):
-        desktop()._normalize_invoice(desktop_invoice(lineItems=[desktop_line(**{field: value})]))
+        desktop()._normalize_invoice(desktop_invoice(lines=[desktop_line(**{field: value})]))
 
 
 def test_duplicate_provider_line_ids_rejected_without_double_counting():
     with pytest.raises(ValueError, match="duplicate"):
         qbo()._normalize_invoice(qbo_invoice(Line=[qbo_line(), qbo_line()]))
     with pytest.raises(ValueError, match="duplicate"):
-        desktop()._normalize_invoice(desktop_invoice(lineItems=[desktop_line(), desktop_line()]))
+        desktop()._normalize_invoice(desktop_invoice(lines=[desktop_line(), desktop_line()]))
+
+
+# ── One unusual record must not hide every other one ─────────────────────────
+
+def test_qbo_shipping_is_not_a_product_and_a_flat_amount_has_no_quantity():
+    shipping = qbo_line(Id="ship", Amount="10.00", SalesItemLineDetail={"ItemRef": {"value": "SHIPPING_ITEM_ID"}})
+    flat = qbo_line(Id="flat", SalesItemLineDetail={"ItemRef": {"value": "item-2"}})
+    lines = qbo()._normalize_invoice(qbo_invoice(TotalAmt="60.00", Line=[qbo_line(), shipping, flat])).line_items
+    assert [(line["item_id"], line["quantity"]) for line in lines] == [("item-1", Decimal("5")), ("item-2", None)]
+
+
+def test_qbo_bundle_products_are_counted():
+    bundle = {"Id": "b", "DetailType": "GroupLineDetail", "Amount": "25.00",
+              "GroupLineDetail": {"GroupItemRef": {"value": "kit"}, "Line": [qbo_line()]}}
+    lines = qbo()._normalize_invoice(qbo_invoice(Line=[bundle])).line_items
+    assert [line["item_id"] for line in lines] == ["item-1"]
+
+
+def test_desktop_total_adds_sales_tax_and_names_the_customer():
+    invoice = desktop()._normalize_invoice(desktop_invoice(salesTaxTotal="2.22", balanceRemaining="27.22"))
+    assert (invoice.total, invoice.customer_name) == (Decimal("27.22"), "Bodega:Uptown")
+
+
+def test_desktop_notes_subtotals_and_bundles():
+    lines = [desktop_line(), desktop_line(id="two", item={"id": "item-2", "fullName": "B"}),
+             {"id": "sub", "item": {"id": "s", "fullName": "Subtotal"}, "quantity": None, "rate": None, "amount": "50.00"},
+             {"id": "note", "item": None, "quantity": None, "amount": None, "description": "Thank you"}]
+    group = {"id": "g", "itemGroup": {"id": "k"}, "totalAmount": "5.00",
+             "lines": [desktop_line(id="g1", item={"id": "item-3", "fullName": "C"}, amount="5.00")]}
+    invoice = desktop()._normalize_invoice(desktop_invoice(subtotal="55.00", lines=lines, lineGroups=[group]))
+    assert [line["item_id"] for line in invoice.line_items] == ["item-1", "item-2", "item-3"]
+    assert sum(line["amount"] for line in invoice.line_items) == Decimal("55.00")
+
+
+def test_desktop_flat_amount_line_is_not_mistaken_for_a_subtotal():
+    flat = desktop_line(id="two", item={"id": "delivery", "fullName": "Delivery"}, quantity=None, rate=None)
+    invoice = desktop()._normalize_invoice(desktop_invoice(subtotal="50.00", lines=[desktop_line(), flat]))
+    assert [line["quantity"] for line in invoice.line_items] == [Decimal("5"), None]
+
+
+def test_desktop_blank_address_balance_and_price_do_not_stop_the_list():
+    customer = desktop()._normalize_customer({"id": "1", "name": "A", "billingAddress": None, "balance": None})
+    assert customer.state is None and customer.balance is None
+    item = desktop()._normalize_inventory_item({"id": "1", "name": "A", "quantityOnHand": -2, "salesPrice": None, "purchaseCost": None})
+    assert item.quantity_on_hand == Decimal("-2")

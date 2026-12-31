@@ -81,7 +81,7 @@ describe('account detail orders tab', () => {
     const page = await mount(<AccountDetail account={ACCOUNT} onClose={() => {}} />);
     expect(get).not.toHaveBeenCalled();
 
-    await click(tab(page, 'orders'));
+    await click(tab(page, 'Orders'));
     expect(get).toHaveBeenCalledWith(ORDERS_PATH);
     const text = page.textContent ?? '';
     expect(text).toContain('2 invoices from the last 365 days.');
@@ -99,7 +99,7 @@ describe('account detail orders tab', () => {
       .mockRejectedValueOnce(new Error('Order history is unavailable right now'))
       .mockResolvedValueOnce(ordersResponse());
     const page = await mount(<AccountDetail account={ACCOUNT} onClose={() => {}} />);
-    await click(tab(page, 'orders'));
+    await click(tab(page, 'Orders'));
 
     const alert = page.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('Orders could not be loaded: Order history is unavailable right now');
@@ -115,21 +115,21 @@ describe('account detail orders tab', () => {
   it('treats a malformed response as an error, not an empty list', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ orders: null });
     const page = await mount(<AccountDetail account={ACCOUNT} onClose={() => {}} />);
-    await click(tab(page, 'orders'));
+    await click(tab(page, 'Orders'));
     expect(page.querySelector('[role="alert"]')?.textContent).toContain('incomplete');
   });
 
   it('says the empty list covers only the history window', async () => {
     vi.spyOn(api, 'get').mockResolvedValue(ordersResponse({ orders: [], count: 0, total: 0 }));
     const page = await mount(<AccountDetail account={ACCOUNT} onClose={() => {}} />);
-    await click(tab(page, 'orders'));
+    await click(tab(page, 'Orders'));
     expect(page.textContent).toContain('No invoices for this account in the last 365 days.');
   });
 
   it('says when only the newest invoices are shown and when some invoices could not be matched', async () => {
     vi.spyOn(api, 'get').mockResolvedValue(ordersResponse({ total: 140, truncated: true, unmatched_invoices: 3 }));
     const page = await mount(<AccountDetail account={ACCOUNT} onClose={() => {}} />);
-    await click(tab(page, 'orders'));
+    await click(tab(page, 'Orders'));
     const text = page.textContent ?? '';
     expect(text).toContain('Showing the newest 2 of 140 invoices from the last 365 days.');
     expect(text).toContain('3 invoices have no customer attached in QuickBooks, so this list may be missing some orders.');
@@ -143,5 +143,33 @@ describe('account detail summary', () => {
     const page = await mount(<AccountDetail account={unobserved} onClose={() => {}} />);
     const avg = Array.from(page.querySelectorAll('p')).find((p) => p.textContent === 'Avg Order');
     expect(avg?.previousElementSibling?.textContent).toBe('—');
+  });
+});
+
+describe('account actions', () => {
+  it('reads only this customer\'s notes, and says so when they cannot be read', async () => {
+    const get = vi.spyOn(api, 'get').mockRejectedValue(new Error('down'));
+    const page = await mount(<AccountDetail account={ACCOUNT} onClose={() => {}} />);
+    await click(tab(page, 'Notes'));
+    expect(get).toHaveBeenCalledWith('/api/dashboard/notes?account_name=Fixture%20Grocers');
+    expect(page.textContent).toContain('Notes could not be loaded');
+    expect(page.textContent).not.toContain('No notes yet');
+  });
+
+  it('lets an owner give the customer to a sales rep', async () => {
+    localStorage.setItem('secretary_token', `x.${btoa(JSON.stringify({ role: 'owner' }))}.x`);
+    vi.spyOn(api, 'get').mockResolvedValue({ reps: [{ id: 'r1', name: 'Ana' }] });
+    const put = vi.spyOn(api, 'put').mockResolvedValue({});
+    const changed = vi.fn();
+    const page = await mount(<AccountDetail account={ACCOUNT} onClose={() => {}} onRepChanged={changed} />);
+    const select = page.querySelector('select') as HTMLSelectElement | null;
+    if (!select) throw new Error('The rep menu is missing');
+    await act(async () => {
+      select.value = 'r1';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flush();
+    expect(put).toHaveBeenCalledWith('/api/accounts/QB%201/rep', { rep_id: 'r1' });
+    expect(changed).toHaveBeenCalledWith({ assigned_rep_id: 'r1', assigned_rep: 'Ana' });
   });
 });

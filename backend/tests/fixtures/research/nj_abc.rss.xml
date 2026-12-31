@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>NJ ABC News</title>
+<item><title>Bulletin: RTD canned cocktail labeling</title>
+<link>https://www.example-abc.nj.gov/bulletins/2026-12</link>
+<description><![CDATA[<p>New guidance for <b>RTD</b> products &amp; spirits-based seltzers.</p>]]></description>
+<pubDate>Mon, 14 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>Office closure for holidays</title>
+<link>https://www.example-abc.nj.gov/news/closure</link>
+<description>Offices closed.</description></item>
+<item><title>Bad link item RTD</title><link>javascript:alert(1)</link></item>
+</channel></rss>

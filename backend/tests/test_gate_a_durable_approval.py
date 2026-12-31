@@ -46,6 +46,8 @@ async def test_policy_source_failure_yields_denial_to_approval_gateway():
 @pytest.mark.asyncio
 async def test_durable_approval_queues_without_executing_provider():
     db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+        {"kind": "email", "value": "test@example.invalid"}]  # already confirmed by a person
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = [
         {"id": "draft-x", "status": "pending", "action_type": "email_reply",
          "content": {"to": "test@example.invalid", "subject": "Fixture", "body": "No send"}}
@@ -63,7 +65,7 @@ async def test_durable_approval_queues_without_executing_provider():
          patch.object(actions, "write_audit_event") as audit, \
          patch.object(actions.ApprovalQueue, "approve", new_callable=AsyncMock) as legacy:
         response = await actions.approve_draft(
-            "draft-x", actions.ApprovalRequest(),
+            "draft-x", actions.ApprovalRequest(recipient_approved=True),
             user={"company_id": "tenant-x", "sub": "actor-x"},
             db=db, adapter=adapter,
         )
@@ -76,8 +78,13 @@ async def test_durable_approval_queues_without_executing_provider():
 
 
 @pytest.mark.asyncio
-async def test_approval_with_durable_mode_rejects_unsupported_po_without_side_effect():
+async def test_approval_with_durable_mode_rejects_unsendable_po_without_side_effect():
+    # A purchase order is now emailed to the supplier after approval, but one
+    # without a supplier address, message or quantity is refused before any
+    # approval or queue write.
     db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+        {"kind": "email", "value": "test@example.invalid"}]  # already confirmed by a person
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = [
         {"id": "draft-x", "status": "pending", "action_type": "purchase_order",
          "content": {"sku": "fixture"}}
@@ -85,20 +92,47 @@ async def test_approval_with_durable_mode_rejects_unsupported_po_without_side_ef
     adapter = MagicMock()
     with patch.dict("os.environ", {"SECRETARYAI_DURABLE_APPROVAL_ENABLED": "1"}), \
          patch.object(actions, "_execution_policy_effect", new=AsyncMock(return_value="require_approval")), \
+         patch.object(actions.PostgresDurableGateway, "from_environment") as gateway, \
          patch.object(actions, "_execute_approved_draft", new_callable=AsyncMock) as unsafe:
         with pytest.raises(HTTPException) as err:
             await actions.approve_draft(
-                "draft-x", actions.ApprovalRequest(),
+                "draft-x", actions.ApprovalRequest(recipient_approved=True),
                 user={"company_id": "tenant-x", "sub": "actor-x"},
                 db=db, adapter=adapter,
             )
-    assert err.value.status_code == 409
+    assert err.value.status_code == 422
+    assert err.value.detail["code"] == "recipient_missing"
+    gateway.assert_not_called()
     unsafe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_approval_with_durable_mode_rejects_unsupported_type_without_side_effect():
+    db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+        {"kind": "email", "value": "test@example.invalid"}]  # already confirmed by a person
+    db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = [
+        {"id": "draft-x", "status": "pending", "action_type": "computer_use_action",
+         "content": {"to": "test@example.invalid", "body": "x"}}
+    ]
+    with patch.dict("os.environ", {"SECRETARYAI_DURABLE_APPROVAL_ENABLED": "1"}), \
+         patch.object(actions, "_execution_policy_effect", new=AsyncMock(return_value="require_approval")), \
+         patch.object(actions.PostgresDurableGateway, "from_environment") as gateway:
+        with pytest.raises(HTTPException) as err:
+            await actions.approve_draft(
+                "draft-x", actions.ApprovalRequest(recipient_approved=True),
+                user={"company_id": "tenant-x", "sub": "actor-x"},
+                db=db, adapter=MagicMock(),
+            )
+    assert err.value.status_code == 409
+    gateway.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_duplicate_durable_approval_does_not_claim_new_dispatch_or_audit():
     db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+        {"kind": "email", "value": "test@example.invalid"}]  # already confirmed by a person
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = [
         {"id": "draft-x", "status": "pending", "action_type": "email_reply",
          "content": {"to": "test@example.invalid", "body": "No send"}}
@@ -115,7 +149,7 @@ async def test_duplicate_durable_approval_does_not_claim_new_dispatch_or_audit()
          patch.object(actions.PostgresDurableGateway, "from_environment", return_value=gateway), \
          patch.object(actions, "write_audit_event") as audit:
         response = await actions.approve_draft(
-            "draft-x", actions.ApprovalRequest(),
+            "draft-x", actions.ApprovalRequest(recipient_approved=True),
             user={"company_id": "tenant-x", "sub": "actor-x"},
             db=db, adapter=adapter,
         )
@@ -129,6 +163,8 @@ async def test_duplicate_durable_approval_does_not_claim_new_dispatch_or_audit()
 @pytest.mark.asyncio
 async def test_unqueued_durable_response_without_prior_processing_is_rejected():
     db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+        {"kind": "email", "value": "test@example.invalid"}]  # already confirmed by a person
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = [
         {"id": "draft-x", "status": "pending", "action_type": "email_reply",
          "content": {"to": "test@example.invalid", "body": "No send"}}
@@ -143,7 +179,7 @@ async def test_unqueued_durable_response_without_prior_processing_is_rejected():
          patch.object(actions, "write_audit_event") as audit:
         with pytest.raises(HTTPException) as caught:
             await actions.approve_draft(
-                "draft-x", actions.ApprovalRequest(),
+                "draft-x", actions.ApprovalRequest(recipient_approved=True),
                 user={"company_id": "tenant-x", "sub": "actor-x"},
                 db=db, adapter=MagicMock(),
             )

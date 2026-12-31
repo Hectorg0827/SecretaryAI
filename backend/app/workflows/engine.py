@@ -12,7 +12,7 @@ Usage:
         return  # caller handles approval flow
 
     engine.advance(run_id, step_result={"draft_id": "..."})
-    engine.complete(run_id)
+    engine.complete(run_id, {"draft_id": "..."})
 """
 from __future__ import annotations
 import logging
@@ -30,8 +30,13 @@ class WorkflowEngine:
         self._db = db
         self._company_id = company_id
 
+    def _ensure_running(self, operation: str) -> None:
+        from app.safety.kill_switch import KillSwitch
+        KillSwitch(self._db).ensure_allowed(self._company_id, operation)
+
     def start(self, workflow_name: str, trigger_data: dict, correlation_id: Optional[str] = None) -> str:
         """Create a new workflow run. Returns the run ID."""
+        self._ensure_running("workflow_start")
         wf = WORKFLOWS.get(workflow_name)
         if not wf:
             raise ValueError(f"Unknown workflow: {workflow_name}")
@@ -136,11 +141,12 @@ class WorkflowEngine:
                     "at": datetime.now(timezone.utc).isoformat(),
                 })
                 update["step_results"] = results
-        self._db.table("workflow_runs").update(update).eq("id", run_id).execute()
+        self._db.table("workflow_runs").update(update).eq("id", run_id).eq("company_id", self._company_id).execute()
         log.info("Workflow run %s paused for policy approval (rule=%s)", run_id, getattr(decision, "rule_name", "?"))
 
     def advance(self, run_id: str, step_result: dict, awaiting_entity_id: Optional[str] = None) -> None:
         """Record a step result and advance to the next step."""
+        self._ensure_running("workflow_advance")
         run = self._get_run(run_id)
         if not run:
             return
@@ -172,7 +178,7 @@ class WorkflowEngine:
         if status == "completed":
             update["completed_at"] = datetime.now(timezone.utc).isoformat()
 
-        self._db.table("workflow_runs").update(update).eq("id", run_id).execute()
+        self._db.table("workflow_runs").update(update).eq("id", run_id).eq("company_id", self._company_id).execute()
 
     def resume_after_approval(self, run_id: str, approved: bool, approved_by: Optional[str] = None) -> None:
         """Called when a pending approval resolves."""
@@ -199,7 +205,20 @@ class WorkflowEngine:
             update["approved_at"] = datetime.now(timezone.utc).isoformat()
         if status == "completed":
             update["completed_at"] = datetime.now(timezone.utc).isoformat()
-        self._db.table("workflow_runs").update(update).eq("id", run_id).execute()
+        self._db.table("workflow_runs").update(update).eq("id", run_id).eq("company_id", self._company_id).execute()
+
+    def complete(self, run_id: str, result: dict) -> None:
+        """Finish a run, recording its final result."""
+        run = self._get_run(run_id)
+        if not run:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        self._db.table("workflow_runs").update({
+            "status": "completed",
+            "current_step": run["total_steps"],
+            "step_results": [*(run.get("step_results") or []), {"result": result, "at": now}],
+            "completed_at": now,
+        }).eq("id", run_id).eq("company_id", self._company_id).execute()
 
     def fail(self, run_id: str, error: str) -> None:
         run = self._get_run(run_id)

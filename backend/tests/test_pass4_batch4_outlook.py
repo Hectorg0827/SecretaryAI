@@ -207,13 +207,29 @@ async def test_unavailable_audit_blocks_connect_and_disconnect(harness, monkeypa
     assert decrypt(db.rows[0]["ms_access_token"], settings.secret_key) == "keep"
 
 
-def test_prod_cannot_open_staging_oauth_routes(monkeypatch):
+def test_undeployed_server_cannot_open_oauth_routes(monkeypatch):
     settings = _settings()
-    settings.secretaryai_deployment_env = "production"
+    settings.secretaryai_deployment_env = ""
     monkeypatch.setattr(outlook_oauth, "get_settings", lambda: settings)
     with pytest.raises(HTTPException) as error:
         outlook_oauth._settings()
     assert error.value.status_code == 404
+
+
+def test_production_uses_its_own_addresses_and_never_stagings(monkeypatch):
+    settings = _settings()
+    settings.secretaryai_deployment_env = "production"
+    monkeypatch.setattr(outlook_oauth, "get_settings", lambda: settings)
+    with pytest.raises(HTTPException) as error:
+        outlook_oauth._settings()  # still pointing at the staging callback
+    assert error.value.status_code == 503
+    settings.ms_redirect_uri = "https://api.example.com/auth/outlook/callback"
+    settings.frontend_url = "https://app.example.com/"
+    assert outlook_oauth._settings() is settings
+    assert outlook_oauth._frontend_url(settings) == "https://app.example.com/settings"
+    settings.ms_redirect_uri = "https://api.example.com/somewhere-else"
+    with pytest.raises(HTTPException):
+        outlook_oauth._settings()
 
 
 def test_microsoft_token_fingerprint_never_exposes_ciphertext():

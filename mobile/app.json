@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Secretary AI",
+    "name": "Lion BI",
     "slug": "secretary-ai",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -16,8 +16,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.secretaryai.mobile",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Secretary AI uses the microphone to let you speak questions to the AI assistant.",
-        "NSSpeechRecognitionUsageDescription": "Secretary AI uses speech recognition to transcribe your voice messages."
+        "NSMicrophoneUsageDescription": "Lion BI uses the microphone so you can speak your questions to Lola.",
+        "NSSpeechRecognitionUsageDescription": "Lion BI uses speech recognition to transcribe your voice messages."
       }
     },
     "android": {

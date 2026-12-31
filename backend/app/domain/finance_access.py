@@ -15,6 +15,8 @@ _SCOPES = {
     "ar_specialist": frozenset({"ar"}),
     "ap_specialist": frozenset({"ap"}),
     "pricing_billbacks": frozenset({"pricing"}),
+    # Department accounting staff: receivables and payables, no ledger/pricing.
+    "accounting": frozenset({"ar", "ap"}),
 }
 FINANCE_SCOPES = MappingProxyType(_SCOPES)
 

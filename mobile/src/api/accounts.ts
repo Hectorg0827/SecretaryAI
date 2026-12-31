@@ -9,7 +9,7 @@ export interface Account {
   health_status: 'healthy' | 'at_risk' | 'churned' | 'new';
   health_score: number;
   last_order_date: string | null;
-  current_balance: number;
+  current_balance: number | null;
   avg_order_value: number;
   assigned_rep: string | null;
 }

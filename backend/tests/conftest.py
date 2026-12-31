@@ -13,7 +13,8 @@ Provides:
 from __future__ import annotations
 
 import os
-from datetime import date, timedelta
+import time
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -35,6 +36,9 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 # explicitly in tests/test_paywall.py, which builds Settings with a cleared
 # environment so both branches are exercised.
 os.environ.setdefault("DEBUG", "true")
+# No test may save AI costs to a real database; tests/test_ai_switchboard.py turns
+# tracking on against a fake one.
+os.environ.setdefault("AI_USAGE_TRACKING_ENABLED", "false")
 # Logistics and Compliance default to off in v1 (see app/config.py and
 # tests/test_v1_module_switches.py, which tests the clean default environment
 # directly). Enable them here so the domain, RBAC, and validation suites for
@@ -45,6 +49,37 @@ os.environ.setdefault("COMPLIANCE_ENABLED", "true")
 # tests/test_local_connector_off_by_default.py, which turns it off
 # explicitly). Enable it here so the existing connector suites still run.
 os.environ.setdefault("LOCAL_CONNECTOR_ENABLED", "true")
+
+
+# ─── Midnight ─────────────────────────────────────────────────────────────────
+# Many test files read today's date once, when they load. A run that crosses
+# midnight then compares two different days and fails by one day, so a CI run
+# that starts just before midnight waits for the new day first.
+MIDNIGHT_MARGIN = timedelta(minutes=4)
+
+
+def seconds_to_wait(now: datetime) -> float:
+    midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+    left = midnight - now
+    return left.total_seconds() + 1 if left <= MIDNIGHT_MARGIN else 0
+
+
+def pytest_sessionstart(session):
+    if os.environ.get("CI") and (wait := seconds_to_wait(datetime.now())):
+        print(f"Waiting {wait:.0f} seconds for midnight to pass")
+        time.sleep(wait)
+
+
+# ─── Request limit ────────────────────────────────────────────────────────────
+# Thousands of test requests arrive from one address within a minute. Each test
+# gets its own allowance; the limiter's behaviour is covered in
+# tests/test_rate_limit_counts.py.
+@pytest.fixture(autouse=True)
+def _fresh_request_allowance(monkeypatch):
+    from app.middleware import rate_limit
+
+    prefix = os.urandom(6).hex()
+    monkeypatch.setattr(rate_limit, "KEY_PREFIX", f"rl-test-{prefix}")
 
 
 # ─── Paywall ──────────────────────────────────────────────────────────────────
@@ -77,9 +112,10 @@ def _subscription_dependencies():
     found = {}
 
     def collect(call):
-        if callable(call) and "require_active_subscription" in getattr(
-            call, "__qualname__", ""
-        ):
+        qualname = getattr(call, "__qualname__", "") if callable(call) else ""
+        # Plan entitlements are covered explicitly (without this override) in
+        # tests/test_pricing_entitlements.py, like the paywall in test_paywall.py.
+        if "require_active_subscription" in qualname or qualname.startswith("require_entitlement"):
             found[call] = True
 
     def walk(dependant):
@@ -119,6 +155,34 @@ def active_subscription():
     finally:
         for dep in added:
             app.dependency_overrides.pop(dep, None)
+
+
+# ─── Automation kill switch ───────────────────────────────────────────────────
+#
+# The kill switch (app/safety/kill_switch.py) fails CLOSED when it cannot read
+# the company's state — and a MagicMock Supabase client is unreadable. Like the
+# paywall above, every test therefore sees "automation running" unless it opts
+# into the real reader with @pytest.mark.real_kill_switch. The real behaviour
+# (pause, resume, fail-closed, platform emergency stop, every enforcement
+# point) is covered explicitly in tests/test_kill_switch.py.
+
+
+@pytest.fixture(autouse=True)
+def automation_running(request):
+    if request.node.get_closest_marker("real_kill_switch"):
+        yield
+        return
+    from app.safety.kill_switch import AutomationState, KillSwitch, platform_emergency_stop
+
+    real_state = KillSwitch.state
+
+    def _running(self, company_id):
+        if platform_emergency_stop():
+            return real_state(self, company_id)
+        return AutomationState(False, "default")
+
+    with patch.object(KillSwitch, "state", _running):
+        yield
 
 
 # ─── Data fixtures ────────────────────────────────────────────────────────────

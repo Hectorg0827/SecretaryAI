@@ -10,8 +10,9 @@ import pytest
 from fastapi import Depends
 from fastapi.testclient import TestClient
 
-from app.api.deps import get_adapter
+from app.api.deps import get_adapter, get_db
 from app.auth.jwt import create_access_token
+from rep_fakes import AssignmentsDB
 from app.auth.rbac import get_current_user
 from app.connectors.base import Invoice
 from app.main import app
@@ -86,6 +87,7 @@ def use(adapters: dict, tenants: list | None = None):
             tenants.append(user["company_id"])
         return adapters[user["company_id"]]
     app.dependency_overrides[get_adapter] = override
+    app.dependency_overrides[get_db] = lambda: AssignmentsDB({"QB1": "user-sales_rep"})
 
 
 def test_root_list_routes_accept_both_slash_forms_without_redirect(client):

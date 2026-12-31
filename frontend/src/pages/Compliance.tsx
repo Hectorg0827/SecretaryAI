@@ -18,11 +18,14 @@ import { ShipmentChecker }         from '../components/compliance/ShipmentChecke
 import { LicenseRegistry }         from '../components/compliance/LicenseRegistry';
 import { ComplianceStatusBadge }   from '../components/compliance/ComplianceStatusBadge';
 import { ComplianceSetupWizard }   from '../components/compliance/ComplianceSetupWizard';
+import { useAuth } from '../hooks/useAuth';
 import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
+import { RecallsPanel } from '../components/compliance/RecallsPanel';
+import { ComplianceDepartmentPanel } from '../components/compliance/ComplianceDepartmentPanel';
 
 // ─── Tab definitions ──────────────────────────────────────────────────────────
 
-type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting';
+type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting' | 'department' | 'recalls';
 
 const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
   { id: 'status',    label: 'Status',          icon: 'compliance' },
@@ -31,6 +34,8 @@ const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
   { id: 'licenses',  label: 'Licenses',        icon: 'document' },
   { id: 'check',     label: 'Check Shipment',  icon: 'search' },
   { id: 'price-posting', label: 'Price Posting', icon: 'document' },
+  { id: 'department', label: 'Taxes, Rules & New Products', icon: 'calendar' },
+  { id: 'recalls',   label: 'Recalls',         icon: 'notification' },
 ];
 
 // ─── State status grid ────────────────────────────────────────────────────────
@@ -80,6 +85,9 @@ function StatCard({ label, value, accent }: { label: string; value: number | str
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export function Compliance() {
+  const { role } = useAuth();
+  // This tab reads pricing sources, which compliance staff may not open.
+  const tabs = role === 'compliance' ? TABS.filter((tab) => tab.id !== 'price-posting') : TABS;
   const [activeTab, setActiveTab] = useState<TabId>('status');
 
   // Data state
@@ -257,7 +265,7 @@ export function Compliance() {
 
         {/* Tabs */}
         <div className="lionbi-compliance__tabs flex gap-1 mt-4 overflow-x-auto pb-1">
-          {TABS.map(({ id, label, icon }) => {
+          {tabs.map(({ id, label, icon }) => {
             const badge = tabBadge(id);
             return (
               <button
@@ -267,7 +275,7 @@ export function Compliance() {
                 className={clsx(
                   'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
                   activeTab === id
-                    ? 'bg-slate-800 text-white'
+                    ? 'bg-blue-600 text-white'
                     : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700',
                 )}
               >
@@ -381,6 +389,11 @@ export function Compliance() {
 
           {/* Versioned regulatory-source review; no agency filing or price writes */}
           {activeTab === 'price-posting' && <PricePostingReviewPanel />}
+
+          {/* Verified rulebook, calendar, product journey and excise drafts; never files */}
+          {activeTab === 'department' && <ComplianceDepartmentPanel />}
+
+          {activeTab === 'recalls' && <RecallsPanel />}
         </div>
       </div>
     </div>

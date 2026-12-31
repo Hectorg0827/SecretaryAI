@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../lib/api';
+import { currentLang, tl } from '../lib/i18n';
 import { cleanContext, contextKey, readContext, type LolaContext } from '../lib/lolaContext';
 
 export interface Message {
@@ -33,6 +34,39 @@ interface ChatStore {
   loadMoreConversations: () => Promise<void>;
   openConversation: (id: string) => Promise<boolean>;
   deleteConversation: (id: string) => Promise<boolean>;
+}
+
+/** The real reason in plain words, so the person knows whether trying again helps. */
+export function whyLolaFailed(error: unknown): string {
+  const reason = error instanceof Error ? error.message : '';
+  if (/Session expired/.test(reason)) return tl('Your session expired. Please sign in again.', 'Su sesión venció. Inicie sesión de nuevo.');
+  if (/Conversation not found/.test(reason)) {
+    return tl('This conversation is no longer accessible. Start a new conversation.', 'Esta conversación ya no está disponible. Empiece una nueva.');
+  }
+  if (/subscription/i.test(reason)) {
+    return tl('Your company’s Lion BI plan is not active. The account owner can renew it in Settings → Billing.', 'El plan de Lion BI de su empresa no está activo. El dueño de la cuenta puede renovarlo en Configuración → Facturación.');
+  }
+  if ((error as { code?: string } | null)?.code === 'qbo_reconnect_required') return reason;
+  if (/Too many|rate limit/i.test(reason)) {
+    return tl('Too many questions at once. Wait a minute and ask again.', 'Demasiadas preguntas seguidas. Espere un minuto y pregunte de nuevo.');
+  }
+  if (/could not be saved/.test(reason)) {
+    return tl('Lola answered, but the conversation could not be saved. Please ask again.', 'Lola respondió, pero no se pudo guardar la conversación. Pregunte de nuevo.');
+  }
+  if (error instanceof TypeError) {
+    return tl('Lion BI could not be reached. Check your internet connection and try again.', 'No se pudo conectar con Lion BI. Revise su conexión a internet e inténtelo de nuevo.');
+  }
+  if (currentLang() === 'es') {
+    if (/higher permission|requires owner|no .*access|access denied|unauthorized|disabled on/i.test(reason)) {
+      return 'Su puesto no permite ver estos datos, o esa función está apagada.';
+    }
+    if (/unavailable|could not be read|incomplete/i.test(reason) && !/response was incomplete/.test(reason)) {
+      return 'No se pudieron leer los datos de su negocio en este momento, así que Lola no dio ninguna cifra. Inténtelo en unos minutos.';
+    }
+  }
+  const base = tl('Lola could not complete or save this response. Please try again.', 'Lola no pudo completar o guardar esta respuesta. Inténtelo de nuevo.');
+  // Keep the server's own words when it gave a reason, not a bare status code.
+  return reason && !/HTTP \d|incomplete|no stream/i.test(reason) ? `${base} (${reason})` : base;
 }
 
 let msgIdCounter = 0;
@@ -73,7 +107,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       ));
       set({ conversations, hasMore: value.has_more === true });
     } catch {
-      set({ historyError: 'Conversation history is unavailable. Please try again.' });
+      set({ historyError: tl('Conversation history is unavailable. Please try again.', 'El historial no está disponible. Inténtelo de nuevo.') });
     } finally {
       set({ historyLoading: false });
     }
@@ -100,7 +134,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         };
       });
     } catch {
-      set({ historyError: 'Older conversations could not be loaded.' });
+      set({ historyError: tl('Older conversations could not be loaded.', 'No se pudieron cargar las conversaciones anteriores.') });
     } finally {
       set({ loadingMore: false });
     }
@@ -133,7 +167,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       set({ conversationId: id, messages, context: readContext(lastContext?.context) });
       return true;
     } catch {
-      set({ historyError: 'This conversation could not be opened.' });
+      set({ historyError: tl('This conversation could not be opened.', 'No se pudo abrir esta conversación.') });
       return false;
     } finally {
       set({ historyLoading: false });
@@ -154,7 +188,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }));
       return true;
     } catch {
-      set({ historyError: 'Conversation could not be deleted. Please try again.' });
+      set({ historyError: tl('Conversation could not be deleted. Please try again.', 'No se pudo borrar la conversación. Inténtelo de nuevo.') });
       return false;
     } finally {
       set({ deletingId: null });
@@ -185,12 +219,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
       succeeded = true;
     } catch (error) {
-      const reason = error instanceof Error ? error.message : '';
-      const friendly = /Session expired/.test(reason)
-        ? 'Your session expired. Please sign in again.'
-        : /Conversation not found/.test(reason)
-          ? 'This conversation is no longer accessible. Start a new conversation.'
-          : 'Lola could not complete or save this response. Please try again.';
+      const friendly = whyLolaFailed(error);
       set((state) => ({
         messages: state.messages.map((message) =>
           message.id === assistantMsg.id ? { ...message, content: friendly } : message),

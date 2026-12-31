@@ -171,6 +171,19 @@ def test_redis_revocation_outage_always_blocks_and_emits_alarm():
         assert alarm.call_count >= 4
 
 
+def test_redis_restart_cannot_revive_an_older_session():
+    """An empty, freshly restarted Redis has forgotten every logout."""
+    from app.auth import jwt as token_lib
+    now = int(datetime.now(timezone.utc).timestamp())
+    restarted = MagicMock()
+    restarted.exists.return_value = 0
+    restarted.info.return_value = {"uptime_in_seconds": 60}
+    with patch("redis.from_url", return_value=restarted):
+        assert token_lib.is_token_revoked("before-restart", now - 600) is True
+        assert token_lib.is_token_revoked("no-issue-time") is True
+        assert token_lib.is_token_revoked("after-restart", now - 10) is False
+
+
 @pytest.mark.asyncio
 async def test_redis_failure_cannot_issue_refreshed_access_token():
     from app.auth import jwt as token_lib

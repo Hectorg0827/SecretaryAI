@@ -35,7 +35,7 @@ export function ApprovePurchaseOrder({ poNumber, createdBy, currentUser, onAppro
     {write.confirming && <ConfirmPanel title="Approve this purchase order?" confirmLabel="Approve"
       busy={write.busy} onConfirm={confirm} onCancel={write.cancel}>
       <p>
-        Approving <strong>{poNumber}</strong> marks it as approved in SecretaryAI so the warehouse can record
+        Approving <strong>{poNumber}</strong> marks it as approved in Lion BI so the warehouse can record
         deliveries against it.
       </p>
       <p>

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Info, Loader2 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { tl } from '../../lib/i18n';
 
 export type AdvisorySource = 'connected_data' | 'user_supplied';
 
@@ -21,7 +22,7 @@ export function InsightShell({ title, description, children }: {
   return (
     <div className="p-6 space-y-5 max-w-6xl">
       <Link to="/insights" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700">
-        <ArrowLeft size={12} /> All insights
+        <ArrowLeft size={12} /> {tl('All reports', 'Todos los informes')}
       </Link>
       <div>
         <h1 className="text-xl font-bold text-slate-900">{title}</h1>

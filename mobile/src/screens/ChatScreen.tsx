@@ -17,6 +17,13 @@ import MessageBubble from '../components/chat/MessageBubble';
 import ChatInput from '../components/chat/ChatInput';
 import { COLORS, RADIUS } from '../theme';
 
+/** Lola answers in the language she was asked in, so the voice follows the text. */
+export function speechLanguage(text: string): 'es-US' | 'en-US' {
+  const spanish = (text.match(/[ñ¿¡]|\b(el|la|los|las|de|que|en|una|para|con|por|su|sus|está|son|no hay)\b/gi) ?? []).length;
+  const english = (text.match(/\b(the|and|of|to|is|are|your|you|for|with|in|this|that|have)\b/gi) ?? []).length;
+  return spanish > english ? 'es-US' : 'en-US';
+}
+
 export default function ChatScreen() {
   const { messages, isStreaming, error, sendMessage, newConversation, clearError } = useChatStore();
   const listRef = useRef<FlatList>(null);
@@ -41,7 +48,7 @@ export default function ChatScreen() {
     }
     setIsSpeaking(true);
     Speech.speak(text, {
-      language: 'en-US',
+      language: speechLanguage(text),
       onDone: () => setIsSpeaking(false),
       onError: () => setIsSpeaking(false),
     });
@@ -60,10 +67,10 @@ export default function ChatScreen() {
         <View style={styles.header}>
           <View style={styles.headerLeft}>
             <View style={styles.aiIcon}>
-              <Text style={styles.aiIconText}>AI</Text>
+              <Text style={styles.aiIconText}>L</Text>
             </View>
             <View>
-              <Text style={styles.headerTitle}>Secretary AI</Text>
+              <Text style={styles.headerTitle}>Lola</Text>
               <Text style={styles.headerStatus}>
                 {isStreaming ? 'Thinking…' : 'Ready'}
               </Text>

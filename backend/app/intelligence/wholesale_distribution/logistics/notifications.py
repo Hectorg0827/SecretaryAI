@@ -41,6 +41,8 @@ class AlertType(str, Enum):
     COST_VARIANCE = "cost_variance"
     COST_VARIANCE_CRITICAL = "cost_variance_critical"
     SHORTAGE_ON_RECEIPT = "shortage_on_receipt"
+    # Multi-shipment per-case cost trend (app.intelligence.pricing.cost_creep).
+    COST_CREEP = "cost_creep"
 
 
 class DeliveryChannel(str, Enum):
@@ -461,6 +463,18 @@ class NotificationRouter:
                     f"See full cost breakdown in the Logistics Manager cost variance panel."
                 ),
                 "critical" if alert_type == AlertType.COST_VARIANCE_CRITICAL else "alert",
+            )
+
+        if alert_type == AlertType.COST_CREEP:
+            # Values arrive pre-formatted as exact Decimal strings.
+            return (
+                f"Cost creep — {ctx.get('component_label', ctx.get('component', ''))} "
+                f"for {ctx.get('scope', '')}",
+                (
+                    f"{ctx.get('message', '')}\n\n"
+                    "Review the cost records; no price is changed automatically."
+                ),
+                ctx.get("severity", "alert"),
             )
 
         # Default

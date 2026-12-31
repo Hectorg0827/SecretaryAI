@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { useT } from '../i18n';
 
 /**
  * Persistent, unmistakable banner shown whenever a screen-capture (Computer Use)
@@ -7,6 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
  * user stop capture immediately. Required visibility/consent control (#10).
  */
 export default function CaptureIndicator() {
+  const { t } = useT();
   const [active, setActive] = useState(false);
 
   useEffect(() => {
@@ -32,12 +34,12 @@ export default function CaptureIndicator() {
   return (
     <div style={styles.bar} role="status" aria-live="assertive">
       <span style={styles.dot} aria-hidden="true" />
-      <span style={styles.text}>SecretaryAI is viewing your screen</span>
+      <span style={styles.text}>{t('capture.viewing')}</span>
       <button
         style={styles.stop}
         onClick={() => invoke('deactivate_computer_use').catch(() => {})}
       >
-        Stop
+        {t('capture.stop')}
       </button>
     </div>
   );

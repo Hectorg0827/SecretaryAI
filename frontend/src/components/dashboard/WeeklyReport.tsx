@@ -1,29 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type WeeklyReportResponseV1, type WeeklyReportRunV1 } from '../../lib/api';
 import { verifiedWeeklyReport } from '../../lib/sourceEvidence';
+import { formatCurrency, formatDate, formatNumber, localeFor, useT, type Lang, type TranslationKey } from '../../lib/i18n';
 
 type WeeklyState = { status: 'loading' | 'ready' | 'unavailable'; data: WeeklyReportResponseV1 | null };
 
-const FAILURE_TEXT: Record<NonNullable<WeeklyReportRunV1['reason']>, string> = {
-  source_unavailable: 'your business data could not be read',
-  generation_failed: 'the report could not be written',
-  storage_failed: 'the report could not be saved',
+const FAILURE_TEXT: Record<NonNullable<WeeklyReportRunV1['reason']>, TranslationKey> = {
+  source_unavailable: 'weekly.reason.source_unavailable',
+  generation_failed: 'weekly.reason.generation_failed',
+  storage_failed: 'weekly.reason.storage_failed',
 };
 
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-
 /** A YYYY-MM-DD calendar date shown as that same day in every time zone. */
-function day(value: string): string {
+function day(lang: Lang, value: string): string {
   const [y, m, d] = value.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatDate(lang, new Date(y, m - 1, d), { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function week(start: string, end: string): string {
-  return `${day(start)} – ${day(end)}`;
+function week(lang: Lang, start: string, end: string): string {
+  return `${day(lang, start)} – ${day(lang, end)}`;
 }
 
 /** Owner/manager weekly leadership report, written each Sunday morning. */
 export function WeeklyReport() {
+  const { t, lang } = useT();
+  const money = (value: number) => formatCurrency(lang, value);
+  const num = (value: number) => formatNumber(lang, value);
   const [state, setState] = useState<WeeklyState>({ status: 'loading', data: null });
   const requestEpoch = useRef(0);
 
@@ -54,43 +56,46 @@ export function WeeklyReport() {
   return <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3" aria-labelledby="weekly-report-heading">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <h2 id="weekly-report-heading" className="text-lg font-bold text-slate-900">Weekly report</h2>
-        <p className="text-xs text-slate-600">Prepared every Sunday morning from your sales, account and stock data.</p>
+        <h2 id="weekly-report-heading" className="text-lg font-bold text-slate-900">{t('weekly.title')}</h2>
+        <p className="text-xs text-slate-600">{t('weekly.subtitle')}</p>
       </div>
       <button type="button" onClick={() => void load()} disabled={state.status === 'loading'}
         className="text-xs rounded-full border border-slate-300 px-3 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-50">
-        {state.status === 'loading' ? 'Loading…' : 'Refresh'}
+        {state.status === 'loading' ? t('common.loading') : t('common.refresh')}
       </button>
     </div>
 
-    {state.status === 'loading' && <p className="text-sm text-slate-600" role="status">Loading your weekly report…</p>}
+    {state.status === 'loading' && <p className="text-sm text-slate-600" role="status">{t('weekly.loading')}</p>}
 
     {state.status === 'unavailable' && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-      We couldn’t load your weekly report right now. Please try again in a few minutes.
+      {t('weekly.unavailable')}
     </div>}
 
     {failedRun && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-      The report for {week(failedRun.period_start, failedRun.period_end)} could not be prepared because{' '}
-      {FAILURE_TEXT[failedRun.reason ?? 'source_unavailable']}. No report was made from incomplete data.
-      {report && <span className="block mt-1">Below is your most recent report.</span>}
+      {t('weekly.failed', {
+        week: week(lang, failedRun.period_start, failedRun.period_end),
+        reason: t(FAILURE_TEXT[failedRun.reason ?? 'source_unavailable']),
+      })}
+      {report && <span className="block mt-1">{t('weekly.showingLatest')}</span>}
     </div>}
 
     {state.status === 'ready' && !report && !failedRun && <p className="text-sm text-slate-700">
-      Your first weekly report will appear here after it is prepared on Sunday morning.
+      {t('weekly.firstPending')}
     </p>}
 
     {report && f && <article className="space-y-2">
       <p className="text-xs font-semibold text-slate-700">
-        Week of {week(report.period_start, report.period_end)}
-        {report.generated_at && <> · prepared {new Date(report.generated_at).toLocaleString()}</>}
+        {t('weekly.weekOf', { week: week(lang, report.period_start, report.period_end) })}
+        {report.generated_at && <> · {t('weekly.prepared', { time: new Date(report.generated_at).toLocaleString(localeFor(lang)) })}</>}
       </p>
       <div className="whitespace-pre-wrap text-sm text-slate-800">{report.report_text}</div>
       <p className="pt-2 border-t border-slate-100 text-[11px] text-slate-600">
-        Based on: {money.format(f.sales_this_week)} in sales this week ({f.invoices_this_week} invoices)
-        vs {money.format(f.sales_prior_week)} the week before ({f.invoices_prior_week} invoices) ·{' '}
-        {f.accounts_at_risk} at-risk and {f.accounts_dormant} dormant of {f.accounts_total} accounts ·{' '}
-        {f.inventory_critical} critical and {f.inventory_low} low stock items.
-        {' '}Written by AI from these figures; check important numbers before acting.
+        {t('weekly.basedOn', {
+          salesThis: money(f.sales_this_week), invoicesThis: num(f.invoices_this_week),
+          salesPrior: money(f.sales_prior_week), invoicesPrior: num(f.invoices_prior_week),
+          atRisk: num(f.accounts_at_risk), dormant: num(f.accounts_dormant), total: num(f.accounts_total),
+          critical: num(f.inventory_critical), low: num(f.inventory_low),
+        })}
       </p>
     </article>}
   </section>;

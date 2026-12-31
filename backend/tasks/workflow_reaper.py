@@ -49,9 +49,9 @@ def _reap_running(db, now: datetime) -> int:
     try:
         result = (
             db.table("workflow_runs")
-            .select("id, company_id, workflow_name, current_step, started_at, updated_at")
+            .select("id, company_id, workflow_name, current_step, started_at")
             .eq("status", "running")
-            .lt("updated_at", cutoff)
+            .lt("started_at", cutoff)
             .execute()
         )
         rows = result.data or []
@@ -89,7 +89,7 @@ def _reap_approval_timeout(db, now: datetime) -> int:
             db.table("workflow_runs")
             .select("id, company_id, workflow_name")
             .eq("status", "awaiting_approval")
-            .lt("updated_at", cutoff)
+            .lt("started_at", cutoff)
             .execute()
         )
         rows = result.data or []

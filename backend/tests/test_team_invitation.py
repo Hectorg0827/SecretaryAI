@@ -66,7 +66,7 @@ class Query:
 class FakeDB:
     def __init__(self):
         self.users = [{"id": OWNER, "company_id": COMPANY, "email": "hector@example.com",
-                       "role": "owner", "is_active": True}]
+                       "role": "owner", "is_active": True, "email_verified_at": "2026-12-01T00:00:00+00:00"}]
         self.fail_insert = False
 
     def table(self, name):
@@ -234,7 +234,7 @@ def test_invalid_invitation_role_and_password_rejected():
     with pytest.raises(ValidationError):
         team.AcceptInviteRequest(token="a" * 44, password="weak")
     with pytest.raises(ValidationError):
-        team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="back_office")
+        team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="viewer")
     with pytest.raises(ValidationError):
         team.InviteTeamRequest(email=EMAIL, full_name="Test Role", role="ar_specialist", company_id="other")
     with pytest.raises(ValidationError):
@@ -272,7 +272,7 @@ async def test_finance_role_invitation_activates_only_server_bound_tenant_and_sc
     assert db.users[-1]["role"] == role
     assert db.users[-1]["is_active"] is True
     assert finance_scopes_for_role(role) == authorized_scopes
-    expected_permissions = {"view_finance_workspace"}
+    expected_permissions = {"view_finance_workspace", "use_team_workspace"}
     if role == "pricing_billbacks":
         expected_permissions.add("view_pricing")  # narrowly scoped read; no view_financials
     assert ROLE_PERMISSIONS[role] == expected_permissions
@@ -358,6 +358,7 @@ def test_lionbi_lola_resend_invitation_is_branded_and_mocked(monkeypatch):
     import httpx
 
     settings = SimpleNamespace(
+        secretaryai_deployment_env="staging",
         secretaryai_invite_delivery_enabled=True,
         secretaryai_invite_email_recipient=EMAIL,
         resend_api_key="test-only-resend-key",
@@ -415,6 +416,9 @@ def test_http_routes_are_registered_and_maintain_separate_auth(setup, monkeypatc
     from app.middleware import subscription_guard
     app.dependency_overrides[get_db] = lambda: db
     monkeypatch.setattr(subscription_guard, "get_settings", lambda: SimpleNamespace(billing_enabled=False))
+    # The plan seat limit follows the same billing switch.
+    from app.services import entitlements
+    monkeypatch.setattr(entitlements, "get_settings", lambda: SimpleNamespace(billing_enabled=False))
     client = TestClient(app)
 
     response = client.post("/api/team/invitations", json={

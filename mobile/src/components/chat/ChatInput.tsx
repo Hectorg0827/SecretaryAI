@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import {
   View,
+  Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
@@ -109,6 +110,7 @@ export default function ChatInput({ onSend, disabled }: Props) {
       {recordingError ? (
         <View style={styles.errorBar}>
           <Ionicons name="alert-circle" size={13} color={COLORS.danger} />
+          <Text style={{ color: COLORS.danger, fontSize: 12, flex: 1 }}>{recordingError}</Text>
         </View>
       ) : null}
       <View style={[styles.inputRow, isRecording && styles.inputRowRecording]}>
@@ -141,7 +143,7 @@ export default function ChatInput({ onSend, disabled }: Props) {
           style={styles.input}
           value={text}
           onChangeText={setText}
-          placeholder={isRecording ? 'Listening…' : 'Ask Secretary AI…'}
+          placeholder={isRecording ? 'Listening…' : 'Ask Lola…'}
           placeholderTextColor={isRecording ? COLORS.danger : COLORS.textMuted}
           multiline
           maxLength={2000}

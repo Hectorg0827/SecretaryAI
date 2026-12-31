@@ -15,6 +15,8 @@ from math import isfinite
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.deps import get_db
+from app.config import get_settings
+from app.utils.deployment import quickbooks_label
 from app.auth.rbac import require_permission
 from app.domain.briefing_contract import (
     BriefingSection, DigestEntry, EvidenceRef, RoleBriefing,
@@ -60,6 +62,7 @@ def _snapshot_time(raw) -> datetime:
 
 def build_owner_briefing(
     *, company_id: str, role: str, snapshot: dict, now: datetime | None = None,
+    cash_alert: dict | None = None,
 ) -> dict:
     """Strict read-only aggregate projection; never includes rep/customer records."""
     if role not in ("owner", "manager"):
@@ -183,8 +186,8 @@ def build_owner_briefing(
                 "report_income_amount_missing": "QuickBooks did not return an income total amount",
                 "report_income_amount_ambiguous": "QuickBooks returned multiple income total values",
                 "report_income_amount_invalid": "QuickBooks income total is not a valid amount",
-                "provider_auth_failed": "QuickBooks sandbox authorization needs attention",
-                "provider_access_denied": "QuickBooks denied access to the sandbox report",
+                "provider_auth_failed": f"{quickbooks_label(get_settings())} authorization needs attention",
+                "provider_access_denied": "QuickBooks denied access to the report",
                 "provider_rate_limited": "QuickBooks temporarily limited report requests",
             }.get(finance["reason"])
             title = ("QuickBooks accrual Profit & Loss unavailable; invoice sales "
@@ -250,6 +253,7 @@ def build_owner_briefing(
         ):
             source = finance_documents[kind]
             quality = source["source_quality"]
+            header_label = quickbooks_label(get_settings()).replace("QuickBooks sandbox", "QBO sandbox")
             document_evidence = (EvidenceRef(
                 source_system=source_name,
                 source_record_id=(f"{company_id}:{source_name}:"
@@ -259,12 +263,12 @@ def build_owner_briefing(
             ),)
             if source["status"] == "unavailable":
                 add(f"{kind}-document-unavailable", BriefingSection.YELLOW_ALERTS,
-                    f"{name} QuickBooks sandbox document source unavailable; "
+                    f"{name} {quickbooks_label(get_settings())} document source unavailable; "
                     "no open-balance conclusion can be drawn",
                     entry_evidence=document_evidence, status="source_unavailable")
             else:
                 add(f"{kind}-document-counts", BriefingSection.SCOREBOARD,
-                    f"{name} QBO sandbox headers: {source['open_count']} open, "
+                    f"{name} {header_label} headers: {source['open_count']} open, "
                     f"{source['overdue_count']} past due, "
                     f"{source['due_date_missing_count']} open without due date "
                     f"({source['headers_examined']} headers examined; counts only)",
@@ -272,9 +276,30 @@ def build_owner_briefing(
         # Each source may be readable independently. The note uses the
         # trusted snapshot itself, not any unverified monetary inference.
         add("finance-documents-uncertified", BriefingSection.YELLOW_ALERTS,
-            "AR/AP document counts are sandbox observations only; currency, "
+            f"AR/AP document counts are {quickbooks_label(get_settings())} observations only; currency, "
             "payment application and ledger reconciliation are not verified",
             entry_evidence=evidence)
+
+    if cash_alert:
+        # Stored by /api/finance/planning/cash-forecast (13-week estimate).
+        try:
+            alert_time = _snapshot_time(cash_alert.get("generated_at"))
+            cash_evidence = (EvidenceRef(
+                source_system=str(cash_alert.get("source_system") or "quickbooks"),
+                source_record_id=f"{company_id}:cash_forecast:{cash_alert.get('as_of')}",
+                fetched_at=alert_time, quality="partial", confidence=40,
+            ),)
+            add("cash-forecast-low",
+                BriefingSection.RED_ALERTS if cash_alert.get("severity") == "high"
+                else BriefingSection.YELLOW_ALERTS,
+                f"Cash forecast: projected {cash_alert.get('currency')} "
+                f"{cash_alert.get('projected_closing')} in week {cash_alert.get('week')} "
+                f"(starting {cash_alert.get('week_start')}), below the "
+                f"{cash_alert.get('currency')} {cash_alert.get('threshold')} threshold "
+                "(estimate from QuickBooks; not reconciled)",
+                entry_evidence=cash_evidence)
+        except Exception:
+            pass  # A malformed optional alert never blocks the briefing.
 
     briefing = RoleBriefing.project(
         company_id=company_id, audience_role=role, created_at=current,
@@ -315,8 +340,10 @@ async def get_today_briefing(
             status_code=503, detail="Company briefing cache unavailable"
         ) from exc
     try:
+        from app.api.finance_planning import read_cash_alert
         return build_owner_briefing(
             company_id=company_id, role=user["role"], snapshot=snapshot,
+            cash_alert=read_cash_alert(db, company_id),
         )
     except BriefingSourceUnavailable as exc:
         raise HTTPException(

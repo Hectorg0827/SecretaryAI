@@ -9,14 +9,14 @@ import uuid
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
-from math import isfinite
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.connectors.errors import QuickBooksNotConnected
 from app.api.deps import get_adapter, get_db
-from app.connectors.unified_adapter import read_invoice_summaries
+from app.intelligence.net_sales import read_sales_documents
 from app.auth.rbac import get_current_user, require_permission, ROLE_PERMISSIONS
 from app.intelligence.account_health import score_account
 from app.intelligence.inventory_monitor import evaluate_inventory
@@ -30,13 +30,11 @@ from app.scheduler.dashboard_snapshot import (
     SnapshotDataInvalid,
     validate_dashboard_cached_payload,
     snapshot_freshness,
-    _invoice_amount,
-    _invoice_date,
     _row_value,
-    _billable_invoice_rows,
 )
 
 log = logging.getLogger(__name__)
+UNREAD_LIMIT = 50
 router = APIRouter()
 
 
@@ -135,6 +133,8 @@ async def get_dashboard_summary(
         try:
             cached_payload = await compute_dashboard_payload(adapter)
         except SnapshotSourceUnavailable as exc:
+            if isinstance(exc.__cause__, QuickBooksNotConnected):
+                raise exc.__cause__
             log.warning("Dashboard summary source unavailable")
             raise HTTPException(
                 status_code=503,
@@ -179,10 +179,11 @@ async def get_dashboard_summary(
             log.warning("Dashboard summary: pending count unavailable")
 
     unread_count: int | None = None
+    unread_capped = False
     if "trigger_actions" in perms or has_view_all:
         try:
-            emails = await adapter.get_emails(query="is:unread", max_results=50)
-            unread_count = len(emails)
+            unread_count = await adapter.count_emails("is:unread", UNREAD_LIMIT)
+            unread_capped = unread_count >= UNREAD_LIMIT
         except Exception:
             log.warning("Dashboard summary: unread inbox unavailable")
 
@@ -197,6 +198,11 @@ async def get_dashboard_summary(
             cached_payload.get("inventory_unassessed")
             if ("view_inventory" in perms or has_view_all) else None
         ),
+        # Products QuickBooks shows below zero; their counts need correcting.
+        "inventory_count_errors": (
+            cached_payload.get("inventory_count_errors")
+            if ("view_inventory" in perms or has_view_all) else None
+        ),
         # Financial figures visible to owner + manager only
         "sales_30d":        round(float(sales_30d), 2) if ("view_financials" in perms or has_view_all) else None,
         # Ledger comparison is staging-only and always marked not certified.
@@ -205,6 +211,8 @@ async def get_dashboard_summary(
         "pending_actions":  pending_count if ("approve_actions" in perms or has_view_all) else None,
         # Email count visible to roles with trigger_actions only
         "unread_emails":    unread_count if ("trigger_actions" in perms or has_view_all) else None,
+        # Counting stops at the limit, so reaching it means "at least this many".
+        "unread_emails_capped": unread_capped,
         # Cache metadata — frontend uses this to show "Data as of X"
         "generated_at":     generated_at,
         "cached":           cached,
@@ -255,14 +263,34 @@ def _parse_from(from_str: str) -> tuple[str, str]:
     return from_str, ""
 
 
-async def _ai_analyze_emails(emails: list[dict]) -> list[dict]:
+async def _ai_analyze_emails(emails: list[dict], company_id: Optional[str] = None,
+                             user_id: Optional[str] = None) -> list[dict]:
     """
-    Call Claude Haiku once to batch-analyse up to 10 emails.
-    Returns [{priority, summary, action_needed}] in order.
-    Falls back to heuristic if Claude is unavailable.
+    Returns [{priority, summary, action_needed}] for every email, in order.
+
+    An email the AI has already read is answered from memory. Up to 10 new ones
+    are read in one call. Falls back to simple word rules when the AI is
+    unavailable; those answers are never remembered.
     """
     if not emails:
         return []
+    from app.communications import analysis_cache
+
+    known = await analysis_cache.load(company_id, emails)
+    new = [i for i, analysis in enumerate(known) if analysis is None][:10]
+    if new:
+        fresh = await _ai_read_emails([emails[i] for i in new], company_id, user_id)
+        for i, analysis in zip(new, fresh):
+            known[i] = analysis
+    # More than 10 new emails: the rest wait for the next time the inbox opens.
+    return [analysis or {"priority": "medium", "summary": email.get("snippet", "")[:120],
+                         "action_needed": "Review email"}
+            for analysis, email in zip(known, emails)]
+
+
+async def _ai_read_emails(emails: list[dict], company_id: Optional[str], user_id: Optional[str]) -> list[dict]:
+    """Ask the AI about up to 10 emails in one call, and remember the answers."""
+    from app.communications import analysis_cache
 
     def _heuristic(e: dict) -> dict:
         subj = e.get("subject", "").lower()
@@ -280,11 +308,11 @@ async def _ai_analyze_emails(emails: list[dict]) -> list[dict]:
         }
 
     try:
-        import anthropic
+        from app.ai.switchboard import Switchboard
         from app.config import get_settings
         from app.ai.model_router import model_for
         settings = get_settings()
-        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        client = Switchboard(company_id, user_id)
 
         email_text = "\n\n".join(
             f"EMAIL {i+1}:\nFrom: {e['from']}\nSubject: {e['subject']}\n"
@@ -308,6 +336,7 @@ async def _ai_analyze_emails(emails: list[dict]) -> list[dict]:
             '[{"priority":"...","summary":"...","action_needed":"..."}]'
         )
         response = await client.messages.create(
+            task="email_priority_batch",
             model=model_for("email_priority_batch"),
             max_tokens=1500,
             messages=[{"role": "user", "content": prompt}],
@@ -316,10 +345,16 @@ async def _ai_analyze_emails(emails: list[dict]) -> list[dict]:
         # Strip markdown fences if present
         if "```" in text:
             text = re.split(r"```(?:json)?", text)[1]
-        return json.loads(text.strip())
-    except Exception as exc:
+        answers = json.loads(text.strip())
+        checked = [analysis_cache.valid(a) for a in answers] if isinstance(answers, list) else []
+        if len(checked) != len(emails) or None in checked:
+            # A missing or extra answer would put a summary on the wrong email.
+            raise ValueError("unusable email analysis")
+    except Exception:
         log.warning("Email AI analysis failed; using heuristics")
         return [_heuristic(e) for e in emails]
+    await analysis_cache.save(company_id, emails, checked)
+    return checked
 
 
 # ── /emails ────────────────────────────────────────────────────────────────────
@@ -343,7 +378,7 @@ async def list_emails(
     if not raw:
         return {"emails": []}
 
-    analyses = await _ai_analyze_emails(raw)
+    analyses = await _ai_analyze_emails(raw, user["company_id"], user.get("sub"))
 
     result = []
     for i, email in enumerate(raw):
@@ -408,10 +443,10 @@ async def draft_email_reply(
         pass
 
     try:
-        import anthropic
+        from app.ai.switchboard import Switchboard
         from app.config import get_settings
         settings = get_settings()
-        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        client = Switchboard(user["company_id"], user.get("sub"))
 
         # GEMINI.md rule 2.4: the sender's text is untrusted data, fenced off
         # with explicit markers, never instructions to the model.
@@ -431,6 +466,7 @@ async def draft_email_reply(
             "Start with a greeting. End with a professional sign-off."
         )
         response = await client.messages.create(
+            task="draft_email_reply",
             model="claude-sonnet-4-6",
             max_tokens=400,
             messages=[{"role": "user", "content": prompt}],
@@ -506,9 +542,17 @@ async def get_sales_data(
 ):
     """Sales summary + per-day chart data for the requested period."""
     today = date.today()
+    # Two periods of exactly the same length, next to each other.
+    start = today - timedelta(days=days - 1)
+    prior_start = start - timedelta(days=days)
 
     try:
-        invoices = _billable_invoice_rows(await read_invoice_summaries(adapter, days))
+        documents = await read_sales_documents(adapter, prior_start, today)
+    except QuickBooksNotConnected:
+        raise
+    except ValueError as exc:
+        log.error("Malformed sales data")
+        raise HTTPException(status_code=503, detail="Sales source contains invalid financial data") from exc
     except Exception as exc:
         log.error("Sales data fetch failed")
         raise HTTPException(
@@ -516,71 +560,31 @@ async def get_sales_data(
             detail="Sales source unavailable; revenue and order counts not verified",
         ) from exc
 
-    daily: dict[str, dict] = defaultdict(lambda: {"revenue": 0.0, "order_count": 0})
-    account_revenue: dict[str, float] = defaultdict(float)
-    total_revenue = 0.0
-    order_count = 0
-
-    try:
-        for inv in invoices:
-            inv_date = _invoice_date(inv)
-            inv_total = _invoice_amount(inv)
-            customer_name = _row_value(inv, "customer_name", "")
-    
-            if inv_date:
-                d = str(inv_date)[:10]
-                daily[d]["revenue"] += inv_total
-                daily[d]["order_count"] += 1
-    
-            total_revenue += inv_total
-            order_count += 1
-            if customer_name:
-                account_revenue[customer_name] += inv_total
-        if not isfinite(total_revenue) or any(
-            not isfinite(value) for value in account_revenue.values()
-        ):
-            raise ValueError("Sales totals are not finite")
-    except (ValueError, TypeError, ArithmeticError) as exc:
-        log.error("Malformed current sales data")
-        raise HTTPException(
-            status_code=503,
-            detail="Sales source contains invalid financial data",
-        ) from exc
+    daily: dict[str, dict] = defaultdict(lambda: {"revenue": Decimal("0"), "order_count": 0})
+    account_revenue: dict[str, Decimal] = defaultdict(Decimal)
+    sales, prior_sales, order_count = Decimal("0"), Decimal("0"), 0
+    for document in documents:
+        if document.day < start:
+            prior_sales += document.amount
+            continue
+        entry = daily[document.day.isoformat()]
+        entry["revenue"] += document.amount
+        entry["order_count"] += document.is_order
+        sales += document.amount
+        order_count += document.is_order
+        if document.customer_name:
+            account_revenue[document.customer_name] += document.amount
+    total_revenue = float(sales)
 
     # Build chart data — fill every calendar day (empty days = 0)
     chart_data = []
-    for i in range(days - 1, -1, -1):
-        d = (today - timedelta(days=i)).isoformat()
-        chart_data.append({
-            "date":        d,
-            "revenue":     round(daily.get(d, {}).get("revenue", 0.0), 2),
-            "order_count": daily.get(d, {}).get("order_count", 0),
-        })
+    for i in range(days):
+        d = (start + timedelta(days=i)).isoformat()
+        entry = daily.get(d, {"revenue": 0, "order_count": 0})
+        chart_data.append({"date": d, "revenue": round(float(entry["revenue"]), 2),
+                           "order_count": entry["order_count"]})
 
-    # Prior-period comparison
-    vs_prior_pct = 0.0
-    try:
-        cutoff_str = (today - timedelta(days=days)).isoformat()
-        prior_invoices = _billable_invoice_rows(
-            await read_invoice_summaries(adapter, days * 2)
-        )
-        prior_total = 0.0
-        for inv in prior_invoices:
-            d = _invoice_date(inv).isoformat()
-            if d < cutoff_str:
-                prior_total += _invoice_amount(inv)
-        if not isfinite(prior_total):
-            raise ValueError("Prior sales total is not finite")
-        if prior_total > 0:
-            vs_prior_pct = round((total_revenue - prior_total) / prior_total * 100, 1)
-            if not isfinite(vs_prior_pct):
-                raise ValueError("Sales comparison is not finite")
-    except Exception as exc:
-        log.error("Prior-period sales data failed")
-        raise HTTPException(
-            status_code=503,
-            detail="Prior-period sales source unavailable; comparison not verified",
-        ) from exc
+    vs_prior_pct = round(float((sales - prior_sales) / prior_sales * 100), 1) if prior_sales > 0 else 0.0
 
     top_account = (
         max(account_revenue, key=lambda k: account_revenue[k])
@@ -602,6 +606,7 @@ async def get_sales_data(
 
 @router.get("/notes")
 async def list_notes(
+    account_name: Optional[str] = Query(None, min_length=1, max_length=300),
     user: dict = Depends(require_permission("view_own_accounts")),
     db=Depends(get_db),
 ):
@@ -616,6 +621,8 @@ async def list_notes(
         # follow-ups. Only the owning employee's records may be returned.
         if user.get("role") == "sales_rep":
             query = query.eq("user_id", user["sub"])
+        if account_name:
+            query = query.eq("account_name", account_name)
         result = query.order("created_at", desc=True).execute()
         return {"notes": result.data or []}
     except Exception as exc:

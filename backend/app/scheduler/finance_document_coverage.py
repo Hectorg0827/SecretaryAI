@@ -1,4 +1,4 @@
-"""Read-only QBO sandbox AR/AP document coverage for Lola's executive digest.
+"""Read-only QBO AR/AP document coverage for Lola's executive digest.
 
 Only counts are computed. Monetary totals, currency, vendor/customer identity,
 payment matching and ledger reconciliation remain intentionally unassessed.

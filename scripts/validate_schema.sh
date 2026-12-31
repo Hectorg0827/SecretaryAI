@@ -123,6 +123,12 @@ echo '::warning::Logistics release NO-GO: service-role parent company deletion c
 echo '── testing REVIEW-ONLY parent DELETE revocation mitigation in disposable PostgreSQL'
 psql -v ON_ERROR_STOP=1 -f scripts/test_company_delete_revoke_proposal.sql
 echo '::warning::Parent grant-only mitigation is NOT deployable until service-role registration cleanup and lawful-erasure workflow are refactored.'
+echo '── issue #206: company FK RESTRICT keeps logistics history (rolled back in disposable PostgreSQL)'
+psql -v ON_ERROR_STOP=1 -f scripts/test_logistics_company_delete_restrict.sql
+echo '✓ A company with logistics history cannot be hard-deleted by service_role or owner; no-history deletion and explicit erasure still work.'
+echo '── lot ledger, SKU supply profiles and vessel tracking tables (rolled back in disposable PostgreSQL)'
+psql -v ON_ERROR_STOP=1 -f scripts/test_import_inventory_traceability.sql
+echo '✓ Server-only, tenant-policied, append-only lot ledger with RESTRICT company FK.'
 
 
 
@@ -135,6 +141,12 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20250327000006_qbo_token_
 psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261024053100_private_morning_briefings.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_procurement_briefing_schema.sql
 echo '✓ Procurement, QBO expiry and briefing checks passed.'
+
+echo '── validating staff roles and team workspace (tasks, onboarding, knowledge, office)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221110000_department_staff_roles.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221110100_team_workspace.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_team_workspace.sql
+echo '✓ Team workspace tenant isolation, same-company people and grants passed.'
 
 
 
@@ -196,6 +208,85 @@ psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129130000_product_brand_over
 psql -v ON_ERROR_STOP=1 -f scripts/test_product_brand_overrides.sql
 echo '✓ Product brand overrides are server-only, tenant-keyed and non-deletable.'
 
+echo '── validating owner goals, watch items and research findings'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221020000_owner_goals_watch_research.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_owner_goals_watch_research.sql
+echo '✓ Goals, watch items and findings are server-only, tenant-keyed and non-deletable.'
+
+echo '── validating Sales Desk order queue and order channel (applied twice: must be re-runnable)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221080000_sales_ops.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222170000_sales_order_channel.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222170000_sales_order_channel.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_sales_order_channel.sql
+echo '✓ Order channel is nullable, CHECK-limited, additive and still tenant-isolated.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230100000_order_entry.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230100000_order_entry.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_order_entry.sql
+echo '✓ Order entry starts off, needs a QuickBooks number to say entered, and is server-only.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230230000_field_sales.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230230000_field_sales.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_field_sales.sql
+echo '✓ Field sales is server-only; a saved visit cannot be changed or added twice.'
+
+echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090100_compliance_rulebook_seed.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_compliance_department.sql
+echo '✓ Unverified seeds, verified-evidence rules, tenant isolation and append-only history passed.'
+
+echo '── validating supplier bill backs (arrangements, claims, settlements)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221140000_brand_portfolio_intelligence.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_brand_portfolio_intelligence.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224110000_supplier_bill_backs.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261228160000_lola_assignments.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_supplier_bill_backs.sql
+echo '✓ Claim money, status, tenant isolation and grants passed.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231100000_bill_back_requests.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231100000_bill_back_requests.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_bill_back_requests.sql
+echo '✓ Bill back requests start off, stay in one company, bill a supplier once and keep amounts fixed.'
+
+echo '── validating email triage, attachment extraction and follow-up tables'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221100000_email_communications.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_email_communications.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261228140000_mail_center.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_mail_center.sql
+echo '✓ Email communication tables are server-only, tenant-scoped and non-truncatable.'
+
 echo '── verifying V1–V5 installed baseline without history mutation'
 psql -v ON_ERROR_STOP=1 -f scripts/verify_staging_schema_baseline.sql
 echo '✓ V1–V5 baseline verified.'
+
+echo '── validating automation kill switch and tamper-evident action_log (safety workstream)'
+# Emulate Supabase's default broad table grants so the REVOKEs are really tested.
+psql -v ON_ERROR_STOP=1 -c "GRANT ALL ON TABLE public.action_log TO anon, authenticated, service_role"
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120000_automation_kill_switch.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120100_tamper_evident_action_log.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_tamper_evident_action_log.sql
+echo '✓ Kill-switch state is server-written; action_log is hash-chained, append-only and verifiable.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120200_outbound_recipient_allowlist.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120300_feature_builder_recipes.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_safety_trust_tables.sql
+echo '✓ Outbound allowlist and feature-builder recipes are tenant-scoped, server-written and trust-gated.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221120400_atomic_kill_switch_change.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_atomic_kill_switch_change.sql
+echo '✓ Kill-switch state changes and their audit rows commit atomically.'
+
+echo '── validating pricing autopilot (product cards, rate changes, price approval, published checks)'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224100000_pricing_autopilot.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_pricing_autopilot.sql
+echo '✓ Two-person price approval, history, tenant isolation and grants passed.'
+
+echo '── validating AI cost tracking and spending limits'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261224120000_ai_usage.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_ai_usage.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261228100000_google_meet_connections.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_google_meet_connections.sql
+echo '✓ AI costs add up per company and month, are server-only and cannot be rewritten.'
+
+# Applied last: it reads automation_controls (20261221120000) at run time.
+echo '── applying approved-draft email delivery (20261222200000) and re-checking ledger guards'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261222200000_approved_draft_email_delivery.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_agent_execution_ledger.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_execution_role.sql
+echo '✓ Delivery migration applied; uncertain sends still cannot be requeued.'

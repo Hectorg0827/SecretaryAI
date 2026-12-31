@@ -16,19 +16,8 @@ class DistributorPortalWorkflow(BaseWorkflow):
 
         await page.goto(portal_url, wait_until="networkidle")
 
-        if username and password:
-            login_form = await page.query_selector("form")
-            if login_form:
-                user_field = await page.query_selector(
-                    "input[type='text'], input[type='email'], input[name*='user'], input[name*='login']"
-                )
-                pass_field = await page.query_selector("input[type='password']")
-                if user_field and pass_field:
-                    await user_field.fill(username)
-                    await pass_field.fill(password)
-                    await page.keyboard.press("Enter")
-                    await page.wait_for_load_state("networkidle")
-                    log.info("DistributorPortalWorkflow: logged in to %s", portal_url)
+        if await self.login(page, username, password):
+            log.info("DistributorPortalWorkflow: logged in to %s", portal_url)
 
         # Extract order history table
         orders: list[dict] = []

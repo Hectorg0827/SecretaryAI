@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from app.connectors.qb_desktop import QBDesktopAdapter
@@ -37,13 +38,44 @@ async def test_qbo_explicit_zero_results_are_valid():
 async def test_qbo_repeated_page_identity_fails_closed():
     qb = _qbo()
     page = [{"Id": f"item-{i}"} for i in range(1000)]
-    qb._query = AsyncMock(side_effect=[
-        {"QueryResponse": {"Customer": page}},
-        {"QueryResponse": {"Customer": page}},
-    ])
+    qb._query = AsyncMock(return_value={"QueryResponse": {"Customer": page}})
     with pytest.raises(ValueError, match="duplicate"):
         await qb._query_all("Customer")
-    assert qb._query.await_count == 2
+    assert qb._query.await_count == 6  # three full tries, then it gives up
+
+
+@pytest.mark.asyncio
+async def test_qbo_record_added_while_reading_starts_the_read_again():
+    """An invoice entered mid-read pushes one record onto the next page."""
+    qb = _qbo()
+    first = [{"Id": f"item-{i}"} for i in range(1000)]
+    qb._query = AsyncMock(side_effect=[
+        {"QueryResponse": {"Invoice": first}},
+        {"QueryResponse": {"Invoice": [{"Id": "item-999"}, {"Id": "item-1000"}]}},
+        {"QueryResponse": {"Invoice": first}},
+        {"QueryResponse": {"Invoice": [{"Id": "item-1000"}, {"Id": "item-1001"}]}},
+    ])
+    result = await qb._query_all("Invoice")
+    assert len({r["Id"] for r in result}) == len(result) == 1002
+
+
+@pytest.mark.asyncio
+async def test_qbo_type_that_cannot_be_sorted_is_still_read():
+    qb = _qbo()
+    request = httpx.Request("GET", "https://example.test")
+    refused = httpx.HTTPStatusError("bad", request=request, response=httpx.Response(400, request=request))
+    qb._query = AsyncMock(side_effect=[refused, {"QueryResponse": {"Item": [{"Id": "1"}]}}])
+    assert await qb._query_all("Item") == [{"Id": "1"}]
+    assert "ORDERBY" not in qb._query.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_qbo_pages_are_always_read_in_a_fixed_order():
+    qb = _qbo()
+    qb._query = AsyncMock(return_value={"QueryResponse": {"totalCount": 0}})
+    await qb._query_all("Invoice", "Balance > '0'")
+    assert qb._query.await_args.args[0] == (
+        "SELECT * FROM Invoice WHERE Balance > '0' ORDERBY Id STARTPOSITION 1 MAXRESULTS 1000")
 
 
 @pytest.mark.asyncio
@@ -124,11 +156,11 @@ async def test_desktop_empty_page_with_has_more_does_not_spin_forever():
     qb._get.assert_awaited_once()
 
 
-@pytest.mark.parametrize("missing", ["transactionDate", "totalAmount", "balanceRemaining"])
+@pytest.mark.parametrize("missing", ["transactionDate", "subtotal", "balanceRemaining"])
 def test_desktop_missing_required_invoice_value_cannot_be_imputed(missing):
     qb = _desktop()
     raw = {"id": "invoice-1", "transactionDate": "2026-10-01",
-           "totalAmount": "100.00", "balanceRemaining": "100.00"}
+           "subtotal": "100.00", "balanceRemaining": "100.00"}
     del raw[missing]
     with pytest.raises(ValueError, match=missing):
         qb._normalize_invoice(raw)
@@ -138,9 +170,9 @@ def test_desktop_genuine_zero_invoice_balance_is_preserved():
     qb = _desktop()
     invoice = qb._normalize_invoice({
         "id": "invoice-1", "transactionDate": "2026-10-01",
-        "totalAmount": "100.00", "balanceRemaining": "0.00",
-        "lineItems": [{"id": "line-1", "itemId": "item-1", "quantity": "2",
-                       "amount": "100.00", "unitPrice": "50.00"}],
+        "subtotal": "100.00", "balanceRemaining": "0.00",
+        "lines": [{"id": "line-1", "item": {"id": "item-1"}, "quantity": 2,
+                   "amount": "100.00", "rate": "50.00"}],
     })
     assert invoice.date == date(2026, 10, 1)
     assert invoice.balance == Decimal("0.00")
@@ -153,7 +185,7 @@ def test_desktop_invalid_invoice_balance_is_rejected(malformed):
     with pytest.raises(ValueError, match="balanceRemaining"):
         qb._normalize_invoice({
             "id": "invoice-1", "transactionDate": "2026-10-01",
-            "totalAmount": "100.00", "balanceRemaining": malformed,
+            "subtotal": "100.00", "balanceRemaining": malformed,
         })
 
 

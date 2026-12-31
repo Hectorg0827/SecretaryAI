@@ -1,4 +1,4 @@
-"""Staging-only, owner-approved Microsoft mailbox OAuth.
+"""Owner-approved Microsoft mailbox OAuth.
 
 Company identity is derived exclusively from a one-use Redis state, not from
 Microsoft callback query parameters. Uses PKCE, a server-side client secret,
@@ -12,7 +12,7 @@ import hashlib
 import json
 import logging
 import secrets
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -22,6 +22,9 @@ from starlette.concurrency import run_in_threadpool
 from app.api.auth import _state_pop, _state_set
 from app.auth.rbac import require_permission
 from app.config import get_settings
+from app.utils.deployment import (
+    deployed_environment, trusted_api_callback, trusted_web_origin,
+)
 from app.utils.encryption import encrypt
 
 router = APIRouter()
@@ -34,25 +37,20 @@ _GRAPH_ME = "https://graph.microsoft.com/v1.0/me"
 
 def _settings():
     settings = get_settings()
-    if settings.secretaryai_deployment_env.strip().lower() != "staging":
+    if not deployed_environment(settings):
         raise HTTPException(status_code=404, detail="Not found")
     if not all((settings.ms_client_id, settings.ms_client_secret, settings.ms_redirect_uri)):
         raise HTTPException(status_code=503, detail="Outlook sign-in not configured")
-    redirect = urlsplit(settings.ms_redirect_uri)
-    if (redirect.scheme != "https" or redirect.hostname != "secretaryai-backend-staging.up.railway.app"
-            or redirect.path != "/auth/outlook/callback" or redirect.port is not None
-            or redirect.username or redirect.password or redirect.query or redirect.fragment):
+    if not trusted_api_callback(settings, settings.ms_redirect_uri, "/auth/outlook/callback"):
         raise HTTPException(status_code=503, detail="Outlook callback misconfigured")
     return settings
 
 
 def _frontend_url(settings) -> str:
-    target = urlsplit(settings.frontend_url)
-    if (target.scheme != "https" or target.hostname != "secretaryai-web-staging.up.railway.app"
-            or target.port is not None or target.username or target.password
-            or target.query or target.fragment):
+    origin = trusted_web_origin(settings)
+    if origin is None:
         raise HTTPException(status_code=503, detail="Outlook return URL misconfigured")
-    return "https://secretaryai-web-staging.up.railway.app/settings"
+    return f"{origin}/settings"
 
 
 def _db():
@@ -83,7 +81,7 @@ def _require_audit(company_id: str, actor_id: str, event: str) -> None:
         result = write_audit_event(
             _db(), company_id=company_id, event_type=event,
             actor_id=actor_id, action_class="commit", capability="outlook_connection",
-            path_used="api", metadata={"gate": "staging_outlook"},
+            path_used="api", metadata={"gate": "outlook"},
         )
     except Exception:
         result = None

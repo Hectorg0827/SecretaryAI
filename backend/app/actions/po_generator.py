@@ -14,11 +14,13 @@ class POLineItem:
     product_name: str
     qb_item_id: Optional[str]
     quantity: int
-    unit_cost: Decimal
-    total_cost: Decimal = field(init=False)
+    unit_cost: Optional[Decimal]      # None when the cost is not known
+    total_cost: Optional[Decimal] = field(init=False)
 
     def __post_init__(self):
-        self.total_cost = Decimal(str(self.quantity)) * self.unit_cost
+        self.total_cost = (
+            None if self.unit_cost is None else Decimal(str(self.quantity)) * self.unit_cost
+        )
 
 
 @dataclass
@@ -28,7 +30,7 @@ class PurchaseOrderDraft:
     vendor_name: str
     vendor_id: Optional[str]
     line_items: list[POLineItem]
-    subtotal: Decimal
+    subtotal: Optional[Decimal]       # None when any item's cost is not known
     suggested_delivery_date: Optional[date]
     notes: str
     created_reason: str     # Why this PO is being drafted
@@ -45,12 +47,12 @@ class PurchaseOrderDraft:
                     "product_name": li.product_name,
                     "qb_item_id": li.qb_item_id,
                     "quantity": li.quantity,
-                    "unit_cost": float(li.unit_cost),
-                    "total_cost": float(li.total_cost),
+                    "unit_cost": None if li.unit_cost is None else float(li.unit_cost),
+                    "total_cost": None if li.total_cost is None else float(li.total_cost),
                 }
                 for li in self.line_items
             ],
-            "subtotal": float(self.subtotal),
+            "subtotal": None if self.subtotal is None else float(self.subtotal),
             "suggested_delivery_date": self.suggested_delivery_date.isoformat() if self.suggested_delivery_date else None,
             "notes": self.notes,
             "created_reason": self.created_reason,
@@ -79,7 +81,8 @@ def generate_reorder_po(
 
     for item in items_needing_reorder:
         qty = max(1, int(item.get("recommended_order_qty", 0)))
-        cost = Decimal(str(item.get("purchase_cost", 0)))
+        raw_cost = item.get("purchase_cost")
+        cost = None if raw_cost in (None, "") else Decimal(str(raw_cost))
         line_items.append(POLineItem(
             product_name=item["product_name"],
             qb_item_id=item.get("qb_item_id"),
@@ -87,7 +90,9 @@ def generate_reorder_po(
             unit_cost=cost,
         ))
 
-    subtotal = sum(li.total_cost for li in line_items)
+    # One unknown cost makes the whole total unknown: a partial sum would look complete.
+    costs = [li.total_cost for li in line_items]
+    subtotal = None if None in costs else sum(costs, Decimal(0))
     delivery_date = today + timedelta(weeks=lead_time_weeks)
 
     product_names = ", ".join(li.product_name for li in line_items[:3])

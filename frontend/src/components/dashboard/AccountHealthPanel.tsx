@@ -3,32 +3,34 @@ import clsx from 'clsx';
 import { TrendingUp, TrendingDown, AlertTriangle, Clock, ChevronRight, HelpCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardHeader } from '../ui/Card';
+import { useT } from '../../lib/i18n';
 
 interface Summary { healthy: number; slowing: number; at_risk: number; dormant: number; unknown: number; }
 
 const STATUS_CFG = {
-  healthy: { label: 'Healthy',  icon: TrendingUp,    bar: 'bg-emerald-500', text: 'text-emerald-700', bg: 'bg-emerald-50' },
-  slowing: { label: 'Slowing',  icon: TrendingDown,  bar: 'bg-amber-400',   text: 'text-amber-700',   bg: 'bg-amber-50'  },
-  at_risk: { label: 'At Risk',  icon: AlertTriangle, bar: 'bg-orange-500',  text: 'text-orange-700',  bg: 'bg-orange-50' },
-  dormant: { label: 'Dormant',  icon: Clock,         bar: 'bg-red-500',     text: 'text-red-700',     bg: 'bg-red-50'    },
-  unknown: { label: 'Unknown',  icon: HelpCircle,    bar: 'bg-slate-300',   text: 'text-slate-600',   bg: 'bg-slate-100'  },
+  healthy: { label: 'health.healthy' as const,  icon: TrendingUp,    bar: 'bg-emerald-500', text: 'text-emerald-700', bg: 'bg-emerald-50' },
+  slowing: { label: 'health.slowing' as const,  icon: TrendingDown,  bar: 'bg-amber-400',   text: 'text-amber-700',   bg: 'bg-amber-50'  },
+  at_risk: { label: 'health.at_risk' as const,  icon: AlertTriangle, bar: 'bg-orange-500',  text: 'text-orange-700',  bg: 'bg-orange-50' },
+  dormant: { label: 'health.dormant' as const,  icon: Clock,         bar: 'bg-red-500',     text: 'text-red-700',     bg: 'bg-red-50'    },
+  unknown: { label: 'health.unknown' as const,  icon: HelpCircle,    bar: 'bg-slate-300',   text: 'text-slate-600',   bg: 'bg-slate-100'  },
 } as const;
 
 export function AccountHealthPanel({ summary }: { summary: Summary }) {
+  const { t } = useT();
   const navigate = useNavigate();
   const total = Object.values(summary).reduce((a, b) => a + b, 0);
 
   return (
     <Card>
       <CardHeader
-        title="Account Health"
+        title={t('health.title')}
         count={total}
         action={
           <button
             onClick={() => navigate('/accounts')}
             className="flex items-center gap-0.5 text-xs text-blue-600 hover:text-blue-700 font-medium"
           >
-            View all <ChevronRight size={12} />
+            {t('common.viewAll')} <ChevronRight size={12} />
           </button>
         }
       />
@@ -61,7 +63,7 @@ export function AccountHealthPanel({ summary }: { summary: Summary }) {
               <div className={clsx('w-6 h-6 rounded-md flex items-center justify-center flex-shrink-0', cfg.bg)}>
                 <Icon size={12} className={cfg.text} />
               </div>
-              <span className="text-sm text-slate-600 flex-1 text-left">{cfg.label}</span>
+              <span className="text-sm text-slate-600 flex-1 text-left">{t(cfg.label)}</span>
               <span className={clsx('text-sm font-bold', cfg.text)}>{n}</span>
               <span className="text-xs text-slate-400 w-8 text-right">{pct}%</span>
               <ChevronRight size={12} className="text-slate-300 group-hover:text-slate-500 transition-colors" />

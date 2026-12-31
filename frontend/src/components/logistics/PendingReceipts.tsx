@@ -74,7 +74,7 @@ function PendingReceiptCard({ receipt, poNumber, onApproved }: {
       busy={write.busy} onConfirm={confirm} onCancel={write.cancel}>
       <p>
         Approving receipt <strong>{receipt.receipt_key}</strong> for purchase order <strong>{poNumber}</strong> immediately
-        adds it to your SecretaryAI stock: {sum.good} cases to available stock, {sum.damaged} to damaged stock and
+        adds it to your Lion BI stock: {sum.good} cases to available stock, {sum.damaged} to damaged stock and
         {' '}{sum.held} to the inspection hold. The purchase order’s received quantities are updated too.
       </p>
       <p>
@@ -127,7 +127,7 @@ export function PendingReceipts() {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h3 className="font-semibold text-slate-900">Deliveries waiting for approval</h3>
-        <p className="text-sm text-slate-600">Approving a delivery adds its cases to your SecretaryAI stock ledger.</p>
+        <p className="text-sm text-slate-600">Approving a delivery adds its cases to your Lion BI stock ledger.</p>
       </div>
       <button type="button" className={BUTTON_SECONDARY} disabled={receipts === null && !error}
         onClick={() => { setNotice(null); setRevision((value) => value + 1); }}>Refresh</button>

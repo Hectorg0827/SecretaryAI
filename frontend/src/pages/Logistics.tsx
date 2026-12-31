@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import clsx from 'clsx';
-import { Truck, ClipboardList, FileText, PackageCheck, Warehouse, Undo2, Wrench, Ship } from 'lucide-react';
+import { Truck, ClipboardList, FileText, PackageCheck, Warehouse, Undo2, Wrench, Ship, Container } from 'lucide-react';
 
 import { ReorderQueue } from '../components/logistics/ReorderQueue';
+import { StockPlanning } from '../components/logistics/StockPlanning';
+import { ParcelLookup } from '../components/logistics/ParcelLookup';
 import { ShipmentControlTower } from '../components/logistics/ShipmentControlTower';
 import { PurchaseCoveragePanel } from '../components/logistics/PurchaseCoveragePanel';
 import { PurchasingRecords } from '../components/logistics/PurchasingRecords';
@@ -11,15 +13,18 @@ import { StockReconciliation } from '../components/logistics/StockReconciliation
 import { WarehousePreviews } from '../components/logistics/WarehousePreviews';
 import { ReturnPreview } from '../components/logistics/ReturnPreview';
 import { LogisticsTools } from '../components/logistics/LogisticsTools';
+import { PlanGate } from '../components/PlanUpgrade';
+import { useAuth } from '../hooks/useAuth';
 
 // ── Tab definitions ───────────────────────────────────────────────────────────
 
 // Shipment journeys have a provenance-backed ledger; no claims are made about live carrier feeds.
 // Final landed-cost analysis remains unavailable until financial sources are reconciled.
-type TabId = 'reorder' | 'pos' | 'receiving' | 'shipments' | 'warehouse' | 'returns' | 'tools';
+type TabId = 'reorder' | 'planning' | 'pos' | 'receiving' | 'shipments' | 'warehouse' | 'returns' | 'tools';
 
 const TABS: { id: TabId; label: string; icon: React.ElementType }[] = [
   { id: 'reorder',   label: 'Reorder Queue',    icon: ClipboardList },
+  { id: 'planning',  label: 'Stock Planning',   icon: Container     },
   { id: 'pos',       label: 'Purchase Orders',  icon: FileText      },
   { id: 'receiving', label: 'Receiving',         icon: PackageCheck  },
   { id: 'shipments', label: 'Shipments',         icon: Ship          },
@@ -30,8 +35,20 @@ const TABS: { id: TabId; label: string; icon: React.ElementType }[] = [
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
+/** Logistics is part of the Professional plan and above. */
 export function Logistics() {
-  const [activeTab, setActiveTab] = useState<TabId>('reorder');
+  return (
+    <PlanGate feature="logistics_pipeline" featureLabel="The logistics pipeline">
+      <LogisticsWorkspace />
+    </PlanGate>
+  );
+}
+
+function LogisticsWorkspace() {
+  const { role } = useAuth();
+  // Warehouse staff only get the tools the server lets them use.
+  const tabs = role === 'warehouse' ? TABS.filter((tab) => tab.id === 'warehouse') : TABS;
+  const [activeTab, setActiveTab] = useState<TabId>(role === 'warehouse' ? 'warehouse' : 'reorder');
 
   // Products to reorder, as last loaded by the Reorder Queue tab (null = not known).
   const [reorderCount, setReorderCount] = useState<number | null>(null);
@@ -64,7 +81,7 @@ export function Logistics() {
 
         {/* Tabs */}
         <div className="flex gap-1 mt-4 overflow-x-auto pb-1">
-          {TABS.map(({ id, label, icon: Icon }) => {
+          {tabs.map(({ id, label, icon: Icon }) => {
             const badge = id === 'reorder' ? reorderCount ?? 0 : 0;
 
             return (
@@ -74,7 +91,7 @@ export function Logistics() {
                 className={clsx(
                   'flex shrink-0 items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
                   activeTab === id
-                    ? 'bg-slate-800 text-white'
+                    ? 'bg-blue-600 text-white'
                     : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700',
                 )}
               >
@@ -101,6 +118,8 @@ export function Logistics() {
         <div className="bg-white min-h-full shadow-sm">
           {activeTab === 'reorder' && <ReorderQueue onCountChange={setReorderCount} />}
 
+          {activeTab === 'planning' && <StockPlanning />}
+
           {activeTab === 'pos' && (
             <PurchasingRecords />
           )}
@@ -119,6 +138,7 @@ export function Logistics() {
             <div className="p-4 sm:p-6 space-y-4">
               <PurchaseCoveragePanel />
               <ShipmentControlTower />
+              <ParcelLookup />
             </div>
           )}
 

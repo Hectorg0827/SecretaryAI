@@ -104,13 +104,14 @@ def actual_app(monkeypatch):
         lambda: SimpleNamespace(secretaryai_deployment_env="staging"),
     )
     monkeypatch.setattr(gate6c, "get_db", lambda: db)
-    monkeypatch.setattr(gate6c, "is_token_revoked", lambda jti: jti in revoked)
-    monkeypatch.setattr(auth_jwt, "is_token_revoked", lambda jti: jti in revoked)
+    monkeypatch.setattr(gate6c, "is_token_revoked", lambda jti, _iat=None: jti in revoked)
+    monkeypatch.setattr(auth_jwt, "is_token_revoked", lambda jti, _iat=None: jti in revoked)
     # Both the session middleware AND the real finance router independently
-    # enforce staging-only behavior; mirror the same environment in this test.
+    # check the deployment environment; mirror the same environment in this test.
     monkeypatch.setattr(
         finance_workspace, "get_settings",
-        lambda: SimpleNamespace(secretaryai_deployment_env="staging"),
+        lambda: SimpleNamespace(secretaryai_deployment_env="staging",
+                                intuit_environment="sandbox"),
     )
 
     def snapshot(_db, _company, _report_type):

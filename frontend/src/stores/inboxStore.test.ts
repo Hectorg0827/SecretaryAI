@@ -27,7 +27,7 @@ describe('unified inbox source evidence (synthetic responses)', () => {
     mocks.get.mockResolvedValueOnce({ items: [verifiedItem], unread_count: '0' });
     await useInboxStore.getState().fetch();
     expect(useInboxStore.getState().unread_count).toBeNull();
-    expect(useInboxStore.getState().error).toMatch(/No empty-state conclusion/);
+    expect(useInboxStore.getState().error).toMatch(/does not mean it is empty/);
 
     mocks.get.mockRejectedValueOnce(new Error('Synthetic network outage'));
     await useInboxStore.getState().fetch();

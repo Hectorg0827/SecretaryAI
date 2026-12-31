@@ -97,7 +97,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
             ),
           }));
         }
-        if (chunk.done) break;
       }
 
       set((state) => ({
@@ -112,13 +111,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
           m.id === assistantMessageId
             ? {
                 ...m,
-                content: 'Sorry, something went wrong. Please try again.',
+                content: `${m.content ? `${m.content}\n\n` : ''}${err instanceof Error && err.message ? err.message : 'Something went wrong. Please try again.'}`,
                 isStreaming: false,
               }
             : m,
         ),
         isStreaming: false,
-        error: err instanceof Error ? err.message : 'Chat error',
+        error: null, // shown in the conversation itself
       }));
     }
   },

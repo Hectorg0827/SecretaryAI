@@ -5,7 +5,10 @@ database transport. This module deliberately creates no Supabase REST RPC
 shortcut and is not wired to the production approval endpoint.
 """
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Protocol
+from typing import Any, Awaitable, Callable, Optional, Protocol
+
+from app.safety.kill_switch import AutomationPausedError, ensure_automation_allowed
+from app.safety.outbound_watchdog import OutboundBlocked, OutboundMessage
 
 
 class DurableGateway(Protocol):
@@ -36,17 +39,39 @@ async def run_approved_external_action(
     idempotency_key: str,
     worker_id: str,
     external_action: Callable[[], Awaitable[None]],
+    outbound: OutboundMessage,
+    watchdog: Any,
+    automation_guard: Optional[Callable[[str, str], None]] = None,
 ) -> ExecutionReceipt:
     """Claims exactly once; losing workers never call the external system.
+
+    Safety gates (in order): the company kill switch before anything is
+    queued, then — after the claim and immediately before the external
+    effect — the kill switch again plus the independent outbound watchdog.
+    A blocked send is finalized as ``failed``: nothing left the building.
 
     If a send throws or recording the result fails, the caller must escalate
     reconciliation. An exception is NOT proof that the external effect failed.
     Only actions with a proven idempotent provider contract may be retried.
     """
+    if outbound is None or watchdog is None:
+        raise ValueError("Every external action must pass the outbound watchdog")
+    if outbound.company_id != company_id:
+        raise ValueError("Outbound message belongs to a different company")
+    guard = automation_guard or ensure_automation_allowed
+    guard(company_id, "approved_external_action")
+
     execution_id = await gateway.enqueue(company_id, draft_id, idempotency_key)
     claim_token = await gateway.claim(company_id, execution_id, worker_id)
     if not claim_token:
         return ExecutionReceipt(execution_id, "not_claimed", False)
+
+    try:
+        guard(company_id, "approved_external_action")
+        watchdog.enforce(outbound)
+    except (AutomationPausedError, OutboundBlocked):
+        await gateway.finish(company_id, execution_id, claim_token, "failed")
+        raise
 
     try:
         await external_action()

@@ -81,7 +81,10 @@ class UnifiedDataAdapter:
 
         # Gmail
         if cfg.get("gmail_credentials"):
-            self._gmail = GmailConnector(credentials=cfg["gmail_credentials"])
+            self._gmail = GmailConnector(
+                credentials=cfg["gmail_credentials"],
+                on_token_refresh=cfg.get("_on_google_token_refresh"),
+            )
 
         # Google Sheets
         if cfg.get("google_credentials"):
@@ -277,11 +280,16 @@ class UnifiedDataAdapter:
         """(invoices, sales receipts, credits) for app.intelligence.net_sales."""
         if not self._qb:
             raise QuickBooksNotConnected()
-        invoices = (await self._qb.get_invoice_summaries(date_from, date_to)
-                    if isinstance(self._qb, QBOnlineAdapter)
-                    else await self._qb.get_invoices(date_from, date_to))
-        return (invoices, await self._qb.get_sales_receipts_read_only(date_from, date_to),
-                await self._qb.get_sales_credits_read_only(date_from, date_to))
+        import asyncio
+        invoice_read = (self._qb.get_invoice_summaries(date_from, date_to)
+                        if isinstance(self._qb, QBOnlineAdapter)
+                        else self._qb.get_invoices(date_from, date_to))
+        invoices, receipts, credits = await asyncio.gather(
+            invoice_read,
+            self._qb.get_sales_receipts_read_only(date_from, date_to),
+            self._qb.get_sales_credits_read_only(date_from, date_to),
+        )
+        return invoices, receipts, credits
 
     async def get_detailed_sales_between(self, date_from: date, date_to: date) -> tuple[list, list, list]:
         """The same documents with their product lines, read side by side."""
@@ -870,11 +878,57 @@ class UnifiedDataAdapter:
             return "outlook"
         return None
 
+    def _email_count_cache_key(self, query: str, up_to: int) -> Optional[str]:
+        import hashlib
+        provider = self.email_provider()
+        company_id = self._config.get("id") if isinstance(self._config, dict) else None
+        if not provider or not isinstance(company_id, str) or not company_id:
+            return None
+        digest = hashlib.sha256(f"{company_id}|{provider}|{query}|{up_to}".encode("utf-8")).hexdigest()
+        return f"lionbi:email-count:v1:{digest}"
+
     async def count_emails(self, query: str, up_to: int) -> int:
-        """How many emails match, up to a maximum."""
+        """How many emails match, up to a maximum (cached briefly in Redis per tenant)."""
+        import asyncio
+        cache_key = self._email_count_cache_key(query, up_to)
+        if cache_key:
+            def _read_cached() -> Optional[int]:
+                import redis
+                from app.config import get_settings
+                raw = redis.from_url(
+                    get_settings().redis_url, decode_responses=True,
+                    socket_connect_timeout=0.5, socket_timeout=0.75,
+                ).get(cache_key)
+                if raw is not None and raw.isdigit():
+                    return min(int(raw), up_to)
+                return None
+
+            try:
+                cached = await asyncio.to_thread(_read_cached)
+                if cached is not None:
+                    return cached
+            except Exception:
+                pass
+
         if self._gmail:
-            return await self._gmail.count_emails(query, up_to)
-        return len(await self.get_emails(query=query, max_results=up_to))
+            count = await self._gmail.count_emails(query, up_to)
+        else:
+            count = len(await self.get_emails(query=query, max_results=up_to))
+
+        if cache_key and isinstance(count, int) and count >= 0:
+            def _write_cached() -> None:
+                import redis
+                from app.config import get_settings
+                redis.from_url(
+                    get_settings().redis_url, decode_responses=True,
+                    socket_connect_timeout=0.5, socket_timeout=0.75,
+                ).setex(cache_key, 90, str(count))
+
+            try:
+                await asyncio.to_thread(_write_cached)
+            except Exception:
+                pass
+        return count
 
     async def get_emails(self, query: str = "", max_results: int = 20, known_ids=()) -> list[dict]:
         """
@@ -902,6 +956,22 @@ class UnifiedDataAdapter:
             await self._gmail.mark_as_read(email_id)
         elif self._outlook:
             await self._outlook.mark_email_read(email_id)
+        cache_key = self._email_count_cache_key("is:unread", 50)
+        if cache_key:
+            import asyncio
+
+            def _evict_unread() -> None:
+                import redis
+                from app.config import get_settings
+                redis.from_url(
+                    get_settings().redis_url, decode_responses=True,
+                    socket_connect_timeout=0.5, socket_timeout=0.75,
+                ).delete(cache_key)
+
+            try:
+                await asyncio.to_thread(_evict_unread)
+            except Exception:
+                pass
 
     async def get_shopify_orders(self, days: int = 30) -> list[dict]:
         """Get Shopify orders if connected."""

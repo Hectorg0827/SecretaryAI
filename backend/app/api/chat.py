@@ -11,6 +11,7 @@ Full pipeline:
   7. Detect any action proposals in the response
 """
 import asyncio
+import asyncio
 import json
 import logging
 import uuid
@@ -436,8 +437,34 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
             # The UI uses the QBO header-only path. A bad item Qty must not
             # prevent account/financial analysis, but must never become a
             # fabricated SKU quantity.
-            customers = await adapter.get_all_customers()
-            invoices = await read_invoice_summaries(adapter, 365)
+            today = date.today()
+            period_start = today - timedelta(days=29)
+
+            async def _safe_net_sales():
+                if intent == "account_status":
+                    return None
+                try:
+                    from app.intelligence.net_sales import read_sales_documents
+                    return await read_sales_documents(adapter, period_start, today)
+                except Exception as exc:
+                    log.warning("Net sales unavailable for Lola; giving invoices only (%s)", type(exc).__name__)
+                    return None
+
+            async def _safe_general_inventory():
+                if intent != "general_question":
+                    return None, False
+                try:
+                    return await adapter.get_inventory_merged(), False
+                except Exception:
+                    log.warning("Inventory unavailable in general business chat")
+                    return None, True
+
+            customers, invoices, net_docs, (inv_items, inv_unavailable) = await asyncio.gather(
+                adapter.get_all_customers(),
+                read_invoice_summaries(adapter, 365),
+                _safe_net_sales(),
+                _safe_general_inventory(),
+            )
             billable, by_customer = _validated_account_rows(customers, invoices)
             full_snapshots: list[dict] = []
 
@@ -501,8 +528,6 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                             "health_status": "unknown", "health_score": None,
                         })
 
-                today = date.today()
-                period_start = today - timedelta(days=29)
                 period = compute_period_sales(billable, period_start, today)
                 data["sales_summary"] = {
                     "gross_billed_amount": float(period.total_revenue),
@@ -514,27 +539,24 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                     "product_breakdown_available": False,
                 }
                 # The dashboard's figure, so Lola and the dashboard always agree.
-                try:
-                    from app.intelligence.net_sales import read_sales_documents
-                    documents = await read_sales_documents(adapter, period_start, today)
+                if net_docs is not None:
                     customers_total: dict[str, list] = {}
-                    for document in documents:
+                    for document in net_docs:
                         entry = customers_total.setdefault(document.customer_name or "No customer name", [Decimal("0"), 0])
                         entry[0] += document.amount
                         entry[1] += document.is_order
                     best = sorted(customers_total.items(), key=lambda row: row[1][0], reverse=True)[:5]
                     data["sales_summary"].update(
-                        net_sales=float(sum((d.amount for d in documents), Decimal("0"))),
-                        net_order_count=sum(1 for d in documents if d.is_order),
+                        net_sales=float(sum((d.amount for d in net_docs), Decimal("0"))),
+                        net_order_count=sum(1 for d in net_docs if d.is_order),
                         top_accounts=[{"name": name, "revenue": float(total), "order_count": orders}
                                       for name, (total, orders) in best],
                     )
-                except Exception as exc:
-                    log.warning("Net sales unavailable for Lola; giving invoices only (%s)", type(exc).__name__)
                 diag_inventory: list[dict] = []
                 if intent == "general_question":
-                    try:
-                        items = await adapter.get_inventory_merged()
+                    if inv_unavailable:
+                        data["inventory_unavailable"] = True
+                    elif inv_items is not None:
                         data["inventory"] = [
                             {
                                 "product_name": i.get("product_name", ""),
@@ -543,7 +565,7 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                                 "weeks_remaining": _weeks_remaining(i),
                                 "reorder_point": i.get("reorder_point"),
                             }
-                            for i in items
+                            for i in inv_items
                         ]
                         diag_inventory = [
                             {
@@ -553,11 +575,8 @@ async def _fetch_data_for_intent(intent: str, message: str, adapter) -> dict:
                                 "stock_status": _qty_to_status(i),
                                 "weeks_remaining": _weeks_remaining(i),
                             }
-                            for i in items
+                            for i in inv_items
                         ]
-                    except Exception:
-                        log.warning("Inventory unavailable in general business chat")
-                        data["inventory_unavailable"] = True
                 data["veteran_diagnostics"] = compute_cross_department_diagnostics(
                     customers=customers,
                     billable_invoices=billable,
@@ -822,16 +841,16 @@ async def send_message(
     company_id = user["company_id"]
     user_id = user.get("sub", user.get("user_id", ""))
     conversation_id = request.conversation_id or str(uuid.uuid4())
+    # 1. Load + trim conversation history (brand-new chats have no stored rows yet)
     if request.conversation_id:
         owned = (db.table('conversations').select('id')
                  .eq('id', conversation_id).eq('company_id', company_id)
                  .eq('user_id', user_id).limit(1).execute())
         if not owned.data:
             raise HTTPException(status_code=404, detail='Conversation not found')
-
-    # 1. Load + trim conversation history
-    history = _load_history(db, conversation_id, company_id, user_id)
-    history = _trim_history(history)
+        history = _trim_history(_load_history(db, conversation_id, company_id, user_id))
+    else:
+        history = []
 
     # 2. Validate navigation context before using it to disambiguate an intent.
     # Neither a page label nor an entity name is a verified business record.
@@ -864,18 +883,67 @@ async def send_message(
     focus = ""
     if ui_context and ui_context.entity_label:
         focus = f"Regarding the {ui_context.workspace} item named {ui_context.entity_label}: "
-    industry_config = _industry_config(db, company_id)
-    company = _company_profile(db, company_id)
-    try:
+    industry_config = await asyncio.to_thread(_industry_config, db, company_id)
+    account_names = [] if role == "sales_rep" else _detect_account_names(request.message, history)
+
+    async def _classify():
         with ai_company(company_id, user_id):
-            intent = await classify_intent(focus + request.message, company_config=industry_config)
-    except AISpendingLimitReached:
-        return StreamingResponse(_notice_events(request.conversation_id, resolve_user_language(db, user)),
-                                 media_type="text/event-stream")
-    except AIUnavailable:
-        return StreamingResponse(
-            _notice_events(request.conversation_id, resolve_user_language(db, user), "ai.unavailable"),
-            media_type="text/event-stream")
+            return await classify_intent(focus + request.message, company_config=industry_config)
+
+    # Overlap independent Supabase metadata/memory reads with the network call
+    # to classify_intent. For sales_rep, never load company-wide summaries or
+    # account memory (preserving strict scope isolation).
+    from app.leadership.agent import personal_context
+    from app.team_link.chat_hook import team_link_chat_suggestion
+
+    if role == "sales_rep":
+        try:
+            intent, company = await asyncio.gather(
+                _classify(),
+                asyncio.to_thread(_company_profile, db, company_id),
+            )
+        except AISpendingLimitReached:
+            return StreamingResponse(_notice_events(request.conversation_id, resolve_user_language(db, user)),
+                                     media_type="text/event-stream")
+        except AIUnavailable:
+            return StreamingResponse(
+                _notice_events(request.conversation_id, resolve_user_language(db, user), "ai.unavailable"),
+                media_type="text/event-stream")
+        knowledge_block = ""
+        preferred_lang = None
+        personal_block = ""
+        recent_summaries = []
+        account_mem = []
+        team_link_offer = None
+    else:
+        try:
+            (
+                intent,
+                company,
+                knowledge_block,
+                preferred_lang,
+                personal_block,
+                recent_summaries,
+                account_mem,
+                team_link_offer,
+            ) = await asyncio.gather(
+                _classify(),
+                asyncio.to_thread(_company_profile, db, company_id),
+                asyncio.to_thread(_company_knowledge_context, db, company_id, role, focus + request.message),
+                asyncio.to_thread(resolve_user_language, db, user),
+                asyncio.to_thread(personal_context, db, company_id, user_id)
+                if role in ("owner", "manager") else asyncio.sleep(0, result=""),
+                asyncio.to_thread(load_recent_summaries, db, company_id, user_id),
+                asyncio.to_thread(load_account_memory, db, company_id, account_names),
+                asyncio.to_thread(team_link_chat_suggestion, db, user, request.message),
+            )
+        except AISpendingLimitReached:
+            return StreamingResponse(_notice_events(request.conversation_id, resolve_user_language(db, user)),
+                                     media_type="text/event-stream")
+        except AIUnavailable:
+            return StreamingResponse(
+                _notice_events(request.conversation_id, resolve_user_language(db, user), "ai.unavailable"),
+                media_type="text/event-stream")
     log.debug("Intent classified: %s for message: %.60s", intent, request.message)
 
     # 3. Authorize the data scope BEFORE retrieving records. Sales reps have
@@ -944,7 +1012,13 @@ async def send_message(
 
     # Company knowledge base: only documents this role may see, as delimited
     # data with [doc:<id>] citations. Never fails the chat if unavailable.
-    data_summary += _company_knowledge_context(db, company_id, role, focus + request.message)
+    if role == "sales_rep":
+        knowledge_block, preferred_lang, team_link_offer = await asyncio.gather(
+            asyncio.to_thread(_company_knowledge_context, db, company_id, role, focus + request.message),
+            asyncio.to_thread(resolve_user_language, db, user),
+            asyncio.to_thread(team_link_chat_suggestion, db, user, request.message),
+        )
+    data_summary += knowledge_block
 
     if ui_context is not None:
         data_summary += (
@@ -965,19 +1039,11 @@ async def send_message(
         "timezone": company["timezone"],
         # The session token does not carry a language, so read the person's
         # own preference, then the company's, then English. Never raises.
-        "preferred_language": resolve_user_language(db, user),
+        "preferred_language": preferred_lang if preferred_lang is not None else resolve_user_language(db, user),
     }
 
-    if role in ("owner", "manager"):
-        from app.leadership.agent import personal_context
-        data_summary += personal_context(db, company_id, user_id)
-
-    # Load memory context
-    # Sales reps must not inherit historical company-wide summaries or
-    # account memory that predates the permission hardening.
-    recent_summaries = [] if role == "sales_rep" else load_recent_summaries(db, company_id, user_id)
-    account_names = [] if role == "sales_rep" else _detect_account_names(request.message, history)
-    account_mem = [] if role == "sales_rep" else load_account_memory(db, company_id, account_names)
+    if role in ("owner", "manager") and personal_block:
+        data_summary += personal_block
 
     if recent_summaries or account_mem:
         memory_context = ""
@@ -996,8 +1062,6 @@ async def send_message(
         else VeteranToolRuntime(user=user, adapter=adapter, db=db)
     )
     full_response: list[str] = []
-    from app.team_link.chat_hook import team_link_chat_suggestion
-    team_link_offer = team_link_chat_suggestion(db, user, request.message)
 
     async def generate():
         if not request.conversation_id:

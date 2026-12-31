@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { TrendingUp, TrendingDown, AlertTriangle, Clock, Search, Users } from 'lucide-react';
 import { api, Account } from '../lib/api';
+import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 import { currentLang, formatDate, tl, useT } from '../lib/i18n';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
@@ -63,12 +64,13 @@ function AccountRow({ account, onClick }: { account: Account; onClick: () => voi
 
 export function Accounts() {
   useT();
-  const [accounts, setAccounts]           = useState<Account[]>([]);
-  const [loading,  setLoading]            = useState(true);
+  const cached = readViewCache<{ accounts: Account[]; total: number }>('accounts:list');
+  const [accounts, setAccounts]           = useState<Account[]>(() => cached?.accounts ?? []);
+  const [loading,  setLoading]            = useState(() => cached === null);
   const [loadError, setLoadError]          = useState(false);
   const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const [reload, setReload]               = useState(0);
-  const [total, setTotal]                 = useState<number | null>(null);
+  const [total, setTotal]                 = useState<number | null>(() => cached?.total ?? null);
   const [search,   setSearch]             = useState('');
   const [selectedAccount, setSelected]    = useState<Account | null>(null);
   const [params, setParams]               = useSearchParams();
@@ -76,7 +78,8 @@ export function Accounts() {
 
   useEffect(() => {
     let current = true;
-    setLoading(true);
+    const warm = reload === 0 && readViewCache<{ accounts: Account[]; total: number }>('accounts:list') !== null;
+    if (!warm) setLoading(true);
     setLoadError(false);
     setNeedsQuickBooks(false);
     api.accounts.list()
@@ -84,12 +87,14 @@ export function Accounts() {
         if (!r || !Array.isArray(r.accounts) || !Number.isSafeInteger(r.total) || r.total < r.accounts.length) {
           throw new Error('Incomplete account list');
         }
+        writeViewCache('accounts:list', { accounts: r.accounts, total: r.total });
         if (current) {
           setAccounts(r.accounts);
           setTotal(r.total);
         }
       })
       .catch((error: unknown) => {
+        clearViewCache('accounts:list');
         if (current) {
           setNeedsQuickBooks(isQuickBooksNotConnected(error));
           setAccounts([]);

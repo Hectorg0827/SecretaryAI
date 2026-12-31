@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { LionUIIcon } from './components/lola/LionUIIcon';
 import './lion-workspace.css';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
@@ -9,41 +9,43 @@ import { AutomationPausedIndicator } from './components/safety/AutomationPausedI
 import { AccountNotices } from './components/layout/AccountNotices';
 import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
 import { AreaTabs } from './components/layout/AreaTabs';
-import { AllTools } from './pages/AllTools';
-import { Dashboard } from './pages/Dashboard';
 import { LolaHome } from './pages/LolaHome';
-import { Accounts } from './pages/Accounts';
-import { Inventory } from './pages/Inventory';
-import { Settings } from './pages/Settings';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { AcceptInvite } from './pages/AcceptInvite';
 import { ChangePassword, ForgotPassword, ResetPassword, VerifyEmail } from './pages/PasswordSecurity';
-import Inbox from './pages/Inbox';
-import EmailInbox from './pages/EmailInbox';
-import Work from './pages/Work';
-import { Logistics } from './pages/Logistics';
-import { Compliance } from './pages/Compliance';
-import { Connectors } from './pages/Connectors';
-import { AuditLog } from './pages/AuditLog';
-import { AdminDiag } from './pages/AdminDiag';
-import { Insights } from './pages/Insights';
-import { FinanceWorkspace } from './pages/FinanceWorkspace';
-import { Tasks } from './pages/Tasks';
-import { Knowledge } from './pages/Knowledge';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { FinancePlanning } from './pages/FinancePlanning';
-import { BillBacks } from './pages/BillBacks';
-import { CustomFeatures } from './pages/CustomFeatures';
-import { TeamLink } from './pages/TeamLink';
-import { SalesDesk } from './pages/SalesDesk';
-import { ReportStudio } from './pages/ReportStudio';
-import { PricingDesk } from './pages/PricingDesk';
-import { RateChanges } from './pages/RateChanges';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
-import { CompanySetup } from './pages/CompanySetup';
 import { useT } from './lib/i18n';
 import { syncLanguageWithServer } from './lib/i18n/sync';
+
+// Lazy-load operational workspaces so Login and Lola Home open without downloading all 26 modules upfront.
+const AllTools = lazy(() => import('./pages/AllTools').then((m) => ({ default: m.AllTools })));
+const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+const Accounts = lazy(() => import('./pages/Accounts').then((m) => ({ default: m.Accounts })));
+const Inventory = lazy(() => import('./pages/Inventory').then((m) => ({ default: m.Inventory })));
+const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
+const Inbox = lazy(() => import('./pages/Inbox'));
+const EmailInbox = lazy(() => import('./pages/EmailInbox'));
+const Work = lazy(() => import('./pages/Work'));
+const Logistics = lazy(() => import('./pages/Logistics').then((m) => ({ default: m.Logistics })));
+const Compliance = lazy(() => import('./pages/Compliance').then((m) => ({ default: m.Compliance })));
+const Connectors = lazy(() => import('./pages/Connectors').then((m) => ({ default: m.Connectors })));
+const AuditLog = lazy(() => import('./pages/AuditLog').then((m) => ({ default: m.AuditLog })));
+const AdminDiag = lazy(() => import('./pages/AdminDiag').then((m) => ({ default: m.AdminDiag })));
+const Insights = lazy(() => import('./pages/Insights').then((m) => ({ default: m.Insights })));
+const FinanceWorkspace = lazy(() => import('./pages/FinanceWorkspace').then((m) => ({ default: m.FinanceWorkspace })));
+const Tasks = lazy(() => import('./pages/Tasks').then((m) => ({ default: m.Tasks })));
+const Knowledge = lazy(() => import('./pages/Knowledge').then((m) => ({ default: m.Knowledge })));
+const OnboardingPage = lazy(() => import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })));
+const FinancePlanning = lazy(() => import('./pages/FinancePlanning').then((m) => ({ default: m.FinancePlanning })));
+const BillBacks = lazy(() => import('./pages/BillBacks').then((m) => ({ default: m.BillBacks })));
+const CustomFeatures = lazy(() => import('./pages/CustomFeatures').then((m) => ({ default: m.CustomFeatures })));
+const TeamLink = lazy(() => import('./pages/TeamLink').then((m) => ({ default: m.TeamLink })));
+const ReportStudio = lazy(() => import('./pages/ReportStudio').then((m) => ({ default: m.ReportStudio })));
+const SalesDesk = lazy(() => import('./pages/SalesDesk').then((m) => ({ default: m.SalesDesk })));
+const PricingDesk = lazy(() => import('./pages/PricingDesk').then((m) => ({ default: m.PricingDesk })));
+const RateChanges = lazy(() => import('./pages/RateChanges').then((m) => ({ default: m.RateChanges })));
+const CompanySetup = lazy(() => import('./pages/CompanySetup').then((m) => ({ default: m.CompanySetup })));
 
 function RoleHome() {
   // The new Lion BI entry point is Lola. Sensitive data remains guarded by
@@ -136,6 +138,7 @@ function AppShell() {
         <AccountNotices />
         <AreaTabs />
         <div className="min-h-0 flex-1 overflow-hidden">
+        <Suspense fallback={<div className="p-6 text-sm text-slate-400" role="status" aria-live="polite">Loading…</div>}>
         <Routes>
           <Route path="/" element={<RoleHome />} />
           {/* Lists only what the signed-in role may open. */}
@@ -289,6 +292,7 @@ function AppShell() {
           {/* Catch-all → dashboard */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
         </div>
       </main>
       <LolaFloatingAssistant />

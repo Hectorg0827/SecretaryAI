@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { Package, AlertTriangle, XCircle, ShoppingCart, Search, Loader2, CheckCircle2, TrendingUp } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api, InventoryAlert } from '../lib/api';
+import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { useAuth } from '../hooks/useAuth';
@@ -131,8 +132,9 @@ function InventoryRow({ alert, onDraftPO, onForecast, canDraftPO, drafting }: {
 
 export function Inventory() {
   useT();
-  const [items,    setItems]    = useState<InventoryItem[]>([]);
-  const [loading,  setLoading]  = useState(true);
+  const cachedItems = readViewCache<InventoryItem[]>('inventory:all');
+  const [items,    setItems]    = useState<InventoryItem[]>(() => cachedItems ?? []);
+  const [loading,  setLoading]  = useState(() => cachedItems === null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
@@ -145,13 +147,18 @@ export function Inventory() {
 
   useEffect(() => {
     let current = true;
-    setLoading(true);
+    const warm = reload === 0 && readViewCache<InventoryItem[]>('inventory:all') !== null;
+    if (!warm) setLoading(true);
     setLoadError(null);
     setNeedsQuickBooks(false);
     setProgress(null);
-    loadAllInventory((loaded, total) => { if (current) setProgress({ loaded, total }); })
-      .then((all) => { if (current) setItems(all); })
+    loadAllInventory((loaded, total) => { if (current && !warm) setProgress({ loaded, total }); })
+      .then((all) => {
+        writeViewCache('inventory:all', all);
+        if (current) setItems(all);
+      })
       .catch((err: unknown) => {
+        clearViewCache('inventory:all');
         if (!current) return;
         // A failed read is an outage, never an empty "all healthy" list, and
         // a partly loaded list is never shown as the whole inventory.

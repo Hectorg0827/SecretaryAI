@@ -1,4 +1,5 @@
 """Accounts (customers) API — real QB data."""
+import asyncio
 import logging
 import math
 from datetime import date, datetime
@@ -233,10 +234,12 @@ async def list_accounts(
             raise
         assigned = {}
     names = _rep_names(db, user.get("company_id")) if assigned else {}
-    customers = await adapter.get_all_customers()
+    customers, invoices = await asyncio.gather(
+        adapter.get_all_customers(),
+        read_invoice_summaries(adapter, 365),
+    )
     if role == "sales_rep":
         customers = [customer for customer in customers if _owned_by_sales_rep(customer, user, assigned)]
-    invoices = await read_invoice_summaries(adapter, 365)
 
     # Normalize and check duplicate source identities before calculating any
     # account metric. Only verified owned accounts contribute to a rep's view.

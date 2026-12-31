@@ -82,7 +82,8 @@ def get_adapter(
     cfg["ms_client_secret"] = cfg.get("ms_client_secret") or getattr(settings, "ms_client_secret", "")
 
     # Build the gmail_credentials dict that GmailConnector expects.
-    # Refresh the access token proactively if it is expired before building the adapter.
+    # Token refresh is deferred lazily until Gmail is actually called so
+    # QuickBooks, chat, inventory, and compliance routes never block on Google OAuth.
     if cfg.get("google_access_token") and cfg.get("google_refresh_token"):
         google_creds = {
             "token":         cfg["google_access_token"],
@@ -91,22 +92,21 @@ def get_adapter(
             "client_secret": settings.google_client_secret,
             "token_uri":     "https://oauth2.googleapis.com/token",
         }
-        try:
-            from app.auth.oauth import refresh_google_token_if_needed
-            updated_creds, was_refreshed = refresh_google_token_if_needed(google_creds)
-            if was_refreshed:
-                new_encrypted = encrypt(updated_creds["token"], settings.secret_key)
+        company_id_for_google = user["company_id"]
+
+        def _persist_google_token(new_access_token: str) -> None:
+            try:
+                new_encrypted = encrypt(new_access_token, settings.secret_key)
                 db.table("companies").update({
                     "google_access_token": new_encrypted,
-                }).eq("id", user["company_id"]).execute()
-                cfg["google_access_token"] = updated_creds["token"]
-                google_creds["token"] = updated_creds["token"]
+                }).eq("id", company_id_for_google).execute()
                 from app.utils.log_safety import sanitize_log_value
-                log.info("Google access token refreshed for company %s", sanitize_log_value(user["company_id"]))
-        except Exception as exc:
-            log.warning("Google token refresh failed (continuing with existing token): %s", type(exc).__name__)
+                log.info("Google access token refreshed for company %s", sanitize_log_value(company_id_for_google))
+            except Exception as exc:
+                log.warning("Google token persistence skipped (%s)", type(exc).__name__)
 
         cfg["gmail_credentials"] = google_creds
+        cfg["_on_google_token_refresh"] = _persist_google_token
 
     # Fill in app-level credentials
     cfg.setdefault("qbo_client_id", settings.intuit_client_id)
@@ -115,6 +115,8 @@ def get_adapter(
 
     adapter = UnifiedDataAdapter(cfg)
     adapter.set_db(db)
+    if type(adapter) is UnifiedDataAdapter:
+        adapter.reuse_recent_reads()
     return adapter
 
 

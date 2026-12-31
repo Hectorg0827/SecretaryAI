@@ -101,7 +101,7 @@ def open_orders(db, company_id: str, *, rep_id: Optional[str] = None) -> list[di
 
 
 def recently_entered(db, company_id: str) -> list[dict]:
-    return rows(db.table("order_queue").select("id,account_name,entry_state,entry_note,entered_at,qb_estimate_number,match_result")
+    return rows(db.table("order_queue").select("id,account_name,entry_state,entry_note,entered_at,qb_estimate_number,match_result,check_back,check_back_note")
                 .eq("company_id", company_id).in_("entry_state", ("entered", "by_hand")).order("entered_at", desc=True).limit(10).execute())
 
 

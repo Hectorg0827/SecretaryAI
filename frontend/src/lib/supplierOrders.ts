@@ -8,7 +8,7 @@ export interface OrderLine {
 }
 export interface OrderCheck {
   supplier: { status: 'matched' | 'assumed' | 'unclear'; id: string; name: string; note: string; currency: string; email: string; candidates: { id: string; name: string }[] };
-  lines: OrderLine[]; problems: string[]; ready: boolean; total: string; wanted_by: string; note: string;
+  lines: OrderLine[]; problems: string[]; ready: boolean; total: string; wanted_by: string; note: string; ship_to?: string;
 }
 export interface SupplierOrder {
   id: string; number: string; version: string; typed_text: string; result: OrderCheck | null; status: 'review' | 'sending' | 'failed' | 'sent' | 'received' | 'cancelled'; supplier: string | null;
@@ -17,7 +17,7 @@ export interface SupplierOrder {
 export interface OrderSettings { send_on: boolean; proforma_days: number }
 export interface SupplierOrdersData { orders: SupplierOrder[]; done: SupplierOrder[]; settings: OrderSettings; sending: { on: boolean; why: string }; today: string }
 export interface OrderReview {
-  supplier_id?: string; supplier_ok?: boolean; lines?: Record<string, { item_id?: string; qty?: string; cost?: string; ok?: boolean; remove?: boolean }>; add?: string; wanted_by?: string; note?: string;
+  supplier_id?: string; supplier_ok?: boolean; lines?: Record<string, { item_id?: string; qty?: string; cost?: string; ok?: boolean; remove?: boolean }>; add?: string; wanted_by?: string; note?: string; ship_to?: string;
 }
 
 export const supplierOrders = {

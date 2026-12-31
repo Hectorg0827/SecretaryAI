@@ -30,7 +30,7 @@ SUPPLIERS = [{"id": "31", "name": "Destileria Santo Faro SRL", "email": "", "cur
 
 
 def check(text, **choices):
-    return build.build(build.read(text), catalog=Catalog(ITEMS), suppliers=SUPPLIERS, sources=SOURCES, emails={}, choices=choices)
+    return build.build(build.read(text), catalog=Catalog(ITEMS), suppliers=SUPPLIERS, sources=SOURCES, emails={}, choices=choices, ship_to="Dock 4, Queens, NY")
 
 
 @pytest.mark.parametrize("text", ["order from santo faro 120 gold 1.75, 60 blanco 750", "Pedido para Destileria Santo Faro: 120 cs Santo Faro Gold 1.75 and 60 cs santo faro blanco",
@@ -118,7 +118,8 @@ def desk(monkeypatch):
 def write(desk, text="order from santo faro 120 gold 1.75, 60 blanco 750", ref="typed-0001"):
     got = desk.web.post(URL, json={"text": text, "source_ref": ref}, headers=desk.auth)
     assert got.status_code == 200, got.text
-    return got.json()
+    assert build.NO_ADDRESS in got.json()["result"]["problems"] or got.json()["result"]["ship_to"]
+    return desk.web.post(f"{URL}/{got.json()['id']}/review", json={"ship_to": "Dock 4, Queens, NY"}, headers=desk.auth).json()
 
 
 def listed(desk): return desk.web.get(URL, headers=desk.auth).json()["orders"][0]
@@ -139,7 +140,9 @@ def test_one_yes_makes_one_purchase_order_and_one_email(desk):
     today = company_today(desk.db, A)
     assert (row["status"], row["sent_on"], row["expected_by"]) == ("sent", today.isoformat(), (today + timedelta(days=5)).isoformat())
     assert approve(desk, order).status_code == 409 and len(desk.qb.orders) == 1
-    assert write(desk, ref="typed-0002")["result"]["supplier"]["email"] == "ventas@faro.example"      # remembered
+    assert "Deliver to: Dock 4, Queens, NY" in memo and "(our code SF-G175)" in desk.qb.orders[0]["values"]["lines"][0]["name"]
+    second = desk.web.post(URL, json={"text": "order from santo faro 2 gold 1.75", "source_ref": "typed-0002"}, headers=desk.auth).json()["result"]
+    assert (second["supplier"]["email"], second["ship_to"], second["ready"]) == ("ventas@faro.example", "Dock 4, Queens, NY", True)      # remembered
 
 
 @pytest.mark.parametrize("step", ["create", "email"])

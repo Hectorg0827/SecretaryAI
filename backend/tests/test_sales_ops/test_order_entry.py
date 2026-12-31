@@ -371,3 +371,95 @@ def test_the_backup_ai_may_read_an_order_picture_but_not_a_screenshot(monkeypatc
     assert switchboard._order(kwargs, "setup_guidance") == ["anthropic"]
     item = openai_backup._input_items(kwargs["messages"])[0]
     assert item["content"] == [{"type": "input_image", "image_url": "data:image/png;base64,QQ=="}]
+
+
+# ── asking the rep by email ──────────────────────────────────────────────────
+
+@pytest.fixture
+def drafts(monkeypatch):
+    written = []
+
+    async def process(self, action, payload, company_id, user_id):
+        written.append((action, payload))
+        return {"draft_id": f"d{len(written)}"}
+    monkeypatch.setattr("app.actions.engine.ActionEngine.process", process)
+    return written
+
+
+def from_rep(desk, monkeypatch, *, on=True):
+    _, db, _ = desk
+    db.tables["order_entry_settings"] = [{"company_id": A, "check_back_emails": on}]
+    _, orders = gather(desk, monkeypatch, [message("m1", REP, sender="sam@isla.example")])
+    return orders[0]
+
+
+def answer(desk, monkeypatch, order, words, mid="r1", sender="sam@isla.example", **more):
+    from app.order_entry import check_back
+    subject = f"Re: Please confirm this order: ABC Liquors [{check_back.code_of(order['id'])}]"
+    result, orders = gather(desk, monkeypatch, [message(mid, words, sender=sender, subject=subject, **more)])
+    return result, next(o for o in orders if o["id"] == order["id"])
+
+
+def test_the_rep_is_asked_and_yes_settles_it(desk, monkeypatch, drafts):
+    order = from_rep(desk, monkeypatch)
+    assert order["check_back"] == "asked" and order["match_result"]["ready"] is False
+    action, email = drafts[0]
+    assert action == "email_reply" and email["to"] == "sam@isla.example" and "101-10 Liberty Ave" in email["body"] and "Reply YES" in email["body"]
+    assert "$" not in email["body"]
+    quoted = "Yes, thanks\nSam\n\nOn Tue, Dec 29, 2026 at 4:10 PM Lion wrote:\n> 5 x La Fuerza"
+    result, order = answer(desk, monkeypatch, order, quoted)
+    assert result["answers"] == 1 and order["check_back"] == "confirmed" and order["match_result"]["ready"] is True, order["match_result"]["problems"]
+    assert len(drafts) == 1 and len(desk[1].tables["order_queue"]) == 1
+
+
+@pytest.mark.parametrize("words", ["Yes but make it 3", "yes\nadd 2 malta", "No", "2 la fuerza 1.5 only", "yes no", ""])
+def test_any_other_answer_waits_for_a_person(desk, monkeypatch, drafts, words):
+    client, *_ = desk
+    order = from_rep(desk, monkeypatch)
+    _, order = answer(desk, monkeypatch, order, words)
+    assert order["check_back"] == "changed" and order["match_result"]["ready"] is False and (words.split("\n")[0] in order["check_back_note"])
+    done = client.post(f"{URL}/{order['id']}/review", json={"rep_ok": True, "customer_ok": True, "lines": {str(n): {"ok": True} for n in range(3)}}, headers=auth("back_office"))
+    assert done.json()["match_result"]["ready"] is True
+
+
+def test_only_the_rep_can_answer_and_an_old_answer_counts_once(desk, monkeypatch, drafts):
+    client, *_ = desk
+    order = from_rep(desk, monkeypatch)
+    for sender in ("olive@isla.example", "stranger@example.com"):
+        _, order = answer(desk, monkeypatch, order, "yes", mid=sender, sender=sender)
+        assert order["check_back"] == "asked"
+    _, order = answer(desk, monkeypatch, order, "no, 7", mid="r1")
+    again = client.post(f"{URL}/{order['id']}/ask-rep", headers=auth("back_office"))
+    assert again.status_code == 200, again.text
+    assert len(drafts) == 2
+    _, order = answer(desk, monkeypatch, order, "no, 7", mid="r1")                 # the same email, read again
+    assert order["check_back"] == "asked"
+
+
+def test_a_yes_is_only_for_the_order_that_was_asked_about(desk, monkeypatch, drafts):
+    client, *_ = desk
+    order = from_rep(desk, monkeypatch)
+    client.post(f"{URL}/{order['id']}/review", json={"lines": {"0": {"qty": "9"}}}, headers=auth("back_office"))
+    _, order = answer(desk, monkeypatch, order, "yes")
+    assert order["check_back"] == "changed" and "ask again" in order["check_back_note"]
+    client.post(f"{URL}/{order['id']}/ask-rep", headers=auth("back_office"))
+    _, order = answer(desk, monkeypatch, order, "yes", mid="r2")
+    assert order["check_back"] == "confirmed"
+    changed = client.post(f"{URL}/{order['id']}/review", json={"lines": {"0": {"qty": "4"}}}, headers=auth("back_office")).json()
+    assert changed["check_back"] == "none" and "changed after" in changed["check_back_note"]
+
+
+def test_nobody_is_asked_when_it_is_off_and_a_failed_draft_changes_nothing(desk, monkeypatch, drafts):
+    client, *_ = desk
+    order = from_rep(desk, monkeypatch, on=False)
+    assert order["check_back"] == "none" and drafts == []
+    assert client.post(f"{URL}/{order['id']}/ask-rep", headers=auth("sales_rep")).status_code == 403
+    assert client.post(f"{URL}/{order['id']}/ask-rep", headers=auth("owner", company=B)).status_code == 404
+
+    async def broken(self, *_a):
+        raise RuntimeError("paused")
+    monkeypatch.setattr("app.actions.engine.ActionEngine.process", broken)
+    before = dict(order["match_result"])
+    assert client.post(f"{URL}/{order['id']}/ask-rep", headers=auth("back_office")).status_code == 409
+    now = desk[1].tables["order_queue"][0]
+    assert now["check_back"] == "none" and now["match_result"] == before

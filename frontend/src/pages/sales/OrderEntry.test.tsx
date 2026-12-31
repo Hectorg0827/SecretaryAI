@@ -43,7 +43,7 @@ const ORDER = {
 } as EntryOrder;
 const DESK: OrderEntryData = {
   orders: [ORDER], can_enter: true, can_edit_settings: false, next_collection: null, last_collected_at: null,
-  settings: { collect_on: true, collect_times: ['13:00', '16:00'], send_desk_orders: false, send_rep_orders: false }, last_error: '', last_result: null };
+  settings: { collect_on: true, collect_times: ['13:00', '16:00'], send_desk_orders: false, send_rep_orders: false, check_back_emails: false }, last_error: '', last_result: null };
 
 describe('order entry', () => {
   it('shows the customer address, what was written, the real product, and asks about a filled-in size', async () => {
@@ -55,6 +55,23 @@ describe('order entry', () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({});
     await press('Yes');
     expect(post).toHaveBeenCalledWith('/api/sales-ops/order-entry/o1/review', { lines: { 1: { ok: true } } });
+  });
+
+  it('an order waiting for the rep says so, and the answer is shown', async () => {
+    await show({ ...DESK, orders: [{ ...ORDER, check_back: 'asked', match_result: { ...MATCH, rep_wait: 'Waiting for the rep to confirm' } }] });
+    expect(el.textContent).toContain('Rep asked');
+    const post = vi.spyOn(api, 'post').mockResolvedValue({});
+    await press('Do not wait');
+    expect(post).toHaveBeenCalledWith('/api/sales-ops/order-entry/o1/review', { rep_ok: true });
+    await press('Ask again');
+    expect(post).toHaveBeenLastCalledWith('/api/sales-ops/order-entry/o1/ask-rep', {});
+    expect(el.querySelector('[role=status]')?.textContent).toContain('Pending Approvals');
+  });
+
+  it('shows what the rep wrote when it is not a yes', async () => {
+    await show({ ...DESK, orders: [{ ...ORDER, check_back: 'changed', check_back_note: 'make it 3', match_result: { ...MATCH, rep_wait: 'The rep asked for a change' } }] });
+    expect(el.textContent).toContain('“make it 3”');
+    expect(button('Done')).toBeTruthy();
   });
 
   it('a different price must be picked by a person', async () => {

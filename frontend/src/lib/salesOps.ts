@@ -66,22 +66,22 @@ export interface MatchLine {
 export interface OrderMatch {
   customer: { status: MatchStatus; customer_id: string; name: string; address: string; asked: string; note: string;
     candidates: { customer_id: string; name: string; address: string }[] };
-  lines: MatchLine[]; problems: string[]; ready: boolean; total: string; repeat?: string; incomplete?: string;
+  lines: MatchLine[]; problems: string[]; ready: boolean; total: string; repeat?: string; incomplete?: string; rep_wait?: string;
 }
 export interface EntryOrder extends QueueOrder {
   match_result: OrderMatch | null; po_number: string; notes: string; created_at: string; assigned_rep_id: string | null;
   entry_state: string; entry_note?: string; check_back: 'none' | 'asked' | 'confirmed' | 'changed'; check_back_note: string;
 }
-export interface EntrySettingsData { collect_on: boolean; collect_times: string[]; send_desk_orders: boolean; send_rep_orders: boolean }
+export interface EntrySettingsData { collect_on: boolean; collect_times: string[]; send_desk_orders: boolean; send_rep_orders: boolean; check_back_emails: boolean }
 export interface OrderEntryData {
   orders: EntryOrder[]; can_enter: boolean; can_edit_settings: boolean; next_collection: string | null; last_collected_at: string | null;
   settings?: EntrySettingsData; quickbooks?: { desk: { on: boolean; why: string }; rep: { on: boolean; why: string } };
   entered?: { id: string; account_name: string; entry_state: string; entry_note: string; entered_at: string; qb_estimate_number: string | null;
-    match_result: OrderMatch | null }[]; last_error?: string;
+    match_result: OrderMatch | null; check_back?: string; check_back_note?: string }[]; last_error?: string;
   last_result?: { new: number; matched: number; ready: number; email: string; at: string } | null;
 }
 export interface LineChoice { item_id?: string; qty?: string; price?: string; ok?: boolean; remove?: boolean }
-export interface OrderChoices { customer_id?: string; customer_ok?: boolean; not_repeat?: boolean; complete_ok?: boolean; lines?: Record<string, LineChoice>; add?: string }
+export interface OrderChoices { customer_id?: string; customer_ok?: boolean; not_repeat?: boolean; complete_ok?: boolean; rep_ok?: boolean; lines?: Record<string, LineChoice>; add?: string }
 
 export interface RouteStop { order_id: string; account_name: string; sequence: number; leg_km: string }
 export interface DeliveryPlan { delivery_date: string; zone: string; stops: RouteStop[]; unrouted: { order_id: string; reason: string }[]; total_km: string; caveat: string }
@@ -121,6 +121,7 @@ export const salesOps = {
   saveEntrySettings: (body: EntrySettingsData) => api.put<unknown>(`${base}/order-entry/settings`, body),
   collectOrders: () => api.post<{ started: boolean; at: string }>(`${base}/order-entry/collect`, {}),
   reviewOrder: (id: string, body: OrderChoices) => api.post<EntryOrder>(`${base}/order-entry/${id}/review`, body),
+  askRep: (id: string) => api.post<EntryOrder>(`${base}/order-entry/${id}/ask-rep`, {}),
   enterOrder: (id: string, total: string) => api.post<{ qb_estimate_number: string }>(`${base}/order-entry/${id}/enter`, { total }),
   enteredByHand: (id: string) => api.post<EntryOrder>(`${base}/order-entry/${id}/by-hand`, {}),
   requestOrder: (body: { text: string; source_ref: string; source: 'rep' | 'phone'; requested_date: string | null; choices: OrderChoices; send: boolean }) =>

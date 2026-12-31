@@ -49,6 +49,7 @@ function Order({ order: o, sending, today, suppliers, reload, onDone }: {
   const [to, setTo] = useState(o.sent_to ?? x?.supplier.email ?? '');
   const [add, setAdd] = useState('');
   const [note, setNote] = useState(x?.note ?? '');
+  const [shipTo, setShipTo] = useState(x?.ship_to ?? '');
   const known = x?.supplier.email ?? '';
   useEffect(() => { if (o.status === 'review') setTo(known); }, [known, o.status]);
   const run = (p: Promise<unknown>, message?: string) => {
@@ -110,6 +111,8 @@ function Order({ order: o, sending, today, suppliers, reload, onDone }: {
           <Field label="Add a product"><input className={`${input} w-56`} placeholder="60 la fuerza 750" value={add} onChange={(e) => setAdd(e.target.value)} /></Field>
           <button type="button" className={btnLight} disabled={busy || add.trim().length < 2} onClick={() => { review({ add: add.trim() }); setAdd(''); }}>Add</button>
           <Field label="I want it by"><input type="date" className={input} disabled={busy} value={x.wanted_by} onChange={(e) => review({ wanted_by: e.target.value })} /></Field>
+          <Field label="Deliver to"><input className={`${input} w-80 max-w-full`} disabled={busy} maxLength={300} placeholder="Warehouse address, or We will pick it up" value={shipTo} onChange={(e) => setShipTo(e.target.value)}
+            onBlur={() => { if (shipTo.trim() !== (x.ship_to ?? '')) review({ ship_to: shipTo.trim() }); }} /></Field>
           <Field label="Note to the supplier"><input className={`${input} w-64`} disabled={busy} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => { if (note.trim() !== x.note) review({ note: note.trim() }); }} /></Field>
         </div>
         {send(`Approve and send ${cash(x.total, s.currency)}`)}

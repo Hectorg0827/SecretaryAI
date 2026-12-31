@@ -19,6 +19,7 @@ from app.intelligence.sales_ops.order_match import ASSUMED, MATCHED, UNCLEAR, Ca
 CENT = Decimal("0.01")
 HOME = "USD"
 MAX_LINES = 200
+NO_ADDRESS = "Write where to deliver it, or \"We will pick it up\""
 _LEAD = re.compile(r"^(?:(?:please|pls|lola|we|i|need|want|to|make|place|send|write|new|the|an?|order|orders|purchase|po|proforma|from|for|with|supplier|"
                    r"pedido|orden|hacer|quiero|necesito|un|una|al?|de|para)\b[\s:,.-]*)+", re.I)
 
@@ -87,8 +88,8 @@ def _supplier(asked: Mapping[str, Any], choices: Mapping[str, Any], suppliers: S
 
 
 def build(asked: Mapping[str, Any], *, catalog: Catalog, suppliers: Sequence[Mapping[str, Any]], sources: Mapping[str, Sequence[str]],
-          emails: Mapping[str, str], choices: Mapping[str, Any] | None = None, on: Optional[date] = None) -> dict:
-    """The whole order with everything that is still open. ``emails``: supplier id -> address used before."""
+          emails: Mapping[str, str], choices: Mapping[str, Any] | None = None, on: Optional[date] = None, ship_to: str = "") -> dict:
+    """The whole order with everything that is still open. ``emails``: supplier id -> address used before; ``ship_to``: where the last order went."""
     choices = choices or {}
     picked, source = choices.get("lines") or {}, list(asked.get("lines") or [])
     hits = match_products(source, catalog)
@@ -154,17 +155,22 @@ def build(asked: Mapping[str, Any], *, catalog: Catalog, suppliers: Sequence[Map
                       "candidates": [{"item_id": c["item_id"], "name": c["name"]} for c in hit["candidates"]]})
     if not any(not line.get("removed") for line in lines):
         problems.append("No products could be read. Add them below")
+    deliver = clean(choices.get("ship_to") if choices.get("ship_to") is not None else ship_to, 300)
+    if not deliver:
+        problems.append(NO_ADDRESS)
     wanted = clean(choices.get("wanted_by"), 10)
     if wanted and on and wanted < on.isoformat():
         problems.append("The date you want it by has passed")
     return {"supplier": {**supplier, "email": emails.get(supplier["id"]) or ""}, "lines": lines, "problems": problems, "ready": not problems,
-            "total": str(total.quantize(CENT)), "wanted_by": wanted, "note": clean(choices.get("note"), 500)}
+            "total": str(total.quantize(CENT)), "wanted_by": wanted, "ship_to": deliver, "note": clean(choices.get("note"), 500)}
 
 
-def message(number: str, wanted_by: str = "", note: str = "") -> str:
+def message(number: str, wanted_by: str = "", note: str = "", ship_to: str = "") -> str:
     """What the supplier reads on the purchase order."""
     out = ["Please send us your proforma invoice for this order, with your prices, quantities, payment terms and ship date.",
            "Please do not ship before we confirm the proforma."]
+    if ship_to:
+        out.append(f"Deliver to: {ship_to}")
     if wanted_by:
         out.append(f"We would like to receive it by {wanted_by}.")
     if note:
@@ -177,8 +183,8 @@ def order_values(order: Mapping[str, Any], on: date) -> dict:
     """What goes to QuickBooks. Fixed at the moment of approval."""
     result, number = order["result"], number_of(order["id"])
     return {"number": number, "vendor_id": result["supplier"]["id"], "supplier": result["supplier"]["name"], "currency": result["supplier"]["currency"],
-            "date": on.isoformat(), "memo": message(number, result["wanted_by"], result["note"]), "total": result["total"],
-            "lines": [{"item_id": x["item_id"], "name": x["item_name"], "qty": x["qty"], "cost": x["cost"], "amount": x["amount"]}
+            "date": on.isoformat(), "memo": message(number, result["wanted_by"], result["note"], result["ship_to"]), "ship_to": result["ship_to"], "total": result["total"],
+            "lines": [{"item_id": x["item_id"], "name": x["item_name"] + (f" (our code {x['sku']})" if x["sku"] else ""), "qty": x["qty"], "cost": x["cost"], "amount": x["amount"]}
                       for x in result["lines"] if not x.get("removed")]}
 
 

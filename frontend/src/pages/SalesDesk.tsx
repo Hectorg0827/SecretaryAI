@@ -34,6 +34,7 @@ import { OrderEntry } from './sales/OrderEntry';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { localIsoDate } from '../lib/localDate';
+import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong; nothing was changed.');
 
@@ -65,15 +66,29 @@ function ScorecardsTab({ thisMonth }: { thisMonth: boolean }) {
   const [start, setStart] = useState(thisMonth ? `${today().slice(0, 8)}01` : daysAgo(30));
   const [end, setEnd] = useState(today());
   const [groupBy, setGroupBy] = useState('brand');
-  const [cards, setCards] = useState<ScorecardResponse | null>(null);
-  const [report, setReport] = useState<SalesResponse | null>(null);
+  const cacheKey = `sales-desk:scorecards:${start}:${end}:${groupBy}`;
+  const cached = readViewCache<{ cards: ScorecardResponse; report: SalesResponse }>(cacheKey);
+  const [cards, setCards] = useState<ScorecardResponse | null>(() => cached?.cards ?? null);
+  const [report, setReport] = useState<SalesResponse | null>(() => cached?.report ?? null);
   const [error, setError] = useState<string | null>(null);
   const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
   const load = useCallback(() => {
+    const key = `sales-desk:scorecards:${start}:${end}:${groupBy}`;
+    const warm = readViewCache<{ cards: ScorecardResponse; report: SalesResponse }>(key);
+    if (warm) {
+      setCards(warm.cards);
+      setReport(warm.report);
+    }
     setError(null); setNeedsQuickBooks(false);
     Promise.all([salesOps.scorecards(start, end), salesOps.sales(start, end, groupBy)])
-      .then(([c, r]) => { setCards(c); setReport(r); })
-      .catch((e) => { setCards(null); setReport(null); setNeedsQuickBooks(isQuickBooksNotConnected(e)); setError(errText(e)); });
+      .then(([c, r]) => {
+        writeViewCache(key, { cards: c, report: r });
+        setCards(c); setReport(r);
+      })
+      .catch((e) => {
+        clearViewCache(key);
+        setCards(null); setReport(null); setNeedsQuickBooks(isQuickBooksNotConnected(e)); setError(errText(e));
+      });
   }, [start, end, groupBy]);
   useEffect(() => { load(); }, [load]);
   return (

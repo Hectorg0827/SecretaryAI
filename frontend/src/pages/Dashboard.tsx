@@ -17,6 +17,7 @@ import { MorningBriefing } from '../components/dashboard/MorningBriefing';
 import { WeeklyReport } from '../components/dashboard/WeeklyReport';
 import { SkeletonCard } from '../components/ui/Skeleton';
 import { api, DashboardSummary } from '../lib/api';
+import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
@@ -25,25 +26,28 @@ import { localeFor, tl, tr, useT } from '../lib/i18n';
 
 export function Dashboard() {
   const { t, lang } = useT();
-  const [summary, setSummary]       = useState<DashboardSummary | null>(null);
+  const cachedSummary = readViewCache<DashboardSummary>('dashboard:summary');
+  const [summary, setSummary]       = useState<DashboardSummary | null>(() => cachedSummary);
   const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
-  const [loading, setLoading]       = useState(true);
+  const [loading, setLoading]       = useState(() => cachedSummary === null);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError]   = useState(false);
   const summaryRequest = useRef(0);
   const { role, hasPermission, canApprove } = useAuth();
 
-  const loadSummary = useCallback(async () => {
+  const loadSummary = useCallback(async (backgroundOnly = false) => {
     const requestId = ++summaryRequest.current;
-    setLoading(true);
+    if (!backgroundOnly) setLoading(true);
     setLoadError(false);
     setNeedsQuickBooks(false);
     try {
       const s = verifiedDashboardSummary(await api.dashboard.summary());
       if (requestId !== summaryRequest.current) return;
       if (!s) throw new Error(tr('dash.summaryIncomplete'));
+      writeViewCache('dashboard:summary', s);
       setSummary(s);
     } catch (error) {
+      clearViewCache('dashboard:summary');
       if (requestId === summaryRequest.current) {
         setSummary(null);
         setNeedsQuickBooks(isQuickBooksNotConnected(error));
@@ -58,7 +62,8 @@ export function Dashboard() {
   }, []);
 
   useEffect(() => {
-    void loadSummary();
+    const hasWarmCache = readViewCache<DashboardSummary>('dashboard:summary') !== null;
+    void loadSummary(hasWarmCache);
     const requestTracker = summaryRequest;
     return () => { requestTracker.current++; };
   }, [loadSummary]);

@@ -11,9 +11,9 @@ Full pipeline:
   7. Detect any action proposals in the response
 """
 import asyncio
-import asyncio
 import json
 import logging
+import re
 import uuid
 from datetime import date, timedelta, datetime, timezone
 from decimal import Decimal
@@ -26,7 +26,15 @@ from app.i18n import personal_language, resolve_user_language, t
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user, require_permission
 from app.config import get_settings
-from app.ai.secretary import classify_intent, stream_chat, chat as ai_chat, detect_action_in_response
+from app.ai.secretary import (
+    _get_module as _load_industry_module,
+    classify_intent as _default_classify_intent,
+    stream_chat,
+    chat as ai_chat,
+    detect_action_in_response,
+)
+
+classify_intent = _default_classify_intent
 from app.ai.data_summarizer import build_query_context
 from app.ai.switchboard import AIUnavailable
 from app.ai.usage import AISpendingLimitReached, ai_company
@@ -85,6 +93,114 @@ class ChatRequest(BaseModel):
 class ChatMessage(BaseModel):
     role: str
     content: str
+
+
+# ─── 0-ms Deterministic Fast-Path Intent Router ─────────────────────────────
+# Skips the ~500-900 ms Haiku network round-trip ONLY when a message clearly
+# targets a single operational domain with zero ambiguity and no action verbs.
+# Multi-domain, action, or ambiguous questions fall back to Haiku unchanged.
+
+_ACTION_HINT_RE = re.compile(
+    r"\b(draft|write\s+an?\s+email|send\s+an?\s+email|email\s+them|create\s+a?\s*po\b|"
+    r"place\s+an?\s+order|generate\s+a?\s+report|redact[ae]|escrib[ae]\s+un\s+correo|"
+    r"env[ií][ae]\s+un\s+correo|borrador)\b",
+    re.IGNORECASE,
+)
+
+_FAST_INTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "inventory_check",
+        re.compile(
+            r"\b(inventory|out\s+of\s+stock|low\s+stock|stock\s+levels?|stockout|"
+            r"weeks\s+of\s+supply|reorder\s+points?|cases\s+on\s+hand|how\s+many\s+cases|"
+            r"inventario|existencias|agotad[oa]s?|bajo\s+stock|cajas\s+disponibles)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "receivables_aging",
+        re.compile(
+            r"\b(aged?\s+ar\b|a/?r\s+aging|accounts?\s+receivable|overdue\s+invoices?|"
+            r"past[- ]due|who\s+owes\s+(?:us|me)|delinquent\s+(?:accounts?|balances?)|"
+            r"collections?\s+priorit(?:y|ies)|cuentas\s+por\s+cobrar|facturas\s+vencidas|"
+            r"qu[ií][eé]n\s+nos\s+debe|saldos?\s+vencidos?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "compliance_check",
+        re.compile(
+            r"\b(ttb\b|colas?\b|fda\s+registration|liquor\s+licenses?|state\s+licenses?|"
+            r"brand\s+registrations?|federal\s+permits?|basic\s+permits?|excise\s+tax|"
+            r"price\s+posting|sla\s+(?:license|permit)|licencias?\s+de\s+licor|"
+            r"permisos?\s+federales|registro\s+de\s+marca)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "customs_status",
+        re.compile(
+            r"\b(customs\s+(?:hold|status|clearance|release)|demurrage|detention|"
+            r"container\s+status|ocean\s+containers?|port\s+hold|bill\s+of\s+lading|"
+            r"drayage|aduana|estado\s+de[l]?\s+contenedor(?:es)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "sales_report",
+        re.compile(
+            r"\b(sales\s+report|mtd\s+sales|ytd\s+sales|monthly\s+sales|"
+            r"revenue\s+this\s+(?:week|month|quarter|year)|gross\s+billed|net\s+sales|"
+            r"reporte\s+de\s+ventas|ventas\s+del\s+mes|ingresos\s+del\s+mes)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def fast_classify_intent(
+    message: str,
+    *,
+    ui_context: LolaPageContext | None = None,
+    company_config: dict | None = None,
+) -> str | None:
+    """Return an unambiguous intent slug in 0 ms, or None to defer to Haiku."""
+    text = (message or "").strip()
+    if not text or len(text) > 600 or _ACTION_HINT_RE.search(text):
+        return None
+
+    module = _load_industry_module(company_config)
+    valid_slugs = set(module.get_intent_categories().keys()) | {"collections_priority"}
+
+    matched: list[str] = []
+    for slug, pattern in _FAST_INTENT_PATTERNS:
+        if slug in valid_slugs and pattern.search(text):
+            matched.append(slug)
+
+    if len(matched) > 1:
+        # Cross-department question (e.g. inventory + aged AR + compliance): let Haiku classify.
+        return None
+
+    if len(matched) == 1:
+        chosen = matched[0]
+        # Avoid misrouting an account-specific revenue question ("Sunrise Distributors net sales") to company sales_report.
+        if chosen == "sales_report" and _detect_account_names(text, []):
+            return None
+        if ui_context and ui_context.entity_type == "account" and chosen != "account_status":
+            return None
+        return chosen
+
+    # Contextual single-account view ("How are they doing?" while viewing a specific customer account)
+    if (
+        ui_context is not None
+        and ui_context.workspace == "accounts"
+        and ui_context.entity_type == "account"
+        and ui_context.entity_label
+        and "account_status" in valid_slugs
+    ):
+        return "account_status"
+
+    return None
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -171,11 +287,12 @@ def _save_turn(db, conversation_id: str, company_id: str, user_id: str,
     """
     try:
         query = (
-            db.table("conversations").select("messages")
+            db.table("conversations").select("title, messages")
             .eq("id", conversation_id).eq("company_id", company_id)
             .eq("user_id", user_id).limit(1).execute()
         )
         rows = query.data or []
+        preview_title = " ".join(user_message.strip().split())[:80]
         new_turn = [
             {"role": "user", "content": user_message,
              **({"context": context.model_dump(exclude_none=True)} if context else {})},
@@ -185,8 +302,14 @@ def _save_turn(db, conversation_id: str, company_id: str, user_id: str,
             existing = rows[0].get("messages") or []
             if not isinstance(existing, list):
                 raise ValueError("Conversation messages are malformed")
+            update_payload: dict = {
+                "messages": existing + new_turn,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            if not (rows[0].get("title") or "").strip() and preview_title:
+                update_payload["title"] = preview_title
             (
-                db.table("conversations").update({"messages": existing + new_turn, "updated_at": datetime.now(timezone.utc).isoformat()})
+                db.table("conversations").update(update_payload)
                 .eq("id", conversation_id).eq("company_id", company_id)
                 .eq("user_id", user_id).execute()
             )
@@ -195,7 +318,8 @@ def _save_turn(db, conversation_id: str, company_id: str, user_id: str,
             # create a new row for an unknown client-supplied ID.
             db.table("conversations").insert({
                 "id": conversation_id, "company_id": company_id,
-                "user_id": user_id, "messages": new_turn,
+                "user_id": user_id, "title": preview_title or None,
+                "messages": new_turn,
             }).execute()
     except Exception:
         log.exception("Failed to save conversation turn")
@@ -887,6 +1011,14 @@ async def send_message(
     account_names = [] if role == "sales_rep" else _detect_account_names(request.message, history)
 
     async def _classify():
+        if classify_intent is _default_classify_intent:
+            fast = fast_classify_intent(
+                request.message, ui_context=ui_context, company_config=industry_config,
+            )
+            if fast is not None:
+                from app.ai import usage
+                await usage.check_limit(company_id)
+                return fast
         with ai_company(company_id, user_id):
             return await classify_intent(focus + request.message, company_config=industry_config)
 
@@ -1161,22 +1293,41 @@ async def list_conversations(
     user: dict = Depends(require_permission("view_own_accounts")),
     db=Depends(get_db),
 ):
-    """List recent conversations for the current user."""
-    result = (
-        db.table("conversations")
-        .select("id, title, messages, created_at, updated_at")
-        .eq("company_id", user["company_id"])
-        .eq("user_id", user["sub"])
-        .order("updated_at", desc=True).range(offset, offset + limit).execute()
-    )
+    """List recent conversations for the current user without downloading full message bodies."""
+    try:
+        result = (
+            db.table("conversations")
+            .select("id, title, first_msg:messages->0, created_at, updated_at")
+            .eq("company_id", user["company_id"])
+            .eq("user_id", user["sub"])
+            .order("updated_at", desc=True).range(offset, offset + limit).execute()
+        )
+    except Exception:
+        result = (
+            db.table("conversations")
+            .select("id, title, messages, created_at, updated_at")
+            .eq("company_id", user["company_id"])
+            .eq("user_id", user["sub"])
+            .order("updated_at", desc=True).range(offset, offset + limit).execute()
+        )
     convos = []
     rows = result.data or []
     for row in rows[:limit]:
-        messages = row.get("messages") or []
-        if not messages:
-            continue  # its first answer never finished, so there is nothing to open
-        first_user = next((m.get("content", "") for m in messages
-                           if isinstance(m, dict) and m.get("role") == "user"), "")
+        if "first_msg" in row:
+            first_msg = row.get("first_msg")
+            if first_msg is None:
+                continue  # its first answer never finished, so there is nothing to open
+            first_user = (
+                first_msg.get("content", "")
+                if isinstance(first_msg, dict) and first_msg.get("role") == "user"
+                else ""
+            )
+        else:
+            messages = row.get("messages") or []
+            if not messages:
+                continue  # its first answer never finished, so there is nothing to open
+            first_user = next((m.get("content", "") for m in messages
+                               if isinstance(m, dict) and m.get("role") == "user"), "")
         convos.append({
             "conversation_id": row["id"],
             "preview": (row.get("title") or first_user)[:80],

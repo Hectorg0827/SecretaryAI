@@ -182,3 +182,19 @@ def test_pricing_and_bill_back_pages_are_open_only_to_the_roles_that_use_them():
     assert department("compliance", "POST", "/api/pricing-desk/proposals/1/posted")
     assert not department("compliance", "PUT", "/api/pricing-desk/settings")
     assert not department("warehouse", "GET", "/api/pricing-desk/products")
+
+
+@pytest.mark.parametrize("day,hour,ok", [
+    ("2026-11-10", 5, True), ("2026-11-09", 0, True),   # a refresh that crossed midnight
+    ("2026-11-09", 5, False), ("2026-11-08", 0, False), ("2026-11-11", 5, False),
+])
+def test_invoice_counts_from_another_day_are_not_shown_as_current(day, hour, ok):
+    taken = OBSERVED.replace(hour=hour)
+    data = snapshot()
+    data["generated_at"] = taken.isoformat()
+    data["payload"]["finance_document_coverage"]["as_of"] = day
+    if ok:
+        assert build_finance_workspace(role="owner", snapshot=data, now=taken)["sections"]["ar"]["open_count"] == 8
+    else:
+        with pytest.raises(ValueError, match="another day"):
+            build_finance_workspace(role="owner", snapshot=data, now=taken)

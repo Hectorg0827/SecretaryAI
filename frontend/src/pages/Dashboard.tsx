@@ -82,7 +82,7 @@ export function Dashboard() {
 
   // Build stat tiles based on what this role can see
   const statItems = summary ? [
-    ...(showEmailInbox    ? [{ label: t('dash.unreadEmails'),    value: summary.unread_emails ?? t('dash.unavailable'),     accent: 'blue'    as const }] : []),
+    ...(showEmailInbox    ? [{ label: t('dash.unreadEmails'),    value: summary.unread_emails === null ? t('dash.unavailable') : summary.unread_emails_capped ? `${summary.unread_emails}+` : summary.unread_emails,     accent: 'blue'    as const }] : []),
     ...(showApprovals     ? [{ label: t('dash.pendingApprovals'),value: summary.pending_actions ?? t('dash.unavailable'),   accent: 'amber'   as const }] : []),
     ...(showAccountHealth && accounts ? [{ label: t('dash.accountsAtRisk'), value: accounts.at_risk + accounts.dormant, accent: 'red' as const }] : []),
     ...(showInventory     ? [{ label: t('dash.inventoryAlerts'), value: alerts.length,                            accent: 'amber'   as const }] : []),

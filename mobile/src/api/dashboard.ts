@@ -11,6 +11,8 @@ export interface DashboardSummary {
   inventory_alerts: InventoryAlert[];
   pending_actions: number | null;
   unread_emails: number | null;
+  /** True when there may be more: counting stops at this number. */
+  unread_emails_capped?: boolean;
   generated_at: string | null;
   cached: boolean;
 }

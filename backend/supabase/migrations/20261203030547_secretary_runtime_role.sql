@@ -15,6 +15,13 @@
 -- audit. So the role gets only what the audit requires: read and append on the
 -- logistics ledger. The ledger has row-level security and no policy for this
 -- role, so in practice it can see and add no rows.
+--
+-- Run this once, before the 20261221120000-20261221120400 migrations (kill
+-- switch, recipient allowlist, automation recipes). Each of those grants this
+-- role its own table access, but only if the role already exists when it runs.
+-- Version order does this. The REVOKE below resets every table grant this role
+-- holds, so running this file again after them removes those grants; re-apply
+-- those migrations afterwards if that happens.
 BEGIN;
 
 DO $runtime_role$

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { currentLang, localeFor, tl } from '../../lib/i18n';
 
 const ACCENT = '#2457e6';
 const compact = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', notation: n >= 10000 ? 'compact' : 'standard', maximumFractionDigits: n >= 10000 ? 1 : 0 });
@@ -25,13 +26,13 @@ export function byMonth(rows: { invoice_date: string; total_amount: number }[], 
 }
 
 const monthName = (key: string, long = false) =>
-  new Date(`${key}-15T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: long ? 'long' : 'short', ...(long ? { year: 'numeric' } : {}) });
+  new Date(`${key}-15T12:00:00Z`).toLocaleDateString(localeFor(currentLang()), { timeZone: 'UTC', month: long ? 'long' : 'short', ...(long ? { year: 'numeric' } : {}) });
 
 export function MonthChart({ months, today }: { months: Month[]; today: string }) {
   const [on, show] = useState<number | null>(null);
   const top = niceTop(Math.max(...months.map((m) => m.total)));
-  if (!months.some((m) => m.total > 0)) return <p className="py-6 text-center text-sm text-slate-600">No invoices in the last 12 months.</p>;
-  const label = (m: Month) => `${monthName(m.key, true)}${m.key === today.slice(0, 7) ? ' so far' : ''}`;
+  if (!months.some((m) => m.total > 0)) return <p className="py-6 text-center text-sm text-slate-600">{tl('No invoices in the last 12 months.', 'Sin facturas en los últimos 12 meses.')}</p>;
+  const label = (m: Month) => `${monthName(m.key, true)}${m.key === today.slice(0, 7) ? tl(' so far', ' hasta hoy') : ''}`;
   return (
     <>
       <div className="flex gap-2" onMouseLeave={() => show(null)}>
@@ -61,7 +62,7 @@ export function MonthChart({ months, today }: { months: Month[]; today: string }
         </div>
       </div>
       <details className="mt-3 text-sm">
-        <summary className="cursor-pointer text-xs font-medium text-blue-700">Show the numbers</summary>
+        <summary className="cursor-pointer text-xs font-medium text-blue-700">{tl('Show the numbers', 'Ver los números')}</summary>
         <table className="mt-2 w-full min-w-0! max-w-sm">
           <tbody>{months.map((m) => <tr key={m.key} className="border-t border-slate-100"><th scope="row" className="py-1 text-left font-normal">{label(m)}</th><td className="py-1 text-right tabular-nums">{whole(m.total)}</td></tr>)}</tbody>
         </table>

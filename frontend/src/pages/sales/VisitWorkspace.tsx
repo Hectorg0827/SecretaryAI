@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Camera, Check, ImageOff, Package, Search, X } from 'lucide-react';
 import { api } from '../../lib/api';
+import { tl, useT } from '../../lib/i18n';
 import type { OrderMatch } from '../../lib/salesOps';
 import { Button, Pill } from './fieldUi';
 import './visit-workspace.css';
@@ -13,26 +14,36 @@ type Motion = Record<string, Snapshot>;
 type Count = { shelf: string; backroom: string; display: string; received: string; adjustment: string; verified: boolean };
 type Stock = { item_id: string; requested_cases: number; on_hand: string | null; potential_backorder: string | null };
 type Review = { sent: boolean; duplicate?: boolean; match: OrderMatch; stock: Stock[]; warnings: string[]; route?: "queue"|"email"|"quickbooks" };
+/** Saved text the server recognizes, so it is never translated. */
+const ORDER_ONLY = `Order-only visit; no inventory counted.`;
 const blank = (): Count => ({ shelf: '', backroom: '', display: '', received: '', adjustment: '', verified: false });
 const integer = (v: string, signed = false) => v.trim() !== '' && Number.isInteger(Number(v)) && Number(v) >= (signed ? -1000000 : 0) && Number(v) <= 1000000;
 const numberOrNull = (v: string) => v.trim() === '' ? null : Number(v);
 const total = (c: Count) => [c.shelf, c.backroom, c.display].every(v => integer(v)) ? Number(c.shelf)+Number(c.backroom)+Number(c.display) : null;
 const cash = (v: string | number | null | undefined) => v == null ? '—' : Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-const errorText = (e: unknown) => e instanceof Error ? e.message : 'Could not complete the request. Please retry.';
+const errorText = (e: unknown) => e instanceof Error ? e.message : tl('Could not complete the request. Please retry.', 'No se pudo completar. Intente de nuevo.');
 type Props = { accountId: string; accountName: string; history: History[]; onSaved: () => Promise<unknown>;
   followUp?: { id: string; text: string } | null; lastOrder?: { sku: string; quantity: string | null }[] };
+
+/** The two stock warnings the server writes in English. Any other text is shown as it came. */
+function warning(text: string): string {
+  const short = /^(.*): (\S+) cases potentially backordered; full request retained$/.exec(text);
+  if (short) return tl(text, `${short[1]}: pueden faltar ${short[2]} cajas; el pedido se mantiene completo`);
+  const unknown = /^(.*): distributor on-hand unknown; confirm availability$/.exec(text);
+  return unknown ? tl(text, `${unknown[1]}: existencia desconocida; confirme la disponibilidad`) : text;
+}
 
 function SellSheet({ product, close }: { product: Product; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { const node=dialog.current; if (!node) return; if (typeof node.showModal==='function') node.showModal(); else node.setAttribute('open',''); return () => { if (typeof node.close==='function') node.close(); }; }, []);
-  return <dialog ref={dialog} className="visit-sheet" onCancel={close} aria-label={`Sell sheet: ${product.name}`}>
-    <header className="visit-sheet-head"><div><p className="text-xs text-muted">Product presentation</p><h2 className="text-xl font-semibold">{product.name}</h2></div>
-      <Button kind="quiet" onClick={close} aria-label="Close sell sheet"><X size={20}/></Button></header>
+  return <dialog ref={dialog} className="visit-sheet" onCancel={close} aria-label={tl(`Sell sheet: ${product.name}`, `Hoja de venta: ${product.name}`)}>
+    <header className="visit-sheet-head"><div><p className="text-xs text-muted">{tl('Product presentation', 'Presentación del producto')}</p><h2 className="text-xl font-semibold">{product.name}</h2></div>
+      <Button kind="quiet" onClick={close} aria-label={tl('Close sell sheet', 'Cerrar hoja de venta')}><X size={20}/></Button></header>
     <div className="visit-sheet-picture">{product.image ? <img src={product.image} alt={product.name} /> :
-      <div className="text-center text-muted"><ImageOff className="mx-auto mb-2" size={44}/>Product image not uploaded</div>}</div>
-    <dl className="visit-sheet-facts"><div><dt>SKU</dt><dd>{product.sku || product.id}</dd></div><div><dt>Package</dt><dd>{product.package || 'Not configured'}</dd></div>
-      <div><dt>Units per case</dt><dd>{product.units_per_case ?? 'Not configured'}</dd></div><div><dt>Customer case price</dt><dd>{cash(product.case_price)}</dd></div></dl>
-    <p className="text-xs text-muted">Price is subject to Sales Desk confirmation.</p>
+      <div className="text-center text-muted"><ImageOff className="mx-auto mb-2" size={44}/>{tl('Product image not uploaded', 'Sin foto del producto')}</div>}</div>
+    <dl className="visit-sheet-facts"><div><dt>SKU</dt><dd>{product.sku || product.id}</dd></div><div><dt>{tl('Package', 'Presentación')}</dt><dd>{product.package || tl('Not configured', 'Sin configurar')}</dd></div>
+      <div><dt>{tl('Units per case', 'Unidades por caja')}</dt><dd>{product.units_per_case ?? tl('Not configured', 'Sin configurar')}</dd></div><div><dt>{tl('Customer case price', 'Precio por caja')}</dt><dd>{cash(product.case_price)}</dd></div></dl>
+    <p className="text-xs text-muted">{tl('Price is subject to Sales Desk confirmation.', 'El precio está sujeto a confirmación de la oficina.')}</p>
   </dialog>;
 }
 
@@ -42,6 +53,7 @@ function Quantity({ label, value, onChange, signed = false, disabled = false }: 
 }
 
 export function VisitWorkspace({ accountId, accountName, history, onSaved, followUp = null, lastOrder = [] }: Props) {
+  useT();
   const root = `/api/field`;
   const key = encodeURIComponent(accountId);
   const [catalog, setCatalog] = useState<Product[] | null>(null);
@@ -116,17 +128,17 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved, follo
   async function saveVisit(continueOrder: boolean, withoutCount = false) {
     setBusy(true); setFailure(''); setMessage('');
     try {
-      await api.post(`${root}/visit/${key}`, { id: visitId, follow_up: next.trim(), follow_up_done: closes && followUp ? followUp.id : null, notes: withoutCount ? "Order-only visit; no inventory counted." : notes,
+      await api.post(`${root}/visit/${key}`, { id: visitId, follow_up: next.trim(), follow_up_done: closes && followUp ? followUp.id : null, notes: withoutCount ? ORDER_ONLY : notes,
         counts: entered.map(([sku,c])=>({sku, shelf_units:numberOrNull(c.shelf), backroom_units:numberOrNull(c.backroom),
           display_units:numberOrNull(c.display), received_units:c.verified ? numberOrNull(c.received):null,
           adjustment_units:c.verified ? numberOrNull(c.adjustment):null,
           previous_count_id:c.verified ? motion[sku]?.latest.id??null:null, interval_verified:c.verified})) });
       setSaved(true);
-      setMessage(withoutCount?"Order-only visit saved. No inventory counted or order sent.":"Inventory visit saved. No order was sent.");
+      setMessage(withoutCount?tl('Order-only visit saved. No inventory counted or order sent.', 'Visita sin conteo guardada. No se contó inventario ni se envió pedido.'):tl('Inventory visit saved. No order was sent.', 'Visita guardada. No se envió ningún pedido.'));
       if (continueOrder) { setPhase('order'); setFilter(history.length?'usual':'all'); }
       await loadMotion();
       await onSaved().catch(()=>undefined);
-    } catch(e) { setFailure(errorText(e)+' Your counts are still here. Retry the same visit.'); }
+    } catch(e) { setFailure(errorText(e)+tl(' Your counts are still here. Retry the same visit.', ' Sus conteos siguen aquí. Intente guardar la misma visita de nuevo.')); }
     finally { setBusy(false); }
   }
   async function request(send: boolean) {
@@ -135,8 +147,8 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved, follo
       const result = await api.post<Review>(`${root}/order/${key}`, {id:orderId,lines:requested,requested_date:date||null,send});
       setReview(result);
       setPhase(result.sent ? 'sent':'review'); setQuery('');
-      if (result.sent) setMessage(result.route==='email' ? 'Order request saved; email prepared for authorized approval. Not sent yet.' : result.route==='quickbooks' ? 'Order request saved for authorized QuickBooks estimate entry. No stock reserved or invoice created.' : 'Full order request sent to Sales Desk. No stock reserved or invoice created.');
-    } catch(e) { setFailure(errorText(e)+' Your request is still here.'); }
+      if (result.sent) setMessage(result.route==='email' ? tl('Order request saved; email prepared for authorized approval. Not sent yet.', 'Pedido guardado; el correo quedó listo para aprobación. Todavía no se envía.') : result.route==='quickbooks' ? tl('Order request saved for authorized QuickBooks estimate entry. No stock reserved or invoice created.', 'Pedido guardado para entrar como estimado en QuickBooks. No se reservó inventario ni se creó factura.') : tl('Full order request sent to Sales Desk. No stock reserved or invoice created.', 'Pedido completo enviado a la oficina. No se reservó inventario ni se creó factura.'));
+    } catch(e) { setFailure(errorText(e)+tl(' Your request is still here.', ' Su pedido sigue aquí.')); }
     finally { setBusy(false); }
   }
   function freshVisit() {
@@ -154,44 +166,44 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved, follo
   }
   const canRepeat = Object.keys(repeat).length > 0;
   const written = !!notes.trim() || !!next.trim() || closes;
-  return <section className="visit-workspace" aria-label="Field visit workspace">
+  return <section className="visit-workspace" aria-label={tl('Field visit workspace', 'Visita al cliente')}>
     <header className="visit-heading">
-      <div><h2 className="text-lg font-semibold">Store visit</h2><p className="text-sm text-muted">{accountName}</p></div>
-      <Pill tone={saved?'good':'info'}>{saved?(entered.length?'Inventory saved':'Visit saved; no count'):'Visit not saved'}</Pill>
+      <div><h2 className="text-lg font-semibold">{tl('Store visit', 'Visita a la tienda')}</h2><p className="text-sm text-muted">{accountName}</p></div>
+      <Pill tone={saved?'good':'info'}>{saved?(entered.length?tl('Inventory saved', 'Inventario guardado'):tl('Visit saved; no count', 'Visita guardada; sin conteo')):tl('Visit not saved', 'Visita sin guardar')}</Pill>
     </header>
-    <nav className="visit-steps" aria-label="Visit steps">
+    <nav className="visit-steps" aria-label={tl('Visit steps', 'Pasos de la visita')}>
       {(['inventory','order','review'] as const).map((step,i)=><button key={step} type="button" aria-current={phase===step?'step':undefined}
         disabled={busy || phase==='sent' || (step==='order'&&!saved) || (step==='review'&&!review) }
         onClick={()=>{setPhase(step);setQuery('');setFilter(step==='review'?'entered':'usual');}}>
-        <span className="visit-step-num">{i===0&&saved?<Check size={14}/>:i+1}</span>{['Count inventory','Take order','Review'][i]}</button>)}
+        <span className="visit-step-num">{i===0&&saved?<Check size={14}/>:i+1}</span>{[tl('Count inventory', 'Contar'),tl('Take order', 'Pedido'),tl('Review', 'Revisar')][i]}</button>)}
     </nav>
     {failure && <p role="alert" className="visit-alert">{failure}</p>}
     {message && <p role="status" className="visit-status">{message}</p>}
-    {catalog===null ? <div className="p-5">{failure?<Button onClick={()=>void loadCatalog()}>Retry catalog</Button>:<p role="status">Reading catalog and distributor inventory…</p>}</div> :
+    {catalog===null ? <div className="p-5">{failure?<Button onClick={()=>void loadCatalog()}>{tl('Retry catalog', 'Reintentar catálogo')}</Button>:<p role="status">{tl('Reading catalog and distributor inventory…', 'Leyendo el catálogo y el inventario…')}</p>}</div> :
     phase==='sent' ? <div className="p-5 space-y-3">
-      <h3 className="text-lg font-semibold">Request received</h3>
-      <p>Inventory counts are saved independently. Sales Desk will verify pricing, fulfillment and delivery.</p>
-      {review?.warnings.map(w=><p key={w} className="visit-warning">{w}</p>)}
-      <Button onClick={freshVisit}>Start a new visit</Button>
+      <h3 className="text-lg font-semibold">{tl('Request received', 'Pedido recibido')}</h3>
+      <p>{tl('Inventory counts are saved independently. Sales Desk will verify pricing, fulfillment and delivery.', 'Los conteos se guardan aparte. La oficina verificará precios, disponibilidad y entrega.')}</p>
+      {review?.warnings.map(w=><p key={w} className="visit-warning">{warning(w)}</p>)}
+      <Button onClick={freshVisit}>{tl('Start a new visit', 'Empezar otra visita')}</Button>
     </div> : <>
-    {phase==='inventory' && followUp && <div className="m-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><b>Follow up from last time:</b> {followUp.text}
-      <label className="mt-2 flex min-h-11 items-center gap-2 font-semibold"><input type="checkbox" checked={closes} disabled={saved||busy} onChange={e=>setCloses(e.target.checked)}/>Done</label></div>}
-    {phase==='order' && canRepeat && <div className="m-3"><Button kind="primary" disabled={busy} onClick={()=>{setOrders(Object.fromEntries(Object.entries(repeat).map(([k,n])=>[k,String(n)])));setReview(null);setFilter('entered');}}>Same as last order ({Object.values(repeat).reduce((a,b)=>a+b,0)} cases)</Button>
-      {skipped>0 && <p className="mt-1 text-xs text-muted">{skipped} {skipped===1?'line':'lines'} of the last invoice cannot be repeated: check them yourself.</p>}</div>}
+    {phase==='inventory' && followUp && <div className="m-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><b>{tl('Follow up from last time:', 'Seguimiento de la última vez:')}</b> {followUp.text}
+      <label className="mt-2 flex min-h-11 items-center gap-2 font-semibold"><input type="checkbox" checked={closes} disabled={saved||busy} onChange={e=>setCloses(e.target.checked)}/>{tl('Done', 'Hecho')}</label></div>}
+    {phase==='order' && canRepeat && <div className="m-3"><Button kind="primary" disabled={busy} onClick={()=>{setOrders(Object.fromEntries(Object.entries(repeat).map(([k,n])=>[k,String(n)])));setReview(null);setFilter('entered');}}>{tl('Same as last order', 'Igual al último pedido')} ({Object.values(repeat).reduce((a,b)=>a+b,0)} {tl('cases', 'cajas')})</Button>
+      {skipped>0 && <p className="mt-1 text-xs text-muted">{tl(`${skipped} ${skipped===1?'line':'lines'} of the last invoice cannot be repeated: check them yourself.`, `${skipped} ${skipped===1?'línea':'líneas'} de la última factura no se pueden repetir: revíselas usted.`)}</p>}</div>}
     <div className="visit-toolbar">
-      <label className="visit-search"><Search size={17}/><input aria-label="Search products" placeholder="Search by product, SKU or package" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-      <div className="visit-filters" role="group" aria-label="Product filters">
-        {(['usual','all','entered'] as const).map((f,i)=><button key={f} type="button" aria-pressed={filter===f} onClick={()=>setFilter(f)}>{['Usual products','All products',phase==='inventory'?'Counted':'Ordered'][i]}</button>)}
+      <label className="visit-search"><Search size={17}/><input aria-label={tl('Search products', 'Buscar productos')} placeholder={tl('Search by product, SKU or package', 'Buscar por producto, código o presentación')} value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <div className="visit-filters" role="group" aria-label={tl('Product filters', 'Filtros de productos')}>
+        {(['usual','all','entered'] as const).map((f,i)=><button key={f} type="button" aria-pressed={filter===f} onClick={()=>setFilter(f)}>{[tl('Usual products', 'Habituales'),tl('All products', 'Todos'),phase==='inventory'?tl('Counted', 'Contados'):tl('Ordered', 'Pedidos')][i]}</button>)}
       </div>
     </div>
     <div className="visit-split">
       <div className="visit-table-wrap">
-        {phase==='inventory' ? <p className="visit-table-note">Count individual bottles, cans or units. Blank = not counted; enter 0 for an empty location.</p> :
-          <p className="visit-table-note">Order full cases. Distributor on-hand is not a reservation; shortages can be requested as backorders.</p>}
-        <div className="visit-product-list" role="list" aria-label="Products">
+        {phase==='inventory' ? <p className="visit-table-note">{tl('Count individual bottles, cans or units. Blank = not counted; enter 0 for an empty location.', 'Cuente botellas, latas o unidades. En blanco = sin contar; ponga 0 si el lugar está vacío.')}</p> :
+          <p className="visit-table-note">{tl('Order full cases. Distributor on-hand is not a reservation; shortages can be requested as backorders.', 'Pida cajas completas. La existencia no es una reserva; lo que falte se puede pedir como pendiente.')}</p>}
+        <div className="visit-product-list" role="list" aria-label={tl('Products', 'Productos')}>
         <div className={`visit-grid visit-grid-${phase==='inventory'?'count':'order'} visit-grid-head`} aria-hidden="true">
-          <span>Product / SKU</span>{phase==='inventory'?<><span>Shelf</span><span>Backroom</span><span>Display</span><span>Total units</span></>:
-          <><span>Store units</span><span>Distributor on-hand</span><span>Order cases</span></>}
+          <span>{tl('Product / SKU', 'Producto / código')}</span>{phase==='inventory'?<><span>{tl('Shelf', 'Estante')}</span><span>{tl('Backroom', 'Almacén')}</span><span>{tl('Display', 'Exhibición')}</span><span>{tl('Total units', 'Total de unidades')}</span></>:
+          <><span>{tl('Store units', 'Unidades en tienda')}</span><span>{tl('Distributor on-hand', 'Existencia del distribuidor')}</span><span>{tl('Order cases', 'Cajas a pedir')}</span></>}
         </div>
         {filtered.map(p=>{
           const c = counts[p.id]??blank();
@@ -203,86 +215,86 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved, follo
               <span><strong>{p.name}</strong><small>{[p.sku||p.id,p.package].filter(Boolean).join(' · ')}</small></span>
             </button>
             {phase==='inventory'?<>
-              <label><span className="visit-mobile-label">Shelf</span><Quantity label={`Shelf units, ${p.name}`} value={c.shelf} disabled={saved||busy} onChange={v=>changeCount(p.id,{shelf:v})}/></label>
-              <label><span className="visit-mobile-label">Backroom</span><Quantity label={`Backroom units, ${p.name}`} value={c.backroom} disabled={saved||busy} onChange={v=>changeCount(p.id,{backroom:v})}/></label>
-              <label><span className="visit-mobile-label">Display / cooler</span><Quantity label={`Display units, ${p.name}`} value={c.display} disabled={saved||busy} onChange={v=>changeCount(p.id,{display:v})}/></label>
-              <span className="visit-numerical"><span className="visit-mobile-label">Total units</span>{total(c)??'—'}</span>
+              <label><span className="visit-mobile-label">{tl('Shelf', 'Estante')}</span><Quantity label={tl(`Shelf units, ${p.name}`, `Unidades en estante, ${p.name}`)} value={c.shelf} disabled={saved||busy} onChange={v=>changeCount(p.id,{shelf:v})}/></label>
+              <label><span className="visit-mobile-label">{tl('Backroom', 'Almacén')}</span><Quantity label={tl(`Backroom units, ${p.name}`, `Unidades en almacén, ${p.name}`)} value={c.backroom} disabled={saved||busy} onChange={v=>changeCount(p.id,{backroom:v})}/></label>
+              <label><span className="visit-mobile-label">{tl('Display / cooler', 'Exhibición / nevera')}</span><Quantity label={tl(`Display units, ${p.name}`, `Unidades en exhibición, ${p.name}`)} value={c.display} disabled={saved||busy} onChange={v=>changeCount(p.id,{display:v})}/></label>
+              <span className="visit-numerical"><span className="visit-mobile-label">{tl('Total units', 'Total de unidades')}</span>{total(c)??'—'}</span>
             </>:<>
-              <span className="visit-numerical"><span className="visit-mobile-label">Store units</span>{total(c)??'—'}</span>
-              <span><span className="visit-mobile-label">Distributor on-hand</span><Pill tone={onHand==null?'neutral':onHand===0?'warn':'good'}>{onHand??'Unknown'}</Pill></span>
-              <div><span className="visit-mobile-label">Order cases</span><Quantity label={`Order cases, ${p.name}`} value={orders[p.id]??''} disabled={busy||phase==='review'} onChange={v=>changeOrder(p.id,v)}/>
-              {onHand!=null&&wanted>onHand&&<small className="visit-warning">{wanted-onHand} potential backorder</small>}</div>
+              <span className="visit-numerical"><span className="visit-mobile-label">{tl('Store units', 'Unidades en tienda')}</span>{total(c)??'—'}</span>
+              <span><span className="visit-mobile-label">{tl('Distributor on-hand', 'Existencia del distribuidor')}</span><Pill tone={onHand==null?'neutral':onHand===0?'warn':'good'}>{onHand??tl('Unknown', 'Desconocido')}</Pill></span>
+              <div><span className="visit-mobile-label">{tl('Order cases', 'Cajas a pedir')}</span><Quantity label={tl(`Order cases, ${p.name}`, `Cajas a pedir, ${p.name}`)} value={orders[p.id]??''} disabled={busy||phase==='review'} onChange={v=>changeOrder(p.id,v)}/>
+              {onHand!=null&&wanted>onHand&&<small className="visit-warning">{wanted-onHand} {tl('potential backorder', 'podrían faltar')}</small>}</div>
             </>}
           </div>;
         })}
-        {!filtered.length && <p className="p-4 text-muted">No matching products. Choose All products to browse the catalog.</p>}
+        {!filtered.length && <p className="p-4 text-muted">{tl('No matching products. Choose All products to browse the catalog.', 'Ningún producto coincide. Elija Todos para ver el catálogo.')}</p>}
         </div>
       </div>
-      {product && <aside className="visit-inspector" aria-label="Selected product details">
-        <button type="button" className="visit-image-button" onClick={()=>setSheet(product)} aria-label={`Expand sell sheet: ${product.name}`}>
-          {product.image?<img src={product.image} alt={product.name}/>:<div><ImageOff size={30} className="mx-auto"/><span>No image uploaded</span></div>}
-          <span className="visit-image-action"><Camera size={15}/> View sell sheet</span>
+      {product && <aside className="visit-inspector" aria-label={tl('Selected product details', 'Detalles del producto')}>
+        <button type="button" className="visit-image-button" onClick={()=>setSheet(product)} aria-label={tl(`Expand sell sheet: ${product.name}`, `Ampliar hoja de venta: ${product.name}`)}>
+          {product.image?<img src={product.image} alt={product.name}/>:<div><ImageOff size={30} className="mx-auto"/><span>{tl('No image uploaded', 'Sin foto')}</span></div>}
+          <span className="visit-image-action"><Camera size={15}/> {tl('View sell sheet', 'Ver hoja de venta')}</span>
         </button>
         <h3 className="font-semibold text-ink">{product.name}</h3>
-        <p className="text-xs text-muted">{product.sku||product.id} · {product.package||'Package not configured'}</p>
+        <p className="text-xs text-muted">{product.sku||product.id} · {product.package||tl('Package not configured', 'Presentación sin configurar')}</p>
         <dl className="visit-facts">
-          <div><dt>Case price</dt><dd>{cash(product.case_price)}</dd></div>
-          <div><dt>Units / case</dt><dd>{product.units_per_case??'—'}</dd></div>
-          <div><dt>Last purchase</dt><dd>{prior?.previous??'—'}</dd></div>
-          <div><dt>Last purchase date</dt><dd>{prior?.last??'—'}</dd></div>
-          <div><dt>Weekly movement</dt><dd>{observed?.weekly_units!=null?`${observed.weekly_units} units`:'Insufficient data'}</dd></div>
-          <div><dt>Days remaining</dt><dd>{observed?.days_remaining??'—'}</dd></div>
-          <div><dt>Last full count</dt><dd>{observed?.latest.total??'—'}</dd></div>
-          <div><dt>Valid intervals</dt><dd>{observed?.intervals??0}</dd></div>
+          <div><dt>{tl('Case price', 'Precio por caja')}</dt><dd>{cash(product.case_price)}</dd></div>
+          <div><dt>{tl('Units / case', 'Unidades / caja')}</dt><dd>{product.units_per_case??'—'}</dd></div>
+          <div><dt>{tl('Last purchase', 'Última compra')}</dt><dd>{prior?.previous??'—'}</dd></div>
+          <div><dt>{tl('Last purchase date', 'Fecha de última compra')}</dt><dd>{prior?.last??'—'}</dd></div>
+          <div><dt>{tl('Weekly movement', 'Venta semanal')}</dt><dd>{observed?.weekly_units!=null?tl(`${observed.weekly_units} units`, `${observed.weekly_units} unidades`):tl('Insufficient data', 'Faltan datos')}</dd></div>
+          <div><dt>{tl('Days remaining', 'Días restantes')}</dt><dd>{observed?.days_remaining??'—'}</dd></div>
+          <div><dt>{tl('Last full count', 'Último conteo completo')}</dt><dd>{observed?.latest.total??'—'}</dd></div>
+          <div><dt>{tl('Valid intervals', 'Períodos válidos')}</dt><dd>{observed?.intervals??0}</dd></div>
         </dl>
-        <p className="text-xs text-muted">Movement is estimated from full counts and verified intervening inventory changes, not invoices.</p>
-        {phase==='inventory'&&!saved&&product.units_per_case&&<div className="visit-detail"><h4 className="font-semibold">Count sealed cases quickly</h4>
+        <p className="text-xs text-muted">{tl('Movement is estimated from full counts and verified intervening inventory changes, not invoices.', 'La venta se estima con conteos completos y cambios de inventario verificados, no con facturas.')}</p>
+        {phase==='inventory'&&!saved&&product.units_per_case&&<div className="visit-detail"><h4 className="font-semibold">{tl('Count sealed cases quickly', 'Contar cajas cerradas rápido')}</h4>
           <div className="flex flex-wrap gap-2">{(['shelf','backroom','display'] as const).map(zone=><Button key={zone} disabled={busy||((Number(selectedCount[zone])||0)+(product.units_per_case??0)>1000000)}
-            onClick={()=>changeCount(product.id,{[zone]:String((Number(selectedCount[zone])||0)+(product.units_per_case??0))})}>+1 case to {zone}</Button>)}</div>
-          <p className="text-xs text-muted">Adds {product.units_per_case} units per case to the count.</p></div>}
+            onClick={()=>changeCount(product.id,{[zone]:String((Number(selectedCount[zone])||0)+(product.units_per_case??0))})}>{tl(`+1 case to ${zone}`, `+1 caja en ${{ shelf: 'estante', backroom: 'almacén', display: 'exhibición' }[zone]}`)}</Button>)}</div>
+          <p className="text-xs text-muted">{tl(`Adds ${product.units_per_case} units per case to the count.`, `Suma ${product.units_per_case} unidades por caja al conteo.`)}</p></div>}
         {phase==='inventory' && !saved && observed?.latest && <div className="visit-detail">
-          <h4 className="font-semibold">Changes since previous full count</h4>
-          <p className="text-xs text-muted">Previous count: {new Date(observed.latest.at).toLocaleString()}. Enter 0 if verified none.</p>
-          <label>Confirmed receipts (units)<Quantity label="Confirmed receipts" value={selectedCount.received} disabled={busy} onChange={v=>changeCount(product.id,{received:v,verified:false})}/></label>
-          <label>Net non-sale adjustment (+ in / − out)<Quantity label="Net non-sale adjustment" value={selectedCount.adjustment} signed disabled={busy} onChange={v=>changeCount(product.id,{adjustment:v,verified:false})}/></label>
+          <h4 className="font-semibold">{tl('Changes since previous full count', 'Cambios desde el último conteo completo')}</h4>
+          <p className="text-xs text-muted">{tl(`Previous count: ${new Date(observed.latest.at).toLocaleString()}. Enter 0 if verified none.`, `Conteo anterior: ${new Date(observed.latest.at).toLocaleString('es-419')}. Ponga 0 si verificó que no hubo.`)}</p>
+          <label>{tl('Confirmed receipts (units)', 'Recibido confirmado (unidades)')}<Quantity label={tl('Confirmed receipts', 'Recibido confirmado')} value={selectedCount.received} disabled={busy} onChange={v=>changeCount(product.id,{received:v,verified:false})}/></label>
+          <label>{tl('Net non-sale adjustment (+ in / − out)', 'Ajuste que no es venta (+ entra / − sale)')}<Quantity label={tl('Net non-sale adjustment', 'Ajuste que no es venta')} value={selectedCount.adjustment} signed disabled={busy} onChange={v=>changeCount(product.id,{adjustment:v,verified:false})}/></label>
           <label className="visit-checkbox"><input type="checkbox" checked={selectedCount.verified} disabled={busy||total(selectedCount)===null||!integer(selectedCount.received)||!integer(selectedCount.adjustment,true)}
-            onChange={e=>changeCount(product.id,{verified:e.target.checked})}/>I verified all receipts and non-sale stock changes since that count.</label>
+            onChange={e=>changeCount(product.id,{verified:e.target.checked})}/>{tl('I verified all receipts and non-sale stock changes since that count.', 'Verifiqué todo lo recibido y los cambios que no son ventas desde ese conteo.')}</label>
         </div>}
         {phase==='order' && <div className="visit-detail">
-          <h4 className="font-semibold">Suggested replenishment</h4>
-          <label>Target coverage (days)<Quantity label="Target coverage days" value={coverage} onChange={setCoverage}/></label>
-          <label>Confirmed incoming units<Quantity label="Confirmed incoming units" value={incoming[product.id]??''} onChange={v=>setIncoming(old=>({...old,[product.id]:v}))}/></label>
-          {suggested==null?<p className="text-xs text-muted">Requires a full count, at least two valid intervals, configured case pack, and confirmed incoming quantity.</p>:<><p className="font-semibold">{suggested} cases suggested</p>
-          <Button onClick={()=>changeOrder(product.id,String(suggested))}>Use suggestion</Button></>}
+          <h4 className="font-semibold">{tl('Suggested replenishment', 'Reposición sugerida')}</h4>
+          <label>{tl('Target coverage (days)', 'Días que debe cubrir')}<Quantity label={tl('Target coverage days', 'Días que debe cubrir')} value={coverage} onChange={setCoverage}/></label>
+          <label>{tl('Confirmed incoming units', 'Unidades por llegar confirmadas')}<Quantity label={tl('Confirmed incoming units', 'Unidades por llegar confirmadas')} value={incoming[product.id]??''} onChange={v=>setIncoming(old=>({...old,[product.id]:v}))}/></label>
+          {suggested==null?<p className="text-xs text-muted">{tl('Requires a full count, at least two valid intervals, configured case pack, and confirmed incoming quantity.', 'Necesita un conteo completo, al menos dos períodos válidos, unidades por caja y la cantidad por llegar.')}</p>:<><p className="font-semibold">{tl(`${suggested} cases suggested`, `${suggested} cajas sugeridas`)}</p>
+          <Button onClick={()=>changeOrder(product.id,String(suggested))}>{tl('Use suggestion', 'Usar sugerencia')}</Button></>}
         </div>}
       </aside>}
     </div>
     {phase==='inventory' && <footer className="visit-footer">
-      <div className="flex-1"><label className="block text-xs font-medium text-muted mb-1" htmlFor="visit-notes">Visit notes</label>
-        <textarea id="visit-notes" placeholder="Visit notes and next steps" maxLength={4000} value={notes} disabled={saved||busy} onChange={e=>setNotes(e.target.value)} rows={2} className="w-full rounded-md border p-2"/>
-        <label className="mt-2 mb-1 block text-xs font-medium text-muted" htmlFor="visit-next">Follow up next time (shown when you plan your day)</label>
-        <input id="visit-next" maxLength={500} value={next} disabled={saved||busy} onChange={e=>setNext(e.target.value)} placeholder="Example: bring samples for the tasting" className="w-full rounded-md border p-2"/>
-        <p className="text-xs text-muted">{entered.length} products counted. Partial counts are retained but not used as complete inventory.</p></div>
-      {saved?<div className="visit-footer-actions"><Button onClick={freshVisit}>Start another visit</Button><Button kind="primary" onClick={()=>setPhase('order')}>Continue to order <ArrowRight size={17}/></Button></div>:<div className="visit-footer-actions">
-        <Button disabled={busy||!isCountValid||(!entered.length&&!written)} onClick={()=>void saveVisit(false)}>Save visit only</Button>
-        <Button kind="primary" disabled={busy||!isCountValid||(!entered.length&&!written)} onClick={()=>void saveVisit(true)}>Save & take order <ArrowRight size={17}/></Button>
-        <Button kind="quiet" disabled={busy||entered.length>0||written} onClick={()=>void saveVisit(true,true)}>Order without count</Button>
+      <div className="flex-1"><label className="block text-xs font-medium text-muted mb-1" htmlFor="visit-notes">{tl('Visit notes', 'Notas de la visita')}</label>
+        <textarea id="visit-notes" placeholder={tl('Visit notes and next steps', 'Notas de la visita y próximos pasos')} maxLength={4000} value={notes} disabled={saved||busy} onChange={e=>setNotes(e.target.value)} rows={2} className="w-full rounded-md border p-2"/>
+        <label className="mt-2 mb-1 block text-xs font-medium text-muted" htmlFor="visit-next">{tl('Follow up next time (shown when you plan your day)', 'Seguimiento para la próxima vez (aparece cuando planea su día)')}</label>
+        <input id="visit-next" maxLength={500} value={next} disabled={saved||busy} onChange={e=>setNext(e.target.value)} placeholder={tl('Example: bring samples for the tasting', 'Ejemplo: llevar muestras para la degustación')} className="w-full rounded-md border p-2"/>
+        <p className="text-xs text-muted">{tl(`${entered.length} products counted. Partial counts are retained but not used as complete inventory.`, `${entered.length} productos contados. Los conteos parciales se guardan, pero no cuentan como inventario completo.`)}</p></div>
+      {saved?<div className="visit-footer-actions"><Button onClick={freshVisit}>{tl('Start another visit', 'Empezar otra visita')}</Button><Button kind="primary" onClick={()=>setPhase('order')}>{tl('Continue to order', 'Seguir al pedido')} <ArrowRight size={17}/></Button></div>:<div className="visit-footer-actions">
+        <Button disabled={busy||!isCountValid||(!entered.length&&!written)} onClick={()=>void saveVisit(false)}>{tl('Save visit only', 'Guardar solo la visita')}</Button>
+        <Button kind="primary" disabled={busy||!isCountValid||(!entered.length&&!written)} onClick={()=>void saveVisit(true)}>{tl('Save & take order', 'Guardar y tomar pedido')} <ArrowRight size={17}/></Button>
+        <Button kind="quiet" disabled={busy||entered.length>0||written} onClick={()=>void saveVisit(true,true)}>{tl('Order without count', 'Pedir sin contar')}</Button>
       </div>}
     </footer>}
     {phase==='order' && <footer className="visit-footer">
-      <label className="text-sm">Requested delivery (optional)<input type="date" className="block rounded-md border p-2" value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setReview(null);}}/></label>
-      <div className="ml-auto"><p className="text-sm font-semibold">{requested.reduce((s,l)=>s+l.cases,0)} cases requested · {requested.length} products</p><p className="text-xs text-muted">{requested.length>200?'Limit each request to 200 products.':'Prices and stock will be checked on review.'}</p></div>
-      <Button kind="primary" disabled={busy||!isOrderValid||!hasDraft} onClick={()=>void request(false)}>Review order <ArrowRight size={17}/></Button>
+      <label className="text-sm">{tl('Requested delivery (optional)', 'Entrega deseada (opcional)')}<input type="date" className="block rounded-md border p-2" value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setReview(null);}}/></label>
+      <div className="ml-auto"><p className="text-sm font-semibold">{tl(`${requested.reduce((s,l)=>s+l.cases,0)} cases requested · ${requested.length} products`, `${requested.reduce((s,l)=>s+l.cases,0)} cajas pedidas · ${requested.length} productos`)}</p><p className="text-xs text-muted">{requested.length>200?tl('Limit each request to 200 products.', 'Máximo 200 productos por pedido.'):tl('Prices and stock will be checked on review.', 'Los precios y la existencia se revisan en el siguiente paso.')}</p></div>
+      <Button kind="primary" disabled={busy||!isOrderValid||!hasDraft} onClick={()=>void request(false)}>{tl('Review order', 'Revisar pedido')} <ArrowRight size={17}/></Button>
     </footer>}
     {phase==='review' && review && <div className="visit-review">
-      <h3 className="font-semibold">Confirm full request</h3>
-      <Pill tone="info">{review.route==='email'?'Email (approval required)':review.route==='quickbooks'?'QuickBooks (review required)':'Sales Desk review'}</Pill>
-      <p className="text-sm text-muted">The Sales Desk will review the order, including any unfilled demand. Prices are indicative until verified.</p>
-      {review.match.lines.filter(l=>!l.removed).map(l=><div key={l.n} className="visit-review-line"><span>{l.item_name} · {l.qty} cases</span><strong>{cash(l.amount)}</strong></div>)}
-      <div className="visit-review-line"><strong>Estimated total</strong><strong>{review.match.lines.some(l=>!l.removed && l.amount==null)?'Incomplete':cash(review.match.total)}</strong></div>
-      {[...review.warnings,...review.match.problems].map((w,i)=><p key={i} className="visit-warning">{w}</p>)}
-      <div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={()=>setPhase('order')}><ArrowLeft size={16}/>Edit order</Button>
-        <Button kind="primary" disabled={busy} onClick={()=>void request(true)}>Send full request</Button></div>
+      <h3 className="font-semibold">{tl('Confirm full request', 'Confirmar pedido completo')}</h3>
+      <Pill tone="info">{review.route==='email'?tl('Email (approval required)', 'Correo (requiere aprobación)'):review.route==='quickbooks'?tl('QuickBooks (review required)', 'QuickBooks (requiere revisión)'):tl('Sales Desk review', 'Revisión de la oficina')}</Pill>
+      <p className="text-sm text-muted">{tl('The Sales Desk will review the order, including any unfilled demand. Prices are indicative until verified.', 'La oficina revisará el pedido, incluido lo que falte. Los precios son indicativos hasta verificarse.')}</p>
+      {review.match.lines.filter(l=>!l.removed).map(l=><div key={l.n} className="visit-review-line"><span>{l.item_name} · {l.qty} {tl('cases', 'cajas')}</span><strong>{cash(l.amount)}</strong></div>)}
+      <div className="visit-review-line"><strong>{tl('Estimated total', 'Total estimado')}</strong><strong>{review.match.lines.some(l=>!l.removed && l.amount==null)?tl('Incomplete', 'Incompleto'):cash(review.match.total)}</strong></div>
+      {[...review.warnings,...review.match.problems].map((w,i)=><p key={i} className="visit-warning">{warning(w)}</p>)}
+      <div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={()=>setPhase('order')}><ArrowLeft size={16}/>{tl('Edit order', 'Editar pedido')}</Button>
+        <Button kind="primary" disabled={busy} onClick={()=>void request(true)}>{tl('Send full request', 'Enviar pedido completo')}</Button></div>
     </div>}
     </>}
     {sheet&&<SellSheet product={sheet} close={()=>setSheet(null)}/>}

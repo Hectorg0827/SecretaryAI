@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { useT } from '../lib/i18n';
+import { tl, useT } from '../lib/i18n';
 import {
   salesOps, checkBadge, ORDER_CHANNELS,
   type AccountExplain, type ChannelRow, type ChannelSummary, type Contest, type OrderChannel, type DeliveryPlan, type DormantAccount, type LeaderRow,
@@ -11,15 +11,15 @@ import {
 type TabId = 'field' | 'entry' | 'scorecards' | 'contests' | 'orders' | 'delivery' | 'service' | 'accounts';
 
 // desk = needs view_orders (order desk); sales = needs view_own_accounts.
-const ALL_TABS: { id: TabId; label: string; desk?: boolean; sales?: boolean; entry?: boolean }[] = [
-  { id: 'scorecards', label: 'Scorecards & Reports', sales: true },
-  { id: 'field', label: 'Field sales', sales: true },
-  { id: 'contests', label: 'Contests', sales: true },
-  { id: 'entry', label: 'Order Entry', entry: true },
-  { id: 'orders', label: 'Order Queue' },
-  { id: 'delivery', label: 'Delivery Planning', desk: true },
-  { id: 'service', label: 'Customer Service' },
-  { id: 'accounts', label: 'Account Intelligence', sales: true },
+const ALL_TABS: { id: TabId; label: string; es: string; desk?: boolean; sales?: boolean; entry?: boolean }[] = [
+  { id: 'scorecards', label: 'Scorecards & Reports', es: 'Resultados e informes', sales: true },
+  { id: 'field', label: 'Field sales', es: 'Ventas de campo', sales: true },
+  { id: 'contests', label: 'Contests', es: 'Concursos', sales: true },
+  { id: 'entry', label: 'Order Entry', es: 'Entrada de pedidos', entry: true },
+  { id: 'orders', label: 'Order Queue', es: 'Cola de pedidos' },
+  { id: 'delivery', label: 'Delivery Planning', es: 'Plan de entregas', desk: true },
+  { id: 'service', label: 'Customer Service', es: 'Servicio al cliente' },
+  { id: 'accounts', label: 'Account Intelligence', es: 'Análisis de clientes', sales: true },
 ];
 
 // The person's own calendar day. toISOString() is UTC: already tomorrow in the evening.
@@ -654,6 +654,7 @@ function AccountsTab() {
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export function SalesDesk() {
+  useT();
   const { role, hasPermission } = useAuth();
   const desk = hasPermission('view_orders');
   const sales = hasPermission('view_own_accounts');
@@ -666,15 +667,15 @@ export function SalesDesk() {
   return (
     <div className="flex h-full flex-col bg-slate-50">
       <div className="flex-shrink-0 border-b border-slate-100 bg-white px-4 py-4 sm:px-6">
-        <h1 className="text-xl font-bold text-slate-900">Sales Desk</h1>
+        <h1 className="text-xl font-bold text-slate-900">{tl('Sales Desk', 'Mesa de ventas')}</h1>
         <p className="mt-0.5 text-sm text-slate-600">
-          {role === 'sales_rep' ? 'Your accounts, orders and contests.' : 'Reps, orders, deliveries and customer service.'}
+          {role === 'sales_rep' ? tl('Your accounts, orders and contests.', 'Sus clientes, pedidos y concursos.') : tl('Reps, orders, deliveries and customer service.', 'Vendedores, pedidos, entregas y servicio al cliente.')}
         </p>
-        <div role="tablist" className="mt-3 flex flex-wrap gap-1">
+        <div role="tablist" className="mt-3 flex gap-1 overflow-x-auto sm:flex-wrap">
           {tabs.map((t) => (
             <button key={t.id} role="tab" aria-selected={active === t.id} onClick={() => setActive(t.id)}
-              className={`min-h-9 rounded-lg px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${active === t.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}`}>
-              {t.id === 'entry' && !enters ? 'Send an order' : t.label}
+              className={`min-h-9 shrink-0 rounded-lg px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${active === t.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}`}>
+              {t.id === 'entry' && !enters ? tl('Send an order', 'Enviar un pedido') : tl(t.label, t.es)}
             </button>
           ))}
         </div>

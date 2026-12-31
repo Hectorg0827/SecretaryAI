@@ -148,7 +148,8 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261115050000_price_posting_accounting_observations.sql`
    - `backend/supabase/migrations/20261115060000_price_posting_capture_bindings.sql`
    - `supabase/migrations/20261129130000_product_brand_overrides.sql` *(powers brand grouping in the v1 Insights YoY Sales Report)*
-3. **35 newer files** (applied after the set above, in this order; `backend/tests/test_deploy_guide_is_complete.py` fails when one is missing here):
+3. **36 newer files** (applied after the set above, in this order; `backend/tests/test_deploy_guide_is_complete.py` fails when one is missing here):
+   - `backend/supabase/migrations/20261203030547_secretary_runtime_role.sql` (Step A3 prerequisite 1: creates the restricted `secretary_runtime` login with login off). Apply it before the `20261221120000` to `20261221120400` files, which give this login access only if it already exists. The app does not use this login yet, so it is not needed before a merge.
    - `backend/supabase/migrations/20261221010000_lola_alert_actions_learning.sql`
    - `backend/supabase/migrations/20261221020000_owner_goals_watch_research.sql`
    - `backend/supabase/migrations/20261221030000_alert_delivery_channels.sql`

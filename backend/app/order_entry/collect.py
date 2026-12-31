@@ -10,13 +10,12 @@ from app.bill_backs import requests
 from app.communications.triage import classify_by_rules, normalize_provider_message
 from app.intelligence.sales_ops.common import clean
 from app.intelligence.sales_ops.order_match import Catalog, build_match, code, parse_short_order
-from app.order_entry import mail, read, store
+from app.order_entry import check_back, mail, read, store
 from app.utils.company_date import company_today
 
 log = logging.getLogger(__name__)
 FIRST_LOOK = timedelta(days=2)
 OVERLAP = timedelta(minutes=15)
-CHECK_BACK_SUBJECT = "please confirm this order"
 
 
 def ai_reader(company_id: str) -> Optional[read.AICall]:
@@ -79,7 +78,7 @@ def _ref(message_id: str, n: int) -> str:
 
 
 def _might_be_order(message: mail.Message, provider: str, rules: list[dict], customers: set[str], team: Mapping[str, dict]) -> bool:
-    if message.subject.lower().removeprefix("re:").strip().startswith(CHECK_BACK_SUBJECT):
+    if check_back.is_answer(message.subject):
         return False
     email = normalize_provider_message(provider, {
         "id": message.id, "from": message.from_name, "from_email": message.from_email, "subject": message.subject,
@@ -148,13 +147,22 @@ async def _emails(db, company_id: str, adapter: Any, since: datetime, customers:
     except Exception:
         rules = []
     known = {str(c.get("email") or "").lower() for c in customers} - {""}
-    new = bill_backs = lost = 0
+    new = bill_backs = lost = answers = 0
     try:
         read_bill_backs = requests.read_settings(db, company_id)["read_email"]
     except Exception:
         log.warning("Bill back settings unavailable")
         read_bill_backs = False
-    for message in messages:
+    # Oldest first, so the last thing a rep wrote is the one that counts.
+    for message in reversed(messages):
+        try:
+            if check_back.take_answer(db, company_id, message):
+                answers += 1
+                continue
+        except Exception as exc:
+            log.warning("One rep answer could not be kept (%s)", type(exc).__name__)
+            lost += 1
+            continue
         if read_bill_backs:
             try:
                 if await requests.take(db, company_id, message, _ref(message.id, 0), ask, set(team)):
@@ -196,8 +204,8 @@ async def _emails(db, company_id: str, adapter: Any, since: datetime, customers:
                 records, on_conflict="company_id,source,source_ref", ignore_duplicates=True).execute()))
     if lost:
         # Start from the same point next time; what was already kept is skipped.
-        raise RuntimeError(f"{lost} bill back email(s) not kept")
-    return {"email": "read", "read": len(messages), "new": new, "bill_backs": bill_backs}
+        raise RuntimeError(f"{lost} email(s) not kept")
+    return {"email": "read", "read": len(messages), "new": new, "bill_backs": bill_backs, "answers": answers}
 
 
 def _repeat_warning(order: Mapping[str, Any], others: list[dict]) -> Optional[str]:
@@ -235,6 +243,11 @@ def rematch(db, company_id: str, order: dict, books: Books, *, recent: list[dict
     if incomplete and not choices.get("complete_ok"):
         match["ready"] = False
         match["problems"] = [incomplete, *match["problems"]]
+    if order.get("check_back") == "confirmed" and choices.get("asked_about") and choices["asked_about"] != check_back.fingerprint(match):
+        # The rep said yes to something else.
+        order.update(check_back="changed", check_back_note=check_back.EDITED)
+        extra = {**(extra or {}), "check_back": "changed", "check_back_note": check_back.EDITED}
+    check_back.hold(match, str(order.get("check_back") or "none"), choices, order.get("check_back_note") or "")
     if order.get("status") in ("checked", "on_hold"):
         # The stock, price and licence check was for the old details.
         extra = {**(extra or {}), "status": "new", "check_result": None, "checked_at": None, "hold_reason": ""}
@@ -279,7 +292,7 @@ async def collect(db, company_id: str, adapter: Any, *, now: Optional[datetime] 
         log.warning("Order emails not fully read (%s)", type(exc).__name__)
         mail_ok = False
         errors.append("Some emails could not be read; they will be tried again")
-    matched = ready = 0
+    matched = ready = asked = 0
     if books:
         recent = recent_orders(db, company_id, now)
         for order in sorted(store.open_orders(db, company_id), key=lambda o: str(o.get("created_at") or "")):
@@ -292,9 +305,19 @@ async def collect(db, company_id: str, adapter: Any, *, now: Optional[datetime] 
                 errors.append("One order could not be matched")
                 continue
             recent = [r for r in recent if r["id"] != saved["id"]] + [saved]
+            if settings["check_back_emails"] and saved.get("source") == "email" and saved.get("assigned_rep_id") and saved.get("check_back") == "none" \
+                    and not (saved.get("match_choices") or {}).get("asked_about"):
+                try:
+                    saved = await check_back.ask(db, company_id, saved, "lola")
+                    asked += 1
+                except check_back.AskError as exc:
+                    log.info("Rep not asked: %s", exc)
+                    errors.append("One rep could not be asked to confirm" + ("; it will be tried again" if exc.again else ": the order has no active rep email or no products"))
+                    if exc.again:
+                        db.table("order_queue").update({"collected_at": None}).eq("company_id", company_id).eq("id", saved["id"]).eq("check_back", "none").execute()
             matched += 1
             ready += bool((saved.get("match_result") or {}).get("ready"))
-    result.update(matched=matched, ready=ready)
+    result.update(matched=matched, ready=ready, asked=asked)
     try:
         if requests.read_settings(db, company_id)["read_email"]:
             await requests.match_waiting(db, company_id, adapter)

@@ -69,18 +69,20 @@ def _public(order: Mapping[str, Any]) -> dict:
 
 
 class Books:
-    def __init__(self, items: list[dict], suppliers: list[dict], sources: dict, emails: dict):
-        self.catalog, self.suppliers, self.sources, self.emails = Catalog(items), suppliers, sources, emails
+    def __init__(self, items: list[dict], suppliers: list[dict], sources: dict, emails: dict, ship_to: str = ""):
+        self.catalog, self.suppliers, self.sources, self.emails, self.ship_to = Catalog(items), suppliers, sources, emails, ship_to
 
 
 async def _books(db, user: dict, adapter) -> Books:
     try:
         suppliers = await adapter.get_suppliers()
-        used = {str(o["vendor_id"]): o["sent_to"] for o in rows(
-            db.table("supplier_orders").select("vendor_id,sent_to,sent_on").eq("company_id", user["company_id"]).in_("status", ("sent", "received"))
-            .order("sent_on").limit(1000).execute())}
+        earlier = rows(
+            db.table("supplier_orders").select("vendor_id,sent_to,sent_on,approved").eq("company_id", user["company_id"]).in_("status", ("sent", "received"))
+            .order("sent_on", desc=True).limit(500).execute())
+        used = {str(o["vendor_id"]): o["sent_to"] for o in reversed(earlier)}
+        ship_to = next((a for o in earlier if (a := (o.get("approved") or {}).get("ship_to"))), "")
         emails = {**{s["id"]: s["email"] for s in suppliers if s.get("email")}, **used}
-        return Books(await adapter.get_order_catalog(), suppliers, await adapter.get_item_suppliers(), emails)
+        return Books(await adapter.get_order_catalog(), suppliers, await adapter.get_item_suppliers(), emails, ship_to)
     except QuickBooksNotConnected:
         raise
     except Exception as exc:
@@ -90,7 +92,7 @@ async def _books(db, user: dict, adapter) -> Books:
 
 def _check(db, user: dict, asked: Mapping[str, Any], choices: Mapping[str, Any], books: Books) -> dict:
     return build.build(asked, catalog=books.catalog, suppliers=books.suppliers, sources=books.sources, emails=books.emails, choices=choices,
-                       on=company_today(db, user["company_id"]))
+                       on=company_today(db, user["company_id"]), ship_to=books.ship_to)
 
 
 def _refresh(db, user: dict, order: Mapping[str, Any], books: Books, *, asked: Mapping[str, Any] | None = None,
@@ -152,10 +154,13 @@ class TypedIn(BaseModel):
 @router.post("")
 async def write_order(body: TypedIn, user: dict = Depends(leader), adapter=Depends(get_adapter), db=Depends(get_db)):
     asked = build.read(body.text)
-    result = _check(db, user, asked, {}, await _books(db, user, adapter))
+    books = await _books(db, user, adapter)
+    # Kept on this order, so a later order to another address does not change it.
+    choices = {"ship_to": books.ship_to} if books.ship_to else {}
+    result = _check(db, user, asked, choices, books)
     created = _read(lambda: rows(db.table("supplier_orders").upsert({
         "company_id": user["company_id"], "source_ref": body.source_ref, "typed_text": body.text.replace("\x00", ""), "asked": asked, "result": result,
-        "choices": {}, "status": "review", "created_by": user["sub"], "updated_at": now_iso()}, on_conflict="company_id,source_ref", ignore_duplicates=True).execute()),
+        "choices": choices, "status": "review", "created_by": user["sub"], "updated_at": now_iso()}, on_conflict="company_id,source_ref", ignore_duplicates=True).execute()),
         "The order could not be saved")
     if not created:
         raise HTTPException(409, "This order was already added")
@@ -180,6 +185,7 @@ class ReviewIn(BaseModel):
     add: Optional[str] = Field(None, min_length=2, max_length=2000)
     wanted_by: Optional[str] = Field(None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
     note: Optional[str] = Field(None, max_length=500)
+    ship_to: Optional[str] = Field(None, max_length=300)
 
 
 def _number(value: str, places: int, problem: str) -> str:
@@ -205,7 +211,7 @@ async def review(order_id: str, body: ReviewIn, user: dict = Depends(leader), ad
             raise HTTPException(422, "This order has too many products")
     if body.supplier_id is not None:
         choices["supplier_id"] = body.supplier_id
-    for field in ("supplier_ok", "wanted_by", "note"):
+    for field in ("supplier_ok", "wanted_by", "note", "ship_to"):
         if getattr(body, field) is not None:
             choices[field] = getattr(body, field)
     if body.wanted_by:

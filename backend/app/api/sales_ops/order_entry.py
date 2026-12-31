@@ -20,7 +20,7 @@ from app.api.deps import get_adapter, get_current_user, get_db
 from app.connectors.errors import QuickBooksNotConnected
 from app.intelligence.sales_ops.common import clean, dec
 from app.intelligence.sales_ops.order_match import check_back_message, parse_short_order
-from app.order_entry import collect as collecting, enter as entering, store
+from app.order_entry import check_back, collect as collecting, enter as entering, store
 from app.order_entry.sheet import order_sheet
 from app.utils.audit import write_audit_event
 from app.utils.company_date import company_today
@@ -99,7 +99,7 @@ async def order_entry(user: dict = Depends(_require_enter_or_rep), db=Depends(ge
         except Exception as exc:
             raise HTTPException(503, "Order entry could not be read") from exc
         out.update(quickbooks=switches, entered=entered,
-                   settings={k: settings[k] for k in ("collect_on", "collect_times", "send_desk_orders", "send_rep_orders")}, last_result=settings["last_result"],
+                   settings={k: settings[k] for k in ("collect_on", "collect_times", "send_desk_orders", "send_rep_orders", "check_back_emails")}, last_result=settings["last_result"],
                    last_error=settings["last_error"])
     return out
 
@@ -110,6 +110,7 @@ class SettingsIn(BaseModel):
     collect_times: list[str] = Field(min_length=1, max_length=6)
     send_desk_orders: bool = False
     send_rep_orders: bool = False
+    check_back_emails: bool = False
 
 
 @router.put("/settings")
@@ -156,13 +157,14 @@ class Choices(BaseModel):
     customer_ok: Optional[bool] = None
     not_repeat: Optional[bool] = None
     complete_ok: Optional[bool] = None
+    rep_ok: Optional[bool] = None
     lines: dict[str, LineChoice] = Field(default_factory=dict, max_length=200)
     add: Optional[str] = Field(default=None, max_length=300)
 
 
 def merge_choices(old: dict, new: Choices, count: int) -> dict:
     merged = {**old, "lines": {k: dict(v) for k, v in (old.get("lines") or {}).items()}}
-    for key in ("customer_id", "customer_ok", "not_repeat", "complete_ok"):
+    for key in ("customer_id", "customer_ok", "not_repeat", "complete_ok", "rep_ok"):
         value = getattr(new, key)
         if value is not None:
             merged[key] = value
@@ -205,6 +207,21 @@ async def review(order_id: str, body: Choices, user: dict = Depends(_require_ent
         log.warning("Order review not saved (%s)", type(exc).__name__)
         raise HTTPException(409, "The order could not be saved; reload and try again") from exc
     _audit(db, user, "order_entry_review", order_id=order_id, changes=body.model_dump(exclude_none=True, mode="json"))
+    return saved
+
+
+@router.post("/{order_id}/ask-rep")
+async def ask_the_rep(order_id: str, user: dict = Depends(_require_enter), db=Depends(get_db)):
+    """Write the "is this right?" email to the rep. It waits in Pending Approvals."""
+    order = _order(db, user, order_id)
+    try:
+        saved = await check_back.ask(db, user["company_id"], order, str(user.get("sub")))
+    except check_back.AskError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except Exception as exc:
+        log.warning("Rep not asked (%s)", type(exc).__name__)
+        raise HTTPException(503, "The email could not be written. Try again") from exc
+    _audit(db, user, "order_rep_asked", order_id=order_id)
     return saved
 
 

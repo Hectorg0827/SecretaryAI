@@ -191,11 +191,12 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
   const [times, setTimes] = useState(data.settings!.collect_times);
   const [desk, setDesk] = useState(data.settings!.send_desk_orders);
   const [reps, setReps] = useState(data.settings!.send_rep_orders);
+  const [askReps, setAskReps] = useState(data.settings!.check_back_emails);
   const [note, setNote] = useState<string | null>(null);
   const edit = data.can_edit_settings;
   const save = () => {
     setNote(null);
-    salesOps.saveEntrySettings({ collect_on: on, collect_times: times.filter(Boolean), send_desk_orders: desk, send_rep_orders: reps }).then(() => { setNote('Saved.'); onSaved(); }).catch((e) => onError(errText(e)));
+    salesOps.saveEntrySettings({ collect_on: on, collect_times: times.filter(Boolean), send_desk_orders: desk, send_rep_orders: reps, check_back_emails: askReps }).then(() => { setNote('Saved.'); onSaved(); }).catch((e) => onError(errText(e)));
   };
   return (
     <Panel title="Settings">
@@ -215,6 +216,11 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
           ))}
           {edit && times.length < 6 && <button type="button" className={btnLight} onClick={() => setTimes([...times, '09:00'])}>Add a time</button>}
         </div>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-1" disabled={!edit} checked={askReps} onChange={(e) => setAskReps(e.target.checked)} />
+          <span>Ask reps to confirm the orders they email
+            <span className="block text-xs text-slate-600">Lola writes an email with the customer, address and products. It waits in Pending Approvals until you approve it, and the order waits for the rep’s answer.</span></span>
+        </label>
         <fieldset className="space-y-2">
           <legend className="font-medium">One-click entry into QuickBooks</legend>
           <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" disabled={!edit} checked={desk} onChange={(e) => setDesk(e.target.checked)} />
@@ -233,7 +239,7 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
   );
 }
 
-function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; canSend: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
+function OrderCard({ order, canSend, onSaved, onAsked, onError }: { order: EntryOrder; canSend: boolean; onSaved: () => void; onAsked: () => void; onError: (m: string | null) => void }) {
   const [busy, setBusy] = useState(false);
   const [add, setAdd] = useState('');
   const m = order.match_result;
@@ -249,6 +255,7 @@ function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; ca
         {order.requested_date && <span className="text-xs text-slate-600">Wanted by {order.requested_date}</span>}
         <span className="text-xs text-slate-600">{when(order.created_at)}</span>
         {order.check_back === 'confirmed' && <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-emerald-700">Rep confirmed</span>}
+        {order.check_back === 'asked' && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-800">Rep asked</span>}
         {m && <span className={`ml-auto rounded px-2 py-0.5 text-xs font-semibold ${m.ready ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
           {m.ready ? `Ready — $${m.total}` : `${m.problems.length} to check`}</span>}
       </div>
@@ -256,6 +263,11 @@ function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; ca
       {m?.repeat && !m.ready && m.problems.includes(m.repeat) && (
         <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.repeat}
           <button type="button" disabled={busy} className={btnLight} onClick={() => review({ not_repeat: true })}>It is a new order</button></p>
+      )}
+      {order.check_back === 'changed' && order.check_back_note && order.check_back_note !== m?.rep_wait && <p className="mb-2 whitespace-pre-wrap text-sm text-slate-800">The rep answered: “{order.check_back_note}”</p>}
+      {m?.rep_wait && (
+        <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.rep_wait}
+          <button type="button" disabled={busy} className={btnLight} onClick={() => review({ rep_ok: true })}>{order.check_back === 'asked' ? 'Do not wait' : order.check_back_note === m.rep_wait ? 'It is fine' : 'Done'}</button></p>
       )}
       {m?.incomplete && !m.ready && m.problems.includes(m.incomplete) && (
         <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.incomplete}
@@ -269,6 +281,8 @@ function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; ca
           <input aria-label={`Add a product to ${name}`} placeholder="Add: 5 la fuerza 750" className={`${input} w-48`} value={add} onChange={(e) => setAdd(e.target.value)} />
           <button type="button" className={btnLight} disabled={busy || !add.trim()} onClick={() => { review({ add: add.trim() }); setAdd(''); }}>Add</button>
           <span className="ml-auto flex flex-wrap gap-2">
+            {order.assigned_rep_id && order.check_back !== 'confirmed' && <button type="button" className={btnLight} disabled={busy}
+              onClick={() => run(salesOps.askRep(order.id).then(() => onAsked()))}>{order.check_back === 'none' ? 'Ask the rep' : 'Ask again'}</button>}
             <button type="button" className={btnLight} disabled={busy} onClick={() => run(salesOps.setStatus(order.id, { status: 'cancelled' }))}>Cancel order</button>
             <button type="button" className={canSend ? btnLight : btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enteredByHand(order.id))}>I typed it into QuickBooks</button>
             {canSend && <button type="button" className={btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enterOrder(order.id, m.total).finally(onSaved))}>
@@ -307,6 +321,7 @@ export function OrderEntry() {
   const [notConnected, setNotConnected] = useState(false);
   const [gathering, setGathering] = useState(false);
   const [entering, setEntering] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false);
   const timer = useRef<number>();
   const load = useCallback(() => salesOps.entry().then((d) => { setData(d); return d; })
     .catch((e) => { setNotConnected(isQuickBooksNotConnected(e)); setError(errText(e)); return null; }), []);
@@ -360,6 +375,7 @@ export function OrderEntry() {
   return (
     <div className="space-y-4">
       {alert}
+      {asked && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">The email to the rep is in Pending Approvals. Approve it there to send it.</p>}
       {data.last_error && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{data.last_error}</div>}
       <Panel title={`Orders waiting: ${data.orders.length}`} actions={<>
         {sendable.length > 1 && <button type="button" className={btn} disabled={entering !== null} onClick={() => void enterAll()}>
@@ -374,7 +390,7 @@ export function OrderEntry() {
           {data.last_result?.email === 'not_connected' && ' No mailbox is connected.'}
         </p>
         <ul className="mt-2 divide-y divide-slate-200">
-          {data.orders.map((o) => <OrderCard key={o.id} order={o} canSend={canSend(o) && entering === null} onSaved={() => void load()} onError={setError} />)}
+          {data.orders.map((o) => <OrderCard key={o.id} order={o} canSend={canSend(o) && entering === null} onSaved={() => void load()} onError={(e) => { setError(e); setAsked(false); }} onAsked={() => setAsked(true)} />)}
         </ul>
       </Panel>
       {(data.entered?.length ?? 0) > 0 && (
@@ -385,6 +401,7 @@ export function OrderEntry() {
                 <b>{o.account_name}</b><span className="tabular-nums">{o.match_result ? `$${o.match_result.total}` : ''}</span>
                 <span className="text-slate-600">{o.entry_state === 'entered' ? `QuickBooks estimate ${o.qb_estimate_number}` : 'Typed in by hand'}, {when(o.entered_at)}</span>
                 {o.entry_note && <span className="text-amber-800">{o.entry_note}</span>}
+                {o.check_back === 'changed' && o.check_back_note && <span className="text-amber-800">The rep wrote: “{o.check_back_note}”</span>}
               </li>
             ))}
           </ul>

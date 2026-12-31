@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
+import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 import { localeFor, tl, useT } from '../lib/i18n';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 
@@ -71,25 +72,52 @@ function figuresFrom(scope: MoneyScope, raw: Record<string, unknown>): Read {
   return { currency: raw.currency, partial, asOf: String(raw.as_of ?? ''), rows: rows as Figures['rows'] };
 }
 
+type CachedFinanceState = {
+  data: FinanceWorkspaceData | null;
+  money: Record<MoneyScope, Read>;
+};
+
 export function FinanceWorkspace() {
   const { lang } = useT();
   // Accounting staff may see these totals but not the Finance Planning page.
   const canPlan = useAuth().role !== 'accounting';
-  const [data, setData] = useState<FinanceWorkspaceData | null>(null);
-  const [checked, setChecked] = useState(false);
-  const [money, setMoney] = useState<Record<MoneyScope, Read>>({ ar: 'loading', ap: 'loading' });
+  const cached = readViewCache<CachedFinanceState>('finance:workspace');
+  const [data, setData] = useState<FinanceWorkspaceData | null>(() => cached?.data ?? null);
+  const [checked, setChecked] = useState(() => cached !== null);
+  const [money, setMoney] = useState<Record<MoneyScope, Read>>(() => cached?.money ?? { ar: 'loading', ap: 'loading' });
   const [notConnected, setNotConnected] = useState(false);
 
   useEffect(() => {
     let active = true;
+    let nextData: FinanceWorkspaceData | null = null;
+    const nextMoney: Record<MoneyScope, Read> = { ar: 'loading', ap: 'loading' };
+    const maybePersist = () => {
+      if (nextMoney.ar !== 'loading' && nextMoney.ap !== 'loading') {
+        const hasAnyUsable = Boolean(nextData)
+          || typeof nextMoney.ar === 'object' || nextMoney.ar === 'no-currency'
+          || typeof nextMoney.ap === 'object' || nextMoney.ap === 'no-currency';
+        if (hasAnyUsable) writeViewCache('finance:workspace', { data: nextData, money: { ...nextMoney } });
+        else clearViewCache('finance:workspace');
+      }
+    };
     const readMoney = (scope: MoneyScope) => {
       api.get<Record<string, unknown>>(PATHS[scope])
-        .then((raw) => { if (active) setMoney((m) => ({ ...m, [scope]: figuresFrom(scope, raw) })); })
+        .then((raw) => {
+          const parsed = figuresFrom(scope, raw);
+          nextMoney[scope] = parsed;
+          if (active) {
+            setMoney((m) => ({ ...m, [scope]: parsed }));
+            maybePersist();
+          }
+        })
         .catch((e) => {
           if (!active) return;
           if (isQuickBooksNotConnected(e)) setNotConnected(true);
           const denied = (e as { status?: number } | null)?.status === 403;
-          setMoney((m) => ({ ...m, [scope]: denied ? 'hidden' : 'failed' }));
+          const fallback: Read = denied ? 'hidden' : 'failed';
+          nextMoney[scope] = fallback;
+          setMoney((m) => ({ ...m, [scope]: fallback }));
+          maybePersist();
         });
     };
     (async () => {
@@ -99,17 +127,23 @@ export function FinanceWorkspace() {
       try {
         const result = await api.get<FinanceWorkspaceData>('/api/finance/workspace');
         if (!active) return;
+        nextData = result;
         setData(result);
         scopes = result.authorized_scopes;
       } catch (e) {
         if (!active) return;
+        setData(null);
         if ((e as { status?: number } | null)?.status === 403) scopes = [];
       }
       setChecked(true);
       (['ar', 'ap'] as const).forEach((scope) => {
         if (scopes.includes(scope)) readMoney(scope);
-        else setMoney((m) => ({ ...m, [scope]: 'hidden' }));
+        else {
+          nextMoney[scope] = 'hidden';
+          setMoney((m) => ({ ...m, [scope]: 'hidden' }));
+        }
       });
+      maybePersist();
     })();
     return () => { active = false; };
   }, []);

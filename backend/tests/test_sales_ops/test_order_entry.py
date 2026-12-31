@@ -449,7 +449,9 @@ def test_a_yes_is_only_for_the_order_that_was_asked_about(desk, monkeypatch, dra
     _, order = answer(desk, monkeypatch, order, "yes", mid="r2", subject=drafts[1][1]["subject"])
     assert order["check_back"] == "confirmed"
     changed = client.post(f"{URL}/{order['id']}/review", json={"lines": {"0": {"qty": "4"}}}, headers=auth("back_office")).json()
-    assert changed["check_back"] == "none" and "changed after" in changed["check_back_note"]
+    assert changed["check_back"] == "changed" and "changed after" in changed["check_back_note"] and changed["match_result"]["ready"] is False
+    fine = client.post(f"{URL}/{order['id']}/review", json={"rep_ok": True}, headers=auth("back_office")).json()
+    assert fine["match_result"]["ready"] is True
 
 
 def test_a_yes_with_a_photo_is_read_by_a_person_but_a_logo_is_not(desk, monkeypatch, drafts):

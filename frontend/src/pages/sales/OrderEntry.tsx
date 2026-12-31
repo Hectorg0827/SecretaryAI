@@ -264,10 +264,10 @@ function OrderCard({ order, canSend, onSaved, onAsked, onError }: { order: Entry
         <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.repeat}
           <button type="button" disabled={busy} className={btnLight} onClick={() => review({ not_repeat: true })}>It is a new order</button></p>
       )}
-      {order.check_back_note && order.check_back !== 'confirmed' && <p className="mb-2 whitespace-pre-wrap text-sm text-slate-800">{order.check_back === 'changed' ? `The rep answered: “${order.check_back_note}”` : order.check_back_note}</p>}
+      {order.check_back === 'changed' && order.check_back_note && order.check_back_note !== m?.rep_wait && <p className="mb-2 whitespace-pre-wrap text-sm text-slate-800">The rep answered: “{order.check_back_note}”</p>}
       {m?.rep_wait && (
         <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.rep_wait}
-          <button type="button" disabled={busy} className={btnLight} onClick={() => review({ rep_ok: true })}>{order.check_back === 'asked' ? 'Do not wait' : 'Done'}</button></p>
+          <button type="button" disabled={busy} className={btnLight} onClick={() => review({ rep_ok: true })}>{order.check_back === 'asked' ? 'Do not wait' : order.check_back_note === m.rep_wait ? 'It is fine' : 'Done'}</button></p>
       )}
       {m?.incomplete && !m.ready && m.problems.includes(m.incomplete) && (
         <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.incomplete}

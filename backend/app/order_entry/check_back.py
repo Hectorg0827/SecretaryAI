@@ -19,6 +19,7 @@ from app.order_entry import read, store
 log = logging.getLogger(__name__)
 SUBJECT = "please confirm this order"
 WAITING, ANSWERED = "Waiting for the rep to confirm", "The rep asked for a change. Correct the order, then press Done"
+EDITED = "The order changed after the rep confirmed it"
 _CODE = re.compile(r"\[R-([0-9A-F]{8})-([0-9A-F]{8})\]", re.I)
 _REPLY = re.compile(r"^(?:(?:re|rv|fwd?|aw|sv)\s*:\s*)+", re.I)
 _WORD = r"(?:yes|yeah|yep|ok|okay|correct|confirmed|confirm|right|perfect|good|all good|s[ií]|correcto|confirmado|perfecto|todo bien)"
@@ -46,9 +47,9 @@ def fingerprint(match: Mapping[str, Any]) -> str:
     return hashlib.sha256(json.dumps([match["customer"]["customer_id"], goods]).encode()).hexdigest()
 
 
-def hold(match: dict, state: str, choices: Mapping[str, Any]) -> None:
+def hold(match: dict, state: str, choices: Mapping[str, Any], note: str = "") -> None:
     """While the rep has not settled it, the order is not ready."""
-    waiting = {"asked": WAITING, "changed": ANSWERED}.get(state, "")
+    waiting = {"asked": WAITING, "changed": EDITED if note == EDITED else ANSWERED}.get(state, "")
     match["rep_wait"] = "" if choices.get("rep_ok") else waiting
     if match["rep_wait"]:
         match["ready"] = False
@@ -110,7 +111,7 @@ async def ask(db, company_id: str, order: Mapping[str, Any], actor: str) -> dict
     choices = {**(order.get("match_choices") or {}), "asked_about": fingerprint(match)}
     for old in ("rep_ok", "asked_draft", "asked_body"):
         choices.pop(old, None)
-    waiting = {**match, "problems": [p for p in match["problems"] if p not in (WAITING, ANSWERED)]}
+    waiting = {**match, "problems": [p for p in match["problems"] if p not in (WAITING, ANSWERED, EDITED)]}
     hold(waiting, "asked", choices)
     before = {k: order.get(k) for k in ("check_back", "check_back_note", "check_back_at", "match_choices", "match_result")}
 
@@ -177,6 +178,7 @@ def take_answer(db, company_id: str, message: Any) -> bool:
     if as_written:
         state = "confirmed"
         choices["asked_about"] = fingerprint(match)
+        choices.pop("rep_ok", None)
         # The rep saw these exact names, so what we had worked out is settled.
         if match["customer"]["status"] == ASSUMED and match["customer"]["customer_id"] not in _accounts(db, company_id, rep["id"])[1]:
             choices["customer_id"] = match["customer"]["customer_id"]

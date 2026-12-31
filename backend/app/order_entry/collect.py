@@ -245,9 +245,9 @@ def rematch(db, company_id: str, order: dict, books: Books, *, recent: list[dict
         match["problems"] = [incomplete, *match["problems"]]
     if order.get("check_back") == "confirmed" and choices.get("asked_about") and choices["asked_about"] != check_back.fingerprint(match):
         # The rep said yes to something else.
-        order["check_back"] = "none"
-        extra = {**(extra or {}), "check_back": "none", "check_back_note": "The order changed after the rep confirmed it"}
-    check_back.hold(match, str(order.get("check_back") or "none"), choices)
+        order.update(check_back="changed", check_back_note=check_back.EDITED)
+        extra = {**(extra or {}), "check_back": "changed", "check_back_note": check_back.EDITED}
+    check_back.hold(match, str(order.get("check_back") or "none"), choices, order.get("check_back_note") or "")
     if order.get("status") in ("checked", "on_hold"):
         # The stock, price and licence check was for the old details.
         extra = {**(extra or {}), "status": "new", "check_result": None, "checked_at": None, "hold_reason": ""}

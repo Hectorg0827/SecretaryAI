@@ -19,7 +19,8 @@ const numberOrNull = (v: string) => v.trim() === '' ? null : Number(v);
 const total = (c: Count) => [c.shelf, c.backroom, c.display].every(v => integer(v)) ? Number(c.shelf)+Number(c.backroom)+Number(c.display) : null;
 const cash = (v: string | number | null | undefined) => v == null ? '—' : Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'Could not complete the request. Please retry.';
-type Props = { accountId: string; accountName: string; history: History[]; onSaved: () => Promise<unknown> };
+type Props = { accountId: string; accountName: string; history: History[]; onSaved: () => Promise<unknown>;
+  followUp?: { id: string; text: string } | null; lastOrder?: { sku: string; quantity: string | null }[] };
 
 function SellSheet({ product, close }: { product: Product; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -40,7 +41,7 @@ function Quantity({ label, value, onChange, signed = false, disabled = false }: 
     placeholder="—" value={value} disabled={disabled} onChange={e => onChange(e.target.value)} className="visit-quantity" />;
 }
 
-export function VisitWorkspace({ accountId, accountName, history, onSaved }: Props) {
+export function VisitWorkspace({ accountId, accountName, history, onSaved, followUp = null, lastOrder = [] }: Props) {
   const root = `/api/field`;
   const key = encodeURIComponent(accountId);
   const [catalog, setCatalog] = useState<Product[] | null>(null);
@@ -54,6 +55,8 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved }: Pro
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'usual'|'all'|'entered'>('usual');
   const [notes, setNotes] = useState('');
+  const [next, setNext] = useState('');
+  const [closes, setCloses] = useState(false);
   const [date, setDate] = useState('');
   const [visitId, setVisitId] = useState(() => crypto.randomUUID());
   const [orderId, setOrderId] = useState(() => crypto.randomUUID());
@@ -113,7 +116,7 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved }: Pro
   async function saveVisit(continueOrder: boolean, withoutCount = false) {
     setBusy(true); setFailure(''); setMessage('');
     try {
-      await api.post(`${root}/visit/${key}`, { id: visitId, notes: withoutCount ? "Order-only visit; no inventory counted." : notes,
+      await api.post(`${root}/visit/${key}`, { id: visitId, follow_up: next.trim(), follow_up_done: closes && followUp ? followUp.id : null, notes: withoutCount ? "Order-only visit; no inventory counted." : notes,
         counts: entered.map(([sku,c])=>({sku, shelf_units:numberOrNull(c.shelf), backroom_units:numberOrNull(c.backroom),
           display_units:numberOrNull(c.display), received_units:c.verified ? numberOrNull(c.received):null,
           adjustment_units:c.verified ? numberOrNull(c.adjustment):null,
@@ -137,10 +140,20 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved }: Pro
     finally { setBusy(false); }
   }
   function freshVisit() {
-    setCounts({}); setOrders({}); setIncoming({}); setNotes(''); setDate(''); setSaved(false);
+    setCounts({}); setOrders({}); setIncoming({}); setNotes(''); setNext(''); setCloses(false); setDate(''); setSaved(false);
     setVisitId(crypto.randomUUID()); setOrderId(crypto.randomUUID()); setPhase('inventory'); setFilter(history.length?'usual':'all'); setMessage(''); setReview(null);
   }
   const suggested = product ? suggestions(product) : null;
+  // Whole cases of products still sold. A changed or partial line is left for the rep to decide.
+  const repeat: Record<string, number> = {};
+  let skipped = 0;
+  for (const line of lastOrder) {
+    const cases = Number(line.quantity);
+    if (products.some(p => p.id === line.sku) && Number.isInteger(cases) && cases > 0) repeat[line.sku] = (repeat[line.sku] ?? 0) + cases;
+    else skipped += 1;
+  }
+  const canRepeat = Object.keys(repeat).length > 0;
+  const written = !!notes.trim() || !!next.trim() || closes;
   return <section className="visit-workspace" aria-label="Field visit workspace">
     <header className="visit-heading">
       <div><h2 className="text-lg font-semibold">Store visit</h2><p className="text-sm text-muted">{accountName}</p></div>
@@ -161,6 +174,10 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved }: Pro
       {review?.warnings.map(w=><p key={w} className="visit-warning">{w}</p>)}
       <Button onClick={freshVisit}>Start a new visit</Button>
     </div> : <>
+    {phase==='inventory' && followUp && <div className="m-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><b>Follow up from last time:</b> {followUp.text}
+      <label className="mt-2 flex min-h-11 items-center gap-2 font-semibold"><input type="checkbox" checked={closes} disabled={saved||busy} onChange={e=>setCloses(e.target.checked)}/>Done</label></div>}
+    {phase==='order' && canRepeat && <div className="m-3"><Button kind="primary" disabled={busy} onClick={()=>{setOrders(Object.fromEntries(Object.entries(repeat).map(([k,n])=>[k,String(n)])));setReview(null);setFilter('entered');}}>Same as last order ({Object.values(repeat).reduce((a,b)=>a+b,0)} cases)</Button>
+      {skipped>0 && <p className="mt-1 text-xs text-muted">{skipped} {skipped===1?'line':'lines'} of the last invoice cannot be repeated: check them yourself.</p>}</div>}
     <div className="visit-toolbar">
       <label className="visit-search"><Search size={17}/><input aria-label="Search products" placeholder="Search by product, SKU or package" value={query} onChange={e=>setQuery(e.target.value)}/></label>
       <div className="visit-filters" role="group" aria-label="Product filters">
@@ -243,11 +260,13 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved }: Pro
     {phase==='inventory' && <footer className="visit-footer">
       <div className="flex-1"><label className="block text-xs font-medium text-muted mb-1" htmlFor="visit-notes">Visit notes</label>
         <textarea id="visit-notes" placeholder="Visit notes and next steps" maxLength={4000} value={notes} disabled={saved||busy} onChange={e=>setNotes(e.target.value)} rows={2} className="w-full rounded-md border p-2"/>
+        <label className="mt-2 mb-1 block text-xs font-medium text-muted" htmlFor="visit-next">Follow up next time (shown when you plan your day)</label>
+        <input id="visit-next" maxLength={500} value={next} disabled={saved||busy} onChange={e=>setNext(e.target.value)} placeholder="Example: bring samples for the tasting" className="w-full rounded-md border p-2"/>
         <p className="text-xs text-muted">{entered.length} products counted. Partial counts are retained but not used as complete inventory.</p></div>
       {saved?<div className="visit-footer-actions"><Button onClick={freshVisit}>Start another visit</Button><Button kind="primary" onClick={()=>setPhase('order')}>Continue to order <ArrowRight size={17}/></Button></div>:<div className="visit-footer-actions">
-        <Button disabled={busy||!isCountValid||(!entered.length&&!notes.trim())} onClick={()=>void saveVisit(false)}>Save visit only</Button>
-        <Button kind="primary" disabled={busy||!isCountValid||(!entered.length&&!notes.trim())} onClick={()=>void saveVisit(true)}>Save & take order <ArrowRight size={17}/></Button>
-        <Button kind="quiet" disabled={busy||entered.length>0||!!notes.trim()} onClick={()=>void saveVisit(true,true)}>Order without count</Button>
+        <Button disabled={busy||!isCountValid||(!entered.length&&!written)} onClick={()=>void saveVisit(false)}>Save visit only</Button>
+        <Button kind="primary" disabled={busy||!isCountValid||(!entered.length&&!written)} onClick={()=>void saveVisit(true)}>Save & take order <ArrowRight size={17}/></Button>
+        <Button kind="quiet" disabled={busy||entered.length>0||written} onClick={()=>void saveVisit(true,true)}>Order without count</Button>
       </div>}
     </footer>}
     {phase==='order' && <footer className="visit-footer">

@@ -687,7 +687,7 @@ export function SalesDesk() {
         {active === 'delivery' && desk && <DeliveryTab />}
         {active === 'service' && <ServiceTab desk={desk} />}
         {active === 'accounts' && sales && <AccountsTab />}
-        {active === 'field' && sales && <FieldDesk />}
+        {active === 'field' && sales && <FieldDesk view={params.get('view')} customer={params.get('customer')} />}
       </div>
     </div>
   );

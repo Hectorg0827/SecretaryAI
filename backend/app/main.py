@@ -13,7 +13,7 @@ from app.middleware.subscription_guard import require_active_subscription
 from app.services.entitlements import require_entitlement
 from app.config import get_settings
 from app.api import chat, dashboard, accounts, inventory, settings as settings_router, webhooks, actions, auth, agent, notifications, inbox, workflows, feed, setup, computer_use as computer_use_router, billing
-from app.api import field_sales
+from app.api import field_plan, field_sales
 from app.api import docs as docs_router
 from app.api import briefing as briefing_router
 from app.api import finance_workspace as finance_workspace_router
@@ -338,6 +338,7 @@ from app.api import home_figures as home_figures_router  # noqa: E402
 app.include_router(home_figures_router.router, prefix="/api/home", tags=["home"], dependencies=_PAID)
 app.include_router(accounts.router,         prefix="/api/accounts",      tags=["accounts"],      dependencies=_PAID)
 app.include_router(field_sales.router, prefix="/api/field", tags=["accounts"], dependencies=_PAID)
+app.include_router(field_plan.router, prefix="/api/field", tags=["accounts"], dependencies=_PAID)
 app.include_router(inventory.router,        prefix="/api/inventory",     tags=["inventory"],     dependencies=_PAID)
 from app.api import google_sheets as google_sheets_router
 app.include_router(google_sheets_router.router, prefix="/api/google-sheets", tags=["google-sheets"], dependencies=_PAID)

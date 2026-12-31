@@ -54,7 +54,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   mocks.answers = { sales: { ...month, goal, goal_status: 'observed' }, receivables, payables, cash,
-    margin: { ...observed, margin_pct: '31.24', cost_coverage_pct: '94.0' }, 'my-customers': mine };
+    margin: { ...observed, margin_pct: '31.24', cost_coverage_pct: '94.0' }, 'my-customers': mine, 'my-payments': { due_soon: 5, past_due: 0, read_at: AT } };
   mocks.get.mockImplementation(async (path: string) => {
     if (path.startsWith('/api/home/')) {
       const answer = mocks.answers[path.slice(10).split('?')[0]];
@@ -151,7 +151,7 @@ describe('role Homes', () => {
 
   it('gives a rep their own customers, and saves a reminder for the rep only', async () => {
     const text = await home('sales_rep');
-    expect(asked()).toEqual(['my-customers']);
+    expect(asked()).toEqual(['my-customers', 'my-payments']);
     expect(text).toContain('One of your customers is late to reorder.');
     expect(text).toContain('38 of 47');
     expect(link('Bayside')).toBeUndefined(); // the full sales report is not a rep's
@@ -164,6 +164,34 @@ describe('role Homes', () => {
     expect(mocks.post).toHaveBeenLastCalledWith('/api/workspace/tasks', expect.objectContaining({ title: 'Call Bayside' }));
     expect(mocks.post.mock.lastCall?.[1]).not.toHaveProperty('assigned_to');
     expect(link('See my tasks')).toBe('/tasks');
+  });
+
+  it('shows a rep up or down first, and a payment alert that is only a number', async () => {
+    let text = await home('sales_rep');
+    const tone = () => node.querySelector('[data-tone]')?.getAttribute('data-tone');
+    expect(tone()).toBe('up');                       // no goal yet: compared with last year
+    expect(text).toContain('Up $35,300');
+    expect(text).toContain('5customers will be past due within 7 days');
+    expect(link('will be past due')).toBe('/sales-desk?tab=field&view=due');
+    expect(text).not.toContain('already past due');
+    expect(link('Plan my day')).toBe('/plan-day');
+    const again = async (pace: object) => {
+      mocks.answers['my-customers'] = { ...mine, pace: { unit: 'cases', goal: '750', sold: '600', expected: '650', gap: '-50', to_go: '150', days_left: 4, ...pace } };
+      await act(async () => root.unmount());
+      root = createRoot(node);
+      text = await home('sales_rep');
+    };
+    await again({});
+    expect(tone()).toBe('down');
+    expect(text).toContain('50 cases behind');
+    expect(text).toContain('150 cases more to reach your goal.');
+    await again({ gap: '1', to_go: '99' });
+    expect(tone()).toBe('up');
+    expect(text).toContain('1 case ahead');
+    mocks.answers['my-payments'] = new Error('down');
+    await again({ to_go: '0' });
+    expect(text).toContain('Goal reached!');
+    expect(text).toContain('Payments could not be checked right now.');   // never a silent zero
   });
 
   it('shows a contest only while one is running', async () => {

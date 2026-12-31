@@ -28,6 +28,12 @@ class _Query:
     def lt(self, col, val):
         self.filters.append(lambda r, c=col, v=val: str(r.get(c) or "") < str(v)); return self
 
+    @property
+    def not_(self):                             # only .not_.is_(column, "null") is used
+        def is_(col, _null):
+            self.filters.append(lambda r, c=col: r.get(c) is not None); return self
+        return SimpleNamespace(is_=is_)
+
     def order(self, *_a, **_k):
         return self
 

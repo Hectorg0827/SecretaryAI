@@ -42,6 +42,7 @@ export const NAV_AREAS: readonly NavArea[] = [
     { to: '/', labelKey: 'nav.home', descriptionKey: 'tool.home', roles: EVERYONE },
   ] },
   { id: 'sales', labelKey: 'area.sales', icon: 'accounts', pages: [
+    { to: '/plan-day', labelKey: 'nav.planDay', descriptionKey: 'tool.planDay', roles: ['sales_rep'] },
     { to: '/sales-desk', labelKey: 'nav.salesDesk', descriptionKey: 'tool.salesDesk', roles: DESK },
     { to: '/accounts', labelKey: 'nav.accounts', descriptionKey: 'tool.accounts', roles: ['owner', 'manager', 'back_office'] },
     { to: '/pricing', labelKey: 'nav.pricingDesk', descriptionKey: 'tool.pricingDesk', roles: PRICING },

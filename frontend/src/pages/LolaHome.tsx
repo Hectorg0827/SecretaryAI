@@ -21,6 +21,7 @@ import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
 import { currentLang, tl, translate, useT, localeFor, type Lang } from '../lib/i18n';
 import { homeKind, useFigures } from './home/figures';
+import { RepTop } from './home/RepTop';
 import { TodayBody, TodayHeadline, type MailCount } from './home/RoleToday';
 import './lola-home.css';
 
@@ -277,6 +278,7 @@ export function LolaHome() {
                 <span className={`lola-home__switch ${voiceGreeting ? 'lola-home__switch--on' : ''}`} aria-hidden="true"><i /></span>
               </button>
             </div>
+            {kind === 'rep' && <RepTop figures={figures} />}
             {kind && <TodayHeadline kind={kind} role={role} figures={figures} reload={reload} />}
 
             {canAccessChat ? (

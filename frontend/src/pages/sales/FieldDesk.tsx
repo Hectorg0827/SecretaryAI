@@ -5,6 +5,7 @@ import { ConnectQuickBooks } from '../../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../../lib/quickbooks';
 import { VisitWorkspace } from './VisitWorkspace';
 import { Prospecting, PlacementOpportunities } from './Prospecting';
+import { Goals } from './Goals';
 import { Bars, byMonth, MonthChart } from './fieldCharts';
 import { Button, buttonClass, card, field, Pill, Section, Tile, type Tone } from './fieldUi';
 
@@ -64,6 +65,7 @@ type Desk = {
   invoices: Invoice[];
   today: string;
   owner: boolean;
+  sets_goals?: boolean;
   staff: Record<string, string>;
   paths: Record<string, string[]>;
 };
@@ -79,8 +81,9 @@ type Stop = {
 };
 type Area = { stops: Stop[]; route: Stop[]; truncated: boolean };
 type Visit = {
+  id?: string;
   created_at: string;
-  data: { notes: string; counts: { sku: string; stock?: number | null; order?: number | null; shelf_units?: number | null; backroom_units?: number | null; display_units?: number | null }[] };
+  data: { notes: string; follow_up?: string; follow_up_done?: string | null; counts: { sku: string; stock?: number | null; order?: number | null; shelf_units?: number | null; backroom_units?: number | null; display_units?: number | null }[] };
 };
 const cash = (v: number | null) =>
   v == null ? 'Unknown' : v.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
@@ -104,7 +107,7 @@ const BUCKETS: { id: string; color: string; has: (late: number | null) => boolea
   { id: 'No due date', color: GRAY, has: (n) => n === null },
 ];
 const TABS = ['Overview', 'Customers', 'Money owed', 'Licenses', 'Products', 'Nearby', 'Prospecting'] as const;
-type Mode = (typeof TABS)[number] | 'Team';
+type Mode = (typeof TABS)[number] | 'Goals' | 'Team';
 
 function licenseState(a: Account): { tone: Tone; text: string } {
   if (!a.permit) return { tone: 'neutral', text: 'License not linked' };
@@ -136,15 +139,22 @@ function Customer({ a, rep, owed, late, onOpen }: { a: Account; rep: string; owe
   );
 }
 
-export function FieldDesk() {
+function startAt(asked: string | null): { mode: Mode; bucket: string } {
+  if (asked === 'due' || asked === 'late') return { mode: 'Money owed', bucket: asked === 'due' ? 'Due within 7 days' : 'Past due' };
+  return { mode: TABS.find((x) => x.toLowerCase() === asked) ?? 'Overview', bucket: 'All' };
+}
+
+/** `view` and `customer` come from the address, so Home and the phone menu can open one place directly. */
+export function FieldDesk({ view: asked = null, customer = null }: { view?: string | null; customer?: string | null }) {
   const [d, set] = useState<Desk>();
   const [error, fail] = useState('');
   const [connect, needConnect] = useState(false);
-  const [id, open] = useState('');
+  const first = startAt(asked);
+  const [id, open] = useState(customer ?? '');
   const [q, search] = useState('');
-  const [mode, view] = useState<Mode>('Overview');
+  const [mode, view] = useState<Mode>(first.mode);
   const [path, drill] = useState<string[]>([]);
-  const [bucket, choose] = useState('All');
+  const [bucket, choose] = useState(first.bucket);
   const [rep, filter] = useState('');
   const [area, locate] = useState<Area>();
   const [finding, find] = useState(false);
@@ -156,6 +166,11 @@ export function FieldDesk() {
   useEffect(() => {
     void load();
   }, []);
+  // The phone menu changes the address while this page is open: move there without reading everything again.
+  useEffect(() => {
+    const next = startAt(asked);
+    open(customer ?? ''); view(next.mode); choose(next.bucket); drill([]);
+  }, [asked, customer]);
   const save = async (data: unknown) => {
     fail('');
     try {
@@ -252,7 +267,7 @@ export function FieldDesk() {
     <div className="space-y-4 text-sm text-slate-800">
       {alert}
       <div role="group" aria-label="Field sales views" className="flex flex-wrap gap-1 rounded-xl bg-slate-200/70 p-1 sm:inline-flex">
-        {[...TABS, ...(d.owner ? (['Team'] as const) : [])].map((m) => (
+        {[...TABS, ...(d.sets_goals ? (['Goals'] as const) : []), ...(d.owner ? (['Team'] as const) : [])].map((m) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => go(m)}
             className={`min-h-9 rounded-lg px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${mode === m ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-700 hover:bg-white/60'}`}>
             {m}
@@ -260,7 +275,7 @@ export function FieldDesk() {
         ))}
       </div>
 
-      {mode !== 'Team' && mode !== 'Nearby' && mode !== 'Prospecting' && (
+      {mode !== 'Team' && mode !== 'Goals' && mode !== 'Nearby' && mode !== 'Prospecting' && (
         <div className="flex flex-wrap gap-2">
           <label className="relative min-w-0 flex-1 sm:max-w-xs">
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-3 text-slate-500" />
@@ -373,10 +388,18 @@ export function FieldDesk() {
         </>
       )}
 
+      {mode === 'Goals' && <Goals />}
       {mode === 'Team' && <Team d={d} save={save} />}
       <p className="text-xs text-slate-600">Invoices from the last 365 days, through {day(d.today)}.</p>
     </div>
   );
+}
+
+/** The newest follow-up that no later visit marked as done. Visits arrive newest first. */
+function openFollowUp(visits: Visit[]): { id: string; text: string } | null {
+  const closed = visits.map((v) => v.data.follow_up_done);
+  const found = visits.find((v) => v.id && v.data.follow_up && !closed.includes(v.id));
+  return found ? { id: found.id!, text: found.data.follow_up! } : null;
 }
 
 type Save = (data: unknown) => Promise<void>;
@@ -465,7 +488,8 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
       )}
 
       {a.mine && <PlacementOpportunities accountId={a.id} accountName={a.name} />}
-      {a.mine ? <VisitWorkspace accountId={a.id} accountName={a.name} history={a.products} onSaved={refresh}/> : <>
+      {a.mine ? <VisitWorkspace accountId={a.id} accountName={a.name} history={a.products} onSaved={refresh}
+        followUp={openFollowUp(visits)} lastOrder={mine.find((i) => i.lines.length > 0)?.lines ?? []}/> : <>
       <Section title="Usual products" note="What this customer buys">
         {a.partial && <p className="mb-3 text-amber-900">Some invoices came without product lines, so quantities may be low.</p>}
         {a.products.length === 0 && <p className="text-slate-600">No products bought in the last year.</p>}
@@ -562,6 +586,7 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
             <li key={v.created_at} className="border-l-2 border-blue-200 pl-4">
               <span className="block text-xs text-slate-600">{new Date(v.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
               {v.data.notes && <p className="whitespace-pre-line text-slate-900">{v.data.notes}</p>}
+              {v.data.follow_up && <p className="whitespace-pre-line text-slate-900"><b>Follow up:</b> {v.data.follow_up}</p>}
               {v.data.counts.map((c) => (
                 <p key={c.sku} className="text-slate-700">{productName(c.sku)}: {c.shelf_units != null || c.backroom_units != null || c.display_units != null ? `shelf ${c.shelf_units ?? 'not counted'}, backroom ${c.backroom_units ?? 'not counted'}, display ${c.display_units ?? 'not counted'} units` : `${c.stock ?? '—'} on hand, ${c.order ?? '—'} wanted (legacy)`}</p>
               ))}

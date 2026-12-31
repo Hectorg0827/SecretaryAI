@@ -131,6 +131,7 @@ def customer_figures(lines: Iterable[SalesLine], assigned: set[str], *,
     year: dict[str, Decimal] = defaultdict(lambda: ZERO)
     names: dict[str, str] = {}
     orders: dict[str, list[date]] = defaultdict(list)
+    cases: Decimal | None = ZERO
     for line in lines:
         account = line.account_id
         if account not in assigned or line.day > end:
@@ -140,6 +141,9 @@ def customer_figures(lines: Iterable[SalesLine], assigned: set[str], *,
             year[account] += line.revenue
         if start <= line.day:
             now[account] += line.revenue
+            # One product line without a quantity makes the total unknown, not smaller.
+            if line.item_id != OTHER_ITEM_ID:
+                cases = None if cases is None or line.qty is None else cases + line.qty
         elif prior[0] <= line.day <= prior[1]:
             before[account] += line.revenue
         # A habit is about products bought, not about freight or money given back.
@@ -153,6 +157,7 @@ def customer_figures(lines: Iterable[SalesLine], assigned: set[str], *,
         "start": start.isoformat(), "end": end.isoformat(),
         "sales": _money(sales_now), "last_year": _money(sales_before),
         "change_pct": _change_pct(sales_now, sales_before), "movers": _movers(now, before, names),
+        "cases": None if cases is None else str(cases.quantize(CENT, rounding=ROUND_HALF_UP)),
         "customers": len(assigned),
         "customers_ordered": sum(1 for days in orders.values() if max(days) >= start),
         "late_count": len(late), "late": late[:LATE_SHOWN],

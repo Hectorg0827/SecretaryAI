@@ -35,6 +35,14 @@ def require_any(user: dict, *needed: str) -> None:
         raise HTTPException(status_code=403, detail="Your role cannot use this feature")
 
 
+MARGIN_FIELDS = ("gross_margin", "gross_margin_pct", "margin_cost_coverage_pct", "margin_complete")
+
+
+def without_margin(rows: list[dict]) -> list[dict]:
+    """Sales reps see sales, never what the company earns or pays. The fields are left out, not hidden."""
+    return [{k: v for k, v in row.items() if k not in MARGIN_FIELDS} for row in rows]
+
+
 def is_rep_scoped(user: dict) -> bool:
     """A user who may see only their own accounts (e.g. sales_rep)."""
     p = perms(user)

@@ -61,7 +61,7 @@ const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm';
 
 // ── Scorecards & reports ─────────────────────────────────────────────────────
 
-function ScorecardsTab({ thisMonth }: { thisMonth: boolean }) {
+function ScorecardsTab({ thisMonth, margins }: { thisMonth: boolean; margins: boolean }) {
   // From Home: the same dates as the figure that was clicked.
   const [start, setStart] = useState(thisMonth ? `${today().slice(0, 8)}01` : daysAgo(30));
   const [end, setEnd] = useState(today());
@@ -104,7 +104,7 @@ function ScorecardsTab({ thisMonth }: { thisMonth: boolean }) {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="text-left text-xs text-slate-500">
-                <th>Rep</th><th>Revenue</th><th>Accounts</th><th>Per account</th><th>New</th><th>Reactivated</th><th>Margin</th>
+                <th>Rep</th><th>Revenue</th><th>Accounts</th><th>Per account</th><th>New</th><th>Reactivated</th>{margins && <th>Margin</th>}
               </tr></thead>
               <tbody>
                 {cards.scorecards.map((c) => (
@@ -112,15 +112,15 @@ function ScorecardsTab({ thisMonth }: { thisMonth: boolean }) {
                     <td>{c.rep_label}</td><td>${c.revenue}</td><td>{c.accounts_ordering}</td>
                     <td>{c.revenue_per_account ? `$${c.revenue_per_account}` : '—'}</td>
                     <td>{c.new_accounts}</td><td>{c.reactivations}</td>
-                    <td title={`Cost known for ${c.margin_cost_coverage_pct ?? 0}% of revenue`}>
+                    {margins && <td title={`Cost known for ${c.margin_cost_coverage_pct ?? 0}% of revenue`}>
                       {c.gross_margin ? `$${c.gross_margin} (${c.gross_margin_pct}%)` : 'unknown'}
                       {c.gross_margin && !c.margin_complete && <span className="ml-1 text-xs text-amber-700">partial</span>}
-                    </td>
+                    </td>}
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p className="mt-2 text-xs text-slate-500">{cards.basis?.margin}</p>
+            {margins && <p className="mt-2 text-xs text-slate-500">{cards.basis?.margin}</p>}
           </div>
         )}
       </Panel>
@@ -131,15 +131,15 @@ function ScorecardsTab({ thisMonth }: { thisMonth: boolean }) {
       )}>
         {report && (
           <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-slate-500"><th>{groupBy}</th><th>Revenue</th><th>Share</th><th>Accounts</th><th>Margin</th></tr></thead>
+            <thead><tr className="text-left text-xs text-slate-500"><th>{groupBy}</th><th>Revenue</th><th>Share</th><th>Accounts</th>{margins && <th>Margin</th>}</tr></thead>
             <tbody>
               {report.rows.map((r) => (
                 <tr key={r.key || 'unknown'} className="border-t border-slate-100">
                   <td>{r.label}</td><td>${r.revenue}</td><td>{r.share_pct ?? '—'}%</td><td>{r.accounts}</td>
-                  <td>{r.gross_margin ? `$${r.gross_margin}` : 'unknown'}</td>
+                  {margins && <td>{r.gross_margin ? `$${r.gross_margin}` : 'unknown'}</td>}
                 </tr>
               ))}
-              <tr className="border-t font-semibold"><td>Total</td><td>${report.total_revenue}</td><td /><td /><td /></tr>
+              <tr className="border-t font-semibold"><td>Total</td><td>${report.total_revenue}</td><td /><td />{margins && <td />}</tr>
             </tbody>
           </table>
         )}
@@ -216,7 +216,7 @@ function ContestsTab({ canManage }: { canManage: boolean }) {
             {board.map((r, i) => (
               <li key={r.rep_key || `anon-${i}`} className="flex gap-3 border-t border-slate-100 py-1">
                 <span className="w-6 font-semibold">#{r.rank}</span><span>{r.rep_label}</span>
-                <span className="ml-auto">{r.value}</span>
+                <span className="ml-auto">{r.value ?? '—'}</span>
                 {!r.value_complete && <span className="text-xs text-amber-700">incomplete data</span>}
               </li>
             ))}
@@ -680,7 +680,7 @@ export function SalesDesk() {
         </div>
       </div>
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        {active === 'scorecards' && sales && <ScorecardsTab thisMonth={params.get('period') === 'mtd'} />}
+        {active === 'scorecards' && sales && <ScorecardsTab thisMonth={params.get('period') === 'mtd'} margins={role !== 'sales_rep'} />}
         {active === 'contests' && sales && <ContestsTab canManage={hasPermission('approve_actions')} />}
         {active === 'entry' && <OrderEntry />}
         {active === 'orders' && <OrdersTab desk={desk} canApprove={hasPermission('approve_actions')} />}

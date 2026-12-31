@@ -76,7 +76,12 @@ def test_manager_sees_all_reps_rep_sees_only_own(env):
     r = client.get("/api/sales-ops/reports/scorecards", params=period(), headers=auth("sales_rep"))
     cards = r.json()["scorecards"]
     assert [c["rep_key"] for c in cards] == ["user:user-sales_rep"]
-    assert cards[0]["rep_label"] == "Sam" and cards[0]["gross_margin"] == "40.00"
+    assert cards[0]["rep_label"] == "Sam" and cards[0]["revenue"] == "100.00"
+    assert "margin" not in r.text and "cost" not in r.text     # a rep never receives margin or cost
+    r = client.get("/api/sales-ops/reports/sales", params={**period(), "group_by": "item"}, headers=auth("sales_rep"))
+    assert r.json()["rows"] and "margin" not in r.text and "cost" not in r.text
+    own = client.get("/api/sales-ops/reports/scorecards", params=period(), headers=auth("manager")).json()["scorecards"]
+    assert next(c for c in own if c["rep_label"] == "Sam")["gross_margin"] == "40.00"
     assert r.json()["quality"]["scope"] == "own_accounts"
 
 
@@ -138,6 +143,15 @@ def test_leaderboard_anonymised_for_reps(env):
     assert rows[0]["rep_key"] == "user:user-sales_rep" and rows[1]["rep_key"] == ""
     assert rows[1]["rep_label"] == "Rep ranked 2"
     assert client.get(f"/api/sales-ops/contests/{cid}/leaderboard", headers=auth("manager", company=B)).status_code == 404
+
+
+def test_a_margin_contest_shows_a_rep_the_ranking_but_no_margin(env):
+    client, *_ = env
+    cid = _contest(client, metric="gross_margin").json()["id"]
+    url = f"/api/sales-ops/contests/{cid}/leaderboard"
+    assert all(row["value"] is not None for row in client.get(url, headers=auth("manager")).json()["rows"])
+    body = client.get(url, headers=auth("sales_rep")).json()
+    assert [row["rank"] for row in body["rows"]] == [1, 2] and [row["value"] for row in body["rows"]] == [None, None]
 
 
 def test_returns_lower_the_contest_and_the_payout(env):
@@ -347,7 +361,8 @@ def test_sales_desk_reports_are_after_credits_but_a_credit_is_not_an_order(env):
     assert (rows["c9"]["revenue"], rows["c9"]["accounts"], rows["c9"]["invoices"]) == ("-4.00", 0, 0)
     cards = client.get("/api/sales-ops/reports/scorecards", params=period(), headers=auth("sales_rep")).json()
     assert [c["revenue"] for c in cards["scorecards"]] == ["85.00"]
-    assert cards["scorecards"][0]["gross_margin"] == "31.00"  # 85.00 less 9 kept at 6.00
+    cards = client.get("/api/sales-ops/reports/scorecards", params=period(), headers=auth("manager")).json()
+    assert next(c for c in cards["scorecards"] if c["rep_label"] == "Sam")["gross_margin"] == "31.00"  # 85.00 less 9 kept at 6.00
 
 
 def test_sales_desk_says_so_when_a_total_cannot_be_read(env):

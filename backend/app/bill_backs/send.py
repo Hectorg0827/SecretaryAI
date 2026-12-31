@@ -17,6 +17,7 @@ import httpx
 
 from app.bill_backs import core, files, requests, service
 from app.intelligence.sales_ops.common import clean
+from app.utils.company_date import company_today
 
 log = logging.getLogger(__name__)
 _NAMESPACE = uuid.UUID("5a5a2c1e-0f43-4c64-9d0b-6c7a4d2f9b11")
@@ -148,7 +149,8 @@ def _documents(db, company_id: str, claim: Mapping[str, Any]) -> list[dict]:
 
 async def approve_and_send(db, company_id: str, adapter: Any, claim: dict, *, actor: str, to: str, company: str, on: Optional[date] = None) -> dict:
     """Returns the claim as sent. Raises SendError when it stopped; pressing again continues."""
-    on = on or service.today()
+    # The company's own day: in the evening the servers are already on tomorrow.
+    on = on or company_today(db, company_id)
     settings = requests.read_settings(db, company_id)
     ok, why = allowed(db, company_id, settings, adapter)
     if not ok:

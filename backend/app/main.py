@@ -437,6 +437,8 @@ app.include_router(safety_router.router,        prefix="/api/safety",         ta
 from app.api import feature_builder as feature_builder_router
 from app.api import bill_backs as bill_backs_router
 app.include_router(bill_backs_router.router,    prefix="/api/bill-backs",     tags=["bill-backs"],    dependencies=_PAID)
+from app.api import supplier_orders as supplier_orders_router
+app.include_router(supplier_orders_router.router, prefix="/api/supplier-orders", tags=["supplier-orders"], dependencies=_PAID)
 app.include_router(feature_builder_router.router, prefix="/api/feature-builder", tags=["feature-builder"], dependencies=_PAID)
 from app.api import workspace as workspace_router
 app.include_router(workspace_router.router,     prefix="/api/workspace",      tags=["workspace"], dependencies=_PAID)

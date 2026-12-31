@@ -249,6 +249,10 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231100000_bill_back_
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231100000_bill_back_requests.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_bill_back_requests.sql
 echo '✓ Bill back requests start off, stay in one company, bill a supplier once and keep amounts fixed.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231220000_supplier_orders.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231220000_supplier_orders.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_supplier_orders.sql
+echo '✓ Supplier orders start off, are saved once and cannot count as sent without a purchase order.'
 
 echo '── validating email triage, attachment extraction and follow-up tables'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221100000_email_communications.sql

@@ -45,6 +45,7 @@ app = Celery(
         "tasks.pricing_desk",
         "tasks.cash_alerts",
         "tasks.bill_backs",
+        "tasks.supplier_orders",
         "tasks.approved_email_delivery",
         "tasks.mail_monitor",
         "tasks.order_collection",
@@ -237,5 +238,10 @@ app.conf.beat_schedule = {
     "bill-backs-daily": {
         "task": "tasks.bill_backs.daily_all",
         "schedule": crontab(hour=12, minute=40),
+    },
+    # Follow-ups for supplier proformas that are late (drafts for approval) — daily 12:50 PM UTC
+    "supplier-orders-daily": {
+        "task": "tasks.supplier_orders.daily_all",
+        "schedule": crontab(hour=12, minute=50),
     },
 }

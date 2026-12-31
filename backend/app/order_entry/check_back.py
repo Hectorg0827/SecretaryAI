@@ -28,7 +28,11 @@ _END = re.compile(r"^(?:--|__|sent from|enviado desde|get outlook)", re.I)
 
 
 class AskError(RuntimeError):
-    """The rep was not asked; the message is safe to show."""
+    """The rep was not asked; the message is safe to show. ``again``: worth trying later."""
+
+    def __init__(self, message: str, again: bool = False):
+        super().__init__(message)
+        self.again = again
 
 
 def code_of(order: Mapping[str, Any]) -> str:
@@ -124,7 +128,7 @@ async def ask(db, company_id: str, order: Mapping[str, Any], actor: str) -> dict
     except Exception as exc:
         log.warning("Rep check-back not written (%s)", type(exc).__name__)
         save(before, saved[0]["updated_at"])
-        raise AskError("The email could not be written. If automation is paused, turn it on first") from exc
+        raise AskError("The email could not be written. If automation is paused, turn it on first", again=True) from exc
     return saved[0]
 
 
@@ -152,7 +156,7 @@ def take_answer(db, company_id: str, message: Any) -> bool:
         return True
     choices["answers"] = [*(choices.get("answers") or []), seen][-20:]
     match, words = order["match_result"], clean(read.newest_text(message.body), 900)
-    documents = [f for f in message.files if read.suffix(f.name) not in read.PICTURES]
+    documents = [f for f in message.files if read.suffix(f.name) not in read.PICTURES or f.size >= read.MIN_PICTURE]     # a small picture is a signature
     yes, same = said_yes(message.body, rep.get("full_name") or "") and not documents, code_of(order).endswith(code.group(2).upper())
     if yes and same:
         state = "confirmed"

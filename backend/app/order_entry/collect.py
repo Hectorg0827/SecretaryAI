@@ -312,6 +312,9 @@ async def collect(db, company_id: str, adapter: Any, *, now: Optional[datetime] 
                     asked += 1
                 except check_back.AskError as exc:
                     log.info("Rep not asked: %s", exc)
+                    errors.append("One rep could not be asked to confirm" + ("; it will be tried again" if exc.again else ": the order has no active rep email or no products"))
+                    if exc.again:
+                        db.table("order_queue").update({"collected_at": None}).eq("company_id", company_id).eq("id", saved["id"]).eq("check_back", "none").execute()
             matched += 1
             ready += bool((saved.get("match_result") or {}).get("ready"))
     result.update(matched=matched, ready=ready, asked=asked)

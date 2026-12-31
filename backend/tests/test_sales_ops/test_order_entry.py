@@ -451,6 +451,28 @@ def test_a_yes_is_only_for_the_order_that_was_asked_about(desk, monkeypatch, dra
     assert changed["check_back"] == "none" and "changed after" in changed["check_back_note"]
 
 
+def test_a_yes_with_a_photo_is_read_by_a_person_but_a_logo_is_not(desk, monkeypatch, drafts):
+    order = from_rep(desk, monkeypatch)
+    _, order = answer(desk, monkeypatch, order, "yes", files=[("order.jpg", b"x" * 60_000)])
+    assert order["check_back"] == "changed" and "open it in your mailbox" in order["check_back_note"]
+    _, order = answer(desk, monkeypatch, order, "yes", mid="r2", files=[("logo.png", b"x" * 900)])
+    assert order["check_back"] == "confirmed"
+
+
+def test_a_question_that_could_not_be_written_is_tried_again(desk, monkeypatch, drafts):
+    from app.actions.engine import ActionEngine
+    works = ActionEngine.process
+
+    async def broken(self, *_a):
+        raise RuntimeError("paused")
+    monkeypatch.setattr(ActionEngine, "process", broken)
+    assert from_rep(desk, monkeypatch)["check_back"] == "none"
+    assert "tried again" in store.read_settings(desk[1], A)["last_error"]
+    monkeypatch.setattr(ActionEngine, "process", works)
+    _, orders = gather(desk, monkeypatch, [])
+    assert orders[0]["check_back"] == "asked" and len(drafts) == 1
+
+
 def test_a_rep_never_sees_another_reps_customer(desk, monkeypatch, drafts):
     desk[1].tables["accounts"] = [{"company_id": A, "id": "x1", "qb_customer_id": "a1", "assigned_rep_id": "someone-else"}]
     from_rep(desk, monkeypatch)

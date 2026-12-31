@@ -393,9 +393,9 @@ def from_rep(desk, monkeypatch, *, on=True):
     return orders[0]
 
 
-def answer(desk, monkeypatch, order, words, mid="r1", sender="sam@isla.example", **more):
+def answer(desk, monkeypatch, order, words, mid="r1", sender="sam@isla.example", subject="", **more):
     from app.order_entry import check_back
-    subject = f"Re: Please confirm this order: ABC Liquors [{check_back.code_of(order['id'])}]"
+    subject = f"Re: {subject or 'Please confirm this order: ABC Liquors [' + check_back.code_of(order) + ']'}"
     result, orders = gather(desk, monkeypatch, [message(mid, words, sender=sender, subject=subject, **more)])
     return result, next(o for o in orders if o["id"] == order["id"])
 
@@ -440,13 +440,22 @@ def test_a_yes_is_only_for_the_order_that_was_asked_about(desk, monkeypatch, dra
     client, *_ = desk
     order = from_rep(desk, monkeypatch)
     client.post(f"{URL}/{order['id']}/review", json={"lines": {"0": {"qty": "9"}}}, headers=auth("back_office"))
-    _, order = answer(desk, monkeypatch, order, "yes")
+    _, order = answer(desk, monkeypatch, order, "yes", subject=drafts[0][1]["subject"])
     assert order["check_back"] == "changed" and "ask again" in order["check_back_note"]
     client.post(f"{URL}/{order['id']}/ask-rep", headers=auth("back_office"))
-    _, order = answer(desk, monkeypatch, order, "yes", mid="r2")
+    _, order = answer(desk, monkeypatch, order, "yes", mid="late", subject=drafts[0][1]["subject"])       # to the first email
+    assert order["check_back"] == "changed"
+    _, order = answer(desk, monkeypatch, order, "yes", mid="r2", subject=drafts[1][1]["subject"])
     assert order["check_back"] == "confirmed"
     changed = client.post(f"{URL}/{order['id']}/review", json={"lines": {"0": {"qty": "4"}}}, headers=auth("back_office")).json()
     assert changed["check_back"] == "none" and "changed after" in changed["check_back_note"]
+
+
+def test_a_rep_never_sees_another_reps_customer(desk, monkeypatch, drafts):
+    desk[1].tables["accounts"] = [{"company_id": A, "id": "x1", "qb_customer_id": "a1", "assigned_rep_id": "someone-else"}]
+    from_rep(desk, monkeypatch)
+    email = drafts[0][1]
+    assert "Liberty Ave" not in email["body"] and "not one of your accounts" in email["body"] and "abc liquors" in email["body"]
 
 
 def test_nobody_is_asked_when_it_is_off_and_a_failed_draft_changes_nothing(desk, monkeypatch, drafts):

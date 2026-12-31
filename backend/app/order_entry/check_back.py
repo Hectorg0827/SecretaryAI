@@ -13,13 +13,13 @@ import re
 from typing import Any, Mapping, Optional
 
 from app.intelligence.sales_ops.common import clean
-from app.intelligence.sales_ops.order_match import ASSUMED, check_back_message, fold
+from app.intelligence.sales_ops.order_match import ASSUMED, UNCLEAR, check_back_message, fold
 from app.order_entry import read, store
 
 log = logging.getLogger(__name__)
 SUBJECT = "please confirm this order"
 WAITING, ANSWERED = "Waiting for the rep to confirm", "The rep asked for a change. Correct the order, then press Done"
-_CODE = re.compile(r"\[R-([0-9A-F]{8})\]", re.I)
+_CODE = re.compile(r"\[R-([0-9A-F]{8})-([0-9A-F]{8})\]", re.I)
 _REPLY = re.compile(r"^(?:(?:re|rv|fwd?|aw|sv)\s*:\s*)+", re.I)
 _WORD = r"(?:yes|yeah|yep|ok|okay|correct|confirmed|confirm|right|perfect|good|all good|s[ií]|correcto|confirmado|perfecto|todo bien)"
 _YES = re.compile(rf"^{_WORD}(?:[\s,.!]+(?:{_WORD}|sir|thanks|thank you|gracias))*[\s.!]*$", re.I)
@@ -31,8 +31,9 @@ class AskError(RuntimeError):
     """The rep was not asked; the message is safe to show."""
 
 
-def code_of(order_id: Any) -> str:
-    return f"R-{str(order_id)[:8].upper()}"
+def code_of(order: Mapping[str, Any]) -> str:
+    """Names the order and exactly what was asked, so a late yes to an older email cannot pass for a new one."""
+    return f"R-{str(order['id'])[:8]}-{fingerprint(order['match_result'])[:8]}".upper()
 
 
 def fingerprint(match: Mapping[str, Any]) -> str:
@@ -72,6 +73,19 @@ def _rep(db, company_id: str, order: Mapping[str, Any]) -> Optional[dict]:
     return found[0] if found and found[0].get("email") else None
 
 
+def _accounts(db, company_id: str, rep_id: str) -> tuple[set[str], set[str]]:
+    """(this rep's customers, other reps' customers)."""
+    mine, others, start = set(), set(), 0
+    while True:
+        page = store.rows(db.table("accounts").select("qb_customer_id,assigned_rep_id").eq("company_id", company_id).order("id").range(start, start + 999).execute())
+        for a in page:
+            if a.get("qb_customer_id") and a.get("assigned_rep_id"):
+                (mine if str(a["assigned_rep_id"]) == str(rep_id) else others).add(str(a["qb_customer_id"]))
+        if len(page) < 1000:
+            return mine, others
+        start += 1000
+
+
 async def ask(db, company_id: str, order: Mapping[str, Any], actor: str) -> dict:
     """Write the email for one order. Returns the order as saved."""
     from app.actions.engine import ActionEngine
@@ -82,10 +96,12 @@ async def ask(db, company_id: str, order: Mapping[str, Any], actor: str) -> dict
     rep = _rep(db, company_id, order)
     if not rep:
         raise AskError("This order has no active sales rep with an email address")
-    theirs = {str(r["qb_customer_id"]) for r in store.rows(db.table("accounts").select("qb_customer_id").eq("company_id", company_id)
-              .eq("assigned_rep_id", rep["id"]).execute()) if r.get("qb_customer_id")}
+    theirs, others = _accounts(db, company_id, rep["id"])
     # A rep is never shown other reps' customers.
-    shown = {**match, "customer": {**match["customer"], "candidates": [c for c in match["customer"]["candidates"] if c["customer_id"] in theirs]}}
+    customer = {**match["customer"], "candidates": [c for c in match["customer"]["candidates"] if c["customer_id"] in theirs]}
+    if customer["customer_id"] in others:
+        customer.update(status=UNCLEAR, name="", address="", note="It is not one of your accounts. Reply with the full name and address")
+    shown = {**match, "customer": customer}
     message = check_back_message(shown, rep_name=clean(rep.get("full_name"), 60).split(" ")[0])
     choices = {**(order.get("match_choices") or {}), "asked_about": fingerprint(match)}
     choices.pop("rep_ok", None)
@@ -101,7 +117,7 @@ async def ask(db, company_id: str, order: Mapping[str, Any], actor: str) -> dict
         raise AskError("The order changed meanwhile. Reload and try again")
     try:
         done = await ActionEngine(db).process("email_reply", {
-            "to": rep["email"], "subject": f"{message['subject']} [{code_of(order['id'])}]", "body": message["body"],
+            "to": rep["email"], "subject": f"{message['subject']} [{code_of(order)}]", "body": message["body"],
             "source": "order_check_back", "requested_by": actor}, company_id, actor)
         if not done.get("draft_id"):
             raise RuntimeError("no draft")
@@ -127,7 +143,7 @@ def take_answer(db, company_id: str, message: Any) -> bool:
         return False
     orders = store.rows(db.table("order_queue").select("*").eq("company_id", company_id).eq("assigned_rep_id", rep["id"])
                         .in_("check_back", ("asked", "confirmed", "changed")).order("created_at", desc=True).limit(1000).execute())
-    order = next((o for o in orders if code_of(o["id"]) == f"R-{code.group(1).upper()}" and o.get("status") != "cancelled"), None)
+    order = next((o for o in orders if str(o["id"])[:8].upper() == code.group(1).upper() and o.get("status") != "cancelled"), None)
     if not order:
         return False
     choices = dict(order.get("match_choices") or {})
@@ -137,11 +153,12 @@ def take_answer(db, company_id: str, message: Any) -> bool:
     choices["answers"] = [*(choices.get("answers") or []), seen][-20:]
     match, words = order["match_result"], clean(read.newest_text(message.body), 900)
     documents = [f for f in message.files if read.suffix(f.name) not in read.PICTURES]
-    yes, same = said_yes(message.body, rep.get("full_name") or "") and not documents, choices.get("asked_about") == fingerprint(match)
+    yes, same = said_yes(message.body, rep.get("full_name") or "") and not documents, code_of(order).endswith(code.group(2).upper())
     if yes and same:
         state = "confirmed"
+        choices["asked_about"] = fingerprint(match)
         # The rep saw these exact names, so what we had worked out is settled.
-        if match["customer"]["status"] == ASSUMED:
+        if match["customer"]["status"] == ASSUMED and match["customer"]["customer_id"] not in _accounts(db, company_id, rep["id"])[1]:
             choices["customer_id"] = match["customer"]["customer_id"]
         lines = {k: dict(v) for k, v in (choices.get("lines") or {}).items()}
         for line in match["lines"]:

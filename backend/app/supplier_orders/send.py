@@ -121,7 +121,9 @@ async def approve_and_send(db, company_id: str, adapter: Any, order: Mapping[str
             _set(db, company_id, order_id, {"qb_po_id": saved["id"], "qb_po_number": saved["number"][:40]})
         if differs(values, saved):
             raise SendError(f"Purchase order {saved['number']} in QuickBooks is not what you approved, so it was not emailed. Check it in QuickBooks")
-        if not saved["emailed"]:
+        # Already emailed counts only for this address; a person may have corrected it since.
+        reached = (saved.get("sent_to") or order.get("sent_to") or "").casefold() if saved["emailed"] else ""
+        if reached != to.casefold():
             await qb.email_document("purchaseorder", saved["id"], to)
         return _set(db, company_id, order_id, {"status": "sent", "sent_on": on.isoformat(),
                                                "expected_by": (on + timedelta(days=int(settings["proforma_days"]))).isoformat()})

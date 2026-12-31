@@ -88,12 +88,16 @@ async def _books(db, user: dict, adapter) -> Books:
         raise HTTPException(503, "QuickBooks could not be read; nothing was changed. Try again in a minute") from exc
 
 
+def _check(db, user: dict, asked: Mapping[str, Any], choices: Mapping[str, Any], books: Books) -> dict:
+    return build.build(asked, catalog=books.catalog, suppliers=books.suppliers, sources=books.sources, emails=books.emails, choices=choices,
+                       on=company_today(db, user["company_id"]))
+
+
 def _refresh(db, user: dict, order: Mapping[str, Any], books: Books, *, asked: Mapping[str, Any] | None = None,
              choices: Mapping[str, Any] | None = None) -> dict:
     """Check the order again and save it, only if nobody changed it meanwhile."""
     asked, choices = asked or order["asked"], order.get("choices") or {} if choices is None else choices
-    result = build.build(asked, catalog=books.catalog, suppliers=books.suppliers, sources=books.sources, emails=books.emails, choices=choices,
-                         on=company_today(db, user["company_id"]))
+    result = _check(db, user, asked, choices, books)
     saved = _read(lambda: rows(db.table("supplier_orders").update({"asked": asked, "choices": choices, "result": result, "updated_at": now_iso()})
                                .eq("company_id", user["company_id"]).eq("id", order["id"]).eq("status", "review").eq("updated_at", order["updated_at"]).execute()),
                   "The order could not be saved")
@@ -147,15 +151,16 @@ class TypedIn(BaseModel):
 
 @router.post("")
 async def write_order(body: TypedIn, user: dict = Depends(leader), adapter=Depends(get_adapter), db=Depends(get_db)):
-    books = await _books(db, user, adapter)
+    asked = build.read(body.text)
+    result = _check(db, user, asked, {}, await _books(db, user, adapter))
     created = _read(lambda: rows(db.table("supplier_orders").upsert({
-        "company_id": user["company_id"], "source_ref": body.source_ref, "typed_text": body.text.replace("\x00", ""), "asked": build.read(body.text),
+        "company_id": user["company_id"], "source_ref": body.source_ref, "typed_text": body.text.replace("\x00", ""), "asked": asked, "result": result,
         "choices": {}, "status": "review", "created_by": user["sub"], "updated_at": now_iso()}, on_conflict="company_id,source_ref", ignore_duplicates=True).execute()),
         "The order could not be saved")
     if not created:
         raise HTTPException(409, "This order was already added")
     _audit(db, user, "supplier_order_written", order_id=created[0]["id"])
-    return _public(_refresh(db, user, created[0], books))
+    return _public(created[0])
 
 
 class LineIn(BaseModel):

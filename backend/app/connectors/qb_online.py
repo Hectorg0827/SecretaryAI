@@ -1073,7 +1073,8 @@ class QBOnlineAdapter(QuickBooksAdapter):
         tax = optional_decimal_field((raw.get("TxnTaxDetail") or {}).get("TotalTax"), "QBO Invoice TotalTax") or Decimal("0")
         return {"id": str(raw["Id"]), "number": str(raw.get("DocNumber") or raw["Id"]), "customer_id": str(raw["CustomerRef"]["value"]),
                 "total": decimal_field(raw.get("TotalAmt"), "QBO Invoice TotalAmt"), "tax": tax,
-                "balance": decimal_field(raw.get("Balance"), "QBO Invoice Balance"), "emailed": raw.get("EmailStatus") == "EmailSent"}
+                "balance": decimal_field(raw.get("Balance"), "QBO Invoice Balance"), "emailed": raw.get("EmailStatus") == "EmailSent",
+                "sent_to": str((raw.get("BillEmail") or {}).get("Address") or "")}
 
     async def create_bill_back_invoice(self, values: dict, *, request_id: str) -> dict:
         payload = {
@@ -1453,7 +1454,8 @@ class QBOnlineAdapter(QuickBooksAdapter):
         lines = [(str(d["ItemRef"]["value"]), decimal_field(d.get("Qty"), "QBO PurchaseOrder Qty"), decimal_field(x.get("Amount"), "QBO PurchaseOrder Amount"))
                  for x in raw.get("Line") or [] if (d := x.get("ItemBasedExpenseLineDetail")) and d.get("ItemRef")]
         return {"id": str(raw["Id"]), "number": str(raw.get("DocNumber") or raw["Id"]), "vendor_id": str(raw["VendorRef"]["value"]), "lines": lines,
-                "total": decimal_field(raw.get("TotalAmt"), "QBO PurchaseOrder TotalAmt"), "emailed": raw.get("EmailStatus") == "EmailSent"}
+                "total": decimal_field(raw.get("TotalAmt"), "QBO PurchaseOrder TotalAmt"), "emailed": raw.get("EmailStatus") == "EmailSent",
+                "sent_to": str((raw.get("POEmail") or {}).get("Address") or "")}
 
     async def create_supplier_order(self, values: dict, *, request_id: str) -> dict:
         """A purchase order. It changes nothing in the books until a bill comes in."""

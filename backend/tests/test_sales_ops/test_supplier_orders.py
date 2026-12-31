@@ -152,6 +152,19 @@ def test_a_lost_answer_never_makes_a_second_purchase_order(desk, step):
     assert approve(desk, listed(desk)).json()["sent"] and len(desk.qb.orders) == 1 and len(desk.qb.emails) == 1
 
 
+def test_a_corrected_address_gets_the_email_even_after_the_first_one_went_out(desk):
+    order, real = write(desk), desk.qb.email_document
+
+    async def lost(entity, oid, to):
+        await real(entity, oid, to)
+        raise httpx.ReadTimeout("lost")
+    desk.qb.email_document = lost
+    assert approve(desk, order, send_to="wrong@faro.example").status_code == 409
+    desk.qb.email_document = real
+    assert approve(desk, listed(desk)).json()["to"] == "ventas@faro.example"
+    assert [e[2] for e in desk.qb.emails] == ["wrong@faro.example", "ventas@faro.example"] and len(desk.qb.orders) == 1
+
+
 def test_a_refused_order_can_be_corrected(desk):
     order, desk.qb.fail = write(desk), "refuse"
     assert "Invalid account" in approve(desk, order).json()["detail"]

@@ -184,7 +184,9 @@ async def approve_and_send(db, company_id: str, adapter: Any, claim: dict, *, ac
             _set(db, company_id, claim_id, {"qb_invoice_id": invoice["id"], "qb_invoice_number": invoice["number"][:40]})
         if invoice["total"] != Decimal(str(claim["claimed_amount"])) or invoice["customer_id"] != customer:
             raise SendError(f"QuickBooks invoice {invoice['number']} does not match this bill back, so it was not emailed. Check it in QuickBooks")
-        if not invoice["emailed"]:
+        # Already emailed counts only for this address; a person may have corrected it since.
+        reached = (invoice.get("sent_to") or claim.get("qb_sent_to") or "").casefold() if invoice["emailed"] else ""
+        if reached != to.casefold():
             step = "attach the documents"
             done = dict(claim.get("qb_files") or {})
             there = set(await qb.attached_files(invoice["id"])) if earlier else set()

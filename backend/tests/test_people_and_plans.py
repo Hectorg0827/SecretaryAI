@@ -87,6 +87,27 @@ async def test_only_a_rep_of_this_company_can_be_given_a_customer():
 
 
 @pytest.mark.asyncio
+async def test_many_customers_go_to_one_rep_together_or_not_at_all():
+    adapter = SimpleNamespace(get_all_customers=AsyncMock(return_value=[SimpleNamespace(qb_id=f"c{n}", name=f"Store {n}") for n in (1, 2, 3)]))
+    db = DB(users=[user(REP, "sales_rep"), user(OWNER_ID, "owner")])
+    assign = lambda ids, rep=REP, who=OWNER: accounts.assign_many(  # noqa: E731
+        accounts.AssignManyRequest(account_ids=ids, rep_id=rep), user=who, adapter=adapter, db=db)
+    with patch("app.utils.audit.write_audit_event") as audit:
+        for ids, rep, who, status in ((["c1", "gone"], REP, OWNER, 404), (["c1"], OWNER_ID, OWNER, 422),
+                                      (["c1"], REP, {**OWNER, "role": "sales_rep"}, 403), (["c1"], REP, {**OWNER, "role": "back_office"}, 403)):
+            with pytest.raises(HTTPException) as error:
+                await assign(ids, rep, who)
+            assert error.value.status_code == status
+        assert db.writes == [] and not audit.called
+        assert await assign(["c1", "c2", "c1"]) == {"count": 2, "assigned_rep_id": REP, "assigned_rep": "sales_rep"}
+        (table, rows), = db.writes                      # one write, so never half of them
+        assert table == "accounts" and [(r["qb_customer_id"], r["name"], r["assigned_rep_id"], r["company_id"]) for r in rows] == [
+            ("c1", "Store 1", REP, COMPANY), ("c2", "Store 2", REP, COMPANY)]
+        assert audit.call_args.kwargs["metadata"]["count"] == 2
+        assert (await assign(["c3"], None))["assigned_rep"] is None
+
+
+@pytest.mark.asyncio
 async def test_a_person_turned_off_can_be_turned_back_on(monkeypatch):
     db = DB(users=[user(OWNER_ID, "owner"), user(REP, "sales_rep", active=False)])
     monkeypatch.setattr(team, "_db", lambda: db)

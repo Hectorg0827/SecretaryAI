@@ -7,6 +7,7 @@ import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache'
 import { currentLang, formatDate, tl, useT } from '../lib/i18n';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
+import { useAuth } from '../hooks/useAuth';
 import { Badge } from '../components/ui/Badge';
 import { AccountDetail } from '../components/accounts/AccountDetail';
 
@@ -27,7 +28,7 @@ function fmt(n: number | null | undefined): string {
   return `$${n.toFixed(0)}`;
 }
 
-function AccountRow({ account, onClick }: { account: Account; onClick: () => void }) {
+function AccountRow({ account, onClick, checked, onCheck }: { account: Account; onClick: () => void; checked: boolean; onCheck?: () => void }) {
   const cfg  = HEALTH_CFG[account.health_status] ?? HEALTH_CFG.unknown;
   const Icon = cfg.icon;
 
@@ -36,6 +37,9 @@ function AccountRow({ account, onClick }: { account: Account; onClick: () => voi
       onClick={onClick}
       className="hover:bg-slate-50 transition-colors group cursor-pointer"
     >
+      {onCheck && <td className="w-12 pl-4" onClick={(e) => e.stopPropagation()}>
+        <label className="flex h-11 w-11 cursor-pointer items-center justify-center"><input type="checkbox" className="h-5 w-5" checked={checked} onChange={onCheck}
+          aria-label={tl(`Select ${account.name}`, `Seleccionar ${account.name}`)} /></label></td>}
       <td className="px-5 py-3.5">
         <div className="flex items-center gap-3">
           <div className={clsx('w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0', cfg.bg)}>
@@ -62,8 +66,48 @@ function AccountRow({ account, onClick }: { account: Account; onClick: () => voi
   );
 }
 
+/** Owners and managers: give every selected customer to one rep in a single step. */
+function AssignBar({ selected, onDone, onClear }: { selected: Account[]; onDone: (rep: { assigned_rep_id: string | null; assigned_rep: string | null }) => void; onClear: () => void }) {
+  const [reps, setReps] = useState<{ id: string; name: string }[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [rep, setRep] = useState('');
+  const [state, setState] = useState<'idle' | 'confirm' | 'busy'>('idle');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let current = true;
+    api.accounts.reps().then((r) => { if (current) setReps(Array.isArray(r?.reps) ? r.reps : []); }).catch(() => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, []);
+  // A changed selection or rep needs a fresh yes.
+  useEffect(() => { setState((s) => (s === 'busy' ? s : 'idle')); }, [selected.length, rep]);
+  const target = rep === 'none' ? null : rep;
+  const moving = selected.filter((a) => a.assigned_rep_id && a.assigned_rep_id !== target).length;
+  const save = async () => {
+    setState('busy'); setError('');
+    try {
+      const done = await api.accounts.assignMany(selected.map((a) => a.id), target);
+      onDone({ assigned_rep_id: done.assigned_rep_id, assigned_rep: done.assigned_rep });
+    } catch (e) { setError(e instanceof Error && e.message ? e.message : tl('Not saved. Try again.', 'No se guardó. Intente de nuevo.')); setState('idle'); }
+  };
+  return <div role="region" aria-label={tl('Assign customers', 'Asignar clientes')} className="flex flex-wrap items-center gap-3 border-b border-line bg-accent-soft px-4 py-3 text-sm text-ink sm:px-7">
+    <strong>{selected.length === 1 ? tl('1 customer selected', '1 cliente seleccionado') : tl(`${selected.length} customers selected`, `${selected.length} clientes seleccionados`)}</strong>
+    {failed ? <span role="alert">{tl('Sales reps could not be loaded.', 'No se pudieron cargar los vendedores.')}</span>
+      : reps?.length === 0 ? <span>{tl('First invite a Sales Rep in Settings → Team.', 'Primero invite a un vendedor en Configuración → Equipo.')}</span>
+        : <><select aria-label={tl('Give them to', 'Asignar a')} value={rep} disabled={!reps || state === 'busy'} onChange={(e) => setRep(e.target.value)} className="min-h-11 rounded-lg border border-line-strong bg-white px-3">
+          <option value="">{tl('Give them to…', 'Asignar a…')}</option>
+          {(reps ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          <option value="none">{tl('No rep', 'Sin vendedor')}</option></select>
+        {state === 'confirm' ? <><span role="alert" className="font-semibold text-[#912018]">{tl(`${moving} of them already belong to another rep, who will stop seeing them.`, `${moving} de ellos ya son de otro vendedor, que dejará de verlos.`)}</span>
+          <button type="button" onClick={() => void save()} className="min-h-11 rounded-lg bg-[#b42318] px-4 font-semibold text-white">{tl('Yes, move them', 'Sí, moverlos')}</button></>
+          : <button type="button" disabled={!rep || state === 'busy'} onClick={() => (moving ? setState('confirm') : void save())} className="min-h-11 rounded-lg bg-accent px-4 font-semibold text-white disabled:opacity-50">{state === 'busy' ? tl('Saving…', 'Guardando…') : tl('Assign', 'Asignar')}</button>}</>}
+    <button type="button" disabled={state === 'busy'} onClick={onClear} className="min-h-11 px-2 font-semibold text-accent-strong">{tl('Clear', 'Quitar selección')}</button>
+    {error && <p role="alert" className="w-full text-[#912018]">{error}</p>}
+  </div>;
+}
+
 export function Accounts() {
   useT();
+  const { role } = useAuth();
   const cached = readViewCache<{ accounts: Account[]; total: number }>('accounts:list');
   const [accounts, setAccounts]           = useState<Account[]>(() => cached?.accounts ?? []);
   const [loading,  setLoading]            = useState(() => cached === null);
@@ -74,6 +118,10 @@ export function Accounts() {
   const [search,   setSearch]             = useState('');
   const [selectedAccount, setSelected]    = useState<Account | null>(null);
   const [params, setParams]               = useSearchParams();
+  const [repsKnown, setRepsKnown]         = useState(false);
+  const [picked, setPicked]               = useState<ReadonlySet<string>>(new Set());
+  const [repFilter, setRepFilter]         = useState('');
+  const [notice, setNotice]               = useState('');
   const filter = (params.get('filter') ?? 'all') as typeof FILTERS[number];
 
   useEffect(() => {
@@ -91,6 +139,7 @@ export function Accounts() {
         if (current) {
           setAccounts(r.accounts);
           setTotal(r.total);
+          setRepsKnown(r.reps_known === true);
         }
       })
       .catch((error: unknown) => {
@@ -109,8 +158,16 @@ export function Accounts() {
   const filtered = accounts.filter((a) => {
     const matchFilter = filter === 'all' || a.health_status === filter;
     const matchSearch = !search || a.name.toLowerCase().includes(search.toLowerCase()) || (a.email ?? '').toLowerCase().includes(search.toLowerCase());
-    return matchFilter && matchSearch;
+    const matchRep = !repFilter || (repFilter === 'none' ? !a.assigned_rep_id : a.assigned_rep_id === repFilter);
+    return matchFilter && matchSearch && matchRep;
   });
+
+  // Only a fresh list with known reps may be changed, so nobody is moved by mistake.
+  const canAssign = (role === 'owner' || role === 'manager') && repsKnown;
+  // Rows a search has hidden are never changed: what is assigned is what is on the screen.
+  const selected = filtered.filter((a) => picked.has(a.id));
+  const allPicked = filtered.length > 0 && selected.length === filtered.length;
+  const repOptions = [...new Map(accounts.filter((a) => a.assigned_rep_id).map((a) => [a.assigned_rep_id!, a.assigned_rep ?? 'Rep']))].sort((a, b) => a[1].localeCompare(b[1]));
 
   const counts = FILTERS.reduce((acc, f) => ({
     ...acc,
@@ -155,8 +212,22 @@ export function Accounts() {
               {f === 'all' ? tl('All', 'Todos') : tl(HEALTH_CFG[f].label[0], HEALTH_CFG[f].label[1])} ({counts[f] ?? 0})
             </button>
           ))}
+          {canAssign && <select aria-label={tl('Filter by rep', 'Filtrar por vendedor')} value={repFilter} onChange={(e) => setRepFilter(e.target.value)} className="rounded-lg border border-line bg-white px-2 text-xs font-medium text-muted">
+            <option value="">{tl('Every rep', 'Todos los vendedores')}</option><option value="none">{tl('No rep yet', 'Sin vendedor')}</option>
+            {repOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>}
         </div>
+        {canAssign && !selected.length && !notice && accounts.length > 0 && <p className="text-sm text-muted">{tl('Tick customers to give them to a sales rep, many at once.', 'Marque clientes para asignarlos a un vendedor, varios a la vez.')}</p>}
+        {notice && <p role="status" className="text-sm font-semibold text-[#067647]">{notice}</p>}
       </div>
+      {canAssign && selected.length > 0 && <AssignBar selected={selected} onClear={() => setPicked(new Set())} onDone={(rep) => {
+        const ids = new Set(selected.map((a) => a.id));
+        const next = accounts.map((a) => (ids.has(a.id) ? { ...a, ...rep } : a));
+        setAccounts(next);
+        writeViewCache('accounts:list', { accounts: next, total: total ?? next.length });
+        setSelected((open) => (open && ids.has(open.id) ? { ...open, ...rep } : open));
+        setPicked(new Set());
+        setNotice(rep.assigned_rep ? tl(`${ids.size} given to ${rep.assigned_rep}.`, `${ids.size} asignados a ${rep.assigned_rep}.`) : tl(`${ids.size} left without a rep.`, `${ids.size} quedaron sin vendedor.`));
+      }} />}
 
       {/* Table */}
       <div className="flex-1 overflow-auto">
@@ -178,6 +249,9 @@ export function Accounts() {
           <table className="w-full">
             <thead className="bg-white border-b border-slate-100 sticky top-0">
               <tr>
+                {canAssign && <th className="w-12 pl-4"><label className="flex h-11 w-11 cursor-pointer items-center justify-center"><input type="checkbox" className="h-5 w-5" checked={allPicked}
+                  aria-label={tl(`Select all ${filtered.length} shown`, `Seleccionar los ${filtered.length} que se muestran`)}
+                  onChange={() => { setNotice(''); setPicked(allPicked ? new Set() : new Set(filtered.map((a) => a.id))); }} /></label></th>}
                 {[tl('Account', 'Cliente'), tl('Health', 'Estado'), tl('Balance', 'Saldo'), tl('Avg Order', 'Pedido promedio'), tl('Last Order', 'Último pedido'), tl('Rep', 'Vendedor')].map((h) => (
                   <th key={h} className="px-5 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">
                     {h}
@@ -186,7 +260,10 @@ export function Accounts() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {filtered.map((a) => <AccountRow key={a.id} account={a} onClick={() => setSelected(a)} />)}
+              {filtered.map((a) => <AccountRow key={a.id} account={a} onClick={() => setSelected(a)} checked={picked.has(a.id)} onCheck={canAssign ? () => {
+                setNotice('');
+                setPicked((old) => { const next = new Set(old); if (!next.delete(a.id)) next.add(a.id); return next; });
+              } : undefined} />)}
             </tbody>
           </table>
         )}

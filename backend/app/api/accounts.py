@@ -8,7 +8,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import get_adapter, get_db
 from app.connectors.unified_adapter import read_invoice_summaries
@@ -226,13 +226,14 @@ async def list_accounts(
     if role not in ("owner", "manager", "sales_rep", "back_office"):
         raise HTTPException(status_code=403, detail="Insufficient permissions to view accounts")
 
+    reps_known = True
     try:
         assigned = _assignments(db, user.get("company_id"))
     except HTTPException:
         # A rep's list depends on this; for everyone else it only fills a column.
         if role == "sales_rep":
             raise
-        assigned = {}
+        assigned, reps_known = {}, False
     names = _rep_names(db, user.get("company_id")) if assigned else {}
     customers, invoices = await asyncio.gather(
         adapter.get_all_customers(),
@@ -268,7 +269,7 @@ async def list_accounts(
         results.append({**_to_account_dict(customer, orders, last_order_str),
                         **_rep_fields(cid, assigned, names)})
 
-    return {"accounts": results, "total": len(customers)}
+    return {"accounts": results, "total": len(customers), "reps_known": reps_known}
 
 
 @router.get("/{account_id}")
@@ -450,6 +451,56 @@ class AssignRepRequest(BaseModel):
     rep_id: Optional[UUID] = None  # None takes the customer away from any rep
 
 
+class AssignManyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_ids: list[str] = Field(min_length=1, max_length=5000)
+    rep_id: Optional[UUID] = None  # None takes the customers away from any rep
+
+
+def _check_rep(db, company_id: str, rep_id: str | None) -> None:
+    if not rep_id:
+        return
+    rows = (db.table("users").select("id,role,is_active").eq("id", rep_id)
+            .eq("company_id", company_id).limit(1).execute().data)
+    if not rows or rows[0].get("role") != "sales_rep" or rows[0].get("is_active") is not True:
+        raise HTTPException(status_code=422, detail="Choose an active sales rep on your team")
+
+
+@router.put("/reps/assign")
+async def assign_many(
+    body: AssignManyRequest,
+    user: dict = Depends(get_current_user),
+    adapter=Depends(get_adapter),
+    db=Depends(get_db),
+):
+    """Give many customers to one rep. Every customer is checked first; they are saved together or not at all."""
+    if user.get("role") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Only an owner or manager can assign customers")
+    company_id, rep_id = user["company_id"], str(body.rep_id) if body.rep_id else None
+    wanted = list(dict.fromkeys(body.account_ids))
+    names = {str(_field(c, "qb_id")): _field(c, "name") for c in await adapter.get_all_customers() if _field(c, "qb_id")}
+    if any(key not in names for key in wanted):
+        raise HTTPException(status_code=404, detail="Some of these customers were not found. Reload the list; nothing was changed.")
+    try:
+        _check_rep(db, company_id, rep_id)
+        saved = db.table("accounts").upsert([
+            {"company_id": company_id, "qb_customer_id": key, "name": names[key] or key, "assigned_rep_id": rep_id}
+            for key in wanted
+        ], on_conflict="company_id,qb_customer_id").execute().data
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.error("Account assignment failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The assignment could not be saved") from None
+    if not saved:
+        raise HTTPException(status_code=503, detail="The assignment could not be saved")
+    from app.utils.audit import write_audit_event
+    write_audit_event(db, company_id=company_id, event_type="account_rep_assigned", actor_id=user["sub"],
+                      action_class="commit", metadata={"account_refs": wanted, "count": len(wanted), "rep_id": rep_id})
+    return {"count": len(wanted), "assigned_rep_id": rep_id,
+            "assigned_rep": _rep_names(db, company_id).get(rep_id, "Rep") if rep_id else None}
+
+
 @router.put("/{account_id}/rep")
 async def assign_rep(
     account_id: str,
@@ -466,11 +517,7 @@ async def assign_rep(
     if customer is None:
         raise HTTPException(status_code=404, detail="Account not found")
     try:
-        if rep_id:
-            rows = (db.table("users").select("id,role,is_active").eq("id", rep_id)
-                    .eq("company_id", company_id).limit(1).execute().data)
-            if not rows or rows[0].get("role") != "sales_rep" or rows[0].get("is_active") is not True:
-                raise HTTPException(status_code=422, detail="Choose an active sales rep on your team")
+        _check_rep(db, company_id, rep_id)
         saved = db.table("accounts").upsert({
             "company_id": company_id, "qb_customer_id": account_id,
             "name": _field(customer, "name") or account_id, "assigned_rep_id": rep_id,

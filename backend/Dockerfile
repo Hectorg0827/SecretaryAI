@@ -39,6 +39,7 @@ COPY app/       ./app/
 COPY tasks/     ./tasks/
 COPY celery_app.py .
 COPY scripts/verify_playwright_runtime.py ./scripts/verify_playwright_runtime.py
+COPY scripts/verify_report_pdf.py ./scripts/verify_report_pdf.py
 
 # Run as non-root user — prevents container-escape privilege escalation
 RUN addgroup --system appgroup \

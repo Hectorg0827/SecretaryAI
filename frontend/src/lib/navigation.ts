@@ -60,6 +60,8 @@ export const NAV_AREAS: readonly NavArea[] = [
   { id: 'reports', labelKey: 'area.reports', icon: 'insights', pages: [
     { to: '/dashboard', labelKey: 'nav.dashboard', descriptionKey: 'tool.dashboard', roles: [...DESK, 'viewer'] },
     { to: '/insights', labelKey: 'nav.insights', descriptionKey: 'tool.insights', roles: [...DESK, 'pricing_billbacks'] },
+    // Everyone: the owner decides person by person what is inside.
+    { to: '/report-studio', labelKey: 'nav.reportStudio', descriptionKey: 'tool.reportStudio', roles: EVERYONE },
   ] },
   { id: 'actions', labelKey: 'area.actions', icon: 'work', pages: [
     { to: '/inbox', labelKey: 'nav.inbox', descriptionKey: 'tool.inbox', roles: DESK },

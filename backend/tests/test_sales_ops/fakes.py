@@ -43,6 +43,9 @@ class _Query:
     def upsert(self, payload, **kw):
         self.op, self.payload, self.kw = "upsert", payload, kw; return self
 
+    def delete(self):
+        self.op = "delete"; return self
+
     def update(self, payload):
         self.op, self.payload = "update", payload; return self
 
@@ -55,6 +58,10 @@ class _Query:
             if self._range:
                 out = out[self._range[0]: self._range[1] + 1]
             return SimpleNamespace(data=out[: self._limit] if self._limit else out)
+        if self.op == "delete":
+            gone = [r for r in rows if all(f(r) for f in self.filters)]
+            self.db.tables[self.table] = [r for r in rows if r not in gone]
+            return SimpleNamespace(data=copy.deepcopy(gone))
         if self.op == "update":
             hit = [r for r in rows if all(f(r) for f in self.filters)]
             for r in hit:

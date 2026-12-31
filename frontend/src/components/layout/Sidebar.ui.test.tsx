@@ -151,14 +151,14 @@ describe('short menu', () => {
     const reports = menu().find((a) => a.textContent === 'Reports');
     expect(reports?.getAttribute('href')).toBe('/dashboard');
     expect(tabs().map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['Command center', '/dashboard'], ['Report library', '/insights'],
+      ['Command center', '/dashboard'], ['Report library', '/insights'], ['Report Studio', '/report-studio'],
     ]);
   });
 
   it('names an area after its only screen', async () => {
     mocks.role = 'viewer';
     await renderSidebar();
-    expect(menu().map((a) => a.textContent)).toEqual(['Home', 'Command center', 'Team Link', 'All tools', 'My Password']);
+    expect(menu().map((a) => a.textContent)).toEqual(['Home', 'Reports', 'Team Link', 'All tools', 'My Password']);
   });
 });
 

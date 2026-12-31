@@ -1231,6 +1231,24 @@ class QBOnlineAdapter(QuickBooksAdapter):
             })
         return result
 
+    async def get_stock_items_read_only(self) -> list[dict]:
+        """Active stock items with quantity, reorder point, current cost and preferred supplier."""
+        raw = await self._query_all("Item", "Type = 'Inventory'", record_limit=20000)
+        result = []
+        for item in raw:
+            supplier_id, supplier = self._ref(item, "PrefVendorRef")
+            result.append({
+                "id": str(item.get("Id") or ""),
+                "name": " ".join(str(item.get("Name") or item.get("Id") or "").split())[:120],
+                "sku": " ".join(str(item.get("Sku") or "").split())[:60] or None,
+                "brand": item_brand_hint(item), "supplier_id": supplier_id, "supplier": supplier,
+                "on_hand": optional_decimal_field(item.get("QtyOnHand"), "QBO Item QtyOnHand"),
+                "reorder_point": optional_decimal_field(item.get("ReorderPoint"), "QBO Item ReorderPoint"),
+                # Zero usually means "never entered" in QBO; treat it as unknown.
+                "unit_cost": optional_decimal_field(item.get("PurchaseCost"), "QBO Item PurchaseCost") or None,
+            })
+        return result
+
     async def get_item_costs_read_only(self) -> dict[str, dict]:
         """Item name/SKU/brand hint and current PurchaseCost (None when unset)."""
         raw = await self._query_all("Item", record_limit=20000)

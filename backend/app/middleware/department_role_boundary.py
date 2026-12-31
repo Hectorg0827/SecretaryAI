@@ -34,6 +34,11 @@ _COMMON: tuple[tuple[str, str], ...] = (
     ("GET", r"/api/team-link/.+"),
     ("POST", r"/api/team-link/.+"),
     ("PATCH", r"/api/team-link/.+"),
+    # Report Studio: the owner chooses person by person; each request re-checks that.
+    ("GET", r"/api/report-studio/(catalog|saved)"),
+    ("POST", r"/api/report-studio/(run|export|saved)"),
+    ("PUT", r"/api/report-studio/saved/[A-Za-z0-9\-]+"),
+    ("DELETE", r"/api/report-studio/saved/[A-Za-z0-9\-]+"),
 )
 
 _BY_ROLE: dict[str, tuple[tuple[str, str], ...]] = {

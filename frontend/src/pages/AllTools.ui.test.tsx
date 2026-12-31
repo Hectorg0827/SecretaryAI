@@ -74,6 +74,6 @@ describe('All tools', () => {
   it('never shows a role something outside its own screens', async () => {
     mocks.role = 'warehouse';
     await show();
-    expect(links()).toEqual(['/inventory', '/tasks', '/team-link', '/knowledge', '/onboarding', '/account-security']);
+    expect(links()).toEqual(['/inventory', '/report-studio', '/tasks', '/team-link', '/knowledge', '/onboarding', '/account-security']);
   });
 });

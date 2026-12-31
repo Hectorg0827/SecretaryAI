@@ -37,6 +37,7 @@ import { BillBacks } from './pages/BillBacks';
 import { CustomFeatures } from './pages/CustomFeatures';
 import { TeamLink } from './pages/TeamLink';
 import { SalesDesk } from './pages/SalesDesk';
+import { ReportStudio } from './pages/ReportStudio';
 import { PricingDesk } from './pages/PricingDesk';
 import { RateChanges } from './pages/RateChanges';
 import { ModuleGuard, PrivateRoute, RoleGuard } from './components/auth/RouteGuards';
@@ -140,6 +141,7 @@ function AppShell() {
           {/* Lists only what the signed-in role may open. */}
           <Route path="/tools" element={<AllTools />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/report-studio" element={<ReportStudio />} />
           {/* Team workspace: every staff role; the API re-checks role and company. */}
           <Route path="/tasks" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}><Tasks /></RoleGuard>} />
           <Route path="/knowledge" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}><Knowledge /></RoleGuard>} />

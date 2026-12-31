@@ -57,6 +57,7 @@ describe('navigation list', () => {
       const expected: string[] = [];
       if (['owner', 'manager', 'sales_rep', 'back_office', 'viewer'].includes(role)) expected.push('/dashboard');
       if (['owner', 'manager', 'sales_rep', 'back_office', 'pricing_billbacks'].includes(role)) expected.push('/insights');
+      expected.push('/report-studio'); // opens for everyone; the server shows only what the owner allowed
       expect(pages.map((page) => page.to)).toEqual(expected);
     }
   });

@@ -187,6 +187,7 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261230100000_order_entry.sql` (after sales ops). Gathering starts off.
    - `backend/supabase/migrations/20261230230000_field_sales.sql` (apply before the server update; the Field sales tab needs it).
    - `backend/supabase/migrations/20261231100000_bill_back_requests.sql` (after supplier bill backs). Reading and sending start off.
+   - `backend/supabase/migrations/20261231200000_browser_roles_read_only.sql` (always last: it covers every table above it). Safe to run twice.
 4. **Private Registration Procedure** (the versioned migration from Step A3 prerequisite 2, kept identical to `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`):
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 

@@ -27,6 +27,21 @@ CREATE TABLE IF NOT EXISTS public.saved_reports (
 );
 CREATE INDEX IF NOT EXISTS idx_saved_reports_person ON public.saved_reports (company_id, user_id, updated_at DESC);
 
+-- Going back to an earlier job must not bring its reports back: any change of
+-- job marks the choices as used up. The rows stay so the owner is told.
+CREATE OR REPLACE FUNCTION public.report_access_job_changed() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
+BEGIN
+    UPDATE public.report_access SET role = 'earlier job' WHERE user_id = NEW.id;
+    RETURN NULL;
+END
+$fn$;
+REVOKE ALL ON FUNCTION public.report_access_job_changed() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS report_access_job_changed ON public.users;
+CREATE TRIGGER report_access_job_changed AFTER UPDATE OF role ON public.users
+    FOR EACH ROW WHEN (OLD.role IS DISTINCT FROM NEW.role)
+    EXECUTE FUNCTION public.report_access_job_changed();
+
 DO $access$
 DECLARE t text;
 BEGIN

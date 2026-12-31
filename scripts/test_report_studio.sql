@@ -23,6 +23,14 @@ BEGIN
    INSERT INTO public.report_access(company_id,user_id,report,role,granted_by) VALUES (tenant,rep,'payroll','manager',boss);
    RAISE EXCEPTION 'unknown report allowed';
  EXCEPTION WHEN check_violation THEN NULL; END;
+ RESET ROLE;
+ UPDATE public.users SET role='sales_rep', full_name='Same job' WHERE id=rep;
+ IF NOT EXISTS (SELECT 1 FROM public.report_access WHERE user_id=rep AND role='sales_rep') THEN RAISE EXCEPTION 'choice lost without a new job'; END IF;
+ UPDATE public.users SET role='manager' WHERE id=rep;
+ UPDATE public.users SET role='sales_rep' WHERE id=rep;
+ IF EXISTS (SELECT 1 FROM public.report_access WHERE user_id=rep AND role='sales_rep') THEN RAISE EXCEPTION 'reports came back with an earlier job'; END IF;
+ IF NOT EXISTS (SELECT 1 FROM public.report_access WHERE user_id=rep) THEN RAISE EXCEPTION 'owner is no longer told about the new job'; END IF;
+ SET LOCAL ROLE service_role;
  DELETE FROM public.report_access WHERE company_id=tenant AND user_id=rep;
  INSERT INTO public.saved_reports(company_id,user_id,name,definition) VALUES (tenant,rep,'Mine','{}');
  RESET ROLE;

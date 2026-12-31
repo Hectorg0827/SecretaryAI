@@ -14,7 +14,8 @@
   Excel, PDF and CSV files. Replaces the draft in #328.
 - The owner chooses, person by person, on "Who sees what" (`report_access`).
   Owners need no row. Everyone else starts with nothing. A choice has no end
-  date, but stops when the person's role changes. It is read from the database
+  date, but stops when the person's role changes, for good: a trigger on `users`
+  marks the choices, so going back to the old role does not restore them. It is read from the database
   before QuickBooks is read and again before anything is sent back.
 - Sales reps can be given sales, money owed and stock only. The first two are
   cut to customers in `accounts.assigned_rep_id` before anything is added up.

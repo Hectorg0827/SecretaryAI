@@ -186,9 +186,10 @@ async def export(body: ExportRequest, user: dict = Depends(_signed_in), db=Depen
         except Exception as exc:
             log.warning("Report PDF could not be made (%s)", type(exc).__name__)
             raise HTTPException(503, "The PDF could not be made. Try Excel instead") from None
-        await _still_allowed(db, user, body.definition, access)
-        return file
-    return await run_in_threadpool(export_csv if body.format == "csv" else export_xlsx, result, body.lang)
+    else:
+        file = await run_in_threadpool(export_csv if body.format == "csv" else export_xlsx, result, body.lang)
+    await _still_allowed(db, user, body.definition, access)
+    return file
 
 
 # ── a person's own saved reports ──────────────────────────────────────────────

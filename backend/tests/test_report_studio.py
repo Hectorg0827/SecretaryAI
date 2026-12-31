@@ -205,6 +205,29 @@ def test_access_taken_away_while_quickbooks_is_read_sends_nothing(studio):
     assert reply.status_code == 403 and "Shop" not in reply.text
 
 
+@pytest.mark.parametrize("kind,maker", [("csv", "export_csv"), ("xlsx", "export_xlsx")])
+def test_access_taken_away_while_the_file_is_made_sends_nothing(studio, monkeypatch, kind, maker):
+    studio.give(MANAGER, ["sales"])
+    make = getattr(api, maker)
+
+    def slow(*args):
+        studio.db.tables["report_access"].clear()
+        return make(*args)
+    monkeypatch.setattr(api, maker, slow)
+    reply = studio.act(MANAGER, "manager").post("/r/export", json={"definition": SALES, "format": kind})
+    assert reply.status_code == 403 and "content_base64" not in reply.text
+
+
+def test_choices_marked_as_used_up_by_a_job_change_stay_off(studio):
+    """The database marks the rows (scripts/test_report_studio.sql); the old job alone is not enough."""
+    studio.give(MANAGER, ["sales"])
+    studio.db.tables["report_access"][0]["role"] = "earlier job"
+    assert studio.act(MANAGER, "manager").get("/r/catalog").json()["reports"] == []
+    seen = next(p for p in studio.act(OWNER, "owner").get("/r/access").json()["people"] if p["id"] == MANAGER)
+    assert seen["reports"] == [] and seen["job_changed"] is True
+    assert studio.give(MANAGER, ["sales"]).json()["reports"] == ["sales"]
+
+
 def test_a_failed_access_check_is_never_a_yes(studio):
     studio.db.fail.add("report_access")
     assert studio.act(MANAGER, "manager").post("/r/run", json=SALES).status_code == 503
@@ -249,7 +272,8 @@ def test_a_sales_rep_sees_only_their_own_customers(studio):
     for definition in (SALES, ask("sales", "product", ["net_sales"], True), ask("receivables", "customer", ["open_balance"])):
         reply = client.post("/r/run", json=definition)
         assert reply.status_code == 200 and reply.json()["own_customers"] is True
-        assert not any(secret in reply.text for secret in ("Shop b", "900", "990", "Rum", "120.00", "70.00"))
+        shown = {k: v for k, v in reply.json().items() if k != "read_at"}  # its microseconds can contain "900"
+        assert not any(secret in str(shown) for secret in ("Shop b", "900", "990", "Rum", "120.00", "70.00"))
     assert client.post("/r/run", json=ask("sales", "rep", ["net_sales"], True)).status_code == 403
     studio.db.tables["accounts"][0]["assigned_rep_id"] = MANAGER
     assert client.post("/r/run", json=SALES).json()["rows"] == []

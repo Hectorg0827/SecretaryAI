@@ -48,8 +48,8 @@ export function ChatInterface({
   }, [initialContextKey, beginContext]);
 
   useEffect(() => {
-    void loadConversations();
-  }, [loadConversations]);
+    if (initialHistoryOpen) void loadConversations();
+  }, [initialHistoryOpen, loadConversations]);
 
   const addDictation = useCallback((text: string) => setInput((previous) => (previous ? `${previous} ${text}` : text).slice(0, 4000)), []);
   const { listening, micError, toggle: toggleMicrophone } = useDictation(addDictation, stopSpeaking);

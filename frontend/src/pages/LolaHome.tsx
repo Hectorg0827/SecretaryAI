@@ -15,6 +15,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useDictation } from '../hooks/useDictation';
 import { useLolaVoiceStore } from '../stores/lolaVoiceStore';
 import { api, type DashboardSummary } from '../lib/api';
+import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
@@ -72,9 +73,10 @@ export function LolaHome() {
   const [userId, setUserId] = useState<string | null>(null);
   const [preferenceKey, setPreferenceKey] = useState<string | null>(null);
   const [voiceGreeting, setVoiceGreeting] = useState(false);
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const cachedSummary = canReadSnapshot ? readViewCache<DashboardSummary>('home:summary') : null;
+  const [summary, setSummary] = useState<DashboardSummary | null>(() => cachedSummary);
   const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
-  const [snapshotLoading, setSnapshotLoading] = useState(canReadSnapshot);
+  const [snapshotLoading, setSnapshotLoading] = useState(() => canReadSnapshot && cachedSummary === null);
   const [moreOpen, setMoreOpen] = useState(false);
   const kind = homeKind(role);
   const { figures, reload } = useFigures(role);
@@ -127,6 +129,7 @@ export function LolaHome() {
         const next = await api.dashboard.summary().then(verifiedDashboardSummary).catch(() => null);
         if (!mounted.current) return;
         if (next?.generated_at && next.generated_at !== before) {
+          writeViewCache('home:summary', next);
           setSummary(next);
           setRefreshNote(tl('Updated just now.', 'Actualizado ahora mismo.'));
           return;
@@ -149,8 +152,12 @@ export function LolaHome() {
     }
     let cancelled = false;
     api.dashboard.summary().then((value) => {
-      if (!cancelled) setSummary(verifiedDashboardSummary(value));
+      const verified = verifiedDashboardSummary(value);
+      if (verified) writeViewCache('home:summary', verified);
+      else clearViewCache('home:summary');
+      if (!cancelled) setSummary(verified);
     }).catch((error: unknown) => {
+      clearViewCache('home:summary');
       if (cancelled) return;
       setSummary(null);
       setNeedsQuickBooks(isQuickBooksNotConnected(error));

@@ -19,17 +19,27 @@ RETRIES = 3
 
 
 class GmailConnector:
-    def __init__(self, credentials: dict):
+    def __init__(self, credentials: dict, on_token_refresh=None):
         """
         credentials: dict with keys token, refresh_token, client_id, client_secret, token_uri
         (standard google-auth authorized_user format)
         """
         self._creds_dict = credentials
+        self._on_token_refresh = on_token_refresh
         self._service = None
         self._already_read: dict[str, dict] = {}   # full messages this request has downloaded
 
     def _get_service(self):
         if self._service is None:
+            if callable(self._on_token_refresh):
+                try:
+                    from app.auth.oauth import refresh_google_token_if_needed
+                    updated, was_refreshed = refresh_google_token_if_needed(self._creds_dict)
+                    if was_refreshed and isinstance(updated.get("token"), str):
+                        self._creds_dict = updated
+                        self._on_token_refresh(updated["token"])
+                except Exception as exc:
+                    log.warning("Lazy Google token refresh failed (%s)", type(exc).__name__)
             from googleapiclient.discovery import build
 
             self._service = build("gmail", "v1", credentials=credentials_from(self._creds_dict), cache_discovery=False)

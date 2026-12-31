@@ -153,6 +153,7 @@ export function verifiedDashboardSummary(value: unknown): DashboardSummary | nul
     inventory_count_errors: count(value.inventory_count_errors) ? value.inventory_count_errors : null,
     pending_actions: pendingActions,
     unread_emails: unreadEmails,
+    unread_emails_capped: value.unread_emails_capped === true,
     generated_at: generatedAt,
     cached: value.cached === true,
     // Do not discard the backend's freshness verdict: an old but otherwise

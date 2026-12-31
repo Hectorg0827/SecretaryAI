@@ -5,7 +5,7 @@ execution. A finance employee cannot ask this endpoint for another department.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -101,6 +101,12 @@ def build_finance_workspace(*, role: str, snapshot: dict, now: datetime | None =
                 raw = validate_finance_document_coverage(raw)
             except FinanceDocumentCoverageInvalid as exc:
                 raise ValueError("Invalid finance document evidence") from exc
+            # A new snapshot must not make old invoice counts look current. The day
+            # before is fine just after midnight, when a refresh crosses days.
+            taken = observed.astimezone(timezone.utc)
+            days_old = (taken.date() - datetime.fromisoformat(raw["as_of"]).date()).days
+            if days_old != 0 and not (days_old == 1 and taken.hour == 0):
+                raise ValueError("Finance document counts are from another day")
         for kind in ("ar", "ap"):
             if kind not in scopes:
                 continue

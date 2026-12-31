@@ -46,6 +46,7 @@ async def test_lola_marks_missing_compliance_setup_as_unverified(monkeypatch):
     assert context["overall_status"] == "unverified"
     assert context["counts"]["colas_count"] == 0
     summary = build_query_context("compliance_check", data)
+    assert "never say from it that importing or selling is illegal" in summary
     assert "INCOMPLETE" in summary
     assert "brand_registrations" in summary
     assert "not independently verified with regulators" in summary

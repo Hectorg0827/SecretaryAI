@@ -179,6 +179,8 @@ export interface DashboardSummary {
   inventory_count_errors?: number | null;
   pending_actions: number | null;
   unread_emails: number | null;
+  /** True when there may be more: counting stops at this number. */
+  unread_emails_capped?: boolean;
   /** ISO timestamp of when the QB-derived data was last computed by the scheduler */
   generated_at: string | null;
   /** true when data came from the shared snapshot cache (not recomputed live) */

@@ -34,6 +34,7 @@ from app.scheduler.dashboard_snapshot import (
 )
 
 log = logging.getLogger(__name__)
+UNREAD_LIMIT = 50
 router = APIRouter()
 
 
@@ -178,9 +179,11 @@ async def get_dashboard_summary(
             log.warning("Dashboard summary: pending count unavailable")
 
     unread_count: int | None = None
+    unread_capped = False
     if "trigger_actions" in perms or has_view_all:
         try:
-            unread_count = await adapter.count_emails("is:unread", 50)
+            unread_count = await adapter.count_emails("is:unread", UNREAD_LIMIT)
+            unread_capped = unread_count >= UNREAD_LIMIT
         except Exception:
             log.warning("Dashboard summary: unread inbox unavailable")
 
@@ -208,6 +211,8 @@ async def get_dashboard_summary(
         "pending_actions":  pending_count if ("approve_actions" in perms or has_view_all) else None,
         # Email count visible to roles with trigger_actions only
         "unread_emails":    unread_count if ("trigger_actions" in perms or has_view_all) else None,
+        # Counting stops at the limit, so reaching it means "at least this many".
+        "unread_emails_capped": unread_capped,
         # Cache metadata — frontend uses this to show "Data as of X"
         "generated_at":     generated_at,
         "cached":           cached,

@@ -161,8 +161,6 @@ export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang): Tile[] {
     const d = f?.status === 'ready' && f.data.state === 'observed' ? f.data : null;
     if (f && (d || f.status !== 'ready')) {
       const empty = { value: f.status === 'loading' ? '…' : '—', detail: waiting(f.status) };
-      out.push({ label: tl('My customers’ sales this month', 'Ventas de mis clientes este mes'), to: '/sales-desk?tab=scorecards&period=mtd',
-        ...(d ? { value: whole(lang, d.sales), ...changeDetail(lang, d.change_pct, d.last_year) } : empty) });
       out.push({ label: tl('Customers who ordered', 'Clientes que pidieron'), to: '/sales-desk?tab=accounts',
         ...(d ? { value: tl(`${d.customers_ordered} of ${d.customers}`, `${d.customers_ordered} de ${d.customers}`),
           detail: tl(`${d.customers - d.customers_ordered} have not ordered this month`, `${d.customers - d.customers_ordered} no han pedido este mes`) } : empty) });

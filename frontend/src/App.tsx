@@ -8,6 +8,7 @@ import { LionBrand } from './components/lola/LionBrand';
 import { AutomationPausedIndicator } from './components/safety/AutomationPausedIndicator';
 import { AccountNotices } from './components/layout/AccountNotices';
 import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
+import { RepNav } from './components/layout/RepNav';
 import { AreaTabs } from './components/layout/AreaTabs';
 import { LolaHome } from './pages/LolaHome';
 import { Login } from './pages/Login';
@@ -46,6 +47,7 @@ const ReportStudio = lazy(() => import('./pages/ReportStudio').then((m) => ({ de
 const SalesDesk = lazy(() => import('./pages/SalesDesk').then((m) => ({ default: m.SalesDesk })));
 const PricingDesk = lazy(() => import('./pages/PricingDesk').then((m) => ({ default: m.PricingDesk })));
 const RateChanges = lazy(() => import('./pages/RateChanges').then((m) => ({ default: m.RateChanges })));
+const PlanDay = lazy(() => import('./pages/PlanDay').then((m) => ({ default: m.PlanDay })));
 const CompanySetup = lazy(() => import('./pages/CompanySetup').then((m) => ({ default: m.CompanySetup })));
 
 function RoleHome() {
@@ -196,6 +198,7 @@ function AppShell() {
               </RoleGuard>
             }
           />
+          <Route path="/plan-day" element={<RoleGuard roles={['sales_rep']}><PlanDay /></RoleGuard>} />
           <Route
             path="/sales-desk"
             element={
@@ -296,6 +299,7 @@ function AppShell() {
         </Routes>
         </Suspense>
         </div>
+        <RepNav />
       </main>
       <LolaFloatingAssistant />
     </div>

@@ -7,6 +7,13 @@
 
 ---
 
+## Sales rep first page and Plan my day (2026-12-31)
+
+- See `docs/field-sales-day-plan.md`. Rep Home opens with a green or red sales
+  card, a payment count and today's route; `/plan-day` builds the route.
+- Database file: `20270102010000_field_day_plan.sql`.
+- NOT RUN: real QuickBooks data, real logins, a real phone.
+
 ## Report Studio (2026-12-31)
 
 - `/report-studio`: seven fixed reports from QuickBooks (sales, money owed, bills,

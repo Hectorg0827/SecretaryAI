@@ -147,6 +147,23 @@ describe('field sales', () => {
     expect(el.querySelector('dialog')).toBeNull();
   });
 
+  it('repeats the last order, closes the old follow-up and leaves a new one', async () => {
+    await show();
+    vi.mocked(api.get).mockImplementation(async (path: string) => (path.includes('/visit/')
+      ? [{ id: 'v1', created_at: '2026-12-01T10:00:00Z', data: { notes: '', counts: [], follow_up: 'Bring the price' } }]
+      : path.includes('/catalog/') ? { products: [{ id: 'LF', sku: 'LF', name: 'La Fuerza', case_price: '50', distributor_on_hand: '9' }] } : {}) as never);
+    await press('Customers'); await press('ABC Liquors');
+    expect(el.textContent).toContain('Follow up from last time: Bring the price');
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ saved: true });
+    await act(async () => el.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
+    const next = el.querySelector<HTMLInputElement>('#visit-next')!;
+    await act(async () => { next.value = 'Tasting'; Simulate.change(next); });
+    await press('Save & take order');
+    expect(post.mock.calls[0][1]).toMatchObject({ follow_up: 'Tasting', follow_up_done: 'v1' });
+    await press('Same as last order');
+    expect(el.querySelector<HTMLInputElement>('[aria-label="Order cases, La Fuerza"]')!.value).toBe('2');
+  });
+
   it('lets a rep record visits only for their own customer', async () => {
     await show();
     await press('Customers');

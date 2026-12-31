@@ -18,11 +18,13 @@ from typing import Any, Awaitable, Callable
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.api import finance_planning as planning
+from app.api.accounts import _field, _order_row, filter_billable_invoices
 from app.api.deps import get_adapter, get_db
 from app.api.sales_ops._shared import db_rows, is_rep_scoped, load_sales_lines
 from app.auth.rbac import require_permission
 from app.services.entitlements import require_entitlement
 from app.connectors.errors import QuickBooksNotConnected
+from app.intelligence.day_plan import month_pace, payments
 from app.intelligence.home_figures import customer_figures, goal_pace, month_figures, month_goal
 from app.intelligence.net_sales import detailed_sales
 from app.intelligence.sales_report import prior_period
@@ -140,7 +142,49 @@ async def my_customers(
         return {"state": "observed", **customer_figures(
             lines, set(assigned), start=start, end=today, prior=prior)}
 
-    return await _cached("my-customers", company_id, me, today.isoformat(), *assigned, build=build)
+    figures = await _cached("my-customers:2", company_id, me, today.isoformat(), *assigned, build=build)
+    # Outside the cache: a goal the manager just changed shows at once.
+    try:
+        saved = (db.table("field_settings").select("data").eq("company_id", company_id)
+                 .eq("kind", "goal").eq("ref", me).limit(1).execute().data or [])
+        pace, status = month_pace(saved[0]["data"] if saved else None, figures, today), "observed"
+    except Exception:
+        log.warning("Rep goal read failed")
+        pace, status = None, "unavailable"
+    return {**figures, "pace": pace, "pace_status": status}
+
+
+@router.get("/my-payments")
+async def my_payments(
+    response: Response, today: date | None = Depends(viewer_today),
+    user: dict = Depends(require_permission("view_own_accounts")),
+    adapter=Depends(get_adapter), db=Depends(get_db),
+):
+    """How many of a rep's customers fall past due within a week. A number, never names or amounts."""
+    _private(response)
+    if not is_rep_scoped(user) or not user.get("sub"):
+        raise HTTPException(403, "This view is for sales reps")
+    company_id, me = user["company_id"], str(user["sub"])
+    today = today or company_today(db, company_id)
+    assigned = sorted({str(r["qb_customer_id"]) for r in db_rows(
+        lambda: db.table("accounts").select("qb_customer_id,assigned_rep_id")
+        .eq("company_id", company_id).eq("assigned_rep_id", me).execute(), "Your customers")
+        if r.get("qb_customer_id")})
+
+    async def build() -> dict:
+        try:
+            rows = filter_billable_invoices([dict(_order_row(i), customer=str(_field(i, "customer_id")))
+                                             for i in await adapter.get_open_invoice_summaries()
+                                             if str(_field(i, "customer_id")) in assigned])
+        except QuickBooksNotConnected:
+            raise
+        except Exception as exc:
+            log.warning("Home open invoice read failed")
+            raise HTTPException(503, "Unpaid invoices could not be read") from exc
+        found = [payments([r for r in rows if r["customer"] == key], today) for key in assigned]
+        return {"due_soon": sum(1 for f in found if f["due_soon"]), "past_due": sum(1 for f in found if f["past_due"])}
+
+    return await _cached("my-payments", company_id, me, today.isoformat(), *assigned, build=build)
 
 
 # ── money ─────────────────────────────────────────────────────────────────────

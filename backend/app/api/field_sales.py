@@ -323,6 +323,7 @@ async def desk(
         complete=complete,
         today=day,
         owner=role == "owner",
+        sets_goals=role in _SEES_ALL,
         staff={k: v for k, v in names.items() if k in visible},
         paths={k: v for k, v in team.items() if k in visible and role == "owner"},
     )
@@ -354,6 +355,8 @@ class Count(BaseModel):
 class Visit(BaseModel):
     id: UUID
     notes: str = Field(max_length=4000)
+    follow_up: str = Field(default="", max_length=500)
+    follow_up_done: UUID | None = None  # the earlier visit whose follow-up this one closes
     counts: list[Count] = Field(max_length=1000)
 
     @model_validator(mode="after")

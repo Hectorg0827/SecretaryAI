@@ -226,6 +226,9 @@ echo '✓ Order entry starts off, needs a QuickBooks number to say entered, and 
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230230000_field_sales.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230230000_field_sales.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_field_sales.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20270102010000_field_day_plan.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20270102010000_field_day_plan.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_field_sales.sql
 echo '✓ Field sales is server-only; a saved visit cannot be changed or added twice.'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231210000_report_studio.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231210000_report_studio.sql

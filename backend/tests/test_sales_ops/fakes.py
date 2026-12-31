@@ -89,6 +89,8 @@ class _Query:
                 if self.table == "bill_back_claims":
                     item = {"status": "draft", "received_amount": "0", "approved_amount": None, "sent_on": None, "qb_state": "none", "qb_files": {},
                             "reminders": 0, "status_note": "", **item}
+                if self.table == "supplier_orders":
+                    item = {"reminders": 0, "qb_note": "", **item}
                 item.setdefault("created_at", "2026-12-01T00:00:00Z")
                 rows.append(item)
                 written.append(copy.deepcopy(item))

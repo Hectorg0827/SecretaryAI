@@ -22,6 +22,7 @@ from app.main import app
 from app.order_entry import collect, mail
 from app.order_entry.read import Unreadable
 from app.safety import kill_switch
+from app.utils.company_date import company_today
 from .fakes import FakeAdapter, FakeDB
 from .test_api import auth as _auth
 
@@ -389,7 +390,7 @@ def test_one_yes_makes_the_invoice_with_its_documents_and_sends_it(desk):
     assert desk.qb.emails == [("invoice", "700", "ap@norte.example")]
     claim = rows(desk, "bill_back_claims")[0]
     assert claim["status"] == "sent" and claim["qb_state"] == "sent" and rows(desk)[0]["status"] == "billed"
-    assert core.day(claim["expected_by"]) == service.today() + timedelta(days=45)
+    assert core.day(claim["expected_by"]) == company_today(desk.db, A) + timedelta(days=45)
     assert approve(desk, request["id"]).status_code == 409 and len(desk.qb.invoices) == 1
 
 

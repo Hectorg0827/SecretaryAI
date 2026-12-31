@@ -54,6 +54,7 @@ export const NAV_AREAS: readonly NavArea[] = [
   ] },
   { id: 'operations', labelKey: 'area.operations', icon: 'inventory', pages: [
     { to: '/inventory', labelKey: 'nav.inventory', descriptionKey: 'tool.inventory', roles: [...DESK, 'warehouse'] },
+    { to: '/supplier-orders', labelKey: 'nav.supplierOrders', descriptionKey: 'tool.supplierOrders', roles: ADMINS },
     { to: '/logistics', labelKey: 'nav.logistics', descriptionKey: 'tool.logistics', roles: ['owner', 'manager', 'back_office', 'warehouse'], module: 'logistics' },
     { to: '/compliance', labelKey: 'nav.compliance', descriptionKey: 'tool.compliance', roles: ['owner', 'manager', 'compliance'], module: 'compliance' },
   ] },

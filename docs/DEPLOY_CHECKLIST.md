@@ -188,6 +188,7 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261230230000_field_sales.sql` (apply before the server update; the Field sales tab needs it).
    - `backend/supabase/migrations/20261231100000_bill_back_requests.sql` (after supplier bill backs). Reading and sending start off.
    - `backend/supabase/migrations/20261231210000_report_studio.sql` (before the server update). Only owners can open a report until they choose who else may.
+   - `backend/supabase/migrations/20261231220000_supplier_orders.sql` (before the server update). Sending starts off, and also needs `QUICKBOOKS_SUPPLIER_ORDERS_ENABLED` on the server.
    - `backend/supabase/migrations/20270101010000_field_order_routing.sql` (after order entry, before updating API and web; existing companies default to queue; validate no email or QuickBooks writes without approval).
    - `backend/supabase/migrations/20270101020000_field_prospecting.sql` (after field order routing; service-role-only license catalog. No NJ records are seeded; confirm browser roles denied and empty/stale sources do not produce prospects).
    - `backend/supabase/migrations/20261231200000_browser_roles_read_only.sql` (always last: it covers every table above it). Safe to run twice.
@@ -463,4 +464,3 @@ After independent staging approval, apply the assignment migration once after th
 2. Confirm a proposed investigation on Home. Verify the next run writes dated evidence, that a repeated proposal leaves one open plan, and that pause prevents further checks. Test the partial-data branch with one missing measurement alongside a known risk.
 3. Use only synthetic settlement documents. A wrong, missing or conflicting claim reference must never enable assignment approval. A single matching document may be confirmed once. Verify the audit record and replay rejection. Verify a second user cannot read personal defaults.
 4. Disable the dedicated cron to stop the pilot. Revert the web and API together and retain assignment history. Keep staging results separate from production approval.
-

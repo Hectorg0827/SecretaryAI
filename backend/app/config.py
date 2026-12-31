@@ -143,6 +143,10 @@ class Settings(BaseSettings):
     # QuickBooks, attach the documents and have QuickBooks email it, one
     # approval at a time. Off until proven.
     quickbooks_bill_backs_enabled: bool = False
+    # Supplier orders: let companies that switch it on make the purchase order
+    # in QuickBooks and have QuickBooks email it, one approval at a time. Off
+    # until proven.
+    quickbooks_supplier_orders_enabled: bool = False
     # Pricing desk: monthly review of tax, tariff and fee pages (reads public
     # .gov pages only). The review is recorded in the app for each company.
     rate_review_enabled: bool = True

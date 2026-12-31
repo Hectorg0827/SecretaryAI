@@ -135,7 +135,7 @@ describe('short menu', () => {
   it('keeps an owner to seven areas, All tools and Settings', async () => {
     await renderSidebar();
     expect(menu().map((a) => a.textContent)).toEqual(
-      ['Home', 'Sales', 'Finance', 'Inventory', 'Reports', 'To do', 'Team', 'All tools', 'Settings']);
+      ['Home', 'Sales', 'Finance', 'Operations', 'Reports', 'To do', 'Team', 'All tools', 'Settings']);
     expect(tabs()).toEqual([]);
   });
 

@@ -19,6 +19,7 @@ import { LicenseRegistry }         from '../components/compliance/LicenseRegistr
 import { ComplianceStatusBadge }   from '../components/compliance/ComplianceStatusBadge';
 import { ComplianceSetupWizard }   from '../components/compliance/ComplianceSetupWizard';
 import { useAuth } from '../hooks/useAuth';
+import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
 import { RecallsPanel } from '../components/compliance/RecallsPanel';
 import { ComplianceDepartmentPanel } from '../components/compliance/ComplianceDepartmentPanel';
@@ -84,19 +85,30 @@ function StatCard({ label, value, accent }: { label: string; value: number | str
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 
+type CachedComplianceSnapshot = {
+  setupState: 'complete' | 'incomplete';
+  status: ComplianceStatus | null;
+  alerts: ComplianceAlert[];
+  deadlines: ComplianceDeadline[];
+  licenses: StateLicense[];
+  brandRegs: BrandRegistration[];
+  federalPermits: FederalPermit[];
+};
+
 export function Compliance() {
   const { role } = useAuth();
   // This tab reads pricing sources, which compliance staff may not open.
   const tabs = role === 'compliance' ? TABS.filter((tab) => tab.id !== 'price-posting') : TABS;
   const [activeTab, setActiveTab] = useState<TabId>('status');
+  const cached = readViewCache<CachedComplianceSnapshot>('compliance:snapshot');
 
   // Data state
-  const [status, setStatus]               = useState<ComplianceStatus | null>(null);
-  const [alerts, setAlerts]               = useState<ComplianceAlert[]>([]);
-  const [deadlines, setDeadlines]         = useState<ComplianceDeadline[]>([]);
-  const [licenses, setLicenses]           = useState<StateLicense[]>([]);
-  const [brandRegs, setBrandRegs]         = useState<BrandRegistration[]>([]);
-  const [federalPermits, setFederalPermits] = useState<FederalPermit[]>([]);
+  const [status, setStatus]               = useState<ComplianceStatus | null>(() => cached?.status ?? null);
+  const [alerts, setAlerts]               = useState<ComplianceAlert[]>(() => cached?.alerts ?? []);
+  const [deadlines, setDeadlines]         = useState<ComplianceDeadline[]>(() => cached?.deadlines ?? []);
+  const [licenses, setLicenses]           = useState<StateLicense[]>(() => cached?.licenses ?? []);
+  const [brandRegs, setBrandRegs]         = useState<BrandRegistration[]>(() => cached?.brandRegs ?? []);
+  const [federalPermits, setFederalPermits] = useState<FederalPermit[]>(() => cached?.federalPermits ?? []);
 
   const [loadingStatus,   setLoadingStatus]   = useState(false);
   const [loadingAlerts,   setLoadingAlerts]   = useState(false);
@@ -105,78 +117,124 @@ export function Compliance() {
   // Source failures are not empty registries or evidence of compliance.
   const [sourceErrors, setSourceErrors] = useState<string[]>([]);
   const markUnavailable = (source: string) => {
+    clearViewCache('compliance:snapshot');
     setSourceErrors((current) => current.includes(source) ? current : [...current, source]);
   };
 
   // Never present a green status before setup evidence has been loaded.
-  const [setupState, setSetupState] = useState<'loading' | 'complete' | 'incomplete' | 'unavailable'>('loading');
+  const [setupState, setSetupState] = useState<'loading' | 'complete' | 'incomplete' | 'unavailable'>(
+    () => cached?.setupState ?? 'loading',
+  );
 
   // Setup wizard visibility is dismissible, unlike source completeness.
   const [showSetupWizard, setShowSetupWizard] = useState(false);
 
-  function fetchLicenses() {
-    setLoadingLicenses(true);
-    Promise.all([
+  function fetchLicenses(warm = false): Promise<{
+    licenses: StateLicense[];
+    brandRegs: BrandRegistration[];
+    federalPermits: FederalPermit[];
+  } | null> {
+    if (!warm) setLoadingLicenses(true);
+    return Promise.all([
       api.compliance.getLicenses(),
       api.compliance.getBrandRegistrations(),
       api.compliance.getFederalPermits(),
     ])
       .then(([lics, brands, fed]) => {
-        setLicenses(lics as StateLicense[]);
-        setBrandRegs(brands as BrandRegistration[]);
-        setFederalPermits(fed as FederalPermit[]);
+        const nextLics = lics as StateLicense[];
+        const nextBrands = brands as BrandRegistration[];
+        const nextFed = fed as FederalPermit[];
+        setLicenses(nextLics);
+        setBrandRegs(nextBrands);
+        setFederalPermits(nextFed);
+        return { licenses: nextLics, brandRegs: nextBrands, federalPermits: nextFed };
       })
       .catch(() => {
         setLicenses([]);
         setBrandRegs([]);
         setFederalPermits([]);
         markUnavailable('Licenses and permits');
+        return null;
       })
       .finally(() => setLoadingLicenses(false));
   }
 
-  function fetchAll() {
+  function fetchAll(forceCold = false) {
+    if (forceCold) clearViewCache('compliance:snapshot');
+    const warm = !forceCold && readViewCache<CachedComplianceSnapshot>('compliance:snapshot') !== null;
     setSourceErrors([]);
-    setSetupState('loading');
-    api.compliance.getSetupStatus()
+    if (!warm) {
+      setSetupState('loading');
+      setStatus(null);
+      setAlerts([]);
+      setDeadlines([]);
+      setLoadingStatus(true);
+      setLoadingAlerts(true);
+      setLoadingDeadlines(true);
+    }
+
+    const pSetup = api.compliance.getSetupStatus()
       .then((setup) => {
         if (typeof setup?.is_setup !== 'boolean') {
           setSetupState('unavailable');
           markUnavailable('Compliance setup');
-          return;
+          return null;
         }
-        setSetupState(setup.is_setup ? 'complete' : 'incomplete');
+        const resolved: 'complete' | 'incomplete' = setup.is_setup ? 'complete' : 'incomplete';
+        setSetupState(resolved);
         if (!setup.is_setup) setShowSetupWizard(true);
+        return resolved;
       })
       .catch(() => {
         setSetupState('unavailable');
         markUnavailable('Compliance setup');
+        return null;
       });
-    setStatus(null);
-    setAlerts([]);
-    setDeadlines([]);
-    setLoadingStatus(true);
-    api.compliance.getStatus()
-      .then(setStatus)
+
+    const pStatus = api.compliance.getStatus()
+      .then((s) => { setStatus(s); return { ok: true as const, value: s }; })
       .catch(() => {
         setStatus(null);
         markUnavailable('Compliance status');
+        return { ok: false as const, value: null };
       })
       .finally(() => setLoadingStatus(false));
 
-    setLoadingAlerts(true);
-    api.compliance.getAlerts()
-      .then(setAlerts)
-      .catch(() => markUnavailable('Compliance alerts'))
+    const pAlerts = api.compliance.getAlerts()
+      .then((a) => { setAlerts(a); return { ok: true as const, value: a }; })
+      .catch(() => {
+        if (warm) setAlerts([]);
+        markUnavailable('Compliance alerts');
+        return { ok: false as const, value: [] as ComplianceAlert[] };
+      })
       .finally(() => setLoadingAlerts(false));
 
-    setLoadingDeadlines(true);
-    api.compliance.getDeadlines()
-      .then(setDeadlines)
-      .catch(() => markUnavailable('Compliance deadlines'))
+    const pDeadlines = api.compliance.getDeadlines()
+      .then((d) => { setDeadlines(d); return { ok: true as const, value: d }; })
+      .catch(() => {
+        if (warm) setDeadlines([]);
+        markUnavailable('Compliance deadlines');
+        return { ok: false as const, value: [] as ComplianceDeadline[] };
+      })
       .finally(() => setLoadingDeadlines(false));
 
-    fetchLicenses();
+    const pLicenses = fetchLicenses(warm);
+
+    void Promise.all([pSetup, pStatus, pAlerts, pDeadlines, pLicenses]).then(
+      ([resolvedSetup, resStatus, resAlerts, resDeadlines, resLicenses]) => {
+        if (resolvedSetup && resStatus.ok && resAlerts.ok && resDeadlines.ok && resLicenses) {
+          writeViewCache('compliance:snapshot', {
+            setupState: resolvedSetup,
+            status: resStatus.value,
+            alerts: resAlerts.value,
+            deadlines: resDeadlines.value,
+            ...resLicenses,
+          });
+        } else {
+          clearViewCache('compliance:snapshot');
+        }
+      },
+    );
   }
 
   // Load on mount; retries re-check setup status as well as registry sources.
@@ -203,7 +261,7 @@ export function Compliance() {
           onDismiss={() => setShowSetupWizard(false)}
           onComplete={() => {
             setShowSetupWizard(false);
-            fetchAll();
+            fetchAll(true);
           }}
         />
       )}
@@ -311,7 +369,7 @@ export function Compliance() {
             Compliance evidence is unavailable ({sourceErrors.join(', ')}).
             No missing license or permit should be interpreted as a verified absence or clearance.
           </span>
-          <button type="button" className="shrink-0 font-semibold underline" onClick={fetchAll}>
+          <button type="button" className="shrink-0 font-semibold underline" onClick={() => fetchAll(true)}>
             Retry
           </button>
         </div>
@@ -380,7 +438,10 @@ export function Compliance() {
               brandRegistrations={brandRegs}
               federalPermits={federalPermits}
               loading={loadingLicenses}
-              onRefresh={fetchLicenses}
+              onRefresh={() => {
+                clearViewCache('compliance:snapshot');
+                void fetchLicenses(false);
+              }}
             />
           )}
 

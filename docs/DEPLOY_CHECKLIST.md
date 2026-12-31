@@ -58,8 +58,8 @@ Before touching `SecretaryAI-Production`, we prove the exact 56-file production 
 ### Step A3 — Build `SecretaryAI-Production` (Step 2.3)
 
 > **Not ready yet — three pieces must be built and reviewed first** (each as its own small pull request). Until all three are merged, Steps A2 and A3 stop here:
-> 1. **Restricted runtime login setup.** Nothing in the repository creates `secretary_runtime` with its least-privilege permissions yet (the only `CREATE ROLE secretary_runtime` is a test fixture in `scripts/test_runtime_db_role_audit_integration.py`). A reviewed setup script is needed, and the 56-file CI check must prove the role exists with no admin, `BYPASSRLS` or `companies` `DELETE` rights.
-> 2. **Sign-up procedure as a real migration.** `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql` is marked review-only and must first become a versioned, reviewed migration (see `docs/compliance/DEDICATED_REGISTRAR_PRIVILEGE_GATE_20261116.md`).
+> 1. **Restricted runtime login setup — built.** `backend/supabase/migrations/20261203030547_secretary_runtime_role.sql` creates `secretary_runtime` with login off. CI applies it twice and checks what it may do.
+> 2. **Sign-up procedure as a real migration — built.** `backend/supabase/migrations/20261203031119_secretary_registrar_rpc.sql` creates `secretary_registrar` with login off. CI keeps it identical to the reviewed proposal.
 > 3. **Production mode for the post-setup security script.** The Auth token hook `secretary_internal.custom_access_token_hook(jsonb)` and the `TRUNCATE`/`DELETE` revocations come from `docs/ops/finance_canonical_replay_20261119/hosted_post_replay_least_privilege.py`, which today only has `finance-uat` and `rls-acceptance` modes. It needs a reviewed production mode.
 
 Once Step A2 passes and the three pieces above are merged:
@@ -187,7 +187,7 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261230100000_order_entry.sql` (after sales ops). Gathering starts off.
    - `backend/supabase/migrations/20261230230000_field_sales.sql` (apply before the server update; the Field sales tab needs it).
    - `backend/supabase/migrations/20261231100000_bill_back_requests.sql` (after supplier bill backs). Reading and sending start off.
-4. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
+4. **Private Registration Procedure** (the versioned migration from Step A3 prerequisite 2, kept identical to `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`):
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 
 ---

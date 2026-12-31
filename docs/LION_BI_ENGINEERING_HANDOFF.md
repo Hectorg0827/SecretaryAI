@@ -7,6 +7,28 @@
 
 ---
 
+## Released to production (2026-12-30 and 2026-12-31)
+
+Merged one at a time, each with its checks green and its database file applied
+first. After each one all four Railway services deployed and the site answered.
+
+| PR | What | Database file |
+| --- | --- | --- |
+| #350 | Sales Desk: field sales, quantity comparison | `20261230230000_field_sales.sql` |
+| #351 | Never download the same email twice | none |
+| #352 | Bill backs found in email. Reading is off until a leader turns it on; QuickBooks sending needs `QUICKBOOKS_BILL_BACKS_ENABLED` | bill back requests |
+| #353 | Homes for owner, sales reps and finance | none |
+| #354 | Lola assignments. First scheduled run succeeded at 00:45 UTC on 2026-12-31 (0 assignments) | Lola assignments |
+| #355 | Unread "50+", invoice counts from another day refused, missing records are not proof of illegality | none |
+
+- `secretary_runtime`, `secretary_registrar` and the private sign-up procedure
+  were already in production. Their setup files (#253, #254) are now in the
+  repository for new databases. Do not run them on production: the first one
+  would take back permissions granted since. It now stops if the login is on.
+- NOT RUN: real supplier emails, a real QuickBooks bill back, real rep logins.
+- Not released: #328 Report Studio (needs access grants and a real QuickBooks
+  test) and #256 Lola research (staging pilot with open review comments).
+
 ## Sales Desk: Field sales and quantity comparison (2026-12-30)
 
 Combines #346 (quantity comparison in the Sales report) and #347 (Field sales
@@ -131,9 +153,10 @@ and schema checks as one tree.
 | `claude/supplier-bill-backs` | `/bill-backs`: supplier arrangements (credit or check), claims, settlements | `20261224110000_supplier_bill_backs.sql` |
 | `claude/company-setup` | `/company-setup` and the screens missing for existing routes | none |
 
-- Both migrations were applied to staging (`xerktvdgjvjozvckjyfp`) on
-  2026-12-24 with the owner's approval and checked there. Production does not
-  have them and needs its own approval, before the matching code is deployed.
+- LIVE: #303 to #306 merged and deployed to production on 2026-12-24
+  (`82b6016`). Both migrations were applied, with the owner's approval, to
+  staging (`xerktvdgjvjozvckjyfp`) and production (`fbozcejrrfgnufstadli`),
+  and the two were compared and match.
 - **Merging deploys production.** The production Railway services follow the
   default branch without waiting for checks. Staging does not: it still runs
   the older branch `claude/charming-pasteur-lcflqm`.

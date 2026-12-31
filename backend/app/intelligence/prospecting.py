@@ -96,10 +96,16 @@ def candidates(sites, customers, linked, lat, lon, radius):
         key = (state(c.get("state")), postal(c.get("zip")), address(c.get("street")))
         if all(key):
             addresses.add(key)
+    # A second license at a linked premise must not turn an existing customer into a lead.
+    def already_linked(site):
+        return (site["state"], site["permit"]) in linked or site["permit"] in linked
+
+    addresses.update((s["state"], s["zip"], address(s["street"])) for s in sites if already_linked(s))
+    names.update(norm(s["name"]) for s in sites if already_linked(s))
     result, seen = [], set()
     for site in sorted(sites, key=lambda s: (distance(lat, lon, s["point"]), s["permit"])):
         key = (site["state"], site["zip"], address(site["street"]))
-        if (site["permit"] in linked or key in addresses or key in seen
+        if (already_linked(site) or key in addresses or key in seen
                 or norm(site["name"]) in names):
             continue
         miles = distance(lat, lon, site["point"])

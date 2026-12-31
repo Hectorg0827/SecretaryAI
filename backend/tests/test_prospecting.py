@@ -26,6 +26,7 @@ class ProspectingTest(unittest.TestCase):
             site("e", "New Store", "50 Main", [40.701, -73.9]),
             site("f", "Further Store", "60 Main", [40.709, -73.9]),
             site("g", "Same location", "50 Main", [40.702, -73.9]),
+            site("h", "Second license at linked address", "20 Main Street", [40.701, -73.9]),
         ]
         result = candidates(sites, [dict(name="Not my customer", street="10 Main St", state="NY", zip="11001")],
                             {"b"}, 40.7, -73.9, 2)

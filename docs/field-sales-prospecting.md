@@ -12,7 +12,7 @@ After applying the reviewed migration in an isolated environment, prepare a UTF-
 ```
 python backend/scripts/prepare_nj_abc_snapshot.py normalized.csv --source-date YYYY-MM-DD --verified-official-source > reviewed_snapshot.sql
 ```
-Review output and counts against the official file before applying via authorized service-role DB operations as one transaction. Verified repeated source date must not overwrite data silently. No browser-role access, no public DB endpoint, no destructive data migration. Monitor source availability monthly; the system automatically suppresses stale snapshots. NJ linking to customer records still requires the owner to link correct license identifiers; review existing NY-oriented linking UI and expand validation before broad NJ rollout.
+Review output and counts against the official file before applying via authorized service-role DB operations as one transaction. Verified repeated source date must not overwrite data silently. No browser-role access, no public DB endpoint, no destructive data migration. Monitor source availability monthly; the system automatically suppresses stale snapshots. NJ linking requires the owner to select NJ and link the correct license ID. Existing links default to NY; verify any historical NJ links before use.
 
 ## Release checks
 - Exercise synthetic NY/NJ registry results, stale/missing source, across state boundary, duplicate accounts under other reps, license expiry, radius filter and restricted user.

@@ -6,7 +6,7 @@ import { Button, field, Pill, Section } from './fieldUi';
 type Prospect = { state: string; permit: string; name: string; street: string; city: string; zip: string;
   category: string; license_type: string; expiry: string; miles: number; source_date: string | null };
 type Source = { status: 'available' | 'limited' | 'unavailable'; as_of: string | null; note: string };
-type Result = { sources: Record<string, Source>; items: Prospect[]; reason: string | null };
+type Result = { sources: Record<string, Source>; items: Prospect[]; reason: string | null; matching_warning?: string | null };
 type Opportunity = { item_id: string; name: string; sku: string; signal: string; reason: string };
 type Opportunities = { items: Opportunity[]; reason: string | null };
 
@@ -75,6 +75,7 @@ export function Prospecting() {
       </div>}
     </Section>
     {result && <Section title="Suggested prospects" note="Nearest first, straight-line mileage. Unmatched does not prove a business is a new account. Confirm ownership and license before selling.">
+      {result.matching_warning && <p className="mb-2 text-amber-900">{result.matching_warning}</p>}
       {result.reason && <p className="text-slate-600">{result.reason}</p>}
       <ul className="divide-y divide-slate-100">
         {result.items.map(p => <li key={p.state + p.permit} className="py-4">

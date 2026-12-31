@@ -53,6 +53,7 @@ type Account = {
   expiry: string;
   days: number | null;
   license_type: string;
+  license_state?: "NY" | "NJ";
   products: Product[];
   partial: boolean;
 };
@@ -420,6 +421,7 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
   const [every, showEvery] = useState(false);
   const [visits, show] = useState<Visit[]>([]);
   const [permit, link] = useState(a.permit || '');
+  const [licenseMarket, setLicenseMarket] = useState<'NY' | 'NJ'>(a.license_state || 'NY');
   const url = `/api/field/visit/${encodeURIComponent(a.id)}`;
   const refresh = () => api.get<Visit[]>(url).then(show).catch(() => notify('Visit history unavailable.'));
   useEffect(() => { void refresh(); }, [url]);
@@ -445,8 +447,9 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
         </div>
         {d.owner && (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-            <input className={field} aria-label="NY license ID" placeholder="NY license ID" value={permit} onChange={(e) => link(e.target.value)} />
-            <Button onClick={() => save({ kind: 'license', ref: a.id, permit })}>Link license</Button>
+            <select className={field} aria-label="License state" value={licenseMarket} onChange={e => setLicenseMarket(e.target.value === 'NJ' ? 'NJ' : 'NY')}><option value="NY">New York</option><option value="NJ">New Jersey</option></select>
+            <input className={field} aria-label="State license ID" placeholder="License ID" value={permit} onChange={(e) => link(e.target.value)} />
+            <Button onClick={() => save({ kind: 'license', ref: a.id, permit, license_state: licenseMarket })}>Link license</Button>
           </div>
         )}
       </section>

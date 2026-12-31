@@ -88,6 +88,7 @@ class Settings(BaseModel):
     ref: str = Field(min_length=1, max_length=150)
     paths: dict[str, tuple[str, str]] = Field(default_factory=dict, max_length=1000)
     permit: str = Field(default="", pattern=r"^[A-Za-z0-9-]{0,40}$")
+    license_state: Literal["NY", "NJ"] = "NY"
     supplier: str = Field(default="", max_length=150)
     product: str = Field(default="", max_length=150)
     package: str = Field(default="", max_length=150)
@@ -120,7 +121,7 @@ def configure(body: Settings, ctx=Depends(access), db=Depends(get_db)):
         body.kind == "license"
         and body.permit
         and any(
-            k != body.ref and v["permit"] == body.permit
+            k != body.ref and v["permit"] == body.permit and v.get("license_state", "NY") == body.license_state
             for k, v in settings.get("license", {}).items()
         )
     ):
@@ -261,7 +262,9 @@ async def desk(
         for k, v in settings.get("license", {}).items()
         if k in customers and v["permit"]
     }
-    permits = sorted(set(linked.values()))
+    market_by_account = {k: v.get("license_state", "NY")
+                         for k, v in settings.get("license", {}).items() if k in linked}
+    permits = sorted({p for k, p in linked.items() if market_by_account[k] == "NY"})
     lookup = {}
     for i in range(0, len(permits), 40):
         try:
@@ -270,13 +273,25 @@ async def desk(
                 + ",".join("'" + p + "'" for p in permits[i : i + 40])
                 + ")"
             ):
-                lookup[row["licensepermitid"]] = row
+                lookup[("NY", row["licensepermitid"])] = row
         except HTTPException:
             break
+    nj_permits = sorted({p for k, p in linked.items() if market_by_account[k] == "NJ"})
+    if nj_permits:
+        try:
+            stamp, _ = _nj_snapshot(db, day)
+            if stamp:
+                for i in range(0, len(nj_permits), 40):
+                    rows = (db.table("field_nj_licenses").select("permit,license_type,expiry")
+                            .eq("source_date", stamp).in_("permit", nj_permits[i:i+40]).execute().data or [])
+                    for row in rows:
+                        lookup[("NJ", row["permit"])] = {"description": row["license_type"], "expirationdate": row["expiry"]}
+        except Exception:
+            pass  # Missing/stale NJ source stays unknown, not active.
     accounts = []
     for key, c in customers.items():
         rep = assigned.get(key)
-        license_row = lookup.get(linked.get(key), {})
+        license_row = lookup.get((market_by_account.get(key), linked.get(key)), {})
         expiry = (license_row.get("expirationdate") or "")[:10]
         accounts.append(
             dict(
@@ -288,6 +303,7 @@ async def desk(
                 rep=rep,
                 mine=actor == rep,
                 permit=linked.get(key),
+                license_state=market_by_account.get(key, "NY"),
                 license_type=license_row.get("description"),
                 expiry=expiry,
                 days=(date.fromisoformat(expiry) - day).days if expiry else None,
@@ -395,7 +411,7 @@ async def nearby(
     lat, lon = round(lat, 3), round(lon, 3)
     rows = await licenses(f"within_circle(georeference,{lat},{lon},1609)")
     links = {
-        v["permit"]: k for k, v in ctx[4].get("license", {}).items() if v["permit"]
+        v["permit"]: k for k, v in ctx[4].get("license", {}).items() if v["permit"] and v.get("license_state", "NY") == "NY"
     }
     stops = []
     for row in retail_sites(rows, links, company_today(db, ctx[0])):
@@ -636,12 +652,17 @@ async def prospect_list(
     customers = await adapter.get_customer_addresses()
     all_customers = await adapter.get_all_customers()
     checked = {str(c.get("id")) for c in customers if c.get("id")}
-    incomplete = any(str(_field(c, "qb_id")) not in checked for c in all_customers)
-    if incomplete or any(not c.get("name") for c in customers):
+    # Desktop includes inactive customers in its master list but not address index.
+    # Screen all known names (including old accounts), then flag incomplete address coverage.
+    missing = [c for c in all_customers if str(_field(c, "qb_id")) not in checked]
+    if any(not _field(c, "name") for c in all_customers) or any(not c.get("name") for c in customers):
         return {"sources": sources, "items": [], "reason": "Company customer matching is incomplete; no prospects shown."}
-    linked = {v["permit"] for v in ctx[4].get("license", {}).values() if v.get("permit")}
+    customers = [*customers, *({"name": _field(c, "name")} for c in missing)]
+    address_gap = any(not all((c.get("street"), c.get("zip"), c.get("state"))) for c in customers)
+    linked = {(v.get("license_state", "NY"), v["permit"]) for v in ctx[4].get("license", {}).values() if v.get("permit")}
     result = discovery.candidates(sites, customers, linked, lat, lon, radius)
     return {"sources": sources, "items": result,
+            "matching_warning": "Some current or historical customer records lack complete delivery addresses; confirm duplicate status." if address_gap else None,
             "reason": None if result else "No unmatched licensed prospects in the available source coverage."}
 
 
@@ -661,13 +682,13 @@ async def placement_opportunities(
     market, zip_code = discovery.state(target.get("state")), discovery.postal(target.get("zip"))
     links = ctx[4].get("license", {})
     target_permit = links.get(key, {}).get("permit")
-    if not market or not zip_code or not target_permit:
+    if not market or not zip_code or not target_permit or links.get(key, {}).get("license_state", "NY") != market:
         return {"reason": "Verified state, ZIP and linked license are required.", "items": []}
     eligible = {k: rep for k, rep in ctx[7].items()
                 if rep != ctx[1] and rep in ctx[3] and k in customers
                 and discovery.state(customers[k].get("state")) == market
                 and discovery.postal(customers[k].get("zip")) == zip_code
-                and links.get(k, {}).get("permit")}
+                and links.get(k, {}).get("permit") and links[k].get("license_state", "NY") == market}
     permits = sorted({target_permit, *(links[k]["permit"] for k in eligible)})
     # Never silently sample a large cohort; suppress instead.
     if len(permits) > 1000 or any(not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,40}", p) for p in permits):

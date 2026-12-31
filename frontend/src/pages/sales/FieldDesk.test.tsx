@@ -162,3 +162,37 @@ describe('field sales', () => {
     expect(el.querySelector('[role=alert]')?.textContent).toContain('Some invoices could not be read');
   });
 });
+
+describe('prospecting intelligence', () => {
+  it('shows nearby leads only after location consent and saves a self-owned follow-up', async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+      getCurrentPosition: vi.fn((success: (value: unknown) => void) => success({ coords: { latitude: 40.712312, longitude: -73.987654 } })),
+    } });
+    try {
+      await show();
+      const get = vi.mocked(api.get);
+      get.mockResolvedValueOnce({
+        sources: { NY: {status:'available',as_of:null,note:'Official NY feed'}, NJ:{status:'unavailable',as_of:null,note:'No verified report'} },
+        items: [{ state:'NY',permit:'123',name:'New Corner Wines',street:'1 Main St',city:'Town',zip:'11001',category:'Package retail',license_type:'LIQUOR STORE',expiry:'2027-06-01',miles:0.4,source_date:null }],
+        reason:null,
+      });
+      await press('Prospecting');
+      expect(get.mock.calls.some(c => String(c[0]).includes('/prospects'))).toBe(false);
+      await press('Find prospects near me');
+      expect(get.mock.calls.some(c => String(c[0]).includes('lat=40.712&lon=-73.988'))).toBe(true);
+      expect(el.textContent).toContain('New Corner Wines');
+      expect(el.textContent).toContain('NJ · unavailable');
+      await press('Create action plan');
+      const date = el.querySelector<HTMLInputElement>('input[type=date]')!;
+      await act(async () => { date.value = '2027-01-04'; Simulate.change(date); });
+      const post = vi.spyOn(api,'post').mockResolvedValue({ id:'task' });
+      await press('Save to My Tasks');
+      expect(post).toHaveBeenCalledWith('/api/workspace/tasks', expect.objectContaining({title:'Prospect: New Corner Wines'}));
+      expect(el.textContent).toContain('Action plan saved to My Tasks.');
+    } finally {
+      if (original) Object.defineProperty(navigator,'geolocation',original);
+      else Reflect.deleteProperty(navigator,'geolocation');
+    }
+  });
+});

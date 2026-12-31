@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useT } from '../lib/i18n';
 import {
@@ -59,8 +60,9 @@ const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm';
 
 // ── Scorecards & reports ─────────────────────────────────────────────────────
 
-function ScorecardsTab() {
-  const [start, setStart] = useState(daysAgo(30));
+function ScorecardsTab({ thisMonth }: { thisMonth: boolean }) {
+  // From Home: the same dates as the figure that was clicked.
+  const [start, setStart] = useState(thisMonth ? `${today().slice(0, 8)}01` : daysAgo(30));
   const [end, setEnd] = useState(today());
   const [groupBy, setGroupBy] = useState('brand');
   const [cards, setCards] = useState<ScorecardResponse | null>(null);
@@ -642,7 +644,10 @@ export function SalesDesk() {
   const sales = hasPermission('view_own_accounts');
   const enters = hasPermission('enter_orders');
   const tabs = ALL_TABS.filter((t) => (t.id !== 'field' || ['owner', 'manager', 'sales_rep'].includes(role ?? '')) && (!t.desk || desk) && (!t.sales || sales) && (!t.entry || enters || role === 'sales_rep'));
-  const [active, setActive] = useState<TabId>(tabs[0]?.id ?? 'orders');
+  // The open tab is in the address, so Home and bookmarks can link to it.
+  const [params, setParams] = useSearchParams();
+  const active: TabId = (tabs.find((t) => t.id === params.get('tab')) ?? tabs[0])?.id ?? 'orders';
+  const setActive = (next: TabId) => setParams({ tab: next }, { replace: true });
   return (
     <div className="flex h-full flex-col bg-slate-50">
       <div className="flex-shrink-0 border-b border-slate-100 bg-white px-4 py-4 sm:px-6">
@@ -660,7 +665,7 @@ export function SalesDesk() {
         </div>
       </div>
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        {active === 'scorecards' && sales && <ScorecardsTab />}
+        {active === 'scorecards' && sales && <ScorecardsTab thisMonth={params.get('period') === 'mtd'} />}
         {active === 'contests' && sales && <ContestsTab canManage={hasPermission('approve_actions')} />}
         {active === 'entry' && <OrderEntry />}
         {active === 'orders' && <OrdersTab desk={desk} canApprove={hasPermission('approve_actions')} />}

@@ -1,5 +1,6 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../lib/api';
 import { useLanguageStore } from '../lib/i18n';
@@ -21,11 +22,11 @@ async function flush() {
   }
 }
 
-async function mount(node: ReactNode) {
+async function mount(node: ReactNode, at = '/sales-desk') {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => { root?.render(node); });
+  await act(async () => { root?.render(<MemoryRouter initialEntries={[at]}>{node}</MemoryRouter>); });
   await flush();
   return container;
 }
@@ -49,6 +50,13 @@ describe('SalesDesk', () => {
     expect(tabs(el)).not.toContain('Delivery Planning');
     expect(tabs(el)).toContain('Scorecards & Reports');
     expect(el.textContent).toContain('Your accounts');
+  });
+
+  it('opens on this month when Home links to it', async () => {
+    signIn('sales_rep');
+    vi.spyOn(api, 'get').mockResolvedValue({ scorecards: [], rows: [], total_revenue: '0.00', basis: {} });
+    const el = await mount(<SalesDesk />, '/sales-desk?tab=scorecards&period=mtd');
+    expect(el.querySelector<HTMLInputElement>('[aria-label="From"]')?.value).toMatch(/^\d{4}-\d{2}-01$/);
   });
 
   it('back office sees the order desk but not rep scorecards', async () => {

@@ -1,0 +1,230 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  role: 'owner', get: vi.fn(), post: vi.fn(), summary: vi.fn(), answers: {} as Record<string, unknown>,
+}));
+vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post, dashboard: { summary: mocks.summary } } }));
+vi.mock('../../hooks/useAuth', () => ({
+  useAuth: () => ({
+    role: mocks.role, canApprove: mocks.role === 'owner', canAccessChat: mocks.role === 'owner' || mocks.role === 'sales_rep',
+    hasPermission: (p: string) => mocks.role === 'owner' || p === 'use_team_workspace',
+  }),
+}));
+vi.mock('../../components/chat/ChatInterface', () => ({ ChatInterface: () => null }));
+
+import { useLanguageStore } from '../../lib/i18n';
+import { LolaHome } from '../LolaHome';
+import { homeKind, isValid, localToday } from './figures';
+
+const AT = '2026-12-28T15:00:00Z';
+const month = { start: '2026-12-01', end: '2026-12-28', sales: '468200.00', last_year: '432900.00', change_pct: '8.2',
+  movers: [{ id: 'c 1', name: 'Bayside', change: '-14800.00' }, { id: 'c2', name: 'Metro', change: '6300.00' }], read_at: AT };
+const goal = { id: 'g', title: 'December goal', end: '2026-12-31', currency: 'USD', target: '550000.00', sold: '468200.00', left: '81800.00',
+  days_left: 4, at_this_pace: '518400.00', needed_a_day: '20450.00', average_a_day: '17300.00' };
+const observed = { state: 'observed', currency: 'USD', read_at: AT };
+const receivables = { ...observed, past_due: '84300.00', over_60: '21400.00', customers_late: 2, left_out: 0,
+  buckets: { days_1_30: '41600.00', days_31_60: '21300.00', days_61_90: '12800.00', days_91_plus: '8600.00' },
+  first: [{ customer_id: 'c1', name: 'Bayside', past_due: '18900.00', over_60: '6200.00', invoices: 3, credit_to_apply: true },
+    { customer_id: 'c2', name: 'Metro', past_due: '900.00', over_60: '0.00', invoices: 1, credit_to_apply: false }] };
+const payables = { ...observed, due_this_week: '32100.00', due_this_week_count: 9, late: '0.00', late_count: 0, left_out: 0,
+  first: [{ bill_id: 'b1', name: 'Castillo', due_date: '2026-12-29', balance: '18400.00', days_late: 0 }] };
+const cash = { ...observed, in_bank: '212600.00', lowest: '41200.00', lowest_week_start: '2027-02-02', weeks: 13, threshold: null,
+  below_threshold: false, doubtful_left_out: '0.00', partial: false, orders_missing: false };
+const tasks = { tasks: [], summary: { open: 0, overdue: 0, due_this_week: 0 } };
+const mine = { ...month, state: 'observed', customers: 47, customers_ordered: 38, late_count: 1,
+  late: [{ id: 'c1', name: 'Bayside', last_order: '2026-12-05', days_since: 23, usual_days: 14, order_days: 9 }] };
+
+let root: Root;
+let node: HTMLDivElement;
+const flush = () => act(async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); });
+async function home(role: string) {
+  mocks.role = role;
+  await act(async () => { root.render(<MemoryRouter><LolaHome /></MemoryRouter>); });
+  await flush();
+  return node.textContent ?? '';
+}
+const asked = () => mocks.get.mock.calls.map(([path]) => String(path)).filter((p) => p.startsWith('/api/home/')).map((p) => p.split('?')[0].slice(10)).sort();
+const link = (name: string) => [...node.querySelectorAll('a')].find((a) => a.textContent?.includes(name))?.getAttribute('href');
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.clearAllMocks();
+  localStorage.clear();
+  mocks.answers = { sales: { ...month, goal, goal_status: 'observed' }, receivables, payables, cash,
+    margin: { ...observed, margin_pct: '31.24', cost_coverage_pct: '94.0' }, 'my-customers': mine };
+  mocks.get.mockImplementation(async (path: string) => {
+    if (path.startsWith('/api/home/')) {
+      const answer = mocks.answers[path.slice(10).split('?')[0]];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }
+    if (path.startsWith('/api/workspace/tasks')) return tasks;
+    if (path === '/api/communications/center/summary') return { open: 0, urgent: 0, overdue: 0 };
+    if (path === '/api/sales-ops/contests') return { contests: [] };
+    return {};
+  });
+  mocks.summary.mockResolvedValue({ accounts: null, inventory_alerts: [], inventory_unassessed: null, pending_actions: 0,
+    unread_emails: null, generated_at: AT, snapshot_stale: false, cached: true });
+  node = document.createElement('div');
+  document.body.append(node);
+  root = createRoot(node);
+});
+afterEach(async () => {
+  await act(async () => { root.unmount(); useLanguageStore.setState({ lang: 'en' }); });
+  node.remove();
+});
+
+describe('role Homes', () => {
+  it('tells the owner where the goal is heading, with the numbers that explain it', async () => {
+    const text = await home('owner');
+    expect(asked()).toEqual(['cash', 'margin', 'receivables', 'sales']);
+    expect(text).toContain('At this pace you will finish about $31,600 short of your goal.');
+    expect(text).toContain('You need $20,450 a day; the average so far is $17,300.');
+    for (const part of ['$468,200', 'Up 8.2% from last year', '31.2%', '$84,300', '$21,400 over 60 days', '$212,600']) expect(text).toContain(part);
+    expect(link('Sales this month')).toBe('/insights/sales-report?period=mtd');
+    expect(link('Bayside')).toBe('/insights/sales-report?period=mtd&by=product&customer=c%201');
+    expect(text).toContain('Bayside owes $18,900 past due');
+    expect(text).not.toContain('Metro owes'); // one customer is enough on the owner's list
+  });
+
+  it('explains a suggestion only when asked, including a credit to use first', async () => {
+    await home('owner');
+    const why = [...node.querySelectorAll('button')].find((b) => b.textContent === 'Why this?')!;
+    expect(node.textContent).not.toContain('credit or payment not yet applied');
+    await act(async () => why.click());
+    expect(why.getAttribute('aria-expanded')).toBe('true');
+    expect(node.textContent).toContain('credit or payment not yet applied');
+  });
+
+  it('compares with last year when there is no goal', async () => {
+    mocks.answers.sales = { ...month, change_pct: '-3.1', goal: null, goal_status: 'observed' };
+    expect(await home('owner')).toContain('December sales are down 3.1% from last year.');
+  });
+
+  it('keeps the other numbers when one source is down, and never shows a zero for it', async () => {
+    mocks.answers.sales = new Error('down');
+    mocks.answers.cash = { state: 'observed' }; // an answer with nothing in it
+    const text = await home('owner');
+    expect(text).toContain('Some of your numbers could not be read right now.');
+    expect(text).toContain('Could not be read');
+    expect(text).toContain('$84,300');
+    expect(text).not.toContain('$0');
+  });
+
+  it('never gives an all-clear while something could not be read', async () => {
+    mocks.answers.receivables = { ...receivables, first: [] };
+    expect(await home('owner')).toContain('Nothing needs you right now.');
+    await act(async () => root.unmount());
+    root = createRoot(node);
+    mocks.answers.receivables = new Error('down');
+    expect(await home('owner')).toContain('this list may be incomplete');
+  });
+
+  it('says when purchase orders are missing from the cash forecast, and gives no all-clear', async () => {
+    Object.assign(mocks.answers, { cash: { ...cash, partial: true, orders_missing: true }, receivables: { ...receivables, first: [] }, payables: { ...payables, first: [] } });
+    expect(await home('finance_controller')).toContain('Open purchase orders could not be read, so they are not subtracted.');
+    expect(node.textContent).toContain('this list may be incomplete');
+    await act(async () => root.unmount());
+    root = createRoot(node);
+    const text = await home('owner');
+    expect(text).toContain('before purchase orders');
+    expect(text).not.toContain('Nothing needs you right now');
+    await act(async () => root.unmount());
+    root = createRoot(node);
+    mocks.answers.cash = { ...cash, partial: true };
+    const other = await home('finance_controller');
+    expect(other).toContain('Some accounts, invoices or bills could not be used, so it is incomplete.');
+    expect(other).not.toContain('purchase orders');
+  });
+
+  it('opens each report on the same dates as the figure', async () => {
+    await home('owner');
+    expect(link('Profit margin')).toBe('/finance/planning?tab=margins&period=mtd');
+    await act(async () => root.unmount());
+    root = createRoot(node);
+    await home('sales_rep');
+    expect(link('sales this month')).toBe('/sales-desk?tab=scorecards&period=mtd');
+  });
+
+  it('gives a rep their own customers, and saves a reminder for the rep only', async () => {
+    const text = await home('sales_rep');
+    expect(asked()).toEqual(['my-customers']);
+    expect(text).toContain('One of your customers is late to reorder.');
+    expect(text).toContain('38 of 47');
+    expect(link('Bayside')).toBeUndefined(); // the full sales report is not a rep's
+    expect(mocks.summary).not.toHaveBeenCalled();
+    mocks.post.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce({ id: 't1' });
+    const remind = () => [...node.querySelectorAll<HTMLButtonElement>('.today__steps button.today__button')][0];
+    await act(async () => remind().click());
+    expect(remind().textContent).toBe('Not saved. Try again');
+    await act(async () => remind().click());
+    expect(mocks.post).toHaveBeenLastCalledWith('/api/workspace/tasks', expect.objectContaining({ title: 'Call Bayside' }));
+    expect(mocks.post.mock.lastCall?.[1]).not.toHaveProperty('assigned_to');
+    expect(link('See my tasks')).toBe('/tasks');
+  });
+
+  it('shows a contest only while one is running', async () => {
+    const base = mocks.get.getMockImplementation()!;
+    mocks.get.mockImplementation(async (path: string) => path === '/api/sales-ops/contests'
+      ? { contests: [{ id: 'old', name: 'Old', period_start: '2020-01-01', period_end: '2020-02-01' }, { id: 'now', name: 'Rosé contest', period_start: '2020-01-01', period_end: '2999-01-01' }] }
+      : path.endsWith('/now/leaderboard') ? { rows: [{ rep_key: '', rank: 1 }, { rep_key: 'user:me', rank: 2 }], complete: true } : base(path));
+    expect(await home('sales_rep')).toContain('Rosé contestPlace 2 of 2');
+  });
+
+  it('says plainly when a rep has no customers', async () => {
+    mocks.answers['my-customers'] = { state: 'no_customers', read_at: AT };
+    expect(await home('sales_rep')).toContain('No customers are assigned to you yet.');
+  });
+
+  it.each([
+    ['finance_controller', ['cash', 'payables', 'receivables'], 'The lowest cash in the next 13 weeks is $41,200.'],
+    ['ar_specialist', ['receivables'], 'Customers owe $84,300 past the due date.'],
+    ['ap_specialist', ['payables'], '$32,100 in bills is due in the next 7 days.'],
+  ])('asks only for what %s may see', async (role, paths, sentence) => {
+    const text = await home(role as string);
+    expect(asked()).toEqual(paths);
+    expect(text).toContain(sentence);
+    expect(text).not.toContain('not yet enabled for this role');
+  });
+
+  it('asks for the currency instead of guessing it', async () => {
+    mocks.answers = { receivables: { state: 'currency_needed', read_at: AT }, cash: { state: 'currency_needed', read_at: AT }, payables: { state: 'currency_needed', read_at: AT } };
+    const text = await home('finance_controller');
+    expect(text).toContain('Choose your currency to see amounts.');
+    expect(text).not.toContain('$');
+  });
+
+  it('hides figures the plan does not include', async () => {
+    const no = Object.assign(new Error('plan'), { code: 'plan_upgrade_required' });
+    Object.assign(mocks.answers, { receivables: no, cash: no, margin: no });
+    const text = await home('owner');
+    expect(text).toContain('Sales this month');
+    expect(text).not.toContain('Cash in bank');
+  });
+
+  it('speaks Spanish', async () => {
+    useLanguageStore.setState({ lang: 'es' });
+    const text = await home('owner');
+    expect(text).toContain('A este ritmo le faltarán unos');
+    expect(text).toContain('Qué hacer ahora');
+    expect(text).toContain('Lo que Lola encontró');
+    expect(text).not.toMatch(/Do next|Why this|Past due|Show more|What Lola/);
+  });
+});
+
+describe('figure rules', () => {
+  it('leaves the other roles on their current Home', () => {
+    for (const role of ['viewer', 'warehouse', 'accounting', 'compliance'] as const) expect(homeKind(role as never)).toBeNull();
+  });
+  it('rejects answers that are not amounts', () => {
+    expect(isValid('payables', { ...payables, late: 0 })).toBe(false);
+    expect(isValid('sales', { state: 'currency_needed' })).toBe(false);
+    expect(isValid('receivables', null)).toBe(false);
+  });
+  it('uses the date on the viewer’s own clock', () => {
+    expect(localToday(new Date(2026, 11, 5, 23, 30))).toBe('2026-12-05');
+  });
+});

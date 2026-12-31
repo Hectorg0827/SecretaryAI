@@ -31,6 +31,10 @@ FINANCE_ALLOWED_ENDPOINTS = frozenset({
     ("GET", "/api/finance/planning/brand-pnl"),
     ("GET", "/api/finance/planning/ar/collections"),
     ("POST", "/api/finance/planning/ar/reminder-drafts"),
+    # The same reports in short, for Home. Each re-checks the live role and scope.
+    ("GET", "/api/home/receivables"),
+    ("GET", "/api/home/payables"),
+    ("GET", "/api/home/cash"),
     ("GET", "/auth/me"),
     ("POST", "/auth/logout"),
     ("POST", "/auth/change-password"),

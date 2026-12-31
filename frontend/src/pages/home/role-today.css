@@ -1,0 +1,52 @@
+/* Owner, Sales rep and Finance Homes: one sentence, one strip of numbers, one list. */
+.today__headline { margin-top: 24px; }
+.today__headline h2 { margin: 0; max-width: 30ch; font-size: 30px; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; color: var(--color-ink); }
+.today__headline p { margin: 8px 0 0; max-width: 70ch; font-size: 15px; line-height: 1.5; text-wrap: pretty; color: var(--color-muted); }
+.today { display: flex; flex-direction: column; gap: 32px; margin-bottom: 32px; font-variant-numeric: tabular-nums; }
+.today__strip { display: grid; grid-template-columns: repeat(var(--tiles), minmax(0, 1fr)); border-block: 1px solid var(--color-line-strong); }
+.today__strip a { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 16px 12px 16px 0; color: var(--color-muted); font-size: 14px; }
+.today__strip a:hover { background: var(--color-hover); }
+.today__strip strong { font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; color: var(--color-ink); }
+.today__good { color: #067647; }
+.today__bad { color: #b42318; }
+.today__section h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; color: var(--color-ink); }
+.today__steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 0; border-top: 1px solid var(--color-line); }
+.today__step-text { flex: 1 1 320px; min-width: 0; font-size: 14px; color: var(--color-muted); }
+.today__step-title { font-size: 15px; font-weight: 500; color: var(--color-ink); }
+.today__why { margin-top: 6px; max-width: 70ch; }
+.today__quiet, .today__button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 6px; font-size: 14px; font-weight: 500; }
+.today__quiet { color: var(--color-accent-strong); }
+.today__quiet:hover, .today__button:hover { background: var(--color-hover); }
+.today__headline .today__quiet, .today__section > .today__quiet { margin-left: -16px; }
+.today__button { min-width: 150px; border: 1px solid var(--color-line-strong); background: #fff; color: var(--color-ink); }
+.today__headline .today__button--main { margin-top: 16px; }
+.today__button--main { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+.today__button--main:hover { background: var(--color-accent-strong); }
+.today__bars { display: flex; flex-direction: column; gap: 2px; }
+.today__bars li { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr) 104px; align-items: center; gap: 12px; min-height: 32px; font-size: 15px; color: var(--color-ink); }
+.today__bars li > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today__bars a { line-height: 28px; }
+.today__bars a:hover { text-decoration: underline; }
+.today__track i { display: block; height: 14px; border-radius: 0 3px 3px 0; background: var(--color-accent); }
+.today__track i.today__down { background: #c2410c; }
+.today__bars strong { text-align: right; font-weight: 500; white-space: nowrap; }
+.today__note { margin: 8px 0 0; font-size: 13px; color: var(--color-muted); }
+.today__more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: 14px; font-weight: 500; color: var(--color-accent-strong); }
+/* On these Homes the sentence is the title; the greeting is a line beside a small orb. */
+.lola-home--today .lola-home__hero { padding-bottom: 24px; }
+.lola-home--today .lola-home__greeting > .lola-orb { width: 44px; }
+.lola-home--today .lola-home__hero h1 { font-size: 15px; letter-spacing: 0; }
+@media (max-width: 900px) { .today__strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) {
+  .today { gap: 28px; }
+  .today__headline { margin-top: 20px; }
+  .today__headline h2 { font-size: 24px; }
+  .today__strip strong { font-size: 24px; }
+  .today__strip a { font-size: 13px; padding: 12px 8px 12px 0; }
+  .today__step-text { flex-basis: 100%; }
+  .today__steps .today__quiet { padding: 0 8px 0 0; }
+  .today__steps .today__button { flex: 1; }
+  .today__bars li { grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr) 100px; gap: 8px; font-size: 14px; }
+  /* The numbers matter more here than a wall of example questions. */
+  .lola-home--today .lola-home__suggestions button:nth-child(2), .lola-home--today .lola-home__suggestions button:nth-child(3) { display: none; }
+}

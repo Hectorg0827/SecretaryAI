@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Info, Loader2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { tl } from '../../lib/i18n';
+import { clearViewCache, readViewCache, writeViewCache } from '../../lib/viewCache';
 
 export type AdvisorySource = 'connected_data' | 'user_supplied';
 
@@ -67,26 +68,49 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
   );
 }
 
+function insightCacheKey(path: string): string {
+  const cleaned = path
+    .replace(/([?&])refresh=true(&|$)/, (_m, p1: string, p2: string) => (p2 === '&' ? p1 : ''))
+    .replace(/[?&]$/, '');
+  return `insight:${cleaned}`;
+}
+
 /** GET an insight endpoint; an unavailable source is an error, never empty data. */
 export function useInsight<T>(path: string | null) {
-  const [data, setData] = useState<T | null>(null);
+  const bypassCache = Boolean(path && /[?&]refresh=true(?:&|$)/.test(path));
+  const initialCached = path && !bypassCache ? readViewCache<T>(insightCacheKey(path)) : null;
+  const [data, setData] = useState<T | null>(() => initialCached);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(Boolean(path));
+  const [loading, setLoading] = useState(() => Boolean(path) && initialCached === null);
 
-  const load = useCallback(() => {
+  const load = useCallback((forceFresh = false) => {
     if (!path) return;
-    setLoading(true);
+    const key = insightCacheKey(path);
+    const shouldBypass = forceFresh || /[?&]refresh=true(?:&|$)/.test(path);
+    const warm = !shouldBypass ? readViewCache<T>(key) : null;
+    if (warm !== null) {
+      setData(warm);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     api.get<T>(path)
-      .then((result) => setData(result))
+      .then((result) => {
+        writeViewCache(key, result);
+        setData(result);
+      })
       .catch((err: unknown) => {
+        clearViewCache(key);
         setData(null);
         setError(err instanceof Error ? err.message : 'This analysis is unavailable right now.');
       })
       .finally(() => setLoading(false));
   }, [path]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(false); }, [load]);
 
-  return { data, error, loading, reload: load };
+  const reload = useCallback(() => { load(true); }, [load]);
+
+  return { data, error, loading, reload };
 }

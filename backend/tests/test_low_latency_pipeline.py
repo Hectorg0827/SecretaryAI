@@ -148,3 +148,119 @@ async def test_unified_adapter_caches_unread_count_and_evicts_on_mark_read():
         await adapter.mark_email_read("msg-1")
         assert await adapter.count_emails("is:unread", 50) == 6  # refreshed after eviction
         assert adapter._gmail.count_emails.await_count == 2
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("What products are low stock in inventory right now?", "inventory_check"),
+    ("¿Qué productos están agotados en el inventario?", "inventory_check"),
+    ("Show our aged AR and overdue invoices", "receivables_aging"),
+    ("Muéstrame las cuentas por cobrar y facturas vencidas", "receivables_aging"),
+    ("Check our TTB basic permit, COLAs, and state licenses", "compliance_check"),
+    ("Any ocean containers on customs hold or facing demurrage?", "customs_status"),
+    ("Show me our monthly sales report and MTD sales", "sales_report"),
+])
+def test_fast_classify_intent_routes_unambiguous_questions_in_zero_ms(message, expected):
+    assert chat.fast_classify_intent(message) == expected
+
+
+@pytest.mark.parametrize("ambiguous", [
+    "Check low stock inventory AND overdue accounts receivable AND expiring COLAs",
+    "Draft an email to the warehouse about low stock inventory",
+    "What are Sunrise Distributors net sales this month?",
+    "How should we prepare for next quarter?",
+])
+def test_fast_classify_intent_defers_ambiguous_or_action_prompts_to_haiku(ambiguous):
+    assert chat.fast_classify_intent(ambiguous) is None
+
+
+def test_fast_classify_intent_uses_account_context_and_respects_industry_slugs():
+    acct_ctx = chat.LolaPageContext(
+        workspace="accounts", entity_type="account", entity_label="Harbor Wine Co",
+    )
+    assert chat.fast_classify_intent("How are they trending lately?", ui_context=acct_ctx) == "account_status"
+    # Conflicting domain inside an account view defers to Haiku
+    assert chat.fast_classify_intent("Check TTB permits", ui_context=acct_ctx) is None
+    # food_import uses base intent categories without customs_status -> defers safely
+    assert chat.fast_classify_intent(
+        "Any containers on customs hold?", company_config={"industry_module": "food_import"}
+    ) is None
+
+
+@pytest.mark.asyncio
+async def test_send_message_skips_haiku_round_trip_on_fast_intent_while_checking_limit():
+    """Unpatched send_message must skip Haiku LLM call on clear inventory question but still check AI cap."""
+    from app.ai import secretary, usage
+    from test_lola_conversation_contract import ConversationDB
+
+    db = ConversationDB()
+    user = {"sub": "u-fast", "company_id": "co-fast", "role": "owner"}
+
+    async def fake_stream(*_args):
+        yield "Inventory looks solid."
+
+    with patch.object(secretary._client.messages, "create", new=AsyncMock()) as haiku_call, \
+         patch.object(usage, "check_limit", new=AsyncMock()) as limit_check, \
+         patch.object(chat, "_fetch_data_for_intent", new=AsyncMock(return_value={"inventory": []})) as fetch_fn, \
+         patch.object(chat, "load_recent_summaries", return_value=[]), \
+         patch.object(chat, "load_account_memory", return_value=[]), \
+         patch("app.ai.veteran_intelligence.enrich_cross_department_context", new=AsyncMock(return_value="")), \
+         patch.object(chat, "stream_chat", side_effect=fake_stream):
+        resp = await chat.send_message(
+            chat.ChatRequest(message="Check our inventory stock levels"),
+            user=user, adapter=None, db=db,
+        )
+        chunks = [c async for c in resp.body_iterator]
+
+    haiku_call.assert_not_awaited()
+    limit_check.assert_awaited_once_with("co-fast")
+    assert fetch_fn.await_args.args[0] == "inventory_check"
+    assert any("Inventory looks solid." in str(c) for c in chunks)
+    # _save_turn also populates title preview for lightweight sidebar queries
+    assert db.rows[0]["title"] == "Check our inventory stock levels"
+
+
+@pytest.mark.asyncio
+async def test_list_conversations_supports_lightweight_first_message_projection():
+    """PostgREST first_msg:messages->0 projection avoids transferring full message histories."""
+    class ProjectionQuery:
+        def __init__(self, rows):
+            self.rows = rows
+            self.select_cols = ""
+
+        def select(self, cols):
+            self.select_cols = cols
+            return self
+
+        def eq(self, *_):
+            return self
+
+        def order(self, *_a, **_kw):
+            return self
+
+        def range(self, *_):
+            return self
+
+        def execute(self):
+            assert "first_msg:messages->0" in self.select_cols
+            return SimpleNamespace(data=self.rows)
+
+    class ProjectionDB:
+        def __init__(self, rows):
+            self.q = ProjectionQuery(rows)
+
+        def table(self, name):
+            assert name == "conversations"
+            return self.q
+
+    proj_db = ProjectionDB([
+        {"id": "unfinished", "title": None, "first_msg": None, "created_at": "2026-12-31T01:00:00Z"},
+        {"id": "finished-untitled", "title": None, "first_msg": {"role": "user", "content": "Who owes us past-due AR?"}, "created_at": "2026-12-31T01:05:00Z"},
+        {"id": "finished-titled", "title": "Saved title", "first_msg": {"role": "user", "content": "Ignored"}, "created_at": "2026-12-31T01:10:00Z"},
+    ])
+    out = await chat.list_conversations(
+        limit=20, offset=0, user={"sub": "u1", "company_id": "co1"}, db=proj_db,
+    )
+    assert out["conversations"] == [
+        {"conversation_id": "finished-untitled", "preview": "Who owes us past-due AR?", "created_at": "2026-12-31T01:05:00Z"},
+        {"conversation_id": "finished-titled", "preview": "Saved title", "created_at": "2026-12-31T01:10:00Z"},
+    ]

@@ -462,6 +462,20 @@ def test_a_yes_with_a_photo_is_read_by_a_person_but_a_logo_is_not(desk, monkeypa
     assert order["check_back"] == "confirmed"
 
 
+def test_a_correction_holds_the_order_even_when_quickbooks_is_down(desk, monkeypatch, drafts):
+    client, _, adapter = desk
+    order = from_rep(desk, monkeypatch)
+    _, order = answer(desk, monkeypatch, order, "yes")
+    assert order["match_result"]["ready"] is True
+
+    async def down():
+        raise RuntimeError("down")
+    monkeypatch.setattr(adapter, "get_order_catalog", down)
+    _, order = answer(desk, monkeypatch, order, "wait, make it 3", mid="r2")
+    assert order["match_result"]["ready"] is False
+    assert client.post(f"{URL}/{order['id']}/by-hand", headers=auth("back_office")).status_code == 409
+
+
 def test_a_yes_to_an_edited_email_is_read_by_a_person(desk, monkeypatch, drafts):
     order = from_rep(desk, monkeypatch)
     drafts[0][1]["body"] = drafts[0][1]["body"].replace("2 x", "3 x", 1)          # changed while approving

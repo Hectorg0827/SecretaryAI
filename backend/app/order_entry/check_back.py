@@ -199,6 +199,11 @@ def take_answer(db, company_id: str, message: Any) -> bool:
     values = {"check_back": state, "check_back_note": words or "The reply has no text. Open it in your mailbox", "check_back_at": store.now_iso(),
               "match_choices": choices, "updated_at": store.now_iso()}
     if order.get("entry_state") in ("none", "failed"):
+        if state == "changed":
+            # On hold from this moment, even if QuickBooks cannot be read right now.
+            held = {**match, "problems": [p for p in match["problems"] if p not in (WAITING, ANSWERED, EDITED)]}
+            hold(held, state, choices)
+            values["match_result"] = held
         values["collected_at"] = None        # match it again in this same run
     saved = store.rows(db.table("order_queue").update(values).eq("company_id", company_id).eq("id", order["id"]).eq("updated_at", order["updated_at"])
                        .eq("entry_state", order["entry_state"]).execute())

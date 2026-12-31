@@ -48,6 +48,8 @@ _TEAM_PATTERNS: tuple[tuple[str, str], ...] = (
     ("GET", r"/api/billing/entitlements"),  # what the plan includes; no invoices
     ("GET|POST|PATCH", r"/api/workspace/[A-Za-z0-9_/\-]+"),
     ("GET|POST|PATCH", r"/api/team-link/[A-Za-z0-9_/\-]+"),
+    # Report Studio: the owner chooses person by person; each request re-checks that.
+    ("GET|POST|PUT|DELETE", r"/api/report-studio/(catalog|run|export|saved(/[A-Za-z0-9\-]+)?)"),
 )
 _PRICING_PATTERNS: tuple[tuple[str, str], ...] = (
     ("GET|POST|PUT", r"/api/insights/(price-book|price-waterfall|pricing-health|pricing-integrity"

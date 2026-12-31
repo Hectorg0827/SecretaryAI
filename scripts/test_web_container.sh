@@ -19,6 +19,14 @@ server {
   location /webhooks/ { default_type application/json; return 400 '{"detail":"Invalid signature"}'; }
 }
 NGINX
+# Only the image downloads are retried: Docker Hub sometimes answers 502.
+for image in nginx:1.27-alpine $(awk 'toupper($1) == "FROM" { print $2 }' frontend/Dockerfile); do
+  for attempt in 1 2 3; do
+    docker pull -q "$image" && break
+    if [ "$attempt" = 3 ]; then echo "Could not download $image"; exit 1; fi
+    sleep $((attempt * 5))
+  done
+done
 docker network create "$network" >/dev/null
 docker run -d --name "$upstream" --network "$network" --network-alias fixture-api \
   -v "$fixture/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine >/dev/null

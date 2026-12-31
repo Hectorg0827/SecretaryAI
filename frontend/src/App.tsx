@@ -41,6 +41,7 @@ const FinancePlanning = lazy(() => import('./pages/FinancePlanning').then((m) =>
 const BillBacks = lazy(() => import('./pages/BillBacks').then((m) => ({ default: m.BillBacks })));
 const CustomFeatures = lazy(() => import('./pages/CustomFeatures').then((m) => ({ default: m.CustomFeatures })));
 const TeamLink = lazy(() => import('./pages/TeamLink').then((m) => ({ default: m.TeamLink })));
+const ReportStudio = lazy(() => import('./pages/ReportStudio').then((m) => ({ default: m.ReportStudio })));
 const SalesDesk = lazy(() => import('./pages/SalesDesk').then((m) => ({ default: m.SalesDesk })));
 const PricingDesk = lazy(() => import('./pages/PricingDesk').then((m) => ({ default: m.PricingDesk })));
 const RateChanges = lazy(() => import('./pages/RateChanges').then((m) => ({ default: m.RateChanges })));
@@ -143,6 +144,7 @@ function AppShell() {
           {/* Lists only what the signed-in role may open. */}
           <Route path="/tools" element={<AllTools />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/report-studio" element={<ReportStudio />} />
           {/* Team workspace: every staff role; the API re-checks role and company. */}
           <Route path="/tasks" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}><Tasks /></RoleGuard>} />
           <Route path="/knowledge" element={<RoleGuard roles={['owner', 'manager', 'sales_rep', 'back_office', 'warehouse', 'compliance', 'accounting', 'finance_controller', 'ar_specialist', 'ap_specialist', 'pricing_billbacks']}><Knowledge /></RoleGuard>} />

@@ -550,6 +550,9 @@ class UnifiedDataAdapter:
     async def get_credit_memos_read_only(self, date_from: date, date_to: date) -> list[dict]:
         return await self._finance_read("get_credit_memos_read_only", date_from, date_to)
 
+    async def get_stock_items_read_only(self) -> list[dict]:
+        return await self._finance_read("get_stock_items_read_only")
+
     async def get_item_costs_read_only(self) -> dict[str, dict]:
         return await self._finance_read("get_item_costs_read_only")
 

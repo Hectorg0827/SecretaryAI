@@ -227,6 +227,10 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230230000_field_sale
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261230230000_field_sales.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_field_sales.sql
 echo '✓ Field sales is server-only; a saved visit cannot be changed or added twice.'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231210000_report_studio.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231210000_report_studio.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_report_studio.sql
+echo '✓ Report Studio access starts empty, keeps profit from sales reps, and is server-only.'
 
 echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql

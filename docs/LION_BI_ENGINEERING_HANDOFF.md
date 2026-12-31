@@ -7,6 +7,27 @@
 
 ---
 
+## Report Studio (2026-12-31)
+
+- `/report-studio`: seven fixed reports from QuickBooks (sales, money owed, bills,
+  profit estimate, stock, stock movement, stock value), saved per person, with
+  Excel, PDF and CSV files. Replaces the draft in #328.
+- The owner chooses, person by person, on "Who sees what" (`report_access`).
+  Owners need no row. Everyone else starts with nothing. A choice has no end
+  date, but stops when the person's role changes, for good: a trigger on `users`
+  marks the choices, so going back to the old role does not restore them. It is read from the database
+  before QuickBooks is read and again before anything is sent back.
+- Sales reps can be given sales, money owed and stock only. The first two are
+  cut to customers in `accounts.assigned_rep_id` before anything is added up.
+- Not brought over from #328: the 24-hour operator grants and the middleware
+  that would have closed the existing Sales report and receivables pages.
+  Those pages and their permissions are unchanged and are not covered by the
+  owner's choices here.
+- Sales use `net_sales.detailed_sales`, so totals match the Sales report.
+  Profit covers only lines whose product has a cost in QuickBooks today.
+- Database file: `20261231210000_report_studio.sql`, before merging.
+- NOT RUN: real QuickBooks data, real logins.
+
 ## Browser database roles are read-only (2026-12-31)
 
 - `20261231200000_browser_roles_read_only.sql` takes every write right on
@@ -36,8 +57,7 @@ first. After each one all four Railway services deployed and the site answered.
   repository for new databases. Do not run them on production: the first one
   would take back permissions granted since. It now stops if the login is on.
 - NOT RUN: real supplier emails, a real QuickBooks bill back, real rep logins.
-- Not released: #328 Report Studio (needs access grants and a real QuickBooks
-  test) and #256 Lola research (staging pilot with open review comments).
+- Not released: #256 Lola research (staging pilot with open review comments).
 
 ## Sales Desk: Field sales and quantity comparison (2026-12-30)
 

@@ -50,6 +50,8 @@ function Order({ order: o, sending, today, suppliers, reload, onDone }: {
   const [add, setAdd] = useState('');
   const [note, setNote] = useState(x?.note ?? '');
   const [shipTo, setShipTo] = useState(x?.ship_to ?? '');
+  const savedShipTo = x?.ship_to ?? '';
+  useEffect(() => { setShipTo(savedShipTo); }, [savedShipTo]);
   const known = x?.supplier.email ?? '';
   useEffect(() => { if (o.status === 'review') setTo(known); }, [known, o.status]);
   const run = (p: Promise<unknown>, message?: string) => {

@@ -376,11 +376,12 @@ def test_the_backup_ai_may_read_an_order_picture_but_not_a_screenshot(monkeypatc
 # ── asking the rep by email ──────────────────────────────────────────────────
 
 @pytest.fixture
-def drafts(monkeypatch):
+def drafts(monkeypatch, desk):
     written = []
 
     async def process(self, action, payload, company_id, user_id):
         written.append((action, payload))
+        desk[1].tables.setdefault("drafts", []).append({"company_id": company_id, "id": f"d{len(written)}", "content": payload})
         return {"draft_id": f"d{len(written)}"}
     monkeypatch.setattr("app.actions.engine.ActionEngine.process", process)
     return written
@@ -457,6 +458,13 @@ def test_a_yes_with_a_photo_is_read_by_a_person_but_a_logo_is_not(desk, monkeypa
     assert order["check_back"] == "changed" and "open it in your mailbox" in order["check_back_note"]
     _, order = answer(desk, monkeypatch, order, "yes", mid="r2", files=[("logo.png", b"x" * 900)])
     assert order["check_back"] == "confirmed"
+
+
+def test_a_yes_to_an_edited_email_is_read_by_a_person(desk, monkeypatch, drafts):
+    order = from_rep(desk, monkeypatch)
+    drafts[0][1]["body"] = drafts[0][1]["body"].replace("2 x", "3 x", 1)          # changed while approving
+    _, order = answer(desk, monkeypatch, order, "yes")
+    assert order["check_back"] == "changed" and "edited before it was sent" in order["check_back_note"]
 
 
 def test_a_question_that_could_not_be_written_is_tried_again(desk, monkeypatch, drafts):

@@ -154,10 +154,13 @@ class TypedIn(BaseModel):
 @router.post("")
 async def write_order(body: TypedIn, user: dict = Depends(leader), adapter=Depends(get_adapter), db=Depends(get_db)):
     asked = build.read(body.text)
-    result = _check(db, user, asked, {}, await _books(db, user, adapter))
+    books = await _books(db, user, adapter)
+    # Kept on this order, so a later order to another address does not change it.
+    choices = {"ship_to": books.ship_to} if books.ship_to else {}
+    result = _check(db, user, asked, choices, books)
     created = _read(lambda: rows(db.table("supplier_orders").upsert({
         "company_id": user["company_id"], "source_ref": body.source_ref, "typed_text": body.text.replace("\x00", ""), "asked": asked, "result": result,
-        "choices": {}, "status": "review", "created_by": user["sub"], "updated_at": now_iso()}, on_conflict="company_id,source_ref", ignore_duplicates=True).execute()),
+        "choices": choices, "status": "review", "created_by": user["sub"], "updated_at": now_iso()}, on_conflict="company_id,source_ref", ignore_duplicates=True).execute()),
         "The order could not be saved")
     if not created:
         raise HTTPException(409, "This order was already added")

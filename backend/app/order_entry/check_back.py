@@ -108,7 +108,8 @@ async def ask(db, company_id: str, order: Mapping[str, Any], actor: str) -> dict
     shown = {**match, "customer": customer}
     message = check_back_message(shown, rep_name=clean(rep.get("full_name"), 60).split(" ")[0])
     choices = {**(order.get("match_choices") or {}), "asked_about": fingerprint(match)}
-    choices.pop("rep_ok", None)
+    for old in ("rep_ok", "asked_draft", "asked_body"):
+        choices.pop(old, None)
     waiting = {**match, "problems": [p for p in match["problems"] if p not in (WAITING, ANSWERED)]}
     hold(waiting, "asked", choices)
     before = {k: order.get(k) for k in ("check_back", "check_back_note", "check_back_at", "match_choices", "match_result")}
@@ -129,7 +130,21 @@ async def ask(db, company_id: str, order: Mapping[str, Any], actor: str) -> dict
         log.warning("Rep check-back not written (%s)", type(exc).__name__)
         save(before, saved[0]["updated_at"])
         raise AskError("The email could not be written. If automation is paused, turn it on first", again=True) from exc
-    return saved[0]
+    # Remember which email it was: a person may still edit it while approving.
+    linked = save({"match_choices": {**choices, "asked_draft": done["draft_id"], "asked_body": _digest(message["body"])}}, saved[0]["updated_at"])
+    return linked[0] if linked else saved[0]
+
+
+def _digest(body: Any) -> str:
+    return hashlib.sha256(" ".join(str(body or "").split()).encode()).hexdigest()
+
+
+def _sent_as_written(db, company_id: str, choices: Mapping[str, Any]) -> bool:
+    """Did the rep get exactly what we wrote? An edited email may have asked about something else."""
+    if not choices.get("asked_draft"):
+        return False
+    found = store.rows(db.table("drafts").select("id,content").eq("company_id", company_id).eq("id", choices["asked_draft"]).execute())
+    return len(found) == 1 and _digest((found[0].get("content") or {}).get("body")) == choices.get("asked_body")
 
 
 def is_answer(subject: str) -> bool:
@@ -158,7 +173,8 @@ def take_answer(db, company_id: str, message: Any) -> bool:
     match, words = order["match_result"], clean(read.newest_text(message.body), 900)
     documents = [f for f in message.files if read.suffix(f.name) not in read.PICTURES or f.size >= read.MIN_PICTURE]     # a small picture is a signature
     yes, same = said_yes(message.body, rep.get("full_name") or "") and not documents, code_of(order).endswith(code.group(2).upper())
-    if yes and same:
+    as_written = yes and same and _sent_as_written(db, company_id, choices)
+    if as_written:
         state = "confirmed"
         choices["asked_about"] = fingerprint(match)
         # The rep saw these exact names, so what we had worked out is settled.
@@ -172,7 +188,9 @@ def take_answer(db, company_id: str, message: Any) -> bool:
     else:
         state = "changed"
         choices.pop("rep_ok", None)
-        if yes:
+        if yes and same:
+            words = f"{words} (The email was edited before it was sent, so compare it with this order)"
+        elif yes:
             words = f"{words} (The order was changed after we asked, so ask again)"
         elif documents:
             words = f"{words} (There is a file on the reply; open it in your mailbox)"

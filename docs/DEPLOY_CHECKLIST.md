@@ -189,6 +189,8 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261231100000_bill_back_requests.sql` (after supplier bill backs). Reading and sending start off.
    - `backend/supabase/migrations/20261231210000_report_studio.sql` (before the server update). Only owners can open a report until they choose who else may.
    - `backend/supabase/migrations/20261231220000_supplier_orders.sql` (before the server update). Sending starts off, and also needs `QUICKBOOKS_SUPPLIER_ORDERS_ENABLED` on the server.
+   - `backend/supabase/migrations/20270101010000_field_order_routing.sql` (after order entry, before updating API and web; existing companies default to queue; validate no email or QuickBooks writes without approval).
+   - `backend/supabase/migrations/20270101020000_field_prospecting.sql` (after field order routing; service-role-only license catalog. No NJ records are seeded; confirm browser roles denied and empty/stale sources do not produce prospects).
    - `backend/supabase/migrations/20261231200000_browser_roles_read_only.sql` (always last: it covers every table above it). Safe to run twice.
 4. **Private Registration Procedure** (the versioned migration from Step A3 prerequisite 2, kept identical to `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`):
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.

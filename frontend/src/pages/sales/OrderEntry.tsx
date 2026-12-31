@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { api } from '../../lib/api';
 import { ConnectQuickBooks } from '../../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../../lib/quickbooks';
 import {
@@ -191,11 +192,14 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
   const [times, setTimes] = useState(data.settings!.collect_times);
   const [desk, setDesk] = useState(data.settings!.send_desk_orders);
   const [reps, setReps] = useState(data.settings!.send_rep_orders);
+  const [route, setRoute] = useState(data.settings!.field_order_route ?? 'queue');
+  const [email, setEmail] = useState(data.settings!.field_order_email ?? '');
+  const validEmail = /^[^@,;<>\s]+@[^@,;<>\s]+\.[^@,;<>\s]+$/.test(email.trim());
   const [note, setNote] = useState<string | null>(null);
   const edit = data.can_edit_settings;
   const save = () => {
     setNote(null);
-    salesOps.saveEntrySettings({ collect_on: on, collect_times: times.filter(Boolean), send_desk_orders: desk, send_rep_orders: reps }).then(() => { setNote('Saved.'); onSaved(); }).catch((e) => onError(errText(e)));
+    salesOps.saveEntrySettings({ collect_on: on, collect_times: times.filter(Boolean), send_desk_orders: desk, send_rep_orders: reps, field_order_route: route, field_order_email: email.trim() }).then(() => { setNote('Saved.'); onSaved(); }).catch((e) => onError(errText(e)));
   };
   return (
     <Panel title="Settings">
@@ -215,6 +219,22 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
           ))}
           {edit && times.length < 6 && <button type="button" className={btnLight} onClick={() => setTimes([...times, '09:00'])}>Add a time</button>}
         </div>
+        <fieldset className="space-y-2 border-t border-line pt-3">
+          <legend className="font-medium">Field sales order destination</legend>
+          <label className="block">Route
+            <select aria-label="Field sales order destination" className={input+' ml-2'} value={route} disabled={!edit} onChange={e=>setRoute(e.target.value as typeof route)}>
+              <option value="queue">Sales Desk review only</option>
+              <option value="email">Email</option>
+              <option value="quickbooks">QuickBooks estimate</option>
+            </select>
+          </label>
+          {route==='email' && <label className="block">Send order requests to
+            <input aria-label="Order recipient email" type="email" className={input+' ml-2 w-full max-w-md'} placeholder="orders@yourcompany.com" value={email} disabled={!edit} onChange={e=>setEmail(e.target.value)}/>
+            <span className="block text-xs text-muted">New field requests create an email for authorized review and approval. The existing delivery safeguards remain active.</span>
+          </label>}
+          {route==='quickbooks' && <p className="text-xs text-muted">Requests go to Sales Desk for authorized QuickBooks estimate creation. Enable the rep-order switch below and connect a supported QuickBooks company.</p>}
+          <p className="text-xs text-muted">The destination is captured on each new request; reps cannot change it.</p>
+        </fieldset>
         <fieldset className="space-y-2">
           <legend className="font-medium">One-click entry into QuickBooks</legend>
           <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" disabled={!edit} checked={desk} onChange={(e) => setDesk(e.target.checked)} />
@@ -225,7 +245,7 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
           {(['desk', 'rep'] as const).some((k) => data.quickbooks && !data.quickbooks[k].on && data.settings![k === 'desk' ? 'send_desk_orders' : 'send_rep_orders']) && (
             <p className="text-xs text-amber-800">{data.quickbooks!.desk.why || data.quickbooks!.rep.why}. Orders wait on the sheet until then.</p>)}
         </fieldset>
-        {edit ? <button type="button" className={btn} onClick={save}>Save settings</button>
+        {edit ? <button type="button" className={btn} disabled={route==='email'&&!validEmail} onClick={save}>Save settings</button>
           : <p className="text-xs text-slate-600">A manager or the owner can change these.</p>}
         {note && <span role="status" className="ml-2 text-emerald-700">{note}</span>}
       </div>
@@ -236,6 +256,8 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
 function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; canSend: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
   const [busy, setBusy] = useState(false);
   const [add, setAdd] = useState('');
+  const [emailNote, setEmailNote] = useState('');
+  const emailRouted = order.asked?.field_dispatch?.mode === 'email';
   const m = order.match_result;
   const run = (p: Promise<unknown>) => { setBusy(true); onError(null); p.then(onSaved).catch((e) => onError(errText(e))).finally(() => setBusy(false)); };
   const review = (choices: OrderChoices) => run(salesOps.reviewOrder(order.id, choices));
@@ -245,6 +267,7 @@ function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; ca
       <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
         <span className="font-semibold text-slate-900">{name}</span>
         <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{order.assigned_rep_id ? 'Sales rep' : FROM[order.source] ?? order.source}</span>
+        {emailRouted && <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800">Email route</span>}
         {order.po_number && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">PO {order.po_number}</span>}
         {order.requested_date && <span className="text-xs text-slate-600">Wanted by {order.requested_date}</span>}
         <span className="text-xs text-slate-600">{when(order.created_at)}</span>
@@ -270,7 +293,12 @@ function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; ca
           <button type="button" className={btnLight} disabled={busy || !add.trim()} onClick={() => { review({ add: add.trim() }); setAdd(''); }}>Add</button>
           <span className="ml-auto flex flex-wrap gap-2">
             <button type="button" className={btnLight} disabled={busy} onClick={() => run(salesOps.setStatus(order.id, { status: 'cancelled' }))}>Cancel order</button>
-            <button type="button" className={canSend ? btnLight : btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enteredByHand(order.id))}>I typed it into QuickBooks</button>
+            {emailRouted ? <button type="button" className={btn} disabled={busy} onClick={() => {
+              setBusy(true); setEmailNote(''); onError(null);
+              api.post(`/api/sales-ops/order-entry/${order.id}/prepare-email`, {}).then(()=>setEmailNote('Email draft exists in Pending Approvals. No email sent yet.')).catch(e=>onError(errText(e))).finally(()=>setBusy(false));
+            }}>Prepare / retry email draft</button> :
+            <button type="button" className={canSend ? btnLight : btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enteredByHand(order.id))}>I typed it into QuickBooks</button>}
+            {emailNote && <span role="status" className="text-xs text-muted">{emailNote}</span>}
             {canSend && <button type="button" className={btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enterOrder(order.id, m.total).finally(onSaved))}>
               {busy ? 'Working…' : 'Enter in QuickBooks'}</button>}
           </span>
@@ -294,6 +322,8 @@ function MyRequests({ orders }: { orders: EntryOrder[] }) {
           <li key={o.id} className="py-2">
             <b>{o.match_result?.customer.name || 'Customer being checked'}</b> <span className="text-xs text-slate-600">{when(o.created_at)}</span>
             <div>{(o.match_result?.lines ?? []).filter((l) => !l.removed).map((l) => `${l.qty ?? '?'} × ${l.item_name || l.asked}`).join(', ')}</div>
+            {o.asked?.field_dispatch?.mode === 'email' && <p className="text-xs text-muted">Email route · Sales Desk confirms delivery</p>}
+            {o.intake_warnings?.map((w,i)=><p key={i} className="text-xs text-amber-800">{w}</p>)}
           </li>
         ))}
       </ul>
@@ -343,7 +373,7 @@ export function OrderEntry() {
     return <div className="space-y-4">{alert}<RequestOrder rep onSent={() => void load()} /><MyRequests orders={data.orders} /></div>;
   }
   const ready = data.orders.filter((o) => o.match_result?.ready).length;
-  const canSend = (o: EntryOrder) => Boolean(data.quickbooks?.[o.assigned_rep_id || o.source === 'rep' ? 'rep' : 'desk'].on);
+  const canSend = (o: EntryOrder) => (!o.asked?.field_dispatch || o.asked.field_dispatch.mode === 'quickbooks') && Boolean(data.quickbooks?.[o.assigned_rep_id || o.source === 'rep' ? 'rep' : 'desk'].on);
   const sendable = data.orders.filter((o) => o.match_result?.ready && canSend(o));
   const enterAll = async () => {
     setError(null);

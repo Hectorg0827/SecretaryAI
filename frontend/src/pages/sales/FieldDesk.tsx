@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronRight, Mail, MapPin, Minus, Phone, Plus, Search } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Mail, MapPin, Phone, Search } from 'lucide-react';
 import { api } from '../../lib/api';
 import { ConnectQuickBooks } from '../../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../../lib/quickbooks';
-import { RequestOrder } from './OrderEntry';
+import { VisitWorkspace } from './VisitWorkspace';
+import { Prospecting, PlacementOpportunities } from './Prospecting';
 import { Bars, byMonth, MonthChart } from './fieldCharts';
 import { Button, buttonClass, card, field, Pill, Section, Tile, type Tone } from './fieldUi';
 
@@ -27,6 +28,7 @@ type Line = {
   product: string | null;
   package: string | null;
   image: string | null;
+  units_per_case?: number | null;
 };
 type Invoice = {
   id: string;
@@ -51,6 +53,7 @@ type Account = {
   expiry: string;
   days: number | null;
   license_type: string;
+  license_state?: "NY" | "NJ";
   products: Product[];
   partial: boolean;
 };
@@ -77,7 +80,7 @@ type Stop = {
 type Area = { stops: Stop[]; route: Stop[]; truncated: boolean };
 type Visit = {
   created_at: string;
-  data: { notes: string; counts: { sku: string; stock: number | null; order: number | null }[] };
+  data: { notes: string; counts: { sku: string; stock?: number | null; order?: number | null; shelf_units?: number | null; backroom_units?: number | null; display_units?: number | null }[] };
 };
 const cash = (v: number | null) =>
   v == null ? 'Unknown' : v.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
@@ -100,7 +103,7 @@ const BUCKETS: { id: string; color: string; has: (late: number | null) => boolea
   { id: 'Over 60 days late', color: RED, has: (n) => n !== null && n > 60 },
   { id: 'No due date', color: GRAY, has: (n) => n === null },
 ];
-const TABS = ['Overview', 'Customers', 'Money owed', 'Licenses', 'Products', 'Nearby'] as const;
+const TABS = ['Overview', 'Customers', 'Money owed', 'Licenses', 'Products', 'Nearby', 'Prospecting'] as const;
 type Mode = (typeof TABS)[number] | 'Team';
 
 function licenseState(a: Account): { tone: Tone; text: string } {
@@ -257,7 +260,7 @@ export function FieldDesk() {
         ))}
       </div>
 
-      {mode !== 'Team' && mode !== 'Nearby' && (
+      {mode !== 'Team' && mode !== 'Nearby' && mode !== 'Prospecting' && (
         <div className="flex flex-wrap gap-2">
           <label className="relative min-w-0 flex-1 sm:max-w-xs">
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-3 text-slate-500" />
@@ -335,6 +338,8 @@ export function FieldDesk() {
         </Section>
       )}
 
+      {mode === 'Prospecting' && <Prospecting />}
+
       {mode === 'Nearby' && (
         <>
           <Section title="Licensed businesses near you" note="Within one mile. Your approximate location is shared with NY Open Data for this search.">
@@ -409,72 +414,17 @@ function Team({ d, save }: { d: Desk; save: Save }) {
   );
 }
 
-function Amount({ label, name, value, onChange }: { label: string; name: string; value: string; onChange: (v: string) => void }) {
-  const n = Number(value) || 0;
-  const step = 'flex h-10 w-10 items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-blue-600';
-  return (
-    <div>
-      <span className="mb-1 block text-xs font-medium text-slate-600">{label}</span>
-      <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 bg-white">
-        <button type="button" className={step} aria-label={`Less: ${label}, ${name}`} disabled={n <= 0} onClick={() => onChange(String(Math.max(0, n - 1)))}><Minus size={16} aria-hidden="true" /></button>
-        <input type="number" inputMode="numeric" min="0" aria-label={`${label}, ${name}`} value={value} onChange={(e) => onChange(e.target.value)}
-          className="w-14 border-x border-slate-300 text-center text-sm [appearance:textfield] focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-inner-spin-button]:appearance-none" />
-        <button type="button" className={step} aria-label={`More: ${label}, ${name}`} onClick={() => onChange(String(n + 1))}><Plus size={16} aria-hidden="true" /></button>
-      </div>
-    </div>
-  );
-}
-
 function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; save: Save }) {
   const mine = d.invoices.filter((i) => i.customer === a.id);
   const all = [...mine, ...d.older.filter((i) => i.customer === a.id)];
-  const [notes, note] = useState('');
-  const [values, edit] = useState<Record<string, string>>({});
-  const [draft, review] = useState('');
   const [message, notify] = useState('');
-  const [busy, working] = useState(false);
   const [every, showEvery] = useState(false);
-  // Kept until the visit is saved, so trying again cannot record it twice.
-  const [visitId, nextVisit] = useState(() => crypto.randomUUID());
   const [visits, show] = useState<Visit[]>([]);
   const [permit, link] = useState(a.permit || '');
+  const [licenseMarket, setLicenseMarket] = useState<'NY' | 'NJ'>(a.license_state || 'NY');
   const url = `/api/field/visit/${encodeURIComponent(a.id)}`;
-  const refresh = () =>
-    api
-      .get<Visit[]>(url)
-      .then(show)
-      .catch(() => notify('Visit history unavailable.'));
-  useEffect(() => {
-    void refresh();
-  }, [url]);
-  const counts = a.products.map((p) => ({
-    sku: p.sku,
-    stock: values['stock' + p.sku] ? Number(values['stock' + p.sku]) : null,
-    order: values['order' + p.sku] ? Number(values['order' + p.sku]) : null,
-  }));
-  const valid = counts.every((c) =>
-    [c.stock, c.order].every((v) => v === null || (Number.isInteger(v) && v >= 0 && v <= 1000000)),
-  );
-  async function record() {
-    working(true);
-    try {
-      await api.post(url, {
-        id: visitId,
-        counts: counts.filter((c) => c.stock !== null || c.order !== null),
-        notes,
-      });
-      nextVisit(crypto.randomUUID());
-      note('');
-      // Order quantities stay: the rep may still want to send the order.
-      edit((v) => Object.fromEntries(Object.entries(v).filter(([k]) => k.startsWith('order'))));
-      notify('Visit saved. No order was sent.');
-      await refresh();
-    } catch (e) {
-      notify(`${errText(e)} Your notes are still here. You can press Save visit again.`);
-    } finally {
-      working(false);
-    }
-  }
+  const refresh = () => api.get<Visit[]>(url).then(show).catch(() => notify('Visit history unavailable.'));
+  useEffect(() => { void refresh(); }, [url]);
   const license = licenseState(a);
   const owed = all.filter((i) => isLate(i, d.today));
   const listed = every ? all : all.slice(0, 8);
@@ -497,8 +447,9 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
         </div>
         {d.owner && (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-            <input className={field} aria-label="NY license ID" placeholder="NY license ID" value={permit} onChange={(e) => link(e.target.value)} />
-            <Button onClick={() => save({ kind: 'license', ref: a.id, permit })}>Link license</Button>
+            <select className={field} aria-label="License state" value={licenseMarket} onChange={e => setLicenseMarket(e.target.value === 'NJ' ? 'NJ' : 'NY')}><option value="NY">New York</option><option value="NJ">New Jersey</option></select>
+            <input className={field} aria-label="State license ID" placeholder="License ID" value={permit} onChange={(e) => link(e.target.value)} />
+            <Button onClick={() => save({ kind: 'license', ref: a.id, permit, license_state: licenseMarket })}>Link license</Button>
           </div>
         )}
       </section>
@@ -513,12 +464,9 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">Some balances or due dates are missing, so past due may be higher.</p>
       )}
 
-      <Section title="Billed by month" note="Invoices only. Credits and refunds are not taken off.">
-        <MonthChart months={byMonth(mine, d.today)} today={d.today} />
-      </Section>
-
-      <Section title={a.mine ? 'Today’s visit' : 'Usual products'}
-        note={a.mine ? 'Count what is on the shelf and what they want. Saving a visit does not send an order.' : 'What this customer buys'}>
+      {a.mine && <PlacementOpportunities accountId={a.id} accountName={a.name} />}
+      {a.mine ? <VisitWorkspace accountId={a.id} accountName={a.name} history={a.products} onSaved={refresh}/> : <>
+      <Section title="Usual products" note="What this customer buys">
         {a.partial && <p className="mb-3 text-amber-900">Some invoices came without product lines, so quantities may be low.</p>}
         {a.products.length === 0 && <p className="text-slate-600">No products bought in the last year.</p>}
         <ul className="divide-y divide-slate-100">
@@ -534,14 +482,7 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
                       <span className="block text-xs text-slate-600">Last bought {p.previous ?? 'an unknown amount'} on {day(p.last)} · {p.ytd ?? 'Unknown'} this year</span>
                     </div>
                   </div>
-                  {a.mine && (
-                    <div className="flex gap-3">
-                      {(['stock', 'order'] as const).map((k) => (
-                        <Amount key={k} label={k === 'stock' ? 'On hand' : 'Order'} name={p.name} value={values[k + p.sku] || ''}
-                          onChange={(v) => { review(''); edit({ ...values, [k + p.sku]: v }); }} />
-                      ))}
-                    </div>
-                  )}
+
                 </div>
                 {d.owner && (
                   <details className="mt-2">
@@ -557,13 +498,16 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
                           supplier: f.get('supplier'),
                           product: f.get('product'),
                           package: f.get('package'),
-                          image: l?.image || '',
+                          image: String(f.get('image') || ''),
+                          units_per_case: f.get('units_per_case') ? Number(f.get('units_per_case')) : null,
                         });
                       }}
                     >
                       {([['supplier', 'Supplier'], ['product', 'Product'], ['package', 'Size']] as const).map(([k, label]) => (
                         <input key={k} className={field} name={k} aria-label={label} placeholder={label} defaultValue={l?.[k] || ''} />
                       ))}
+                      <label className="text-xs">Units per case<input className={field+' block'} type="number" min={1} max={1000} name="units_per_case" defaultValue={l?.units_per_case??''}/></label>
+                      <label className="text-xs">Product image path<input className={field+' block'} name="image" placeholder="/products/product.png" defaultValue={l?.image??''}/></label>
                       <button type="submit" className={buttonClass()}>Save product</button>
                     </form>
                   </details>
@@ -572,48 +516,11 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
             );
           })}
         </ul>
-        {a.mine && (
-          <div className="mt-3 space-y-3 border-t border-slate-100 pt-4">
-            <textarea className={`${field} w-full`} rows={3} maxLength={4000} aria-label="Visit notes" placeholder="Visit notes and next steps" value={notes} onChange={(e) => note(e.target.value)} />
-            <div className="flex flex-wrap gap-2">
-              <Button kind="primary" disabled={busy || !valid || (!notes.trim() && !Object.values(values).some(Boolean))} onClick={record}>
-                {busy ? 'Saving…' : 'Save visit'}
-              </Button>
-              <Button
-                disabled={!valid || !counts.some((c) => c.order)}
-                onClick={() =>
-                  review(
-                    [
-                      a.name,
-                      ...counts
-                        .map((c, i) => (c.order ? c.order + ' ' + a.products[i].name : ''))
-                        .filter(Boolean),
-                    ].join('\n'),
-                  )
-                }
-              >
-                Review order
-              </Button>
-            </div>
-            {!valid && <p className="text-red-800">Use whole quantities from 0 to 1,000,000.</p>}
-            {draft && (
-              <>
-                <p>Check the customer, products and quantities before sending. You can add other products here.</p>
-                <RequestOrder
-                  key={draft}
-                  rep
-                  initialText={draft}
-                  onSent={() => {
-                    review('');
-                    edit(Object.fromEntries(Object.entries(values).filter(([k]) => k.startsWith('stock'))));
-                    notify('Sent to order entry.');
-                  }}
-                />
-              </>
-            )}
-          </div>
-        )}
-        <p role="status" className={message ? 'mt-3 rounded-lg bg-slate-100 p-3 text-slate-900' : ''}>{message}</p>
+      </Section>
+      </>}
+      {message && <p role="status" className="text-sm text-muted">{message}</p>}
+      <Section title="Billed by month" note="Invoices only. Credits and refunds are not taken off.">
+        <MonthChart months={byMonth(mine, d.today)} today={d.today} />
       </Section>
 
       <Section title="Invoices" note="Last 365 days, and any older ones still unpaid">
@@ -656,7 +563,7 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
               <span className="block text-xs text-slate-600">{new Date(v.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
               {v.data.notes && <p className="whitespace-pre-line text-slate-900">{v.data.notes}</p>}
               {v.data.counts.map((c) => (
-                <p key={c.sku} className="text-slate-700">{productName(c.sku)}: {c.stock ?? '—'} on hand, {c.order ?? '—'} wanted</p>
+                <p key={c.sku} className="text-slate-700">{productName(c.sku)}: {c.shelf_units != null || c.backroom_units != null || c.display_units != null ? `shelf ${c.shelf_units ?? 'not counted'}, backroom ${c.backroom_units ?? 'not counted'}, display ${c.display_units ?? 'not counted'} units` : `${c.stock ?? '—'} on hand, ${c.order ?? '—'} wanted (legacy)`}</p>
               ))}
             </li>
           ))}

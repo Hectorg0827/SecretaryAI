@@ -20,7 +20,7 @@ from app.api.deps import get_adapter, get_current_user, get_db
 from app.connectors.errors import QuickBooksNotConnected
 from app.intelligence.sales_ops.common import clean, dec
 from app.intelligence.sales_ops.order_match import check_back_message, parse_short_order
-from app.order_entry import collect as collecting, enter as entering, store
+from app.order_entry import collect as collecting, enter as entering, store, field_dispatch
 from app.order_entry.sheet import order_sheet
 from app.utils.audit import write_audit_event
 from app.utils.company_date import company_today
@@ -99,7 +99,7 @@ async def order_entry(user: dict = Depends(_require_enter_or_rep), db=Depends(ge
         except Exception as exc:
             raise HTTPException(503, "Order entry could not be read") from exc
         out.update(quickbooks=switches, entered=entered,
-                   settings={k: settings[k] for k in ("collect_on", "collect_times", "send_desk_orders", "send_rep_orders")}, last_result=settings["last_result"],
+                   settings={k: settings[k] for k in ("collect_on", "collect_times", "send_desk_orders", "send_rep_orders", "field_order_route", "field_order_email")}, last_result=settings["last_result"],
                    last_error=settings["last_error"])
     return out
 
@@ -110,6 +110,8 @@ class SettingsIn(BaseModel):
     collect_times: list[str] = Field(min_length=1, max_length=6)
     send_desk_orders: bool = False
     send_rep_orders: bool = False
+    field_order_route: Optional[Literal["queue", "email", "quickbooks"]] = None
+    field_order_email: Optional[str] = Field(default=None, max_length=320)
 
 
 @router.put("/settings")
@@ -120,7 +122,14 @@ async def save_settings(body: SettingsIn, user: dict = Depends(_require_enter), 
         times = store.clean_times(body.collect_times)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    shown = {**body.model_dump(), "collect_times": times}
+    shown = {**body.model_dump(exclude_none=True), "collect_times": times}
+    if body.field_order_route is not None or body.field_order_email is not None:
+        try:
+            selected = field_dispatch.route({**store.read_settings(db, user["company_id"]), **shown})
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        shown["field_order_route"] = selected["mode"]
+        shown["field_order_email"] = selected["recipient"]
     values = {**shown, "updated_by": user.get("sub")}
     try:
         store.save_settings(db, user["company_id"], values)
@@ -218,6 +227,9 @@ async def enter_in_quickbooks(order_id: str, body: EnterIn, user: dict = Depends
     """One press: make the QuickBooks estimate for an order with nothing left open."""
     company_id = user["company_id"]
     order = _order(db, user, order_id)
+    dispatch = (order.get("asked") or {}).get("field_dispatch")
+    if dispatch and dispatch.get("mode") != "quickbooks":
+        raise HTTPException(409, "This field order was not routed to QuickBooks")
     if order.get("entry_state") == "entered":
         return {**order, "already": True}
     if order.get("entry_state") == "by_hand" or order.get("status") not in ("needs_review", "new", "checked", "on_hold"):
@@ -258,6 +270,8 @@ async def enter_in_quickbooks(order_id: str, body: EnterIn, user: dict = Depends
 async def entered_by_hand(order_id: str, user: dict = Depends(_require_enter), db=Depends(get_db)):
     """A person typed this order into QuickBooks from the sheet; take it off the list."""
     order = _order(db, user, order_id)
+    if field_dispatch.order_route(order)["mode"] == "email":
+        raise HTTPException(409, "This order is routed by email, not manual QuickBooks entry")
     if not (order.get("match_result") or {}).get("ready"):
         raise HTTPException(409, "Finish the open questions on this order first")
     changes = {"entry_state": "by_hand", "entered_by": user.get("sub"), "entered_at": store.now_iso(), "updated_at": store.now_iso()}
@@ -337,3 +351,18 @@ async def request_order(body: RequestIn, user: dict = Depends(_require_enter_or_
         raise HTTPException(503, "The order could not be sent; try again") from exc
     _audit(db, user, "order_request_sent", source=record["source"], customer=record["account_name"], lines=len(asked["lines"]))
     return {"sent": True, "duplicate": not written, "match": match}
+
+
+@router.post("/{order_id}/prepare-email")
+async def prepare_field_email(order_id: str, user: dict = Depends(_require_enter), db=Depends(get_db)):
+    """Recover a pending email draft after an interrupted field request. Never sends inline."""
+    order = _order(db, user, order_id)
+    if order.get("status") == "cancelled" or order.get("entry_state") in ("entered", "by_hand", "sending"):
+        raise HTTPException(409, "This order cannot be routed by email")
+    try:
+        ref = field_dispatch.prepare_email(db, user["company_id"], user["sub"], order)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except Exception as exc:
+        raise HTTPException(503, "Email draft could not be prepared; nothing was sent") from exc
+    return {"draft_id": ref, "queued_for_review": True}

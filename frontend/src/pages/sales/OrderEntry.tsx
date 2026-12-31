@@ -295,7 +295,7 @@ function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; ca
             <button type="button" className={btnLight} disabled={busy} onClick={() => run(salesOps.setStatus(order.id, { status: 'cancelled' }))}>Cancel order</button>
             {emailRouted ? <button type="button" className={btn} disabled={busy} onClick={() => {
               setBusy(true); setEmailNote(''); onError(null);
-              api.post('/api/sales-ops/order-entry/'+order.id+'/prepare-email',{}).then(()=>setEmailNote('Email draft exists in Pending Approvals. No email sent yet.')).catch(e=>onError(errText(e))).finally(()=>setBusy(false));
+              api.post(`/api/sales-ops/order-entry/${order.id}/prepare-email`, {}).then(()=>setEmailNote('Email draft exists in Pending Approvals. No email sent yet.')).catch(e=>onError(errText(e))).finally(()=>setBusy(false));
             }}>Prepare / retry email draft</button> :
             <button type="button" className={canSend ? btnLight : btn} disabled={busy || !m.ready} onClick={() => run(salesOps.enteredByHand(order.id))}>I typed it into QuickBooks</button>}
             {emailNote && <span role="status" className="text-xs text-muted">{emailNote}</span>}

@@ -187,7 +187,8 @@ A new database first receives **one exact, version-ordered 56-file set**, and th
    - `backend/supabase/migrations/20261230100000_order_entry.sql` (after sales ops). Gathering starts off.
    - `backend/supabase/migrations/20261230230000_field_sales.sql` (apply before the server update; the Field sales tab needs it).
    - `backend/supabase/migrations/20261231100000_bill_back_requests.sql` (after supplier bill backs). Reading and sending start off.
-4. **Private Registration Procedure** (today only the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`; production uses the versioned migration from Step A3 prerequisite 2):
+4. **Private Registration Procedure** (the versioned migration from Step A3 prerequisite 2; it holds the same function and grants as the review-only proposal `docs/compliance/sql-proposals/registrar_rpc_REVIEW_ONLY.sql`):
+   - `backend/supabase/migrations/20261203031119_secretary_registrar_rpc.sql`. The app does not change with it, so it is not needed before a merge.
    - Installs `secretary_internal.register_owner_atomic(text, text, text, text)` callable only by `secretary_registrar`.
 
 ---

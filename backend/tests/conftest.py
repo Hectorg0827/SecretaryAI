@@ -13,7 +13,8 @@ Provides:
 from __future__ import annotations
 
 import os
-from datetime import date, timedelta
+import time
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -48,6 +49,25 @@ os.environ.setdefault("COMPLIANCE_ENABLED", "true")
 # tests/test_local_connector_off_by_default.py, which turns it off
 # explicitly). Enable it here so the existing connector suites still run.
 os.environ.setdefault("LOCAL_CONNECTOR_ENABLED", "true")
+
+
+# ─── Midnight ─────────────────────────────────────────────────────────────────
+# Many test files read today's date once, when they load. A run that crosses
+# midnight then compares two different days and fails by one day, so a CI run
+# that starts just before midnight waits for the new day first.
+MIDNIGHT_MARGIN = timedelta(minutes=4)
+
+
+def seconds_to_wait(now: datetime) -> float:
+    midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+    left = midnight - now
+    return left.total_seconds() + 1 if left <= MIDNIGHT_MARGIN else 0
+
+
+def pytest_sessionstart(session):
+    if os.environ.get("CI") and (wait := seconds_to_wait(datetime.now())):
+        print(f"Waiting {wait:.0f} seconds for midnight to pass")
+        time.sleep(wait)
 
 
 # ─── Request limit ────────────────────────────────────────────────────────────

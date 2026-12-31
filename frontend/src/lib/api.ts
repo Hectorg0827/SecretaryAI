@@ -810,7 +810,10 @@ export const api = {
   },
 
   accounts: {
-    list: () => api.get<{ accounts: Account[]; total: number }>('/api/accounts/?limit=5000'),
+    list: () => api.get<{ accounts: Account[]; total: number; reps_known?: boolean }>('/api/accounts/?limit=5000'),
+    reps: () => api.get<{ reps: { id: string; name: string }[] }>('/api/accounts/reps/list'),
+    assignMany: (account_ids: string[], rep_id: string | null) =>
+      api.put<{ count: number; assigned_rep_id: string | null; assigned_rep: string | null }>('/api/accounts/reps/assign', { account_ids, rep_id }),
   },
 
   inventory: {

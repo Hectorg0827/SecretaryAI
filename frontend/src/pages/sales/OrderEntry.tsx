@@ -294,6 +294,7 @@ function MyRequests({ orders }: { orders: EntryOrder[] }) {
           <li key={o.id} className="py-2">
             <b>{o.match_result?.customer.name || 'Customer being checked'}</b> <span className="text-xs text-slate-600">{when(o.created_at)}</span>
             <div>{(o.match_result?.lines ?? []).filter((l) => !l.removed).map((l) => `${l.qty ?? '?'} × ${l.item_name || l.asked}`).join(', ')}</div>
+            {o.intake_warnings?.map((w,i)=><p key={i} className="text-xs text-amber-800">{w}</p>)}
           </li>
         ))}
       </ul>

@@ -72,6 +72,8 @@ def test_pace_is_measured_against_today_not_the_whole_month(today, sold, gap, da
 
 def test_no_goal_or_unknown_cases_gives_no_pace():
     day = date(2026, 12, 14)
+    pace = day_plan.month_pace({"unit": "dollars", "amount": 2300}, {"sales": "899.93"}, day)
+    assert pace["gap"] == "-0.07"
     assert day_plan.month_pace(None, {"cases": "5"}, day) is None
     assert day_plan.month_pace({"unit": "cases", "amount": None}, {"cases": "5"}, day) is None
     assert day_plan.month_pace({"unit": "cases", "amount": 10}, {"cases": None}, day) is None
@@ -91,6 +93,12 @@ def invoice(iid, customer, days_ago=5, balance=0, due_in=None, sku="wine"):
 
 
 class Books(fakes.FakeAdapter):
+    def finance_source_system(self):
+        return "quickbooks_online"
+
+    async def get_home_currency_read_only(self):
+        return "USD"
+
     products = [{"id": "wine", "name": "Wine"}, {"id": "rum", "name": "Rum"}]
 
     async def get_all_customers(self):
@@ -224,3 +232,85 @@ def test_a_visit_can_leave_and_close_a_follow_up():
     body = field_sales.Visit(id="11111111-1111-4111-8111-111111111111", notes="", counts=[], follow_up="Bring samples")
     assert body.model_dump(mode="json")["follow_up"] == "Bring samples" and body.follow_up_done is None
     assert field_plan.MAX_STOPS == 25
+
+
+def performance_db():
+    data = tables()
+    for key in ('lead', 'district'):
+        data['users'].append(dict(company_id='tenant-a', id=key, full_name=key, role='sales_rep', is_active=True))
+    data['field_settings'].extend([
+        dict(company_id='tenant-a', kind='team', ref='structure', data={'paths': {ME: ['lead', 'district']}}),
+        dict(company_id='tenant-a', kind='goal', ref=ME, data={'amount': 8, 'unit': 'cases'}),
+        dict(company_id='tenant-a', kind='goal', ref=OTHER, data={'amount': 100, 'unit': 'dollars'}),
+    ])
+    return fakes.FakeDB(data)
+
+
+@pytest.mark.parametrize("actor", ["lead", "district"])
+def test_team_performance_only_includes_reports_and_no_financial_detail(use, actor):
+    client, _ = use([invoice('a','mine1',0), invoice('b','private',0)], db=performance_db())
+    path = '/api/field/team-performance'
+    result = client.get(path, headers=auth(sub=actor))
+    assert result.status_code == 200, result.text
+    assert "no-store" in result.headers['cache-control']
+    data = result.json()
+    assert data['goals'] == [dict(unit='cases', target=8, actual='2.00', percent=25, remaining='6.00', reps=1)]
+    assert data['ordered'] == 1 and data['assigned'] == 2 and data['sales'] == '20.00'
+    assert [r['id'] for r in data['rows']] == [ME]
+    assert not any(key in result.text for key in ('private', OTHER, 'margin', 'cost', 'mine1'))
+    for rep in (ME, OTHER):
+        assert client.get(path, headers=auth(sub=rep)).status_code == 403
+
+
+def test_team_performance_separates_units_and_blocks_failed_provider(use):
+    path = '/api/field/team-performance'
+    client, _ = use([invoice('a','mine1',0), invoice('b','private',0)], db=performance_db())
+    data = client.get(path, headers=auth('manager','boss')).json()
+    assert [(g['unit'],g['percent']) for g in data['goals']] == [('cases',25),('dollars',20)]
+    assert data['sales']=='40.00' and len(data['rows'])==2
+    client, _ = use(db=performance_db(),fail=['sales'])
+    assert client.get(path, headers=auth(sub="lead")).status_code == 503
+
+
+def test_team_missing_quantity_and_missing_goal(use):
+    db = performance_db()
+    db.tables['field_settings'].pop()
+    row = invoice('q','mine1',0)
+    row['line_items'][0]['quantity'] = None
+    client, _ = use([row,invoice('b','private',0)],db=db)
+    data = client.get('/api/field/team-performance',headers=auth('owner','boss')).json()
+    assert len(data['goals'])==1 and data['goals'][0]['actual'] is None
+    assert data['goals'][0]['percent'] is None and data['sales']=='40.00'
+    assert next(r for r in data['rows'] if r['id']==OTHER)['goal'] is None
+
+
+def test_team_header_only_sale_and_provenance(use):
+    row = invoice("q", "mine1", 0)
+    row["line_items"] = []
+    client, _ = use([row, invoice("b", "mine1", 0)], db=performance_db())
+    data = client.get("/api/field/team-performance", headers=auth(sub="lead")).json()
+    assert data["source_system"] == "quickbooks_online" and data["currency"] == "USD"
+    assert datetime.fromisoformat(data["source_observed_at"]).tzinfo
+    assert data["quantity_unit"] == "cases" and data["accounting_reconciled"] is False
+    assert data["sales"] == "40.00" and data["goals"][0]["percent"] is None
+    assert data["rows"][0]["cases"] is None and data["rows"][0]["gap"] is None
+
+
+def test_roster_second_page():
+    db = performance_db()
+    db.tables["users"].extend(dict(db.tables["users"][0], id=f"user-{i}") for i in range(1001))
+    ctx = field_sales.access(dict(company_id="tenant-a", sub="boss", role="owner"), db)
+    assert "user-1000" in ctx[3]
+
+
+def test_team_disconnected(use, monkeypatch):
+    from app.connectors.errors import QuickBooksNotConnected
+
+    async def disconnected(*args, **kwargs):
+        raise QuickBooksNotConnected()
+
+    monkeypatch.setattr(Books, "get_sales_report_inputs", disconnected)
+    client, _ = use(db=performance_db())
+    response = client.get("/api/field/team-performance", headers=auth(sub="lead"))
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "quickbooks_not_connected"

@@ -2,7 +2,7 @@
 
 Nothing here writes to QuickBooks, sends a message or calls an AI model.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 import logging
 import re
@@ -238,3 +238,31 @@ def save_goal(body: RepGoal, ctx=Depends(manager_only), db=Depends(get_db)):
     write_audit_event(db, company_id=ctx[0], event_type="field_rep_goal", actor_id=ctx[1],
                       metadata={"rep_id": body.rep_id, "unit": body.unit, "amount": body.amount})
     return {"saved": True}
+
+
+@router.get("/team-performance")
+async def team_performance(response: Response, ctx=Depends(field.access),
+                           db=Depends(get_db), adapter=Depends(get_adapter)):
+    """One read for the complete reporting line. Scope comes only from field.access."""
+    from app.connectors.errors import QuickBooksNotConnected
+    from app.api.finance_planning import quickbooks_home_currency
+    from app.intelligence.team_performance import dashboard, reporting_reps
+
+    response.headers["Cache-Control"] = "private, no-store"
+    if not reporting_reps(ctx):
+        raise HTTPException(403, "No reporting team")
+    today = company_today(db, ctx[0])
+    first = today.replace(day=1)
+    lookback = first - timedelta(days=366)
+    try:
+        inputs = await adapter.get_sales_report_inputs(current=(lookback, today), prior=(lookback, lookback))
+        observed = datetime.now(timezone.utc)
+        currency = await quickbooks_home_currency(adapter)
+        return dict(dashboard(ctx, inputs, today), source_system=adapter.finance_source_system(),
+                    source_observed_at=observed, currency=currency, quantity_unit="cases",
+                    accounting_reconciled=False)
+    except (HTTPException, QuickBooksNotConnected):
+        raise
+    except Exception as exc:
+        log.warning("Team performance unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, "Team results unavailable. No totals calculated.") from exc

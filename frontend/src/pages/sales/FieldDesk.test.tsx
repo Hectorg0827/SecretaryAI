@@ -45,6 +45,19 @@ beforeEach(() => { el = document.createElement('div'); document.body.appendChild
 afterEach(async () => { await act(async () => root?.unmount()); el.remove(); vi.restoreAllMocks(); });
 
 describe('month totals', () => {
+  it('keeps the selected amount visible after a touch leaves the chart', async () => {
+    await show();
+    const bar = el.querySelector<HTMLButtonElement>('button[aria-label^="December 2026"]')!;
+    await act(async () => bar.click());
+    const leave = async (pointerType: string) => {
+      const event = Object.assign(new MouseEvent('pointerout', { bubbles: true }), { pointerType });
+      await act(async () => { bar.dispatchEvent(event); });
+    };
+    await leave('touch');
+    expect(bar.textContent).toContain('$200.00');
+    await leave('mouse');
+    expect(bar.textContent).not.toContain('$200.00');
+  });
   it('covers twelve months across a new year, in exact cents', () => {
     const rows = byMonth([{ invoice_date: '2026-02-01', total_amount: 0.1 }, { invoice_date: '2026-02-28', total_amount: 0.2 }, { invoice_date: '2025-02-28', total_amount: 9 }], '2027-01-05');
     expect(rows.map((r) => r.key)).toEqual(['2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01']);
@@ -219,5 +232,33 @@ describe('prospecting intelligence', () => {
       if (original) Object.defineProperty(navigator,'geolocation',original);
       else Reflect.deleteProperty(navigator,'geolocation');
     }
+  });
+});
+
+describe('team performance', () => {
+  it('does not fetch team results for a frontline rep', async () => {
+    await show();
+    expect(el.textContent).not.toContain('Performance');
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => url.includes('team-performance'))).toBe(false);
+  });
+
+  it('shows team attainment and opens only the selected rep’s customers', async () => {
+    await show({ ...DESK, team_performance: true });
+    const goal = { unit: 'cases', target: 100, actual: '40', remaining: '60', percent: 40 };
+    vi.mocked(api.get).mockResolvedValueOnce({
+      through: '2027-01-20', sales: '9007199254740993.07', currency: 'USD',
+      source_system: 'quickbooks_online', source_observed_at: '2027-01-20T15:15:00Z', accounting_reconciled: false, assigned: 2, ordered: 1, goals: [{ ...goal, reps: 1 }],
+      rows: [{ id: 'me', name: 'Ana', assigned: 2, ordered: 1, goal, gap: '-5', sales: '300', cases: '40', late: 1 }],
+    });
+    await press('Performance');
+    expect(el.textContent).toContain('QuickBooks Online');
+    expect(el.textContent).toContain('Pending accounting reconciliation');
+    expect(el.textContent).toContain('9,007,199,254,740,993.07');
+    expect(el.textContent).toContain('40%');
+    expect(el.textContent).toContain('5 behind pace');
+    expect(el.textContent).toContain('60 remaining');
+    await press('View customers');
+    expect(el.textContent).toContain('ABC Liquors');
+    expect(el.textContent).not.toContain('Bay Wines');
   });
 });

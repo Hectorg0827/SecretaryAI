@@ -6,6 +6,7 @@ import { ConnectQuickBooks } from '../../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../../lib/quickbooks';
 import { VisitWorkspace } from './VisitWorkspace';
 import { Prospecting, PlacementOpportunities } from './Prospecting';
+import { TeamPerformance } from './TeamPerformance';
 import { Goals } from './Goals';
 import { Bars, byMonth, MonthChart } from './fieldCharts';
 import { Button, buttonClass, card, field, Pill, Section, Tile, type Tone } from './fieldUi';
@@ -60,6 +61,7 @@ type Account = {
   partial: boolean;
 };
 type Desk = {
+  team_performance?: boolean;
   prospecting_enabled?: boolean;
   older: Invoice[];
   complete: boolean;
@@ -108,9 +110,9 @@ const BUCKETS: { id: string; color: string; has: (late: number | null) => boolea
   { id: 'Over 60 days late', color: RED, has: (n) => n !== null && n > 60 },
   { id: 'No due date', color: GRAY, has: (n) => n === null },
 ];
-const TABS = ['Overview', 'Customers', 'Money owed', 'Licenses', 'Products', 'Nearby', 'Prospecting'] as const;
+const TABS = ['Overview', 'Performance', 'Customers', 'Money owed', 'Licenses', 'Products', 'Nearby', 'Prospecting'] as const;
 const SHOWN: Record<string, string> = {
-  Overview: 'Resumen', Customers: 'Clientes', 'Money owed': 'Por cobrar', Licenses: 'Licencias', Products: 'Productos', Nearby: 'Cerca', Prospecting: 'Prospectos', Goals: 'Metas', Team: 'Equipo',
+  Overview: 'Resumen', Performance: 'Desempeño', Customers: 'Clientes', 'Money owed': 'Por cobrar', Licenses: 'Licencias', Products: 'Productos', Nearby: 'Cerca', Prospecting: 'Prospectos', Goals: 'Metas', Team: 'Equipo',
   'Due later': 'Vence después', 'Due within 7 days': 'Vence en 7 días', '1–30 days late': '1–30 días tarde', '31–60 days late': '31–60 días tarde', 'Over 60 days late': 'Más de 60 días tarde',
   'No due date': 'Sin fecha de vencimiento', 'Past due': 'Vencido', Rep: 'Vendedor', Supervisor: 'Supervisor', 'District manager': 'Gerente de distrito', Supplier: 'Proveedor', Product: 'Producto', Size: 'Tamaño',
 };
@@ -205,8 +207,8 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
     );
   }
 
-  const tabs = TABS.filter(t => d.prospecting_enabled === true || (t !== 'Prospecting' && t !== 'Nearby'));
-  const mode = !d.prospecting_enabled && (requestedMode === 'Prospecting' || requestedMode === 'Nearby') ? 'Overview' : requestedMode;
+  const tabs = TABS.filter(t => t === 'Performance' ? d.team_performance === true : d.prospecting_enabled === true || (t !== 'Prospecting' && t !== 'Nearby'));
+  const mode = requestedMode === 'Performance' && !d.team_performance ? 'Overview' : !d.prospecting_enabled && (requestedMode === 'Prospecting' || requestedMode === 'Nearby') ? 'Overview' : requestedMode;
   const selected = d.accounts.find((a) => a.id === id);
   // One filter row: everything below it uses the same customers.
   const accounts = d.accounts.filter((a) => (!rep || a.rep === rep) && a.name.toLowerCase().includes(q.trim().toLowerCase()));
@@ -287,7 +289,8 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
         ))}
       </div>
 
-      {mode !== 'Team' && mode !== 'Goals' && mode !== 'Nearby' && mode !== 'Prospecting' && (
+      {mode === 'Performance' && d.team_performance && <TeamPerformance openRep={key => { filter(key); search(''); go('Customers'); }} />}
+      {mode !== 'Performance' && mode !== 'Team' && mode !== 'Goals' && mode !== 'Nearby' && mode !== 'Prospecting' && (
         <div className="flex flex-wrap gap-2">
           <label className="relative min-w-0 flex-1 sm:max-w-xs">
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-3 text-slate-500" />

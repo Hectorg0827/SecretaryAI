@@ -224,3 +224,53 @@ def test_a_visit_can_leave_and_close_a_follow_up():
     body = field_sales.Visit(id="11111111-1111-4111-8111-111111111111", notes="", counts=[], follow_up="Bring samples")
     assert body.model_dump(mode="json")["follow_up"] == "Bring samples" and body.follow_up_done is None
     assert field_plan.MAX_STOPS == 25
+
+
+def performance_db():
+    data = tables()
+    for key in ('lead', 'district'):
+        data['users'].append(dict(company_id='tenant-a', id=key, full_name=key, role='sales_rep', is_active=True))
+    data['field_settings'].extend([
+        dict(company_id='tenant-a', kind='team', ref='structure', data={'paths': {ME: ['lead', 'district']}}),
+        dict(company_id='tenant-a', kind='goal', ref=ME, data={'amount': 8, 'unit': 'cases'}),
+        dict(company_id='tenant-a', kind='goal', ref=OTHER, data={'amount': 100, 'unit': 'dollars'}),
+    ])
+    return fakes.FakeDB(data)
+
+
+@pytest.mark.parametrize("actor", ["lead", "district"])
+def test_team_performance_only_includes_reports_and_no_financial_detail(use, actor):
+    client, _ = use([invoice('a','mine1',0), invoice('b','private',0)], db=performance_db())
+    path = '/api/field/team-performance'
+    result = client.get(path, headers=auth(sub=actor))
+    assert result.status_code == 200, result.text
+    assert "no-store" in result.headers['cache-control']
+    data = result.json()
+    assert data['goals'] == [dict(unit='cases', target=8, actual='2.00', percent=25, remaining='6.00', reps=1)]
+    assert data['ordered'] == 1 and data['assigned'] == 2 and data['sales'] == '20.00'
+    assert [r['id'] for r in data['rows']] == [ME]
+    assert not any(key in result.text for key in ('private', OTHER, 'margin', 'cost', 'mine1'))
+    for rep in (ME, OTHER):
+        assert client.get(path, headers=auth(sub=rep)).status_code == 403
+
+
+def test_team_performance_separates_units_and_blocks_failed_provider(use):
+    path = '/api/field/team-performance'
+    client, _ = use([invoice('a','mine1',0), invoice('b','private',0)], db=performance_db())
+    data = client.get(path, headers=auth('manager','boss')).json()
+    assert [(g['unit'],g['percent']) for g in data['goals']] == [('cases',25),('dollars',20)]
+    assert data['sales']=='40.00' and len(data['rows'])==2
+    client, _ = use(db=performance_db(),fail=['sales'])
+    assert client.get(path, headers=auth(sub="lead")).status_code == 503
+
+
+def test_team_missing_quantity_and_missing_goal(use):
+    db = performance_db()
+    db.tables['field_settings'].pop()
+    row = invoice('q','mine1',0)
+    row['line_items'][0]['quantity'] = None
+    client, _ = use([row,invoice('b','private',0)],db=db)
+    data = client.get('/api/field/team-performance',headers=auth('owner','boss')).json()
+    assert len(data['goals'])==1 and data['goals'][0]['actual'] is None
+    assert data['goals'][0]['percent'] is None and data['sales']=='40.00'
+    assert next(r for r in data['rows'] if r['id']==OTHER)['goal'] is None

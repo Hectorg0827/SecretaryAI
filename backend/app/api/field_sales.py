@@ -19,6 +19,7 @@ from app.api.accounts import (
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import get_current_user
 from app.intelligence import prospecting as discovery
+from app.intelligence.team_performance import reporting_reps
 from app.intelligence.field_sales import history, scope, route, retail_sites, observed_motion
 from app.utils.audit import write_audit_event
 from app.utils.company_date import company_today
@@ -328,6 +329,7 @@ async def desk(
         account["partial"] = any(not i["line_items_observed"] for i in own)
     return dict(
         prospecting_enabled=prospecting_enabled(),
+        team_performance=bool(reporting_reps(ctx)),
         accounts=accounts,
         invoices=invoices,
         older=filter_billable_invoices(older),

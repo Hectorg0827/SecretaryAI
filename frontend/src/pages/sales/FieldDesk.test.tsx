@@ -45,6 +45,19 @@ beforeEach(() => { el = document.createElement('div'); document.body.appendChild
 afterEach(async () => { await act(async () => root?.unmount()); el.remove(); vi.restoreAllMocks(); });
 
 describe('month totals', () => {
+  it('keeps the selected amount visible after a touch leaves the chart', async () => {
+    await show();
+    const bar = el.querySelector<HTMLButtonElement>('button[aria-label^="December 2026"]')!;
+    await act(async () => bar.click());
+    const leave = async (pointerType: string) => {
+      const event = Object.assign(new MouseEvent('pointerout', { bubbles: true }), { pointerType });
+      await act(async () => { bar.dispatchEvent(event); });
+    };
+    await leave('touch');
+    expect(bar.textContent).toContain('$200.00');
+    await leave('mouse');
+    expect(bar.textContent).not.toContain('$200.00');
+  });
   it('covers twelve months across a new year, in exact cents', () => {
     const rows = byMonth([{ invoice_date: '2026-02-01', total_amount: 0.1 }, { invoice_date: '2026-02-28', total_amount: 0.2 }, { invoice_date: '2025-02-28', total_amount: 9 }], '2027-01-05');
     expect(rows.map((r) => r.key)).toEqual(['2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01']);

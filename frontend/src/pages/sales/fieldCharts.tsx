@@ -35,11 +35,11 @@ export function MonthChart({ months, today }: { months: Month[]; today: string }
   const label = (m: Month) => `${monthName(m.key, true)}${m.key === today.slice(0, 7) ? tl(' so far', ' hasta hoy') : ''}`;
   return (
     <>
-      <div className="flex gap-2" onMouseLeave={() => show(null)}>
-        <div aria-hidden="true" className="relative h-44 w-12 shrink-0 text-right text-xs tabular-nums text-slate-600">
+      <div className="@container flex gap-2 overflow-x-auto py-2" onPointerLeave={(event) => { if (event.pointerType === 'mouse') show(null); }}>
+        <div aria-hidden="true" className="relative hidden @min-[344px]:block h-44 w-12 shrink-0 text-right text-xs tabular-nums text-slate-600">
           {[1, 0.5, 0].map((f) => <span key={f} className="absolute right-0 -translate-y-1/2" style={{ top: `${(1 - f) * 100}%` }}>{compact(top * f)}</span>)}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[288px] flex-1">
           <div className="relative h-44">
             {[0, 50, 100].map((t) => <div key={t} aria-hidden="true" className="absolute inset-x-0 border-t border-slate-200" style={{ top: `${t}%` }} />)}
             <div className="absolute inset-0 flex">

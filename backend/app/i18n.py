@@ -132,6 +132,102 @@ _TEMPLATES: dict[str, dict[str, str]] = {
         ENGLISH: "Good morning — your {company_name} briefing",
         SPANISH: "Buenos días — su resumen de {company_name}",
     },
+    "briefing.email.hello": {
+        ENGLISH: "Good morning",
+        SPANISH: "Buenos días",
+    },
+    "briefing.email.sales_30": {
+        ENGLISH: "30-day sales",
+        SPANISH: "Ventas, 30 días",
+    },
+    "briefing.email.vs_last_year": {
+        ENGLISH: "{change} vs last year",
+        SPANISH: "{change} vs. año anterior",
+    },
+    "briefing.email.no_last_year": {
+        ENGLISH: "No sales last year",
+        SPANISH: "Sin ventas el año anterior",
+    },
+    "briefing.email.overdue": {
+        ENGLISH: "Overdue",
+        SPANISH: "Vencido",
+    },
+    "briefing.email.invoices": {
+        ENGLISH: "{count} invoices",
+        SPANISH: "{count} facturas",
+    },
+    "briefing.email.low_stock": {
+        ENGLISH: "Low stock",
+        SPANISH: "Existencias bajas",
+    },
+    "briefing.email.urgent": {
+        ENGLISH: "{count} urgent",
+        SPANISH: "{count} urgentes",
+    },
+    "briefing.email.notes": {
+        ENGLISH: "What Lola sees today",
+        SPANISH: "Lo que Lola ve hoy",
+    },
+    "briefing.email.sales_chart": {
+        ENGLISH: "Sales: this year vs last year",
+        SPANISH: "Ventas: este período vs. año anterior",
+    },
+    "briefing.email.sales_chart_note": {
+        ENGLISH: "Last 6 full months, each against the same month a year earlier",
+        SPANISH: "Últimos 6 meses completos, cada uno contra el mismo mes del año anterior",
+    },
+    "briefing.email.this_year": {
+        ENGLISH: "Latest",
+        SPANISH: "Reciente",
+    },
+    "briefing.email.last_year": {
+        ENGLISH: "A year earlier",
+        SPANISH: "Un año antes",
+    },
+    "briefing.email.call_first": {
+        ENGLISH: "Who to call first",
+        SPANISH: "A quién llamar primero",
+    },
+    "briefing.email.call_first_note": {
+        ENGLISH: "Largest overdue balances: {shown} of {total} customers",
+        SPANISH: "Mayores saldos vencidos: {shown} de {total} clientes",
+    },
+    "briefing.email.days_late": {
+        ENGLISH: "Oldest invoice {days} days late",
+        SPANISH: "Factura más antigua: {days} días de atraso",
+    },
+    "briefing.email.stock": {
+        ENGLISH: "Stock running out",
+        SPANISH: "Productos por agotarse",
+    },
+    "briefing.email.stock_note": {
+        ENGLISH: "Weeks of supply left. A full bar is {weeks} weeks or more.",
+        SPANISH: "Semanas de existencias. La barra llena es {weeks} semanas o más.",
+    },
+    "briefing.email.weeks": {
+        ENGLISH: "{weeks} weeks",
+        SPANISH: "{weeks} semanas",
+    },
+    "briefing.email.stock_low": {
+        ENGLISH: "Low",
+        SPANISH: "Bajo",
+    },
+    "briefing.email.stock_out": {
+        ENGLISH: "Out of stock",
+        SPANISH: "Agotado",
+    },
+    "briefing.email.more": {
+        ENGLISH: "And {count} more in Lion BI",
+        SPANISH: "Y {count} más en Lion BI",
+    },
+    "briefing.email.open": {
+        ENGLISH: "Open Lion BI",
+        SPANISH: "Abrir Lion BI",
+    },
+    "briefing.email.footer": {
+        ENGLISH: "Sales are before tax and after returns. Sent by Lola, Lion BI.",
+        SPANISH: "Ventas antes de impuestos y después de devoluciones. Enviado por Lola, Lion BI.",
+    },
     "compliance.critical.title": {
         ENGLISH: "Compliance alerts",
         SPANISH: "Alertas de cumplimiento",

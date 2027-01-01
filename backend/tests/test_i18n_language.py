@@ -176,9 +176,9 @@ def test_compliance_push_follows_language():
 
 
 def test_briefing_html_marks_language():
-    from app.scheduler.morning_briefing import _prompt_language, _to_html
-    assert "lang='es'" in _to_html("hola", "Spanish")
-    assert "lang='en'" in _to_html("hi")
+    from app.scheduler.morning_briefing import _prompt_language, briefing_html
+    assert "lang='es'" in briefing_html("hola", "Spanish")
+    assert "lang='en'" in briefing_html("hi")
     assert "Latin-American" in _prompt_language("Spanish")
     assert _prompt_language("English") == "English"
 

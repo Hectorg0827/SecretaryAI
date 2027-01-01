@@ -23,6 +23,7 @@ from app.api.deps import get_adapter, get_db
 from app.api.sales_ops._shared import db_rows, is_rep_scoped, load_sales_lines
 from app.auth.rbac import require_permission
 from app.services.entitlements import require_entitlement
+from app.config import get_settings
 from app.connectors.errors import QuickBooksNotConnected
 from app.intelligence.day_plan import month_pace, payments
 from app.intelligence.home_figures import customer_figures, goal_pace, month_figures, month_goal
@@ -30,10 +31,12 @@ from app.intelligence.net_sales import detailed_sales
 from app.intelligence.sales_report import prior_period
 from app.leadership import goals as goal_store
 from app.utils.company_date import company_today
+from app.utils.encryption import decrypt, encrypt
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 CACHE_SECONDS = 300
+LAST_SECONDS = 3 * 86400  # long enough for Monday morning to show Friday's answer
 TOP = 3
 _FINANCE = [Depends(require_entitlement("finance_workspace"))]
 
@@ -45,13 +48,30 @@ def _redis():
     return shared()
 
 
-async def _cached(what: str, *scope: str, build: Callable[[], Awaitable[dict]]) -> dict:
+def _secret() -> str:
+    return get_settings().secret_key
+
+
+async def _cached(what: str, *scope: str, today: date, last: bool, build: Callable[[], Awaitable[dict]]) -> dict:
     """``scope`` must hold everything the answer depends on, the company first.
 
     Call it only after the permission checks: it never checks who is asking.
+
+    ``last`` returns the newest earlier answer of this month without reading
+    QuickBooks, so a page can show it, dated, while the new one is read. It is
+    kept encrypted for three days and only for exactly the same scope.
     """
     owner = hashlib.sha256("\x1f".join(scope).encode("utf-8")).hexdigest()
-    key = f"lionbi:home:v1:{what}:{owner}"
+    key = f"lionbi:home:v1:{what}:{owner}:{today.isoformat()}"
+    last_key = f"lionbi:home:last:v1:{what}:{owner}:{today:%Y-%m}"
+    if last:
+        try:
+            raw = _redis().get(last_key)
+            if raw:
+                return json.loads(decrypt(raw, _secret()))
+        except Exception:
+            log.warning("Earlier Home answer unavailable")
+        raise HTTPException(404, "No earlier answer")
     try:
         raw = _redis().get(key)
         if raw:
@@ -60,7 +80,9 @@ async def _cached(what: str, *scope: str, build: Callable[[], Awaitable[dict]]) 
         log.warning("Home cache read unavailable")
     result = {**await build(), "read_at": datetime.now(timezone.utc).isoformat()}
     try:
-        _redis().setex(key, CACHE_SECONDS, json.dumps(result, separators=(",", ":")))
+        packed = json.dumps(result, separators=(",", ":"))
+        _redis().setex(key, CACHE_SECONDS, packed)
+        _redis().setex(last_key, LAST_SECONDS, encrypt(packed, _secret()))
     except Exception:
         log.warning("Home cache write unavailable")
     return result
@@ -81,7 +103,7 @@ def viewer_today(today: date | None = Query(None)) -> date | None:
 
 @router.get("/sales")
 async def company_sales(
-    response: Response, today: date | None = Depends(viewer_today),
+    response: Response, today: date | None = Depends(viewer_today), last: bool = Query(False),
     user: dict = Depends(require_permission("view_financials")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
@@ -111,12 +133,12 @@ async def company_sales(
                 "goal": goal_pace(goal, current, today=today) if goal else None}
 
     stamp = json.dumps(goal, default=str, sort_keys=True) if goal else ""
-    return {**await _cached("sales", company_id, today.isoformat(), stamp, build=build), "goal_status": goal_status}
+    return {**await _cached("sales", company_id, stamp, today=today, last=last, build=build), "goal_status": goal_status}
 
 
 @router.get("/my-customers")
 async def my_customers(
-    response: Response, today: date | None = Depends(viewer_today),
+    response: Response, today: date | None = Depends(viewer_today), last: bool = Query(False),
     user: dict = Depends(require_permission("view_own_accounts")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
@@ -142,7 +164,7 @@ async def my_customers(
         return {"state": "observed", **customer_figures(
             lines, set(assigned), start=start, end=today, prior=prior)}
 
-    figures = await _cached("my-customers:2", company_id, me, today.isoformat(), *assigned, build=build)
+    figures = await _cached("my-customers:2", company_id, me, *assigned, today=today, last=last, build=build)
     # Outside the cache: a goal the manager just changed shows at once.
     try:
         saved = (db.table("field_settings").select("data").eq("company_id", company_id)
@@ -156,7 +178,7 @@ async def my_customers(
 
 @router.get("/my-payments")
 async def my_payments(
-    response: Response, today: date | None = Depends(viewer_today),
+    response: Response, today: date | None = Depends(viewer_today), last: bool = Query(False),
     user: dict = Depends(require_permission("view_own_accounts")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
@@ -184,7 +206,7 @@ async def my_payments(
         found = [payments([r for r in rows if r["customer"] == key], today) for key in assigned]
         return {"due_soon": sum(1 for f in found if f["due_soon"]), "past_due": sum(1 for f in found if f["past_due"])}
 
-    return await _cached("my-payments", company_id, me, today.isoformat(), *assigned, build=build)
+    return await _cached("my-payments", company_id, me, *assigned, today=today, last=last, build=build)
 
 
 # ── money ─────────────────────────────────────────────────────────────────────
@@ -194,7 +216,7 @@ class _CurrencyNeeded(Exception):
 
 
 async def _finance(what: str, response: Response, user: dict, db, adapter, scopes: tuple[str, ...],
-                   build: Callable[[str, dict, date], Awaitable[dict]]) -> dict:
+                   build: Callable[[str, dict, date], Awaitable[dict]], last: bool) -> dict:
     _private(response)
     planning.authorize(db, user, *scopes)
     settings = planning.load_settings(db, user["company_id"])
@@ -209,7 +231,7 @@ async def _finance(what: str, response: Response, user: dict, db, adapter, scope
             raise _CurrencyNeeded
         return {"state": "observed", "currency": currency, **await build(currency, settings, today)}
     try:
-        return await _cached(what, user["company_id"], today.isoformat(), stamp, build=answer)
+        return await _cached(what, user["company_id"], stamp, today=today, last=last, build=answer)
     except _CurrencyNeeded:
         return {"state": "currency_needed", "read_at": datetime.now(timezone.utc).isoformat()}
 
@@ -220,7 +242,7 @@ def _cents(value: Any) -> str:
 
 @router.get("/receivables", dependencies=_FINANCE)
 async def receivables(
-    response: Response, user: dict = Depends(require_permission("view_finance_workspace")),
+    response: Response, last: bool = Query(False), user: dict = Depends(require_permission("view_finance_workspace")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """What customers owe past the due date, and whom to contact first."""
@@ -248,12 +270,12 @@ async def receivables(
             # Counted, never hidden: these invoices are not in the figures above.
             "left_out": data["skipped"] + data["foreign"],
         }
-    return await _finance("receivables", response, user, db, adapter, ("ar",), build)
+    return await _finance("receivables", response, user, db, adapter, ("ar",), build, last)
 
 
 @router.get("/payables", dependencies=_FINANCE)
 async def payables(
-    response: Response, user: dict = Depends(require_permission("view_finance_workspace")),
+    response: Response, last: bool = Query(False), user: dict = Depends(require_permission("view_finance_workspace")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """Bills due in the next 7 days and bills already late."""
@@ -270,12 +292,12 @@ async def payables(
             "first": [short(r) for r in [*report["overdue"], *report["due_this_week"]][:TOP]],
             "left_out": len(report["skipped"]) + len(report["foreign_currency_excluded"]),
         }
-    return await _finance("payables", response, user, db, adapter, ("ap",), build)
+    return await _finance("payables", response, user, db, adapter, ("ap",), build, last)
 
 
 @router.get("/cash", dependencies=_FINANCE)
 async def cash(
-    response: Response, user: dict = Depends(require_permission("view_finance_workspace")),
+    response: Response, last: bool = Query(False), user: dict = Depends(require_permission("view_finance_workspace")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """Cash in the bank now and the lowest point of the 13-week forecast."""
@@ -294,12 +316,12 @@ async def cash(
             "partial": forecast["forecast_status"] == "partial",
             "orders_missing": "purchase_orders_not_read" in forecast["exceptions"],
         }
-    return await _finance("cash", response, user, db, adapter, ("ledger",), build)
+    return await _finance("cash", response, user, db, adapter, ("ledger",), build, last)
 
 
 @router.get("/margin", dependencies=_FINANCE)
 async def margin(
-    response: Response, user: dict = Depends(require_permission("view_finance_workspace")),
+    response: Response, last: bool = Query(False), user: dict = Depends(require_permission("view_finance_workspace")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
     """This month's gross margin, and how much of sales has a known product cost."""
@@ -308,4 +330,4 @@ async def margin(
             adapter, db, user["company_id"], dimension="brand", start=today.replace(day=1), end=today,
             currency=currency))["totals"]
         return {"margin_pct": totals["gross_margin_pct"], "cost_coverage_pct": totals["cost_coverage_pct"]}
-    return await _finance("margin", response, user, db, adapter, ("ledger", "pricing"), build)
+    return await _finance("margin", response, user, db, adapter, ("ledger", "pricing"), build, last)

@@ -1,3 +1,4 @@
+import { clearDeviceCopy } from '../../lib/deviceCopy';
 import { version } from '../../../package.json';
 import { AiMeter } from './AiMeter';
 import React, { useEffect, useRef, useState } from 'react';
@@ -73,6 +74,7 @@ export function Sidebar({
     localStorage.removeItem('secretary_company_id');
     localStorage.removeItem('secretary_role');
     clearPendingLanguage();
+    clearDeviceCopy();
     window.location.href = '/login';
   };
 

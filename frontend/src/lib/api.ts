@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { clearDeviceCopy } from './deviceCopy';
 import type { LolaContext } from './lolaContext';
 import { tl } from './i18n';
 import { useAccountNoticeStore } from '../stores/accountNoticeStore';
@@ -139,6 +140,7 @@ async function request<T>(method: string, path: string, body?: unknown,
     }
     // Refresh failed — redirect to login
     localStorage.removeItem('secretary_token');
+        clearDeviceCopy();
     localStorage.removeItem('secretary_company_id');
     localStorage.removeItem('secretary_role');
     window.location.href = '/login';
@@ -1022,6 +1024,7 @@ export const api = {
       const newToken = await _refreshing;
       if (!newToken) {
         localStorage.removeItem('secretary_token');
+        clearDeviceCopy();
         localStorage.removeItem('secretary_company_id');
         localStorage.removeItem('secretary_role');
         window.location.href = '/login';

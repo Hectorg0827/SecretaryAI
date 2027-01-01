@@ -53,13 +53,14 @@ export function headline(kind: HomeKind, role: Role, figures: FigureSet, lang: L
       head: tl('No customers are assigned to you yet.', 'Aún no tiene clientes asignados.'),
       sub: tl('Ask an owner or manager to assign them to you.', 'Pida al dueño o a un gerente que se los asigne.') };
     const first = mine.late[0];
-    if (!first) return {
+    if (!mine.late_count) return {
       head: tl('None of your customers is late to reorder.', 'Ninguno de sus clientes está atrasado en su pedido.'),
       sub: tl(`${mine.customers_ordered} of ${mine.customers} have ordered this month.`, `${mine.customers_ordered} de ${mine.customers} han pedido este mes.`) };
     return {
       head: mine.late_count === 1 ? tl('One of your customers is late to reorder.', 'Uno de sus clientes está atrasado en su pedido.')
         : tl(`${mine.late_count} of your customers are late to reorder.`, `${mine.late_count} de sus clientes están atrasados en su pedido.`),
-      sub: tl(`Start with ${first.name}. `, `Empiece con ${first.name}. `) + lateText(first) };
+      // The copy kept on the phone has the count but no names.
+      sub: first ? tl(`Start with ${first.name}. `, `Empiece con ${first.name}. `) + lateText(first) : '' };
   }
   const cash = money(figures.cash);
   if (cash) return {
@@ -83,6 +84,20 @@ export function headline(kind: HomeKind, role: Role, figures: FigureSet, lang: L
 
 function lateText(c: LateCustomer): string {
   return tl(`It usually orders every ${c.usual_days} days, and its last order was ${c.days_since} days ago.`, `Suele pedir cada ${c.usual_days} días y su último pedido fue hace ${c.days_since} días.`);
+}
+
+/** Says so while earlier figures are on the screen, and when they could not be updated. */
+export function Freshness({ figures, reload }: { figures: FigureSet; reload: () => void }) {
+  const { lang } = useT();
+  const old = (Object.values(figures) as Figure<unknown>[]).flatMap((f) => (f.status === 'ready' && f.earlier ? [f] : []));
+  if (!old.length) return null;
+  const read = old.map((f) => (f.data as { read_at?: string }).read_at ?? '').filter(Boolean).sort()[0];
+  const when = read ? formatDate(lang, read, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const failed = old.some((f) => f.earlier === 'failed');
+  return <p role="status" className="mt-3 flex flex-wrap items-center gap-x-3 text-sm font-medium text-muted">
+    <span>{failed ? tl(`Could not update. Figures from ${when}.`, `No se pudo actualizar. Cifras del ${when}.`) : tl(`Figures from ${when}. Updating…`, `Cifras del ${when}. Actualizando…`)}</span>
+    {failed && <button type="button" className="min-h-11 font-semibold text-accent-strong" onClick={reload}>{tl('Try again', 'Intentar de nuevo')}</button>}
+  </p>;
 }
 
 export function TodayHeadline({ kind, role, figures, reload }: { kind: HomeKind; role: Role; figures: FigureSet; reload: () => void }) {
@@ -347,10 +362,10 @@ export function TodayBody({ kind, figures, summary, summaryMissing, mail }: {
   const strip = [...tiles(kind, figures, lang), ...(contest ? [contest] : [])];
   const todo = steps(kind, figures, summary, mail, tasks, lang);
   const sources = Object.values(figures);
-  const loading = sources.some((f) => f.status === 'loading') || tasks === undefined
+  const loading = sources.some((f) => f.status === 'loading' || (f.status === 'ready' && f.earlier === 'updating')) || tasks === undefined
     || (kind === 'owner' && (mail === undefined || (!summary && !summaryMissing)));
   // An all-clear is only honest when every source answered.
-  const broken = sources.some((f) => f.status === 'error' || f.status === 'no_quickbooks' 
+  const broken = sources.some((f) => f.status === 'error' || f.status === 'no_quickbooks' || (f.status === 'ready' && f.earlier === 'failed')
     || (f.status === 'ready' && ((f.data as { state?: string }).state === 'currency_needed' || (f.data as { partial?: boolean }).partial === true)))
     || tasks === null || (kind === 'owner' && mail === null) || Boolean(summaryMissing);
   const month = kind === 'owner' ? ready(figures.sales) : ready(figures['my-customers']);

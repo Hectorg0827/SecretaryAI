@@ -44,18 +44,24 @@ def access(user=Depends(get_current_user), db=Depends(get_db)):
     company, actor, role = user.get("company_id"), user.get("sub"), user.get("role")
     if not company or not actor or role not in (*_SEES_ALL, "sales_rep"):
         raise HTTPException(403, "Field access denied")
-    staff = (
-        db.table("users")
-        .select("id,full_name")
-        .eq("company_id", company)
-        .eq("role", "sales_rep")
-        .eq("is_active", True)
-        .limit(1000)
-        .execute()
-        .data
-        or []
-    )
-    names = {str(r["id"]): r.get("full_name") or "Rep" for r in staff}
+    names = {}
+    offset = 0
+    while True:
+        staff = (
+            db.table("users").select("id,full_name")
+            .eq("company_id", company).eq("role", "sales_rep").eq("is_active", True)
+            .order("id").range(offset, offset + 999).execute().data or []
+        )
+        if not staff:
+            break
+        for row in staff:
+            key = str(row["id"])
+            if key in names:
+                raise HTTPException(503, "Roster changed during loading. Refresh to retry.")
+            names[key] = row.get("full_name") or "Rep"
+        offset += len(staff)
+        if len(staff) < 1000:
+            break
     settings = {}
     for start in range(0, 100000, 1000):
         rows = (

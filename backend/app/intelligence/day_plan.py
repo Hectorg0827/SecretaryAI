@@ -151,7 +151,11 @@ def month_pace(goal: Mapping | None, figures: Mapping, today: date) -> dict | No
     done = _weekdays(start, today - timedelta(days=1)) if today > start else 0
     expected = amount * done / _weekdays(start, end)
     whole = lambda v: str(v.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    gap = whole(sold - expected)
+    if unit == "dollars":
+        difference = (sold - expected).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        gap = str(difference) if difference else "0"
+    else:
+        gap = whole(sold - expected)
     return {"unit": unit, "goal": whole(amount), "sold": whole(sold), "expected": whole(expected),
             "gap": "0" if gap == "-0" else gap, "to_go": whole(max(amount - sold, ZERO)),
             "days_left": _weekdays(today, end)}

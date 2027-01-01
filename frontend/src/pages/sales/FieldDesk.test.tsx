@@ -246,10 +246,14 @@ describe('team performance', () => {
     await show({ ...DESK, team_performance: true });
     const goal = { unit: 'cases', target: 100, actual: '40', remaining: '60', percent: 40 };
     vi.mocked(api.get).mockResolvedValueOnce({
-      through: '2027-01-20', sales: '300', assigned: 2, ordered: 1, goals: [{ ...goal, reps: 1 }],
+      through: '2027-01-20', sales: '9007199254740993.07', currency: 'USD',
+      source_system: 'quickbooks_online', source_observed_at: '2027-01-20T15:15:00Z', accounting_reconciled: false, assigned: 2, ordered: 1, goals: [{ ...goal, reps: 1 }],
       rows: [{ id: 'me', name: 'Ana', assigned: 2, ordered: 1, goal, gap: '-5', sales: '300', cases: '40', late: 1 }],
     });
     await press('Performance');
+    expect(el.textContent).toContain('QuickBooks Online');
+    expect(el.textContent).toContain('Pending accounting reconciliation');
+    expect(el.textContent).toContain('9,007,199,254,740,993.07');
     expect(el.textContent).toContain('40%');
     expect(el.textContent).toContain('5 behind pace');
     expect(el.textContent).toContain('60 remaining');

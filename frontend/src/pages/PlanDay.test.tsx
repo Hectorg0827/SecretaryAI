@@ -41,7 +41,7 @@ let saved: unknown;
 async function show(answers: Record<string, unknown> = {}) {
   vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
     const key = path.split('?')[0].slice('/api/field/'.length);
-    const value = { plan: { accounts: [A, B, C, FAR], complete: true }, 'plan/today': { stops: null }, prospects: { items: [lead] },
+    const value = { plan: { prospecting_enabled: true, accounts: [A, B, C, FAR], complete: true }, 'plan/today': { stops: null }, prospects: { items: [lead] },
       'catalog/Alpha': { products: [{ id: 'rum', name: 'Rum', package: '750 ml', units_per_case: 12, case_price: '108.00' }] }, ...answers }[key];
     if (value instanceof Error) throw value;
     return value as never;

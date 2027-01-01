@@ -20,7 +20,7 @@ export const NEAR_MILES = 2;
 export const BEST = 5;
 
 export const dayPlan = {
-  choices: () => api.get<{ accounts: PlanAccount[]; complete: boolean }>(`/api/field/plan?today=${localIsoDate(new Date())}`),
+  choices: () => api.get<{ prospecting_enabled?: boolean; accounts: PlanAccount[]; complete: boolean }>(`/api/field/plan?today=${localIsoDate(new Date())}`),
   today: () => api.get<{ stops: SavedStop[] | null }>(`/api/field/plan/today?today=${localIsoDate(new Date())}`),
   save: (stops: SavedStop[]) => api.put<{ saved: boolean }>('/api/field/plan', { date: localIsoDate(new Date()), stops }),
   prospects: ([lat, lon]: [number, number]) =>

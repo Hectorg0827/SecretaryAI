@@ -1,6 +1,7 @@
 """Sales Desk data. No document URLs or raw provider payloads."""
 
 from datetime import date
+import os
 import re
 from uuid import UUID
 from typing import Literal
@@ -23,6 +24,15 @@ from app.utils.audit import write_audit_event
 from app.utils.company_date import company_today
 
 router = APIRouter()
+
+
+def prospecting_enabled():
+    return os.getenv("FIELD_PROSPECTING_ENABLED", "").strip().lower() == "true"
+
+
+def require_prospecting():
+    if not prospecting_enabled():
+        raise HTTPException(404, "Prospecting unavailable")
 
 
 # Owners and managers see every account, as on the Accounts page. Setup stays with the owner.
@@ -317,6 +327,7 @@ async def desk(
         account["products"] = history(own, day)
         account["partial"] = any(not i["line_items_observed"] for i in own)
     return dict(
+        prospecting_enabled=prospecting_enabled(),
         accounts=accounts,
         invoices=invoices,
         older=filter_billable_invoices(older),
@@ -410,6 +421,7 @@ async def nearby(
     ctx=Depends(access),
     db=Depends(get_db),
 ):
+    require_prospecting()
     # Three decimals is about a city block: close enough to search, not a doorstep.
     lat, lon = round(lat, 3), round(lon, 3)
     rows = await licenses(f"within_circle(georeference,{lat},{lon},1609)")
@@ -430,7 +442,7 @@ async def nearby(
                 name=row.get("dba") or row.get("legalname"),
                 address=row.get("actualaddressofpremises"),
                 account=key if key and allowed(ctx, key) else None,
-                assigned=ctx[3].get(rep, "Another rep") if rep else None,
+                assigned=(ctx[3].get(rep) if allowed(ctx, key) else "Another rep") if rep else None,
                 linked=bool(key),
                 mine=rep == ctx[1],
             )
@@ -625,6 +637,7 @@ async def prospect_list(
     ctx=Depends(access), db=Depends(get_db), adapter=Depends(get_adapter),
 ):
     response.headers["Cache-Control"] = "private, no-store"
+    require_prospecting()
     today = company_today(db, ctx[0])
     lat, lon = round(lat, 3), round(lon, 3)
     # Search both registries, including across the state boundary.
@@ -678,6 +691,7 @@ async def placement_opportunities(
     key: str, response: Response, ctx=Depends(access), db=Depends(get_db), adapter=Depends(get_adapter)
 ):
     response.headers["Cache-Control"] = "private, no-store"
+    require_prospecting()
     # Only the assigned rep can query a target; no arbitrary cohort filters.
     if ctx[7].get(key) != ctx[1]:
         raise HTTPException(404, "Assigned account not found")

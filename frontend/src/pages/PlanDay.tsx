@@ -86,6 +86,7 @@ export function PlanDay() {
   const [state, setState] = useState<'loading' | 'ready' | 'error' | 'no_quickbooks'>('loading');
   const [round, reload] = useState(0);
   const [ids, setIds] = useState<string[]>([]);
+  const [discovery, setDiscovery] = useState(false);
   const [lead, setLead] = useState<PlanProspect | null>(null);
   const [leadIn, setLeadIn] = useState(false);
   const [kept, setKept] = useState<SavedStop[]>([]); // leads already in a saved plan
@@ -105,6 +106,7 @@ export function PlanDay() {
         const [choices, saved] = await Promise.all([dayPlan.choices(), dayPlan.today().catch(() => ({ stops: null }))]);
         if (!active) return;
         setAccounts(choices.accounts);
+        setDiscovery(choices.prospecting_enabled === true);
         setIds((saved.stops ?? []).filter((s) => s.type === 'account' && choices.accounts.some((a) => a.id === s.id)).map((s) => s.id));
         setKept((saved.stops ?? []).filter((s) => s.type === 'prospect'));
         setDone((saved.stops ?? []).filter((s) => s.done).map((s) => s.type + s.id));
@@ -119,7 +121,7 @@ export function PlanDay() {
   const near = useMemo(() => suggest(accounts ?? [], picked), [accounts, picked]);
   // One new place per route, close to the first stop. It asks again only when that stop changes.
   const start = route.find((a) => a.point);
-  const startKey = start?.point ? start.point.join(',') : '';
+  const startKey = discovery && start?.point ? start.point.join(',') : '';
   useEffect(() => {
     if (!startKey || kept.length) return undefined;
     let active = true;

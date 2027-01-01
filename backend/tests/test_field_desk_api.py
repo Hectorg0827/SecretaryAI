@@ -41,6 +41,7 @@ class Source:
 
 class FieldDeskTests(IsolatedAsyncioTestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", FIELD_PROSPECTING_ENABLED="true"))
         clock = patch.object(f, "company_today", return_value=TODAY)
         clock.start()
         self.addCleanup(clock.stop)
@@ -81,16 +82,16 @@ class FieldDeskTests(IsolatedAsyncioTestCase):
             f,
             "licenses",
             return_value=[
-                {"licensepermitid": "124", "description": "Restaurant", "legalname": "A", "actualaddressofpremises": "1 Main", "georeference": {"coordinates": [-74, 40]}}
+                {"licensepermitid": "124", "class":"0340", "zipcode":"11001", "effectivedate":"2000-01-01", "expirationdate":"2099-01-01", "description": "Restaurant", "legalname": "A", "actualaddressofpremises": "1 Main", "georeference": {"coordinates": [-74, 40]}}
             ],
         ):
             data = await f.nearby(40, -74, self.ctx, None)
         self.assertFalse(data["route"])
         self.assertIsNone(data["stops"][0]["account"])
-        self.assertEqual(data["stops"][0]["assigned"], "Other")
+        self.assertEqual(data["stops"][0]["assigned"], "Another rep")
 
     async def test_duplicate_license_cannot_turn_other_rep_into_prospect(self):
-        base = dict(georeference={"coordinates": [-74, 40]}, description="Restaurant",
+        base = dict(**{"class":"0340"}, zipcode="11001", effectivedate="2000-01-01", expirationdate="2099-01-01", georeference={"coordinates": [-74, 40]}, description="Restaurant",
                     legalname="Sample", actualaddressofpremises="1 Main")
         rows = [
             dict(base, licensepermitid="001", description="Temporary retail"),
@@ -98,7 +99,7 @@ class FieldDeskTests(IsolatedAsyncioTestCase):
             dict(base, licensepermitid="125", legalname="Wholesale", description="Wholesale Beer (Retail)"),
             dict(base, licensepermitid="126", legalname="Bar", description="Additional Bar-Seasonal"),
             dict(base, licensepermitid="127", legalname="Old", expirationdate="2000-01-01"),
-            dict(base, licensepermitid="128", legalname="New", description="Liquor Store"),
+            dict(base, **{"class":"0100"}, licensepermitid="128", legalname="New", description="Liquor Store"),
             dict(base, licensepermitid="129", legalname="Importer", description="Importer"),
         ]
         with patch.object(f, "licenses", return_value=rows):

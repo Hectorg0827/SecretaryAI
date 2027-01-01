@@ -34,10 +34,15 @@ class ProspectingTest(unittest.TestCase):
         self.assertNotIn("point", result[0])
 
     def test_ny_requires_active_retail_and_geocode(self):
-        row = dict(licensepermitid="123", description="LIQUOR STORE", dba="A", zipcode="11001",
+        row = dict(licensepermitid="123", description="LIQUOR STORE", **{"class":"0100"}, dba="A", zipcode="11001",
                    actualaddressofpremises="10 Main", georeference={"coordinates": [-73.9, 40.7]},
                    expirationdate="2027-01-01", effectivedate="2026-01-01")
         self.assertIsNotNone(ny_site(row, TODAY))
+        grocery = {**row, "description": "Grocery Store", "class": "0071"}
+        other = {**grocery, "class": "0081"}
+        self.assertNotEqual(ny_site(grocery, TODAY)["license_type"], ny_site(other, TODAY)["license_type"])
+        for code in ("", "0100", "9999"):
+            self.assertIsNone(ny_site({**grocery, "class": code}, TODAY))
         self.assertIsNone(ny_site(None, TODAY))
         for patch in [{"expirationdate":"2026-01-01"},{"effectivedate":"2027-01-01"},
                       {"description":"WHOLESALE LIQUOR"},{"georeference":None},

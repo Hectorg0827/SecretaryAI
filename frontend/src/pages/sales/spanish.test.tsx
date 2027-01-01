@@ -12,7 +12,7 @@ const DESK = {
   accounts: [{ id: 'a', name: 'ABC', mine: true, phone: '1', email: 'a@x.co', balance: 100, rep: 'me', permit: '1', expiry: '2027-01-10', days: 11, license_type: 'X', partial: true,
     products: [{ sku: 'LF', name: 'LF', last: '2026-12-01', previous: 2, ytd: 9, invoice: 'i' }] }],
   invoices: [{ id: 'i', number: '1', customer: 'a', invoice_date: '2026-12-01', due_date: '2026-12-20', total_amount: 100, balance_due: 100, lines: [line], line_items_observed: true }],
-  older: [], complete: false, today: '2026-12-30', owner: true, sets_goals: true, staff: { me: 'Ana', b: 'Ben' }, paths: {},
+  older: [], prospecting_enabled: true, complete: false, today: '2026-12-30', owner: true, sets_goals: true, staff: { me: 'Ana', b: 'Ben' }, paths: {},
 };
 let root: Root, el: HTMLDivElement;
 const flush = async () => { for (let i = 0; i < 6; i += 1) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };

@@ -125,7 +125,7 @@ def tables():
 @pytest.fixture
 def use(monkeypatch):
     async def licenses(_where):
-        return [{"licensepermitid": "111", "description": "LIQUOR STORE", "dba": "Mine", "zipcode": "11001", "actualaddressofpremises": "1 Main",
+        return [{"licensepermitid": "111", "class": "0100", "description": "LIQUOR STORE", "dba": "Mine", "zipcode": "11001", "actualaddressofpremises": "1 Main",
                  "georeference": {"coordinates": [-73.9, 40.7]}, "expirationdate": "2099-01-01", "effectivedate": "2020-01-01"}]
 
     def down():
@@ -160,12 +160,15 @@ def test_only_reps_plan_a_day(use, role):
     assert client.get("/api/field/plan", headers=auth(role, "x")).status_code == 403
 
 
-def test_save_read_and_refuse_someone_elses_customer(use):
+def test_save_read_and_refuse_someone_elses_customer(use, monkeypatch):
     client, db = use()
     stop = lambda key: {"type": "account", "id": key, "name": key, "follow_up": "Call", "offer": "Rum"}
     lead = {"type": "prospect", "id": "NY:222", "name": "New Shop", "address": "2 Main"}
     assert client.get("/api/field/plan/today", headers=auth()).json()["stops"] is None
     body = {"date": TODAY.isoformat(), "stops": [stop("mine1"), lead]}
+    monkeypatch.delenv("FIELD_PROSPECTING_ENABLED", raising=False)
+    assert client.put("/api/field/plan", json=body, headers=auth()).status_code == 404
+    monkeypatch.setenv("FIELD_PROSPECTING_ENABLED", "true")
     assert client.put("/api/field/plan", json=body, headers=auth()).status_code == 200
     assert [s["id"] for s in client.get("/api/field/plan/today", headers=auth()).json()["stops"]] == ["mine1", "NY:222"]
     assert client.put("/api/field/plan", json={**body, "stops": [stop("private")]}, headers=auth()).status_code == 404

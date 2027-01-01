@@ -131,6 +131,8 @@ def customer_figures(lines: Iterable[SalesLine], assigned: set[str], *,
     year: dict[str, Decimal] = defaultdict(lambda: ZERO)
     names: dict[str, str] = {}
     orders: dict[str, list[date]] = defaultdict(list)
+    # A residual alongside products is normal. A document with only a residual lacks quantities.
+    residuals, products = set(), set()
     cases: Decimal | None = ZERO
     for line in lines:
         account = line.account_id
@@ -143,12 +145,17 @@ def customer_figures(lines: Iterable[SalesLine], assigned: set[str], *,
             now[account] += line.revenue
             # One product line without a quantity makes the total unknown, not smaller.
             if line.item_id != OTHER_ITEM_ID:
+                products.add(line.invoice_id)
                 cases = None if cases is None or line.qty is None else cases + line.qty
+            else:
+                residuals.add(line.invoice_id)
         elif prior[0] <= line.day <= prior[1]:
             before[account] += line.revenue
         # A habit is about products bought, not about freight or money given back.
         if line.is_order and line.item_id != OTHER_ITEM_ID:
             orders[account].append(line.day)
+    if residuals - products:
+        cases = None
     late = [{"id": a, "name": names[a] or a, **found} for a, days in orders.items() if (found := _late(days, end))]
     # The customers who buy the most come first.
     late.sort(key=lambda row: (-year[row["id"]], row["id"]))

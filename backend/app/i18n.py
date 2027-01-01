@@ -145,8 +145,8 @@ _TEMPLATES: dict[str, dict[str, str]] = {
         SPANISH: "{change} vs. año anterior",
     },
     "briefing.email.no_last_year": {
-        ENGLISH: "No sales last year",
-        SPANISH: "Sin ventas el año anterior",
+        ENGLISH: "No comparison yet",
+        SPANISH: "Sin comparación",
     },
     "briefing.email.overdue": {
         ENGLISH: "Overdue",
@@ -225,8 +225,8 @@ _TEMPLATES: dict[str, dict[str, str]] = {
         SPANISH: "Abrir Lion BI",
     },
     "briefing.email.footer": {
-        ENGLISH: "Sales are before tax and after returns. Sent by Lola, Lion BI.",
-        SPANISH: "Ventas antes de impuestos y después de devoluciones. Enviado por Lola, Lion BI.",
+        ENGLISH: "From QuickBooks, read this morning; not reconciled. Sales are before tax and after returns. Sent by Lola, Lion BI.",
+        SPANISH: "Datos de QuickBooks leídos esta mañana, sin conciliar. Ventas antes de impuestos y después de devoluciones. Enviado por Lola, Lion BI.",
     },
     "compliance.critical.title": {
         ENGLISH: "Compliance alerts",

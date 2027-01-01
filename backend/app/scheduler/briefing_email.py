@@ -27,6 +27,8 @@ _DAYS = {
     SPANISH: "lunes martes miércoles jueves viernes sábado domingo".split(),
 }
 _TABLE = "role='presentation' cellpadding='0' cellspacing='0' border='0'"
+_WORD = re.compile(r"\w+")
+_COUNT_WARNING = re.compile(r"below zero|negative|not assessed|negativ|bajo cero|sin evaluar", re.I)
 _STOCK_HEADING = re.compile(r"inventor|stock|existencias", re.I)
 
 
@@ -200,22 +202,31 @@ def _heading(line: str) -> str | None:
     return bold.group(1) if bold else None
 
 
-def _notes(text: str, *, skip_stock: bool) -> str:
-    """Lola's text. Stock sections are left out only when the chart already
-    shows every one of those products."""
-    parts, skipping = [], False
+def _notes(text: str, charted: list[str]) -> str:
+    """Lola's text. Under a stock heading, lines about products in the chart are
+    left out. Everything else there stays, such as a count that needs checking."""
+    # Lola shortens names ("Malta Real" for "Malta Real 24x12oz"): two words identify one.
+    names = [" ".join(_WORD.findall(name.casefold())[:2]) for name in charted]
+    parts, stock_heading = [], None
     for raw in text.split("\n"):
         line = raw.strip()
         if not line or re.fullmatch(r"[-*_]{3,}", line):
             continue
         heading = _heading(line)
         if heading is not None:
-            skipping = skip_stock and bool(_STOCK_HEADING.search(heading))
-            if not skipping and not line.startswith("# "):  # the page header is already the title
-                parts.append(f"<div style='font-size:14px;font-weight:700;color:{INK};padding:12px 0 4px'>{_inline(heading)}</div>")
+            title = f"<div style='font-size:14px;font-weight:700;color:{INK};padding:12px 0 4px'>{_inline(heading)}</div>"
+            stock_heading = None
+            if names and _STOCK_HEADING.search(heading):
+                stock_heading = title  # shown only if a line below it stays
+            elif not line.startswith("# "):  # the page header is already the title
+                parts.append(title)
             continue
-        if skipping:
-            continue
+        if stock_heading is not None:
+            words = f" {' '.join(_WORD.findall(line.casefold()))} "
+            if any(name and f" {name} " in words for name in names) and not _COUNT_WARNING.search(line):
+                continue
+            parts.append(stock_heading)
+            stock_heading = ""
         item = re.match(r"(?:([-*•])|(\d+)[.)])\s+(.*)", line)
         if item:
             mark = item.group(2) or "•"
@@ -238,7 +249,7 @@ def briefing_html(text: str, language: str = ENGLISH, *, company_name: str = "",
         day, month = _DAYS[lang][today.weekday()], _MONTHS[lang][today.month - 1]
         when = f"{day}, {today.day} {month} {today.year}" if lang == SPANISH else f"{day}, {month} {today.day}, {today.year}"
     all_stock_shown = bool(inventory_alerts) and len(inventory_alerts) <= STOCK_SHOWN
-    notes = _notes(text, skip_stock=all_stock_shown)
+    notes = _notes(text, [str(a.get("product_name") or "") for a in inventory_alerts] if all_stock_shown else [])
     sections = [_tiles(figures, inventory_alerts, lang)]
     if notes:
         sections.append(_card(t("briefing.email.notes", lang), notes))

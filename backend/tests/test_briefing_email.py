@@ -18,7 +18,7 @@ def _doc(day, amount):
 
 
 def _invoice(customer, balance, due, status="open"):
-    return SimpleNamespace(customer_id=customer, customer_name=customer, balance=D(balance),
+    return SimpleNamespace(qb_id=f"{customer}-{balance}", customer_id=customer, customer_name=customer, balance=D(balance),
                            due_date=due, status=status, exchange_rate=None)
 
 
@@ -79,10 +79,11 @@ def test_bold_is_shown_and_names_cannot_become_html():
 
 
 def test_stock_text_is_dropped_only_when_the_chart_shows_every_product():
-    text = "## Top 3 Priorities\n1. Call\n## Critical Inventory Alerts\n- Rum text\n## Health\nFine"
+    text = "## Top 3 Priorities\n1. Call\n## Critical Inventory Alerts\n- P0 Rum text\n- 2 products have a count below zero\n## Health\nFine"
     alerts = [{"product_name": f"P{i}", "stock_status": "critical", "weeks_remaining": 1.5} for i in range(9)]
     few, many = briefing_html(text, inventory_alerts=alerts[:2]), briefing_html(text, inventory_alerts=alerts)
     assert "Rum text" not in few and "Fine" in few and "P1" in few
+    assert "count below zero" in few and "Critical Inventory Alerts" in few
     assert "Rum text" in many and "And 1 more" in many
     assert "Rum text" in briefing_html(text)
 
@@ -94,3 +95,20 @@ async def test_spanish_and_size_limit(sales):
     assert "Buenos días" in page and "viernes, 1 ene 2027" in page and "Good morning" not in page
     # Gmail cuts off messages above about 102 KB.
     assert len(page.encode()) < 60_000
+
+
+@pytest.mark.asyncio
+async def test_february_keeps_the_leap_day(monkeypatch):
+    docs = [_doc(date(2028, 2, 29), "40"), _doc(date(2028, 2, 1), "10"), _doc(date(2029, 2, 1), "100")]
+
+    async def read(_adapter, start, end):
+        return [d for d in docs if start <= d.day <= end]
+    monkeypatch.setattr(figures_module, "read_sales_documents", read)
+    found = await read_briefing_figures(_adapter([]), date(2029, 3, 1))
+    assert found["sales"]["months"][-1]["last_year"] == D("50")
+
+
+@pytest.mark.asyncio
+async def test_invoices_without_a_customer_are_not_joined(sales):
+    rows = [_invoice(None, "10", date(2026, 12, 1)), _invoice(None, "20", date(2026, 12, 1))]
+    assert (await read_briefing_figures(_adapter(rows), TODAY))["overdue"]["customers"] == 2

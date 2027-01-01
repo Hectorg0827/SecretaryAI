@@ -6,6 +6,7 @@ leaves it out instead of showing a zero. All arithmetic is exact ``Decimal``.
 from __future__ import annotations
 
 import logging
+from calendar import monthrange
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -29,8 +30,14 @@ def _full_months(today: date) -> list[tuple[date, date]]:
     return months[::-1]
 
 
-def _compare(now_docs, before_docs, start: date, end: date) -> dict:
-    first, last = prior_period(start, end)
+def _month_last_year(start: date) -> tuple[date, date]:
+    """The whole month a year earlier, so a leap year keeps its February 29."""
+    first = start.replace(year=start.year - 1)
+    return first, first.replace(day=monthrange(first.year, first.month)[1])
+
+
+def _compare(now_docs, before_docs, start: date, end: date, prior: tuple[date, date]) -> dict:
+    first, last = prior
     now = sum((d.amount for d in now_docs if start <= d.day <= end), ZERO)
     before = sum((d.amount for d in before_docs if first <= d.day <= last), ZERO)
     return {"start": start, "end": end, "sales": now, "last_year": before,
@@ -44,12 +51,14 @@ async def _sales(adapter, today: date) -> dict | None:
     start = months[0][0]
     try:
         now = await read_sales_documents(adapter, start, yesterday)
-        before = await read_sales_documents(adapter, *prior_period(start, yesterday))
+        last = max(prior_period(start, yesterday)[1], _month_last_year(months[-1][0])[1])
+        before = await read_sales_documents(adapter, _month_last_year(start)[0], last)
     except Exception as exc:
         log.warning("Briefing sales comparison unavailable: %s", type(exc).__name__)
         return None
-    return {"last_30": _compare(now, before, yesterday - timedelta(days=29), yesterday),
-            "months": [_compare(now, before, *month) for month in months]}
+    month_ago = yesterday - timedelta(days=29)
+    return {"last_30": _compare(now, before, month_ago, yesterday, prior_period(month_ago, yesterday)),
+            "months": [_compare(now, before, *month, _month_last_year(month[0])) for month in months]}
 
 
 async def _overdue(adapter, today: date) -> dict | None:
@@ -58,7 +67,9 @@ async def _overdue(adapter, today: date) -> dict | None:
         for inv in await adapter.get_open_invoice_summaries():
             if inv.due_date is None or inv.due_date >= today or not inv.balance or inv.status == "void":
                 continue
-            row = customers.setdefault(str(inv.customer_id), {
+            # Without a customer, an invoice stands alone; it is never joined to a stranger's.
+            key = f"id:{inv.customer_id}" if inv.customer_id else f"invoice:{inv.qb_id}"
+            row = customers.setdefault(key, {
                 "name": inv.customer_name or "", "amount": ZERO, "count": 0, "days": 0})
             row["amount"] += home_amount(inv, inv.balance)
             row["count"] += 1
@@ -85,5 +96,5 @@ def sales_sentence(figures: dict | None) -> str | None:
     text = (f"Sales in the 30 full days to {row['end'].isoformat()}, before tax and after returns: "
             f"${row['sales']:,.2f}.")
     if row["change_pct"] is None:
-        return f"{text} No sales on the same dates last year to compare."
+        return f"{text} The same dates last year cannot be compared; state no change."
     return f"{text} Same dates last year: ${row['last_year']:,.2f} ({Decimal(row['change_pct']):+}%)."

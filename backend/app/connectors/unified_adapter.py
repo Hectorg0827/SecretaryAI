@@ -25,6 +25,8 @@ from app.connectors.shiptrack import ShipTrackConnector
 from app.computer_use.engine import ComputerUseEngine
 
 
+HISTORY_START = date(1990, 1, 1)  # far enough back to hold every invoice
+
 class UnifiedDataAdapter:
     """
     Single interface for all data sources.
@@ -313,6 +315,27 @@ class UnifiedDataAdapter:
         """Every unpaid invoice, however old."""
         return await self._finance_read("get_open_invoice_summaries")
 
+    async def get_open_customer_invoices(self, today: date) -> list[Invoice]:
+        """Unpaid customer invoices, however old. Only QuickBooks Online can list just those."""
+        if isinstance(self._qb, QBOnlineAdapter):
+            return await self._qb.get_open_customer_invoices(today)
+        return await self.get_invoice_summaries_between(HISTORY_START, today)
+
+    async def get_invoices_for_payments(self, ids: set[str], known: list[Invoice], since: date, today: date) -> list[Invoice]:
+        """``known`` plus the invoices in ``ids`` it does not have, for their due dates."""
+        if not isinstance(self._qb, QBOnlineAdapter):
+            return known  # the read above already holds every invoice
+        have = {str(i.qb_id) for i in known}
+        rows = list(known)
+        if ids - have:
+            # Most are recent, and these months are shared with the sales figures.
+            recent = [i for i in await self._qb.get_invoice_summaries(since, today) if str(i.qb_id) not in have]
+            rows += recent
+            have |= {str(i.qb_id) for i in recent}
+        if ids - have:
+            rows += await self._qb.get_invoices_by_id(sorted(ids - have))
+        return rows
+
     async def get_inventory_qb(self) -> list[InventoryItem]:
         if not self._qb:
             raise QuickBooksNotConnected()
@@ -456,16 +479,16 @@ class UnifiedDataAdapter:
         """
         if not self._qb:
             raise QuickBooksNotConnected()
-        current_invoices = await self._qb.get_invoices(*current)
-        prior_invoices = await self._qb.get_invoices(*prior)
-        returns = {
-            f"{name}_{kind}": await read(*period)
-            for name, period in (("current", current), ("prior", prior))
-            for kind, read in (("receipts", self._qb.get_sales_receipts_read_only),
-                               ("credits", self._qb.get_sales_credits_read_only))
-        }
-        if isinstance(self._qb, QBOnlineAdapter):
-            items = await self._qb.get_item_brand_hints()
+        online, qb = isinstance(self._qb, QBOnlineAdapter), self._qb
+        answers = await side_by_side(
+            self, lambda: qb.get_invoices(*current), lambda: qb.get_invoices(*prior),
+            lambda: qb.get_sales_receipts_read_only(*current), lambda: qb.get_sales_credits_read_only(*current),
+            lambda: qb.get_sales_receipts_read_only(*prior), lambda: qb.get_sales_credits_read_only(*prior),
+            *([qb.get_item_brand_hints] if online else []))
+        current_invoices, prior_invoices = answers[:2]
+        returns = dict(zip(("current_receipts", "current_credits", "prior_receipts", "prior_credits"), answers[2:6]))
+        if online:
+            items = answers[6]
             try:
                 rep_field = await self._qb.get_sales_rep_field_status()
             except Exception:
@@ -1036,6 +1059,25 @@ class UnifiedDataAdapter:
         if self._shiptrack:
             results["shiptrack"] = False  # carrier configuration does not establish connectivity
         return results
+
+
+async def side_by_side(adapter, *reads):
+    """The answers of ``reads``, in order.
+
+    Together only when the connection limits and shares its own reads; any
+    other connection is asked one question at a time, as before.
+    """
+    if getattr(adapter, "recent_reads_on", False) is True:
+        return await asyncio.gather(*(read() for read in reads))
+    return [await read() for read in reads]
+
+
+async def read_open_invoices(adapter, today: date) -> list[Invoice]:
+    """What customers still owe, however old; adapters without that read give every invoice."""
+    method = getattr(type(adapter), "get_open_customer_invoices", None)
+    if method is not None:
+        return await method(adapter, today)
+    return await read_invoice_summaries(adapter, (today - HISTORY_START).days)
 
 
 async def read_invoice_summaries(adapter, days: int) -> list[Invoice]:

@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  role: 'owner', get: vi.fn(), post: vi.fn(), summary: vi.fn(), answers: {} as Record<string, unknown>,
+  role: 'owner', get: vi.fn(), post: vi.fn(), summary: vi.fn(), answers: {} as Record<string, unknown>, last: {} as Record<string, unknown>,
 }));
 vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post, dashboard: { summary: mocks.summary } } }));
 vi.mock('../../hooks/useAuth', () => ({
@@ -16,6 +16,7 @@ vi.mock('../../hooks/useAuth', () => ({
 vi.mock('../../components/chat/ChatInterface', () => ({ ChatInterface: () => null }));
 
 import { useLanguageStore } from '../../lib/i18n';
+import { writeDeviceCopy } from '../../lib/deviceCopy';
 import { LolaHome } from '../LolaHome';
 import { homeKind, isValid, localToday } from './figures';
 
@@ -46,7 +47,7 @@ async function home(role: string) {
   await flush();
   return node.textContent ?? '';
 }
-const asked = () => mocks.get.mock.calls.map(([path]) => String(path)).filter((p) => p.startsWith('/api/home/')).map((p) => p.split('?')[0].slice(10)).sort();
+const asked = () => mocks.get.mock.calls.map(([path]) => String(path)).filter((p) => p.startsWith('/api/home/') && !p.includes('last=true')).map((p) => p.split('?')[0].slice(10)).sort();
 const link = (name: string) => [...node.querySelectorAll('a')].find((a) => a.textContent?.includes(name))?.getAttribute('href');
 
 beforeEach(() => {
@@ -55,7 +56,14 @@ beforeEach(() => {
   localStorage.clear();
   mocks.answers = { sales: { ...month, goal, goal_status: 'observed' }, receivables, payables, cash,
     margin: { ...observed, margin_pct: '31.24', cost_coverage_pct: '94.0' }, 'my-customers': mine, 'my-payments': { due_soon: 5, past_due: 0, read_at: AT } };
+  mocks.last = {};
+  localStorage.clear();
   mocks.get.mockImplementation(async (path: string) => {
+    if (path.includes('last=true')) {
+      const kept = mocks.last[path.slice(10).split('?')[0]];
+      if (!kept) throw new Error('No earlier answer');
+      return kept;
+    }
     if (path.startsWith('/api/home/')) {
       const answer = mocks.answers[path.slice(10).split('?')[0]];
       if (answer instanceof Error) throw answer;
@@ -88,6 +96,62 @@ describe('role Homes', () => {
     expect(link('Bayside')).toBe('/insights/sales-report?period=mtd&by=product&customer=c%201');
     expect(text).toContain('Bayside owes $18,900 past due');
     expect(text).not.toContain('Metro owes'); // one customer is enough on the owner's list
+  });
+
+  it('shows the last figures at once, dated, then the new ones', async () => {
+    const fresh = mocks.answers;
+    const hold: { go?: (value: unknown) => void } = {};
+    mocks.last = { sales: { ...(fresh.sales as object), sales: '111100.00' } };
+    mocks.answers = { ...fresh, sales: new Promise((done) => { hold.go = done; }) };
+    const text = await home('owner');
+    expect(text).toContain('$111,100');
+    expect(text).toMatch(/Figures from Dec 28.*Updating…/);
+    await act(async () => hold.go!(fresh.sales));
+    await flush();
+    expect(node.textContent).toContain('$468,200');
+    expect(node.textContent).not.toContain('$111,100');
+    expect(node.textContent).not.toContain('Updating…');
+  });
+
+  it('keeps the last figures, and says so, when the new ones cannot be read', async () => {
+    mocks.last = { sales: mocks.answers.sales };
+    mocks.answers.sales = new Error('down');
+    const text = await home('owner');
+    expect(text).toContain('$468,200');
+    expect(text).toMatch(/Could not update. Figures from Dec 28/);
+    expect(text).toContain('Try again');
+    expect(text).not.toContain('Nothing needs you right now.');
+  });
+
+  it('drops the last figures when the person may no longer see them', async () => {
+    mocks.last = { sales: mocks.answers.sales };
+    mocks.answers.sales = Object.assign(new Error('no'), { status: 403 });
+    expect(await home('owner')).not.toContain('$468,200');
+  });
+
+  it('opens with the copy on the phone of a rep who has no signal', async () => {
+    const token = (sub: string) => `x.${btoa(JSON.stringify({ sub, company_id: 'c', role: 'sales_rep' }))}.x`;
+    localStorage.setItem('secretary_token', token('rep-1'));
+    writeDeviceCopy('my-customers', mine);
+    writeDeviceCopy('my-payments', { due_soon: 5, past_due: 0, read_at: AT });
+    mocks.answers = { 'my-customers': new Error('offline'), 'my-payments': new Error('offline') };
+    const text = await home('sales_rep');
+    expect(text).toContain('$468,200');
+    expect(text).toContain('customers will be past due within 7 days');
+    expect(text).toContain('Could not update.');
+  });
+
+  it('keeps the count of late customers on the phone, but never their names', async () => {
+    localStorage.setItem('secretary_token', `x.${btoa(JSON.stringify({ sub: 'rep-1', company_id: 'c', role: 'sales_rep' }))}.x`);
+    mocks.answers = { 'my-customers': mine, 'my-payments': { due_soon: 5, past_due: 0, read_at: AT } };
+    expect(await home('sales_rep')).toContain('Bayside');
+    expect(localStorage.getItem('lionbi_rep_day')).toContain('468200.00');
+    expect(localStorage.getItem('lionbi_rep_day')).not.toMatch(/Bayside|Metro/);
+    await act(async () => { root.render(null); });
+    mocks.answers = { 'my-customers': new Error('offline'), 'my-payments': new Error('offline') };
+    const text = await home('sales_rep');
+    expect(text).toContain('One of your customers is late to reorder.');
+    expect(text).not.toContain('None of your customers');
   });
 
   it('explains a suggestion only when asked, including a credit to use first', async () => {

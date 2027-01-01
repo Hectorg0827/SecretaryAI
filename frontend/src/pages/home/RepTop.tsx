@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronRight, Route } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { dayPlan, type SavedStop } from '../../lib/dayPlan';
+import { readDeviceCopy, writeDeviceCopy } from '../../lib/deviceCopy';
 import { formatCurrency, tl, useT, type Lang } from '../../lib/i18n';
 import { ready, type FigureSet, type MyCustomers } from './figures';
 
@@ -67,7 +68,7 @@ function Stops({ stops, onChange }: { stops: SavedStop[]; onChange: (next: Saved
   const mark = async (n: number) => {
     const next = stops.map((s, i) => (i === n ? { ...s, done: !s.done } : s));
     setBusy(true); setError(false); onChange(next);
-    try { await dayPlan.save(next); } catch { onChange(stops); setError(true); } finally { setBusy(false); }
+    try { await dayPlan.save(next); writeDeviceCopy('route', next); } catch { onChange(stops); setError(true); } finally { setBusy(false); }
   };
   return <section aria-labelledby="rep-route" className="flex flex-col gap-3">
     <div className="flex items-baseline justify-between"><h2 id="rep-route" className="text-lg font-semibold text-ink">{tl('My route', 'Mi ruta')}</h2>
@@ -94,10 +95,10 @@ export function RepTop({ figures }: { figures: FigureSet }) {
   useT();
   const mine = ready(figures['my-customers']);
   const bills = ready(figures['my-payments']);
-  const [stops, setStops] = useState<SavedStop[] | null>(null);
+  const [stops, setStops] = useState<SavedStop[] | null>(() => { const kept = readDeviceCopy<SavedStop[]>('route'); return Array.isArray(kept) && kept.length ? kept : null; });
   useEffect(() => {
     let active = true;
-    dayPlan.today().then((r) => { if (active) setStops(r?.stops?.length ? r.stops : null); }).catch(() => { /* The plan button still works. */ });
+    dayPlan.today().then((r) => { if (!active) return; const next = r?.stops?.length ? r.stops : null; setStops(next); writeDeviceCopy('route', next); }).catch(() => { /* The route kept on this phone, if any, stays. */ });
     return () => { active = false; };
   }, []);
   if (mine?.state === 'no_customers') return null;

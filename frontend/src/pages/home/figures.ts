@@ -6,6 +6,7 @@
  * read": it must never turn into a zero.
  */
 import { localIsoDate } from '../../lib/localDate';
+import { readDeviceCopy, writeDeviceCopy } from '../../lib/deviceCopy';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import type { Role } from '../../hooks/useAuth';
@@ -61,7 +62,11 @@ export interface Figures {
 }
 export type FigureName = keyof Figures;
 /** `hidden`: the company's plan does not include it. */
-export type Figure<T> = { status: 'loading' | 'error' | 'no_quickbooks' | 'hidden' } | { status: 'ready'; data: T };
+export type Figure<T> = { status: 'loading' | 'error' | 'no_quickbooks' | 'hidden' } | {
+  status: 'ready'; data: T;
+  /** An earlier answer: being replaced, or the new one could not be read. */
+  earlier?: 'updating' | 'failed';
+};
 export type FigureSet = { [K in FigureName]?: Figure<Figures[K]> };
 
 const amount = (value: unknown) => typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value);
@@ -93,6 +98,12 @@ const LANES: Partial<Record<Role, FigureName[][]>> = {
   ap_specialist: [['payables']],
 };
 
+/** What stays on a rep's phone: totals and counts, never which customers. */
+const withoutNames = (data: object) => ({ ...data, ...('movers' in data ? { movers: [] } : {}), ...('late' in data ? { late: [] } : {}) });
+
+/** Not allowed to see it, or not any more: an earlier answer must go too. */
+const refused = (error: unknown) => [401, 402, 403].includes((error as { status?: number } | null)?.status ?? 0);
+
 export const localToday = (now = new Date()): string => localIsoDate(now);
 
 export function useFigures(role: Role): { figures: FigureSet; reload: () => void } {
@@ -101,19 +112,40 @@ export function useFigures(role: Role): { figures: FigureSet; reload: () => void
   useEffect(() => {
     let active = true;
     const lanes = LANES[role] ?? [];
-    setFigures(Object.fromEntries(lanes.flat().map((name) => [name, { status: 'loading' }])) as FigureSet);
+    const names = lanes.flat();
+    const kept = (name: FigureName): unknown => (name === 'my-customers' || name === 'my-payments' ? readDeviceCopy(name) : null);
+    setFigures(Object.fromEntries(names.map((name) => {
+      const data = kept(name);
+      return [name, isValid(name, data) ? { status: 'ready', data, earlier: 'updating' } : { status: 'loading' }];
+    })) as FigureSet);
+    const dated = (name: FigureName) => (name === 'sales' || name === 'my-customers' || name === 'my-payments' ? `?today=${localToday()}` : '');
+    // The server's last answer comes at once. It never replaces a new one.
+    const waitingFor = (figure?: Figure<unknown>) => figure?.status === 'loading' || (figure?.status === 'ready' && figure.earlier === 'updating');
+    const earlier = async (name: FigureName) => {
+      try {
+        const query = dated(name);
+        const data = await api.get<unknown>(`/api/home/${name}${query}${query ? '&' : '?'}last=true`);
+        if (active && isValid(name, data)) setFigures((old) => (waitingFor(old[name]) ? { ...old, [name]: { status: 'ready', data, earlier: 'updating' } } as FigureSet : old));
+      } catch { /* None kept: wait for the new one. */ }
+    };
+    for (const name of names) void earlier(name);
     const read = async (name: FigureName) => {
       let next: Figure<unknown>;
+      let lost = false; // no answer, as opposed to a refusal
       try {
-        const dated = name === 'sales' || name === 'my-customers' || name === 'my-payments' ? `?today=${localToday()}` : '';
-        const data = await api.get<unknown>(`/api/home/${name}${dated}`);
+        const data = await api.get<unknown>(`/api/home/${name}${dated(name)}`);
         next = isValid(name, data) ? { status: 'ready', data } : { status: 'error' };
+        if (next.status === 'ready' && (name === 'my-customers' || name === 'my-payments')) writeDeviceCopy(name, withoutNames(data as object));
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
         next = { status: isQuickBooksNotConnected(error) ? 'no_quickbooks'
           : code === 'plan_upgrade_required' ? 'hidden' : 'error' };
+        if (next.status === 'error' && !refused(error)) lost = true;
       }
-      if (active) setFigures((old) => ({ ...old, [name]: next }) as FigureSet);
+      if (active) setFigures((old) => {
+        const shown = old[name];
+        return { ...old, [name]: lost && shown?.status === 'ready' ? { ...shown, earlier: 'failed' } : next } as FigureSet;
+      });
     };
     for (const lane of lanes) {
       void (async () => { for (const name of lane) if (active) await read(name); })();

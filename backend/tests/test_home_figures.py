@@ -250,18 +250,48 @@ def test_saved_answers_never_cross_companies_or_people(use, monkeypatch):
             return store.get(key)
 
         def setex(self, key, seconds, value):
-            assert seconds <= 300
+            assert seconds <= (api.LAST_SECONDS if ":last:" in key else 300)
             store[key] = value
     monkeypatch.setattr(api, "_redis", Memory)
     db = fakes.FakeDB({"accounts": ACCOUNTS, "users": []})
     client = use(SalesAdapter([doc("1", TODAY, "c1", "100.00"), doc("2", TODAY, "c2", "7000.00")]), db)
     get = lambda **who: client.get("/api/home/my-customers", headers=auth("sales_rep", **who)).json()
     first = get()
-    assert get() == first and len(store) == 1               # the saved answer is reused
+    assert get() == first and len(store) == 2               # the saved answer is reused
     assert get(sub="rep-2")["sales"] == "7000.00"           # another rep
     assert get(company="tenant-b")["sales"] == "7000.00"    # another company, its own customer list
     db.tables["accounts"][0]["assigned_rep_id"] = "rep-2"   # given to someone else
     assert get()["state"] == "no_customers"
+
+
+def test_the_last_answer_is_encrypted_and_only_for_the_same_person_and_customers(use, monkeypatch):
+    store = {}
+
+    class Memory:
+        def get(self, key):
+            return store.get(key)
+
+        def setex(self, key, _seconds, value):
+            store[key] = value
+    monkeypatch.setattr(api, "_redis", Memory)
+    db = fakes.FakeDB({"accounts": ACCOUNTS, "users": []})
+    adapter = SalesAdapter([doc("1", TODAY, "c1", "100.00"), doc("2", TODAY, "c2", "7000.00")])
+    client = use(adapter, db)
+
+    def last(what="my-customers", role="sales_rep", **who):
+        return client.get(f"/api/home/{what}?last=true", headers=auth(role, **who))
+    assert last().status_code == 404 and not store          # none yet, and QuickBooks is not read for it
+    fresh = client.get("/api/home/my-customers", headers=auth("sales_rep")).json()
+    kept = [value for key, value in store.items() if ":last:" in key]
+    assert len(kept) == 1 and "100.00" not in kept[0]
+    for key in [key for key in store if ":last:" not in key]:
+        del store[key]
+    assert last().json() == fresh
+    assert last(sub="rep-2").status_code == 404
+    assert last(company="tenant-b").status_code == 404
+    assert last("sales").status_code == 403                 # permission first, as for a new answer
+    db.tables["accounts"][0]["assigned_rep_id"] = "rep-2"   # given to someone else
+    assert last().json()["state"] == "no_customers"         # and no old figures
 
 
 def test_cash_says_when_purchase_orders_are_missing(client):

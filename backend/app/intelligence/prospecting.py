@@ -43,25 +43,27 @@ def day(value):
         return None
 
 
-def retail_category(label):
-    # Positive allowlist, not a conclusion about particular product privileges.
-    label = norm(label)
-    if any(x in label for x in ("wholesale", "manufacturer", "temporary", "permit", "additional", "importer")):
-        return ""
-    if "liquor store" in label or "wine store" in label or "retail distribution" in label:
-        return "Package retail"
-    if "grocery" in label or "drug store" in label:
-        return "Grocery retail"
-    if any(x in label for x in ("restaurant", "tavern", "on premises", "on premise", "hotel", "eating place")):
-        return "On-premise"
-    return ""
+# NY SLA active licenses, grouped by class and description. A description
+# alone can cover several classes with different beverage privileges.
+NY_CLASSES = {
+    "0100": ("liquor store", "Package retail"),
+    "0091": ("wine store", "Package retail"),
+    **dict.fromkeys(("0071", "0081"), ("grocery store", "Grocery retail")),
+    **dict.fromkeys(("0072", "0082"), ("drug store", "Grocery retail")),
+    **dict.fromkeys(("0111", "0240", "0340"), ("restaurant", "On-premise")),
+    **dict.fromkeys(("0243", "0343"), ("hotel", "On-premise")),
+    **dict.fromkeys(("0138", "0267", "0370"), ("food beverage business", "On-premise")),
+}
 
 
 def ny_site(row, today):
     if not isinstance(row, dict) or not isinstance(row.get("georeference"), dict):
         return None
     expiry, effective = day(row.get("expirationdate")), day(row.get("effectivedate"))
-    category = retail_category(row.get("description"))
+    code = str(row.get("class") or "")
+    expected, category = NY_CLASSES.get(code, (None, None))
+    if not category or norm(row.get("description")) != expected:
+        return None
     point = row["georeference"].get("coordinates")
     permit = str(row.get("licensepermitid") or "")
     name, street = row.get("dba") or row.get("legalname"), row.get("actualaddressofpremises")
@@ -78,7 +80,7 @@ def ny_site(row, today):
         return None
     return {"state": "NY", "permit": permit, "name": name, "street": street,
             "city": row.get("city") or "", "zip": zip_code, "category": category,
-            "license_type": row["description"], "expiry": expiry.isoformat(),
+            "license_type": code + " " + expected, "expiry": expiry.isoformat(),
             "point": [lat, lng], "source_date": None}
 
 

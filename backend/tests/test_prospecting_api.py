@@ -13,12 +13,27 @@ CTX = ("company", "mine", "sales_rep", {"mine": "Me", "other": "Other"},
 
 
 def ny(permit, street, name):
-    return dict(licensepermitid=permit, description="LIQUOR STORE", dba=name, zipcode="11001",
+    return dict(licensepermitid=permit, description="LIQUOR STORE", **{"class":"0100"}, dba=name, zipcode="11001",
                 actualaddressofpremises=street, georeference={"coordinates": [-73.9, 40.7]},
                 expirationdate="2027-01-01", effectivedate="2026-01-01")
 
 
 class ProspectApiTest(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.dict("os.environ", FIELD_PROSPECTING_ENABLED="true"))
+
+    async def test_disabled_before_registry_or_customer_reads(self):
+        adapter = AsyncMock()
+        with patch.dict("os.environ", FIELD_PROSPECTING_ENABLED=""), patch.object(f, "licenses") as registry:
+            for request in (f.nearby(40, -74, CTX, None),
+                            f.prospect_list(Response(), 40, -74, 1, CTX, None, adapter),
+                            f.placement_opportunities("own", Response(), CTX, None, adapter)):
+                with self.assertRaises(HTTPException) as error:
+                    await request
+                self.assertEqual(error.exception.status_code, 404)
+            registry.assert_not_called()
+            adapter.get_customer_addresses.assert_not_called()
+
     async def test_other_rep_target_denied_before_provider_read(self):
         adapter = AsyncMock()
         with self.assertRaises(HTTPException) as denied:

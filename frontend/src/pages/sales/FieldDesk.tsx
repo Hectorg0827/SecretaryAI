@@ -60,6 +60,7 @@ type Account = {
   partial: boolean;
 };
 type Desk = {
+  prospecting_enabled?: boolean;
   older: Invoice[];
   complete: boolean;
   accounts: Account[];
@@ -161,7 +162,7 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
   const first = startAt(asked);
   const [id, open] = useState(customer ?? '');
   const [q, search] = useState('');
-  const [mode, view] = useState<Mode>(first.mode);
+  const [requestedMode, view] = useState<Mode>(first.mode);
   const [path, drill] = useState<string[]>([]);
   const [bucket, choose] = useState(first.bucket);
   const [rep, filter] = useState('');
@@ -204,6 +205,8 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
     );
   }
 
+  const tabs = TABS.filter(t => d.prospecting_enabled === true || (t !== 'Prospecting' && t !== 'Nearby'));
+  const mode = !d.prospecting_enabled && (requestedMode === 'Prospecting' || requestedMode === 'Nearby') ? 'Overview' : requestedMode;
   const selected = d.accounts.find((a) => a.id === id);
   // One filter row: everything below it uses the same customers.
   const accounts = d.accounts.filter((a) => (!rep || a.rep === rep) && a.name.toLowerCase().includes(q.trim().toLowerCase()));
@@ -276,7 +279,7 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
     <div className="space-y-4 text-sm text-slate-800">
       {alert}
       <div role="group" aria-label={tl('Field sales views', 'Vistas de ventas de campo')} className="flex gap-1 overflow-x-auto rounded-xl bg-slate-200/70 p-1 sm:inline-flex sm:flex-wrap">
-        {[...TABS, ...(d.sets_goals ? (['Goals'] as const) : []), ...(d.owner ? (['Team'] as const) : [])].map((m) => (
+        {[...tabs, ...(d.sets_goals ? (['Goals'] as const) : []), ...(d.owner ? (['Team'] as const) : [])].map((m) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => go(m)}
             className={`min-h-9 shrink-0 rounded-lg px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${mode === m ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-700 hover:bg-white/60'}`}>
             {named(m)}
@@ -496,7 +499,7 @@ function Profile({ a, d, back, save }: { a: Account; d: Desk; back: () => void; 
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">{tl('Some balances or due dates are missing, so past due may be higher.', 'Faltan algunos saldos o fechas, así que lo vencido puede ser mayor.')}</p>
       )}
 
-      {a.mine && <PlacementOpportunities accountId={a.id} accountName={a.name} />}
+      {d.prospecting_enabled === true && a.mine && <PlacementOpportunities accountId={a.id} accountName={a.name} />}
       {a.mine ? <VisitWorkspace accountId={a.id} accountName={a.name} history={a.products} onSaved={refresh}
         followUp={openFollowUp(visits)} lastOrder={mine.find((i) => i.lines.length > 0)?.lines ?? []}/> : <>
       <Section title={tl('Usual products', 'Productos habituales')} note={tl('What this customer buys', 'Lo que compra este cliente')}>

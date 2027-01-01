@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 URL = "https://www.njoag.gov/about/divisions-and-offices/division-of-alcoholic-beverage-control-home/licensing-bureau-applications-and-information/licensing-reports/"
-TYPES = {"32": "Package retail", "33": "On-premise", "43": "Grocery retail", "44": "Package retail"}
+TYPES = {"32": "On-premise", "33": "On-premise", "43": "Grocery retail", "44": "Package retail"}
 
 
 def literal(value):
@@ -30,6 +30,9 @@ def generate(path, stamp):
             if code not in TYPES:
                 continue
             permit, name, street, city, zip_code = (r[k].strip() for k in ("permit","name","street","city","zip"))
+            # Municipal license numbers encode the ABC type in digits 5-6.
+            if not re.fullmatch(r"[0-9]{4}-?" + code + r"-?[0-9]{3}-?[0-9]{3}", permit):
+                raise ValueError("License number and type must agree")
             expiry, lat, lon = date.fromisoformat(r["expiry"]), float(r["lat"]), float(r["lon"])
             if expiry < stamp:
                 continue

@@ -116,7 +116,7 @@ async def plan_choices(
     except Exception:
         places = {}
     try:
-        catalog = await adapter.get_order_catalog()
+        catalog = await adapter.get_order_catalog() if field.prospecting_enabled() else []
     except Exception:
         catalog = []
     sites = await _sites(db, ctx, mine, day)
@@ -138,7 +138,7 @@ async def plan_choices(
         )
         accounts.append(dict(row, score=day_plan.score(row)))
     accounts.sort(key=lambda a: (-a["score"], a["name"].casefold(), a["id"]))
-    return {"today": day, "accounts": accounts, "complete": complete}
+    return {"prospecting_enabled": field.prospecting_enabled(), "today": day, "accounts": accounts, "complete": complete}
 
 
 class AccountStop(BaseModel):
@@ -191,12 +191,14 @@ def saved_plan(response: Response, today: date | None = Query(None), ctx=Depends
     if saved.get("date") != day.isoformat():
         return {"date": day, "stops": None}
     # A customer given to someone else leaves the plan at once.
-    return {"date": day, "stops": [s for s in saved.get("stops", []) if s["type"] != "account" or s["id"] in mine]}
+    return {"date": day, "stops": [s for s in saved.get("stops", []) if (s["id"] in mine if s["type"] == "account" else field.prospecting_enabled())]}
 
 
 @router.put("/plan")
 def save_plan(body: DayPlan, ctx=Depends(rep_only), db=Depends(get_db)):
     _today(db, ctx[0], body.date)
+    if any(s.type == "prospect" for s in body.stops):
+        field.require_prospecting()
     mine = _mine(ctx)
     if any(s.type == "account" and s.id not in mine for s in body.stops):
         raise HTTPException(404, "Assigned account not found")

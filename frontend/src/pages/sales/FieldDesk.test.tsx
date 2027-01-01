@@ -18,6 +18,7 @@ const invoice = (id: string, due: string, balance: number) => ({
   id: 'i-' + id, number: '1', customer: id, invoice_date: '2026-12-01', due_date: due, total_amount: 100, balance_due: balance, lines: [line], line_items_observed: true,
 });
 const DESK = {
+  prospecting_enabled: true,
   accounts: [account('a', 'ABC Liquors', true), account('b', 'Bay Wines', false)],
   invoices: [invoice('a', '2026-12-20', 100), invoice('b', '2027-01-02', 40)],
   older: [], complete: true, today: '2026-12-30', owner: false, staff: { me: 'Ana', other: 'Ben' }, paths: {},
@@ -181,6 +182,13 @@ describe('field sales', () => {
 });
 
 describe('prospecting intelligence', () => {
+  it('keeps core accounts available with discovery switched off', async () => {
+    await show({ ...DESK, prospecting_enabled: false });
+    expect(el.textContent).not.toContain('Prospecting');
+    expect(el.textContent).not.toContain('Nearby');
+    await press('Customers'); await press('ABC Liquors');
+    expect(el.textContent).not.toContain('Find product opportunities');
+  });
   it('shows nearby leads only after location consent and saves a self-owned follow-up', async () => {
     const original = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
     Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {

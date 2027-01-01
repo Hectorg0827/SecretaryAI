@@ -1,5 +1,10 @@
 # Field Sales: prospecting and placement intelligence
 
+## Release control
+Leave FIELD_PROSPECTING_ENABLED unset or false on the API for core Field Sales. Only true enables nearby registry searches, prospecting, new prospect stops and placement suggestions. Restart the API after changes. Direct mobile shortcuts go to Customers. Existing account visits and assigned-account routing remain available.
+
+NY matching requires a supported exact SLA class and description pair. Recheck the active registry when its schema changes. NJ uses the municipal code embedded in the license number. Code 32 is consumption with broad package privilege, 33 is plenary consumption, 43 is limited distribution and 44 is plenary distribution. The three broad display categories are for navigation only. Always verify specific privileges before offering products.
+
 ## Rep workflow
 - Prospecting: at a rep's request, round location to three decimals; search 1–5 straight-line miles across available NY + NJ coverage. No background GPS tracking. NY Open Data receives the rounded query. Do not treat public listings as an authorization to sell.
 - Deduplicate by all company customer names, normalized delivery addresses and linked license IDs; collapse shared premises. Unmatched is a candidate, not proof of a new account. A rep must confirm buyer, territory, license privileges and duplicate status. Search caps and registry outages are visible. Action plan saves to the rep's existing My Tasks, with next steps, due date and notes; it does not create a QuickBooks customer, send a message or place an order.

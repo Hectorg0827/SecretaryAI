@@ -52,7 +52,6 @@ router = APIRouter()
 SETTINGS_TABLE = "finance_planning_settings"
 CASH_ALERT_REPORT_TYPE = "cash_forecast_alert"
 REMINDER_ACTION_TYPE = "draft_collection_reminder"
-HISTORY_START = date(1990, 1, 1)
 PAYMENT_HISTORY_DAYS = 365
 MAX_PERIOD_DAYS = 366
 SOURCE_CONNECTION = "quickbooks"
@@ -249,21 +248,30 @@ def _payment_history(payments: list[dict], invoices: list) -> list[dict]:
 
 async def compute_cash_forecast(adapter, *, currency: str, threshold: Optional[Decimal],
                                 today: date) -> dict:
-    from app.connectors.unified_adapter import read_invoice_summaries
+    from app.connectors.unified_adapter import read_open_invoices, side_by_side
 
     source_system = _source_system(adapter)
-    banks = await read_source(adapter.get_bank_balances_read_only(), source_name="QuickBooks bank accounts")
-    invoices = await read_source(read_invoice_summaries(adapter, (today - HISTORY_START).days),
-                                 source_name="QuickBooks invoices")
-    payments = await read_source(
-        adapter.get_customer_payments_read_only(today - timedelta(days=PAYMENT_HISTORY_DAYS), today),
-        source_name="QuickBooks customer payments")
-    bills = await read_source(adapter.get_open_bills_read_only(), source_name="QuickBooks bills")
-    try:
-        purchase_orders = await adapter.get_open_purchase_orders_read_only()
-    except Exception:
-        log.warning("Open purchase orders unavailable for cash forecast")
-        purchase_orders = None  # Reported as an exception, never as zero.
+    since = today - timedelta(days=PAYMENT_HISTORY_DAYS)
+
+    async def orders():
+        try:
+            return await adapter.get_open_purchase_orders_read_only()
+        except Exception:
+            log.warning("Open purchase orders unavailable for cash forecast")
+            return None  # Reported as an exception, never as zero.
+    banks, invoices, payments, bills, purchase_orders = await side_by_side(
+        adapter,
+        lambda: read_source(adapter.get_bank_balances_read_only(), source_name="QuickBooks bank accounts"),
+        lambda: read_source(read_open_invoices(adapter, today), source_name="QuickBooks invoices"),
+        lambda: read_source(adapter.get_customer_payments_read_only(since, today),
+                            source_name="QuickBooks customer payments"),
+        lambda: read_source(adapter.get_open_bills_read_only(), source_name="QuickBooks bills"),
+        orders)
+    # How late each customer pays needs the due dates of the invoices they paid.
+    if getattr(type(adapter), "get_invoices_for_payments", None) is not None:
+        paid = {str(i) for p in payments for i in p.get("invoice_ids") or []}
+        invoices = await read_source(adapter.get_invoices_for_payments(paid, invoices, since, today),
+                                     source_name="QuickBooks invoices")
     return build_cash_forecast(
         as_of=today, currency=currency, source_system=source_system,
         source_observed_at=_now_iso(), bank_accounts=banks,
@@ -415,12 +423,13 @@ async def brand_pnl(
 # ── accounts receivable collections ───────────────────────────────────────────
 
 async def compute_collections(adapter, *, tenant_id: str, currency: str, today: date) -> dict:
-    from app.connectors.unified_adapter import read_invoice_summaries
+    from app.connectors.unified_adapter import read_open_invoices, side_by_side
 
     source_system = _source_system(adapter)
-    customers = await read_source(adapter.get_all_customers(), source_name="QuickBooks customers")
-    invoices = await read_source(read_invoice_summaries(adapter, (today - HISTORY_START).days),
-                                 source_name="QuickBooks invoices")
+    customers, invoices = await side_by_side(
+        adapter,
+        lambda: read_source(adapter.get_all_customers(), source_name="QuickBooks customers"),
+        lambda: read_source(read_open_invoices(adapter, today), source_name="QuickBooks invoices"))
     observed = datetime.now(timezone.utc)
 
     def age(rows: list[dict]) -> dict:

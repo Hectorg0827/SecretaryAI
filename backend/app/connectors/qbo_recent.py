@@ -8,6 +8,9 @@ Before a question uses any kept page, QuickBooks is asked for every record
 changed since the pages were read (its change data capture call). Any change,
 or no clear answer, means everything is read again. If Redis is down, reads
 simply go to QuickBooks as before.
+
+Pages of Lion BI opened together ask for the same months. The first one reads
+a month and the others wait for it, instead of each downloading it.
 """
 from __future__ import annotations
 
@@ -34,6 +37,9 @@ KEEP_SECONDS = 600
 AT_ONCE = 6                     # QuickBooks allows ten requests at a time per company
 MAX_ENTRY = 6_000_000           # characters in Redis
 OVERLAP = timedelta(seconds=5)
+READING_SECONDS = 45            # a reader that stopped halfway is not waited for longer than this
+STARTING_SECONDS = 8
+LOOK_EVERY = 0.25
 # A change to any of these can change a balance, a stock count or a total elsewhere.
 WATCHED = ("Account,Bill,BillPayment,CreditMemo,Customer,Deposit,Invoice,Item,JournalEntry,Payment,"
            "Purchase,PurchaseOrder,RefundReceipt,SalesReceipt,Transfer,Vendor,VendorCredit")
@@ -71,6 +77,25 @@ class RedisPages:
         except Exception as exc:
             log.warning("Recent QuickBooks pages unavailable: %s", type(exc).__name__)
             return None
+
+    async def claim(self, key: str, seconds: int) -> Optional[bool]:
+        """True: this reader goes first. False: another one is already reading. None: cannot tell."""
+        try:
+            return bool(await asyncio.to_thread(lambda: self._redis().set(key, "1", nx=True, ex=seconds)))
+        except Exception:
+            return None
+
+    async def claimed(self, key: str) -> bool:
+        try:
+            return bool(await asyncio.to_thread(lambda: self._redis().exists(key)))
+        except Exception:
+            return False
+
+    async def release(self, key: str) -> None:
+        try:
+            await asyncio.to_thread(lambda: self._redis().delete(key))
+        except Exception:
+            log.warning("Recent QuickBooks read marker not cleared")
 
     async def set(self, key: str, value: Any) -> None:
         try:
@@ -114,13 +139,32 @@ class RecentReads:
 
     async def _find_generation(self) -> Optional[str]:
         """The id of the set of pages known to be current, or None when that cannot be known."""
+        mine = None
         try:
             kept = await self._pages.get(self._base)
-            if isinstance(kept, dict) and kept.get("id") and kept.get("since"):
+            known = isinstance(kept, dict) and kept.get("id") and kept.get("since")
+            if known:
                 changed, now = await self._qb.changed_since(kept["since"], WATCHED)
                 if not changed:
                     return str(kept["id"])
-            else:
+            # Two pages opened together must end up with the same set, or they share nothing.
+            marker = f"{self._base}:starting"
+            mine = await self._pages.claim(marker, STARTING_SECONDS)
+            if mine is False:
+                for _ in range(int(STARTING_SECONDS / LOOK_EVERY)):
+                    fresh = await self._pages.get(self._base)
+                    if isinstance(fresh, dict) and fresh.get("id") and fresh["id"] != (kept or {}).get("id"):
+                        return str(fresh["id"])
+                    if not await self._pages.claimed(marker):
+                        break
+                    await asyncio.sleep(LOOK_EVERY)
+            fresh = await self._pages.get(self._base) if known else None
+            if isinstance(fresh, dict) and fresh.get("since") and fresh.get("id") not in (None, kept["id"]):
+                # Another page noticed the change first and has already started a new set.
+                changed, now = await self._qb.changed_since(fresh["since"], WATCHED)
+                if not changed:
+                    return str(fresh["id"])
+            if not known:
                 _, now = await self._qb.changed_since(
                     (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(timespec="seconds"), "Customer")
             generation = secrets.token_hex(8)
@@ -131,17 +175,45 @@ class RecentReads:
         except Exception as exc:
             log.warning("QuickBooks changes could not be checked; reading everything (%s)", type(exc).__name__)
             return None
+        finally:
+            if mine:
+                await self._pages.release(f"{self._base}:starting")
+
+    async def _from_other_reader(self, key: str) -> Optional[list[dict]]:
+        """The page another reader is fetching right now, or None when it did not arrive."""
+        for _ in range(int(READING_SECONDS / LOOK_EVERY)):
+            await asyncio.sleep(LOOK_EVERY)
+            # Asked before looking, so a page saved in between is not missed.
+            still = await self._pages.claimed(f"{key}:reading")
+            kept = await self._pages.get(key)
+            if isinstance(kept, list):
+                return kept
+            if not still:
+                return None
+        return None
 
     async def _part(self, entity: str, where: str, limit: Optional[int]) -> list[dict]:
         if self._start is None:
             self._start = asyncio.ensure_future(self._find_generation())
         generation = await self._start
-        key = None
+        key, mine = None, None
         if generation:
             key = f"{self._base}:{generation}:{hashlib.sha256(f'{entity}|{where}'.encode()).hexdigest()}"
             kept = await self._pages.get(key)
             if isinstance(kept, list):
                 return kept
+            mine = await self._pages.claim(f"{key}:reading", READING_SECONDS)
+            if mine is False:
+                kept = await self._from_other_reader(key)
+                if kept is not None:
+                    return kept
+        try:
+            return await self._fetch(entity, where, limit, key, bool(generation))
+        finally:
+            if mine:
+                await self._pages.release(f"{key}:reading")
+
+    async def _fetch(self, entity: str, where: str, limit: Optional[int], key: Optional[str], generation: bool) -> list[dict]:
         # Without a confirmed sign-in, read one at a time so only one request renews it.
         async with (self._limit if generation else self._one_at_a_time):
             for wait in (1, 3, None):

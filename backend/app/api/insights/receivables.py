@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import get_adapter
 from app.api.insights._common import advisory_response, read_source, row_value
-from app.connectors.unified_adapter import read_invoice_summaries
+from app.connectors.unified_adapter import read_open_invoices
 from app.auth.rbac import require_permission
 from app.intelligence.receivables import age_invoice_balances
 
@@ -27,7 +27,6 @@ TAG = "insights: finance"
 # Earlier than any QuickBooks company file: the invoice query then covers every
 # open invoice, which the aging module requires (a recent window would miss
 # old unpaid invoices, exactly the ones that matter most).
-HISTORY_START = date(1990, 1, 1)
 SOURCE_CONNECTION = "quickbooks"
 BUCKETS = ("current", "days_1_30", "days_31_60", "days_61_90", "days_91_plus", "unaged")
 OVERDUE = ("days_1_30", "days_31_60", "days_61_90", "days_91_plus")
@@ -122,7 +121,7 @@ async def receivables(
 
     customers = await read_source(adapter.get_all_customers(), source_name="Customer list")
     invoices = await read_source(
-        read_invoice_summaries(adapter, (today - HISTORY_START).days),
+        read_open_invoices(adapter, today),
         source_name="Invoices",
     )
     observed_at = datetime.now(timezone.utc)

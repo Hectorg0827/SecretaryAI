@@ -687,6 +687,27 @@ class QBOnlineAdapter(QuickBooksAdapter):
         raw = await self._query_all("Invoice", "Balance > '0'")
         return [self._normalize_invoice_summary(i) for i in raw]
 
+    async def get_open_customer_invoices(self, today: date) -> list[Invoice]:
+        """Unpaid invoices dated up to ``today``, without supplier bill backs.
+
+        The unpaid part of ``get_invoice_summaries`` over all years, without
+        downloading every invoice that was already paid.
+        """
+        raw = await self._query_all("Invoice", "Balance > '0'")
+        return [self._normalize_invoice_summary(i) for i in raw
+                if str(i.get("TxnDate") or "")[:10] <= today.isoformat()
+                and not str(i.get("PrivateNote") or "").startswith(BILL_BACK_MARK)]
+
+    async def get_invoices_by_id(self, ids: list[str]) -> list[Invoice]:
+        """These invoices only; an id QuickBooks does not have is simply not returned."""
+        wanted = sorted({i for i in ids if i.isdigit()}, key=int)
+        found: list[dict] = []
+        for start in range(0, len(wanted), 100):
+            listed = ",".join(f"'{i}'" for i in wanted[start:start + 100])
+            found.extend(await self._query_all("Invoice", f"Id IN ({listed})"))
+        return [self._normalize_invoice_summary(i) for i in found
+                if not str(i.get("PrivateNote") or "").startswith(BILL_BACK_MARK)]
+
     @staticmethod
     def _product_lines(raw: dict) -> list[dict]:
         """Products on a receipt, credit memo or refund.

@@ -9,7 +9,7 @@ from fastapi import Depends
 from fastapi.testclient import TestClient
 
 from app.api.deps import get_adapter
-from app.api.insights.receivables import HISTORY_START
+from app.connectors.unified_adapter import HISTORY_START
 from app.auth.jwt import create_access_token
 from app.auth.rbac import get_current_user
 from app.connectors.base import Customer, Invoice

@@ -11,13 +11,25 @@ from app.connectors.qb_online import QBOnlineAdapter
 
 class Pages:
     def __init__(self):
-        self.kept = {}
+        self.kept, self.markers = {}, set()
 
     async def get(self, key):
         return self.kept.get(key)
 
     async def set(self, key, value):
         self.kept[key] = value
+
+    async def claim(self, key, _seconds):
+        if key in self.markers:
+            return False
+        self.markers.add(key)
+        return True
+
+    async def claimed(self, key):
+        return key in self.markers
+
+    async def release(self, key):
+        self.markers.discard(key)
 
 
 class Books(QBOnlineAdapter):
@@ -222,3 +234,49 @@ async def test_expected_date_comes_from_a_custom_field_and_the_memo_is_kept():
     found = open_supplier_orders(orders, [], date(2026, 12, 29))
     assert found["open_without_expected_date"][0]["days_since_ordered"] == 57
     assert found["open_without_expected_date"][0]["memo"] == "LATE: expected Dec 11"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [False, True])
+async def test_pages_opened_together_download_each_month_once(monkeypatch, changed):
+    monkeypatch.setattr(qbo_recent, "LOOK_EVERY", 0.001)
+    pages, one, two = Pages(), Books(ROWS), Books(ROWS)
+    if changed:  # both notice the same change at the same moment
+        await question(Books(ROWS), pages)._query_all("Invoice", SPAN)
+        for books in (one, two):
+            answers = [True]
+
+            async def changed_since(_since, _entities, answers=answers):
+                await asyncio.sleep(0.001)  # both ask before either starts a new set
+                return (answers.pop() if answers else False), "2026-12-29T15:00:30.000-08:00"
+            books.changed_since = changed_since
+    first, second = await asyncio.gather(question(one, pages)._query_all("Invoice", SPAN),
+                                         question(two, pages)._query_all("Invoice", SPAN))
+    assert [r["Id"] for r in first] == [r["Id"] for r in second] == ["1", "2"]
+    assert len(one.reads) + len(two.reads) == 2
+    assert pages.markers == set()
+
+
+@pytest.mark.asyncio
+async def test_when_the_first_reader_fails_the_other_reads_for_itself(monkeypatch):
+    monkeypatch.setattr(qbo_recent, "LOOK_EVERY", 0.001)
+    pages, one, two = Pages(), Books(ROWS), Books(ROWS)
+
+    async def fail(*_a, **_k):
+        await asyncio.sleep(0.005)
+        raise RuntimeError("down")
+    one._read_pages = fail
+    first, second = await asyncio.gather(question(one, pages)._query_all("Customer"),
+                                         question(two, pages)._query_all("Customer"), return_exceptions=True)
+    failed, read = (first, second) if isinstance(first, Exception) else (second, first)
+    assert isinstance(failed, RuntimeError) and read == [{"Id": "9"}]
+    assert pages.markers == set()
+
+
+@pytest.mark.asyncio
+async def test_without_redis_nobody_waits(monkeypatch):
+    class Down(Pages):
+        async def claim(self, *_a):
+            return None
+    books = question(Books(ROWS), Down())
+    assert await books._query_all("Customer") == [{"Id": "9"}]

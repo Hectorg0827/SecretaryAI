@@ -6,8 +6,8 @@ record and is never written to. QuickBooks Online only.
 
 ## Steps, each released and approved on its own
 
-1. Empty tables, company separation and the erase rule. **This file's migration.**
-2. Download 25 months, once, for one company. No page uses it.
+1. Empty tables, company separation and the erase rule. **Done: live since 2027-01-01.**
+2. Download 25 months, once, for one company. No page uses it. **Built, switched off.**
 3. Update every 15 minutes; compare totals every night.
 4. Compare old and new answers in the background for 7 days. They must match to the cent.
 5. My Numbers, sales reports, goals and the rep's first page read the copy.
@@ -26,7 +26,26 @@ Before other companies: the owner and a lawyer settle the privacy policy wording
   other documents and payments older than 25 months are deleted monthly.
 - Documents deleted in QuickBooks are deleted here. Voided ones keep their status.
 - `lines` holds `item_id`, `name`, `quantity`, `amount`. Free text is not saved.
+  The unit price is not saved either: the last price a customer paid (Field sales) and
+  the pricing checks keep reading QuickBooks, or use amount divided by quantity.
+- `lines` is `[{"error": "unreadable"}]` when QuickBooks' own lines could not be read. The
+  total is right; a report by product must refuse that period, as the live one does.
 - Permission checks and the rep's assigned-customer filter run before any read.
+
+## The first download (step 2)
+
+`app/sales_copy.py`, run by `tasks.sales_copy.fill_all` at 07:20 UTC each night.
+
+- **Off until `SALES_COPY_COMPANY_IDS` names a company id** on the worker. It then runs
+  once for that company; a failed night erases what it saved and tries again the next.
+- Reads one month and one record type at a time, straight from QuickBooks: about 126
+  reads, plus one for every further 1,000 records in a month. Waits a minute, up to
+  three times, when QuickBooks is busy.
+- `read_at` is the start of the download less five minutes, so step 3 must first ask
+  QuickBooks for every change since then. Until it has, the copy can miss edits made
+  while it was downloading, and no page may use it.
+- At the end it counts the saved rows; if any are missing nothing is kept.
+- To stop: clear the setting. That does not erase a finished copy; see Erasing.
 
 ## Erasing
 

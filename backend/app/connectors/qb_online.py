@@ -1198,6 +1198,13 @@ class QBOnlineAdapter(QuickBooksAdapter):
             })
         return result
 
+    @staticmethod
+    def paid_invoice_ids(raw: dict) -> list[str]:
+        return [str(linked["TxnId"])
+                for line in raw.get("Line") or [] if isinstance(line, dict)
+                for linked in line.get("LinkedTxn") or []
+                if isinstance(linked, dict) and linked.get("TxnType") == "Invoice" and linked.get("TxnId")]
+
     async def get_customer_payments_read_only(self, date_from: date, date_to: date) -> list[dict]:
         """Customer payments with the invoices each one was applied to."""
         raw = await self._query_all(
@@ -1208,14 +1215,9 @@ class QBOnlineAdapter(QuickBooksAdapter):
         result = []
         for item in raw:
             customer_id, _ = self._ref(item, "CustomerRef")
-            invoice_ids = []
-            for line in item.get("Line") or []:
-                for linked in (line.get("LinkedTxn") or []) if isinstance(line, dict) else []:
-                    if isinstance(linked, dict) and linked.get("TxnType") == "Invoice" and linked.get("TxnId"):
-                        invoice_ids.append(str(linked["TxnId"]))
             result.append({
                 "source_payment_id": str(item["Id"]), "customer_id": customer_id,
-                "paid_date": item.get("TxnDate"), "invoice_ids": invoice_ids,
+                "paid_date": item.get("TxnDate"), "invoice_ids": self.paid_invoice_ids(item),
             })
         return result
 

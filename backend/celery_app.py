@@ -49,6 +49,7 @@ app = Celery(
         "tasks.approved_email_delivery",
         "tasks.mail_monitor",
         "tasks.order_collection",
+        "tasks.sales_copy",
     ],
 )
 
@@ -243,5 +244,11 @@ app.conf.beat_schedule = {
     "supplier-orders-daily": {
         "task": "tasks.supplier_orders.daily_all",
         "schedule": crontab(hour=12, minute=50),
+    },
+    # First download of the saved sales copy: 7:20 AM UTC is the middle of the night in the US.
+    # Does nothing until SALES_COPY_COMPANY_IDS names a company, and once per company.
+    "sales-copy-fill": {
+        "task": "tasks.sales_copy.fill_all",
+        "schedule": crontab(hour=7, minute=20),
     },
 }

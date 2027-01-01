@@ -7,12 +7,18 @@
 
 ---
 
+## Saved copy of QuickBooks sales, step 2 of 6 (2027-01-01)
+
+- `tasks.sales_copy.fill_all` downloads 25 months once, at night, only for companies
+  in `SALES_COPY_COMPANY_IDS` (empty: off). See `docs/sales-copy.md`. No database change.
+- NOT RUN: real QuickBooks data.
+
 ## Saved copy of QuickBooks sales, step 1 of 6 (2027-01-01)
 
 - See `docs/sales-copy.md`. Empty tables and the erase rule only; no QuickBooks
   data is saved and no page reads them.
 - Database file: `20270103010000_sales_copy.sql`.
-- NOT RUN: production, staging, real QuickBooks data.
+- Applied to production 2027-01-01. NOT RUN: staging, real QuickBooks data.
 
 ## Sales rep first page and Plan my day (2026-12-31)
 

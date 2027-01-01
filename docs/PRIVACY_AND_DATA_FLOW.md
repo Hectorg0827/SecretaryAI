@@ -9,6 +9,7 @@ How SecretaryAI collects, stores, moves, and deletes data. Pairs with
 |---|---|---|---|
 | Identity / auth | email, password hash (bcrypt), 2FA secret, JWTs | Supabase (`users`), Redis (revocation, OAuth state) | High |
 | Accounting | invoices, balances, customers, vendors | QuickBooks (source), Supabase cache, desktop local cache | High |
+| Saved sales copy (tables exist, **not filled yet**) | sales documents, product lines, payments, customer name and number; no phone, email, address, notes, costs, bills or bank data | Supabase (`sales_copy*`), server only; erased when QuickBooks is disconnected or changed. Backups keep it until they expire | High |
 | Inventory / pricing | items, quantities, prices | Supabase, desktop cache | Medium |
 | Email | Gmail content, drafts, priority triage | processed transiently; drafts in Supabase; AI summaries in Redis, **encrypted**, 14 days | High |
 | Email in Lola's chat | sender, date, subject, first 400 characters | read live when an owner or manager asks; sent to the AI for that answer; not stored separately (her answer is in the chat history) | High |

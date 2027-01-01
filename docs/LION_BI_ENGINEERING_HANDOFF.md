@@ -7,6 +7,13 @@
 
 ---
 
+## Saved copy of QuickBooks sales, step 1 of 6 (2027-01-01)
+
+- See `docs/sales-copy.md`. Empty tables and the erase rule only; no QuickBooks
+  data is saved and no page reads them.
+- Database file: `20270103010000_sales_copy.sql`.
+- NOT RUN: production, staging, real QuickBooks data.
+
 ## Sales rep first page and Plan my day (2026-12-31)
 
 - See `docs/field-sales-day-plan.md`. Rep Home opens with a green or red sales

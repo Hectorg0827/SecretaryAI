@@ -235,6 +235,12 @@ psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261231210000_report_stu
 psql -v ON_ERROR_STOP=1 -f scripts/test_report_studio.sql
 echo '✓ Report Studio access starts empty, keeps profit from sales reps, and is server-only.'
 
+echo '── validating the saved copy of QuickBooks sales'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20270103010000_sales_copy.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20270103010000_sales_copy.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_sales_copy.sql
+echo '✓ The sales copy is server-only, belongs to one QuickBooks company and is erased on disconnect.'
+
 echo '── validating compliance department rulebook, drafts, packets, journey and recalls'
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090100_compliance_rulebook_seed.sql

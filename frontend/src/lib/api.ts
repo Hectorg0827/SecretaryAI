@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { complianceList } from './complianceContracts';
 import { clearDeviceCopy } from './deviceCopy';
 import type { LolaContext } from './lolaContext';
 import { tl } from './i18n';
@@ -888,18 +889,18 @@ export const api = {
 
   compliance: {
     getStatus: () => api.get<ComplianceStatus>('/api/compliance/status'),
-    getAlerts: (days = 90) => api.get<ComplianceAlert[]>(`/api/compliance/alerts?days=${days}`),
-    getDeadlines: (days = 30) => api.get<ComplianceDeadline[]>(`/api/compliance/deadlines?days=${days}`),
+    getAlerts: (days = 90) => api.get<unknown>(`/api/compliance/alerts?days=${days}`).then(value => complianceList<ComplianceAlert>(value, 'alerts')),
+    getDeadlines: (days = 30) => api.get<unknown>(`/api/compliance/deadlines?days=${days}`).then(value => complianceList<ComplianceDeadline>(value, 'deadlines')),
     getDigest: () => api.get<ComplianceDigest>('/api/compliance/digest'),
     checkShipment: (body: ShipmentCheckRequest) => api.post<ComplianceCheckResult>('/api/compliance/check-shipment', body),
-    listStates: () => api.get<StateInfo[]>('/api/compliance/states'),
+    listStates: () => api.get<unknown>('/api/compliance/states').then(value => complianceList<StateInfo>(value, 'states')),
     getStateRules: (code: string) => api.get<StateRules>(`/api/compliance/states/${code}`),
     getFeeEstimate: (states: string[]) => api.get<FeeEstimate>(`/api/compliance/fee-estimate?states=${states.join(',')}`),
     getDistributorRisk: (state: string) => api.get<DistributorRisk>(`/api/compliance/distributor-risk/${state}`),
-    getProducts: () => api.get<ComplianceProduct[]>('/api/compliance/products'),
-    getLicenses: () => api.get<StateLicense[]>('/api/compliance/licenses'),
-    getBrandRegistrations: () => api.get<BrandRegistration[]>('/api/compliance/brand-registrations'),
-    getFederalPermits: () => api.get<FederalPermit[]>('/api/compliance/federal-permits'),
+    getProducts: () => api.get<unknown>('/api/compliance/products').then(value => complianceList<ComplianceProduct>(value, 'products')),
+    getLicenses: () => api.get<unknown>('/api/compliance/licenses').then(value => complianceList<StateLicense>(value, 'licenses')),
+    getBrandRegistrations: () => api.get<unknown>('/api/compliance/brand-registrations').then(value => complianceList<BrandRegistration>(value, 'brand_registrations')),
+    getFederalPermits: () => api.get<unknown>('/api/compliance/federal-permits').then(value => complianceList<FederalPermit>(value, 'federal_permits')),
 
     // Setup
     getSetupStatus: () => api.get<{is_setup: boolean; missing: string[]; products_count: number; licenses_count: number; federal_permits_count: number; distributors_count: number; brand_registrations_count: number}>('/api/compliance/setup-status'),
@@ -931,7 +932,7 @@ export const api = {
     deleteDistributor: (id: string) => api.delete<{deleted: boolean}>(`/api/compliance/distributors/${id}`),
 
     // CRUD — COLAs (Certificate of Label Approval)
-    getColas: () => api.get<object[]>('/api/compliance/colas'),
+    getColas: () => api.get<unknown>('/api/compliance/colas').then(value => complianceList<object>(value, 'colas')),
     createCola: (body: object) => api.post<object>('/api/compliance/colas', body),
     updateCola: (id: string, body: object) => api.put<object>(`/api/compliance/colas/${id}`, body),
     deleteCola: (id: string) => api.delete<{deleted: boolean}>(`/api/compliance/colas/${id}`),

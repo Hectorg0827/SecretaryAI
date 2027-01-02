@@ -1,31 +1,35 @@
 """Order entry: review every gathered order against the real catalog.
 
 Order entry staff (enter_orders: owner, manager, back office) review. Sales
-reps type a request in their own words, see what was understood and confirm it;
-the request then waits here. One press by order entry puts an approved order
+reps pick one of their customers and the products, starting from what that
+customer bought before; the request then waits here. Only messages from outside
+(email, a phone note) are read from free text. One press by order entry puts an approved order
 into QuickBooks as an estimate (app/order_entry/enter.py), when that is on.
 """
 from __future__ import annotations
 
 import logging
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.api.accounts import _assignments, _rep_names
 from app.api.deps import get_adapter, get_current_user, get_db
 from app.connectors.errors import QuickBooksNotConnected
 from app.intelligence.sales_ops.common import clean, dec
-from app.intelligence.sales_ops.order_match import check_back_message, parse_short_order
+from app.intelligence.sales_ops.order_match import Catalog, address_text, check_back_message, parse_short_order
 from app.order_entry import collect as collecting, enter as entering, store, field_dispatch
+from app.order_entry.history import DAYS, past_products
 from app.order_entry.sheet import order_sheet
 from app.utils.audit import write_audit_event
 from app.utils.company_date import company_today
 
-from ._shared import db_rows, is_rep_scoped, perms
+from ._shared import db_rows, is_rep_scoped, perms, rep_owns_account
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -72,6 +76,51 @@ def _order(db, user: dict, order_id: str) -> dict:
     return found[0]
 
 
+@router.get("/products")
+async def order_products(response: Response, user: dict = Depends(_require_enter_or_rep), adapter=Depends(get_adapter)):
+    """Everything that can go on an order, by QuickBooks id, with or without an item number. No prices."""
+    response.headers["Cache-Control"] = "private, no-store"
+    found = await _catalog(adapter)
+    return {"items": [{"id": i["id"], "name": i["name"], "sku": i["sku"]} for i in sorted(found.values(), key=lambda i: i["name"].casefold())]}
+
+
+@router.get("/customers/{customer_id}")
+async def order_customer(customer_id: str, response: Response, user: dict = Depends(_require_enter_or_rep),
+                         adapter=Depends(get_adapter), db=Depends(get_db)):
+    """One customer's details and what they bought in the last year, to start an order from. No prices."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if not _can_enter(user) and not rep_owns_account(db, user, customer_id):
+        raise HTTPException(403, "This is not one of your accounts")
+    try:
+        customers = await adapter.get_customer_addresses()
+    except QuickBooksNotConnected:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "QuickBooks could not be read. Try again in a minute") from exc
+    found = next((c for c in customers if str(c["id"]) == customer_id), None)
+    if not found:
+        raise HTTPException(404, "That customer is no longer active in QuickBooks")
+    catalog = await _catalog(adapter)
+    today = company_today(db, user["company_id"])
+    try:
+        past = past_products(await adapter.get_customer_invoices(customer_id, today - timedelta(days=DAYS), today), customer_id, catalog)
+    except Exception as exc:
+        # The order can still be made by searching; say so instead of showing an empty history.
+        log.warning("Customer history not read (%s)", type(exc).__name__)
+        past = {"products": None, "last_order": None}
+    return {"customer": {"id": customer_id, "name": found["name"], "address": address_text(found), "phone": found.get("phone") or "",
+                         "email": found.get("email") or ""}, **past}
+
+
+async def _catalog(adapter) -> dict[str, dict]:
+    try:
+        return Catalog(await adapter.get_order_catalog()).by_id
+    except QuickBooksNotConnected:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Products could not be read from QuickBooks. Try again in a minute") from exc
+
+
 @router.get("")
 async def order_entry(user: dict = Depends(_require_enter_or_rep), db=Depends(get_db)):
     """The waiting orders and settings. A sales rep sees only their own requests."""
@@ -98,6 +147,13 @@ async def order_entry(user: dict = Depends(_require_enter_or_rep), db=Depends(ge
             entered = store.recently_entered(db, company_id)
         except Exception as exc:
             raise HTTPException(503, "Order entry could not be read") from exc
+        try:
+            owners = _assignments(db, company_id)
+            names = _rep_names(db, company_id) if owners else {}
+        except HTTPException:
+            owners, names = {}, {}     # the orders still show, without the rep's name
+        for order in waiting:
+            order["customer_rep"] = names.get(owners.get(str(order.get("account_ref") or ""), ""), "")
         out.update(quickbooks=switches, entered=entered,
                    settings={k: settings[k] for k in ("collect_on", "collect_times", "send_desk_orders", "send_rep_orders", "field_order_route", "field_order_email")}, last_result=settings["last_result"],
                    last_error=settings["last_error"])
@@ -159,6 +215,12 @@ class LineChoice(BaseModel):
     remove: Optional[bool] = None
 
 
+class PickedLine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item_id: str = Field(min_length=1, max_length=40)
+    qty: Decimal = Field(gt=0, le=1_000_000, max_digits=12, decimal_places=4)
+
+
 class Choices(BaseModel):
     model_config = ConfigDict(extra="forbid")
     customer_id: Optional[str] = Field(default=None, max_length=40)
@@ -167,10 +229,16 @@ class Choices(BaseModel):
     complete_ok: Optional[bool] = None
     lines: dict[str, LineChoice] = Field(default_factory=dict, max_length=200)
     add: Optional[str] = Field(default=None, max_length=300)
+    add_item: Optional[PickedLine] = None     # a product chosen from the list
 
 
 def merge_choices(old: dict, new: Choices, count: int) -> dict:
     merged = {**old, "lines": {k: dict(v) for k, v in (old.get("lines") or {}).items()}}
+    if new.customer_id and new.customer_id != merged.get("customer_id"):
+        # Prices agreed and "not a repeat" were said about another customer.
+        merged.pop("not_repeat", None)
+        for line in merged["lines"].values():
+            line.pop("price", None)
     for key in ("customer_id", "customer_ok", "not_repeat", "complete_ok"):
         value = getattr(new, key)
         if value is not None:
@@ -193,6 +261,18 @@ def merge_choices(old: dict, new: Choices, count: int) -> dict:
     return merged
 
 
+def _picked(items: list[PickedLine], books: collecting.Books) -> tuple[list[dict], dict[str, dict]]:
+    """Order lines and decisions for products chosen from the list, by their QuickBooks id."""
+    lines, chosen = [], {}
+    for n, line in enumerate(items):
+        item = books.catalog.by_id.get(line.item_id)
+        if not item:
+            raise HTTPException(422, "One of these products is no longer in QuickBooks. Remove it and try again")
+        lines.append({"qty": format(line.qty.normalize(), "f"), "text": item["name"], "sku": item["sku"], "unit": "", "unit_price": None})
+        chosen[str(n)] = {"item_id": item["id"]}
+    return lines, chosen
+
+
 @router.post("/{order_id}/review")
 async def review(order_id: str, body: Choices, user: dict = Depends(_require_enter), adapter=Depends(get_adapter), db=Depends(get_db)):
     """Save a person's decisions and match the order again."""
@@ -205,8 +285,13 @@ async def review(order_id: str, body: Choices, user: dict = Depends(_require_ent
         if not added:
             raise HTTPException(422, "Write a quantity and a product, like: 5 la fuerza 750")
         asked["lines"] = [*(asked.get("lines") or []), *added]
-    choices = merge_choices(order.get("match_choices") or {}, body, len(asked.get("lines") or []))
     books = await _books(db, user, adapter)
+    if body.add_item:
+        lines, picked = _picked([body.add_item], books)
+        at = len(asked.get("lines") or [])
+        asked["lines"] = [*(asked.get("lines") or []), *lines]
+        body.lines[str(at)] = LineChoice(**picked["0"])
+    choices = merge_choices(order.get("match_choices") or {}, body, len(asked.get("lines") or []))
     try:
         saved = collecting.rematch(db, user["company_id"], order, books, extra={"match_choices": choices, "asked": asked},
                                    recent=collecting.recent_orders(db, user["company_id"], datetime.now(timezone.utc)))
@@ -302,7 +387,11 @@ async def sheet(user: dict = Depends(_require_enter), db=Depends(get_db)):
 
 class RequestIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str = Field(min_length=3, max_length=4000)
+    text: str = Field(default="", max_length=4000)
+    # Chosen from the lists: the customer, then each product by its QuickBooks id.
+    customer_id: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    items: list[PickedLine] = Field(default_factory=list, max_length=200)
+    note: str = Field(default="", max_length=500)
     source_ref: str = Field(min_length=8, max_length=100)
     source: Literal["rep", "phone"] = "rep"
     requested_date: Optional[date] = None
@@ -312,12 +401,26 @@ class RequestIn(BaseModel):
 
 @router.post("/request")
 async def request_order(body: RequestIn, user: dict = Depends(_require_enter_or_rep), adapter=Depends(get_adapter), db=Depends(get_db)):
-    """Read an order typed in shorthand and show what was understood; ``send`` puts it in order entry."""
+    """Take an order chosen from the lists, or read one pasted as text; ``send`` puts it in order entry."""
     rep = not _can_enter(user)
+    if body.items:
+        if not body.customer_id or body.text or body.choices.model_dump(exclude_unset=True):
+            raise HTTPException(422, "Choose the customer and the products")
+        if len({line.item_id for line in body.items}) != len(body.items):
+            raise HTTPException(422, "The same product is on this order twice")
+        if rep and not rep_owns_account(db, user, body.customer_id):
+            raise HTTPException(403, "You can only send orders for your own accounts")
+        books = await _books(db, user, adapter)
+        customer = next((c for c in books.customers if str(c["id"]) == body.customer_id), None)
+        if not customer:
+            raise HTTPException(422, "That customer is no longer active in QuickBooks")
+        lines, picked = _picked(body.items, books)
+        asked = {"customer": customer["name"], "place": "", "email": "", "customer_id": body.customer_id, "lines": lines, "picked": True}
+        return _send_request(db, user, body, rep, asked, {"customer_id": body.customer_id, "lines": picked}, books)
     asked = {**parse_short_order(body.text), "email": ""}
     if not asked["lines"]:
         raise HTTPException(422, "Write the customer, then a quantity and product, like: ABC Liquors in Ozone Park 2 la fuerza 1.5")
-    if body.choices.add:
+    if body.choices.add or body.choices.add_item:
         raise HTTPException(422, "Add the product to your message instead")
     choices = merge_choices({}, body.choices, len(asked["lines"]))
     if rep:
@@ -333,6 +436,10 @@ async def request_order(body: RequestIn, user: dict = Depends(_require_enter_or_
         books.customers = [c for c in books.customers if str(c["id"]) in mine]
         if choices.get("customer_id") and choices["customer_id"] not in mine:
             raise HTTPException(403, "You can only send orders for your own accounts")
+    return _send_request(db, user, body, rep, asked, choices, books)
+
+
+def _send_request(db, user: dict, body: RequestIn, rep: bool, asked: dict, choices: dict, books: collecting.Books) -> dict:
     match = books.match(asked, choices)
     if rep and match["customer"]["status"] == "unclear" and not match["customer"]["candidates"]:
         match["customer"]["note"] = "This is not one of your accounts. You can still send it; order entry will check"
@@ -341,7 +448,7 @@ async def request_order(body: RequestIn, user: dict = Depends(_require_enter_or_
     record = {
         "company_id": user["company_id"], "source": "rep" if rep else body.source, "source_ref": clean(body.source_ref, 100),
         "status": "needs_review", "asked": asked, "match_choices": choices, "requested_date": body.requested_date.isoformat() if body.requested_date else None,
-        "raw_excerpt": body.text[:2000].replace("\x00", ""), "notes": "", "intake_warnings": [], **collecting.match_fields(match),
+        "raw_excerpt": body.text[:2000].replace("\x00", ""), "notes": clean(body.note, 500), "intake_warnings": [], **collecting.match_fields(match),
         "created_by": user.get("sub"), "assigned_rep_id": user.get("sub") if rep else None,
         # The rep saw the customer, address and products on screen and pressed Send.
         "check_back": "confirmed" if rep else "none", "check_back_at": store.now_iso() if rep else None}

@@ -668,12 +668,21 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 "street": " ".join(str(address[k]) for k in ("Line1", "Line2", "Line3") if address.get(k)),
                 "city": address.get("City") or "", "state": address.get("CountrySubDivisionCode") or "",
                 "zip": address.get("PostalCode") or "",
+                "phone": (raw.get("PrimaryPhone") or {}).get("FreeFormNumber") or "",
             })
         return out
 
     async def get_invoices(self, date_from: date, date_to: date) -> list[Invoice]:
         where = f"TxnDate >= '{date_from.isoformat()}' AND TxnDate <= '{date_to.isoformat()}'"
         raw = await self._query_all("Invoice", where)
+        return [self._normalize_invoice(i) for i in raw if not str(i.get("PrivateNote") or "").startswith(BILL_BACK_MARK)]
+
+    async def get_customer_invoices(self, customer_id: str, date_from: date, date_to: date) -> list[Invoice]:
+        """One customer's full invoices, without reading everyone else's."""
+        if not customer_id.isdigit():
+            return []
+        raw = await self._query_all("Invoice", f"CustomerRef = '{customer_id}' AND TxnDate >= '{date_from.isoformat()}' "
+                                               f"AND TxnDate <= '{date_to.isoformat()}'")
         return [self._normalize_invoice(i) for i in raw if not str(i.get("PrivateNote") or "").startswith(BILL_BACK_MARK)]
 
     async def get_invoice_summaries(self, date_from: date, date_to: date) -> list[Invoice]:

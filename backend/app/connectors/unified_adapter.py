@@ -637,6 +637,10 @@ class UnifiedDataAdapter:
             raise QuickBooksNotConnected()
         return await self._qb.get_invoices(date_from, date_to)
 
+    async def get_customer_invoices(self, customer_id: str, date_from: date, date_to: date) -> list[Invoice]:
+        """One customer's full invoices issued in [date_from, date_to]."""
+        return await self._finance_read("get_customer_invoices", customer_id, date_from, date_to)
+
     async def get_supplier_names(self) -> list[str]:
         """Active QuickBooks supplier names (read-only)."""
         if not self._qb:

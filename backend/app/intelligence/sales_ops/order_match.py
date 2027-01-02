@@ -306,6 +306,7 @@ def _match_customer(name: Any, place: Any, email: Any, customers: Sequence[Mappi
     def answer(status: str, found: Optional[Mapping[str, Any]], note: str, options: Iterable[Mapping[str, Any]] = ()) -> dict:
         return {"status": status, "customer_id": str(found["id"]) if found else "", "name": found["name"] if found else "",
                 "address": address_text(found) if found else "", "state": clean(found.get("state"), 2).upper() if found else "",
+                "phone": clean(found.get("phone"), 40) if found else "", "email": clean(found.get("email"), 320) if found else "",
                 "asked": clean(" ".join(x for x in (clean(name, 120), clean(place, 120)) if x), 240), "note": note,
                 "candidates": [{"customer_id": str(c["id"]), "name": c["name"], "address": address_text(c)}
                                for c in list(options)[:MAX_CANDIDATES]]}

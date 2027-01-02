@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import { ConnectQuickBooks } from '../../components/ui/ConnectQuickBooks';
 import { isQuickBooksNotConnected } from '../../lib/quickbooks';
 import {
   salesOps, type EntryOrder, type LineChoice, type MatchLine, type MatchStatus, type OrderChoices, type OrderEntryData, type OrderMatch,
 } from '../../lib/salesOps';
-
-const btn = 'inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 bg-blue-600 text-white hover:bg-blue-700';
-const btnLight = 'inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50';
-const input = 'rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900';
-const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong; nothing was changed.');
+import { CustomerPicker, OrderProductPicker } from '../../components/ui/Picker';
+import { tl, useT } from '../../lib/i18n';
+import { OrderBuilder } from './OrderBuilder';
+import { OrderPanel } from './OrderPanel';
+import { btn, btnLight, errText, input, isQty } from './orderUi';
 
 const FROM: Record<string, string> = { email: 'Email', rep: 'Sales rep', phone: 'Phone', shopify: 'Shopify', manual: 'Typed in' };
 const MARK: Record<MatchStatus, { text: string; className: string }> = {
@@ -23,18 +23,6 @@ const clock = (value: string) => {
 };
 const when = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-function Panel({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) {
-  return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-        <div className="ml-auto flex flex-wrap gap-2">{actions}</div>
-      </div>
-      {children}
-    </section>
-  );
-}
-
 function Mark({ status }: { status: MatchStatus }) {
   return <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-semibold ${MARK[status].className}`}>{MARK[status].text}</span>;
 }
@@ -42,30 +30,38 @@ function Mark({ status }: { status: MatchStatus }) {
 type Change = (choices: OrderChoices) => void;
 
 /** What was understood: the customer with address, then each product. Prices only for order entry. */
-export function Understood({ match, onChange, prices, busy }: { match: OrderMatch; onChange: Change; prices: boolean; busy?: boolean }) {
+export function Understood({ match, onChange, prices, busy, rep }: { match: OrderMatch; onChange: Change; prices: boolean; busy?: boolean; rep?: string }) {
+  useT();
   const c = match.customer;
+  const [changing, setChanging] = useState(false);
   const line = (n: number, choice: LineChoice) => onChange({ lines: { [n]: choice } });
+  const pickCustomer = (id: string) => { setChanging(false); onChange({ customer_id: id }); };
   return (
     <div className="space-y-3 text-sm text-slate-800">
-      <div className="flex flex-wrap items-center gap-2">
-        <Mark status={c.status} />
-        {c.name
-          ? <span><b>{c.name}</b>{' — '}{c.address || 'no address in QuickBooks'}</span>
-          : <span>Customer: “{c.asked || 'not written'}”</span>}
-        {c.status === 'assumed' && <button type="button" disabled={busy} className={btnLight} onClick={() => onChange({ customer_ok: true })}>Yes, this customer</button>}
-        {c.status !== 'matched' && c.candidates.length > 0 && (
-          <select aria-label="Pick the customer" disabled={busy} className={`${input} w-full max-w-md`} value="" onChange={(e) => e.target.value && onChange({ customer_id: e.target.value })}>
-            <option value="">Pick the customer…</option>
-            {c.candidates.map((x) => <option key={x.customer_id} value={x.customer_id}>{x.name} — {x.address || 'no address'}</option>)}
-          </select>
-        )}
-        {c.status !== 'matched' && c.note && <span className="text-xs text-amber-800">{c.note}</span>}
+      <div className="space-y-2 rounded-lg bg-slate-50 p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Mark status={c.status} />
+          {c.name ? <b className="text-base">{c.name}</b> : <span>{tl('Customer', 'Cliente')}: “{c.asked || tl('not written', 'no escrito')}”</span>}
+          {c.status === 'assumed' && <button type="button" disabled={busy} className={btnLight} onClick={() => onChange({ customer_ok: true })}>{tl('Yes, this customer', 'Sí, este cliente')}</button>}
+          {c.status === 'matched' && !changing && <button type="button" disabled={busy} className="text-xs font-semibold text-slate-600 underline" onClick={() => setChanging(true)}>{tl('Change customer', 'Cambiar cliente')}</button>}
+        </div>
+        {c.name && <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
+          {([[tl('Address', 'Dirección'), c.address || tl('none in QuickBooks', 'no está en QuickBooks')], [tl('Phone', 'Teléfono'), c.phone], [tl('Email', 'Correo'), c.email], [tl('Sales rep', 'Vendedor'), rep]] as const)
+            .filter(([, value]) => value).map(([label, value]) => <div key={label} className="contents"><dt className="text-xs text-slate-500 sm:pt-0.5">{label}</dt><dd className="break-words">{value}</dd></div>)}
+        </dl>}
+        {c.status !== 'matched' && c.note && <p className="text-xs text-amber-800">{c.note}</p>}
+        {(c.status !== 'matched' || changing) && <>
+          {c.candidates.length > 0 && c.status !== 'matched' && <div className="flex flex-wrap gap-2" role="group" aria-label={tl('Customers it could be', 'Clientes posibles')}>
+            {c.candidates.filter((x) => x.customer_id !== c.customer_id).map((x) => <button key={x.customer_id} type="button" disabled={busy} className={`${btnLight} text-left`} onClick={() => pickCustomer(x.customer_id)}>{x.name} — {x.address || tl('no address', 'sin dirección')}</button>)}
+          </div>}
+          <CustomerPicker label={tl('Pick the customer', 'Elegir el cliente')} value="" clearOnPick disabled={busy} className="w-full max-w-md" onPick={(x) => x && pickCustomer(x.id)} />
+        </>}
       </div>
       <div className="overflow-x-auto">
         <table className={`w-full text-left ${prices ? 'min-w-[640px]' : ''}`} aria-label="Products on this order">
           <thead><tr className="text-xs text-slate-500">
-            <th className="py-1 pr-2">Quantity</th>{prices && <th className="pr-2">They wrote</th>}<th className="pr-2">Our product</th>
-            {prices && <><th className="pr-2">Item number</th><th className="pr-2 text-right">Price</th><th className="text-right">Total</th></>}<th />
+            <th className="py-1 pr-2">{tl('Quantity', 'Cantidad')}</th>{prices && <th className="pr-2">{tl('Item number', 'Código')}</th>}<th className="pr-2">{tl('Our product', 'Nuestro producto')}</th>
+            {prices && <><th className="pr-2">{tl('They wrote', 'Escribieron')}</th><th className="pr-2 text-right">{tl('Price', 'Precio')}</th><th className="text-right">Total</th></>}<th />
           </tr></thead>
           <tbody>
             {match.lines.filter((l) => !l.removed).map((l) => (
@@ -81,6 +77,8 @@ export function Understood({ match, onChange, prices, busy }: { match: OrderMatc
 function LineRow({ line: l, prices, busy, onChange }: { line: MatchLine; prices: boolean; busy?: boolean; onChange: (choice: LineChoice) => void }) {
   const [qty, setQty] = useState(l.qty ?? '');
   const [price, setPrice] = useState('');
+  const [changing, setChanging] = useState(false);
+  const pickItem = (id: string) => { setChanging(false); onChange({ item_id: id }); };
   useEffect(() => { setQty(l.qty ?? ''); }, [l.qty]);
   const name = l.asked || 'this line';
   const saveQty = () => { if (qty.trim() && qty.trim() !== l.qty) onChange({ qty: qty.trim() }); };
@@ -90,20 +88,20 @@ function LineRow({ line: l, prices, busy, onChange }: { line: MatchLine; prices:
         <input aria-label={`Quantity for ${name}`} inputMode="decimal" disabled={busy} className={`${input} w-16`} value={qty}
           onChange={(e) => setQty(e.target.value)} onBlur={saveQty} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveQty(); } }} />
       </td>
-      {prices && <td className="py-2 pr-2">{l.asked}</td>}
+      {prices && <td className="py-2 pr-2 font-semibold">{l.sku || (l.item_id ? tl('none in QuickBooks', 'no está en QuickBooks') : '—')}</td>}
       <td className="py-2 pr-2">
         <div className="flex flex-wrap items-center gap-2">
           <Mark status={l.status} />
           {l.item_name && <span>{l.item_name}</span>}
           {l.status === 'assumed' && <button type="button" disabled={busy} className={btnLight} onClick={() => onChange({ ok: true })}>Yes</button>}
-          {l.status !== 'matched' && l.candidates.length > 0 && (
-            <select aria-label={`Pick the product for ${name}`} disabled={busy} className={`${input} w-full max-w-xs`} value=""
-              onChange={(e) => e.target.value && onChange({ item_id: e.target.value })}>
-              <option value="">{l.item_name ? 'Another one…' : 'Pick the product…'}</option>
-              {l.candidates.map((x) => <option key={x.item_id} value={x.item_id}>{x.name}{x.sku ? ` (${x.sku})` : ''}</option>)}
-            </select>
-          )}
+          {l.status === 'matched' && !changing && <button type="button" disabled={busy} aria-label={tl(`Change the product for ${name}`, `Cambiar el producto de ${name}`)} className="text-xs font-semibold text-slate-600 underline" onClick={() => setChanging(true)}>{tl('Change', 'Cambiar')}</button>}
         </div>
+        {(l.status !== 'matched' || changing) && <div className="mt-1 space-y-2">
+          {l.status !== 'matched' && l.candidates.length > 0 && <div className="flex flex-wrap gap-2" role="group" aria-label={tl(`Products it could be for ${name}`, `Productos posibles para ${name}`)}>
+            {l.candidates.filter((x) => x.item_id !== l.item_id).map((x) => <button key={x.item_id} type="button" disabled={busy} className={`${btnLight} text-left`} onClick={() => pickItem(x.item_id)}>{x.name}{x.sku ? ` (${x.sku})` : ''}</button>)}
+          </div>}
+          <OrderProductPicker label={tl(`Pick the product for ${name}`, `Elegir el producto de ${name}`)} placeholder={tl('Find a product', 'Buscar producto')} value="" clearOnPick inTable disabled={busy} className="w-full max-w-xs" onPick={(x) => x && pickItem(x.id)} />
+        </div>}
         {!prices && <p className="mt-1 text-xs text-slate-600">You wrote “{l.asked}”{l.sku ? ` · item ${l.sku}` : ''}</p>}
         {l.issues.filter(() => l.status !== 'matched' || prices).map((issue) => <p key={issue} className="mt-1 text-xs text-amber-800">{issue}</p>)}
         {prices && l.price_status === 'differs' && l.their_price && l.our_price && (
@@ -119,7 +117,7 @@ function LineRow({ line: l, prices, busy, onChange }: { line: MatchLine; prices:
           </div>
         )}
       </td>
-      {prices && <><td className="py-2 pr-2">{l.sku || '—'}</td><td className="py-2 pr-2 text-right tabular-nums">{l.price ? `$${l.price}` : '—'}</td>
+      {prices && <><td className="py-2 pr-2 text-slate-600">{l.asked}</td><td className="py-2 pr-2 text-right tabular-nums">{l.price ? `$${l.price}` : '—'}</td>
         <td className="py-2 text-right tabular-nums">{l.amount ? `$${l.amount}` : '—'}</td></>}
       <td className="py-2 pl-2 text-right">
         <button type="button" disabled={busy} aria-label={`Remove ${name}`} className="text-xs font-semibold text-slate-600 underline" onClick={() => onChange({ remove: true })}>Remove</button>
@@ -134,9 +132,9 @@ const merge = (a: OrderChoices, b: OrderChoices): OrderChoices => {
   return { ...a, ...b, lines };
 };
 
-/** Type an order in plain words, check what was understood, then send it to order entry. */
-export function RequestOrder({ rep, onSent, initialText = '' }: { rep: boolean; onSent: () => void; initialText?: string }) {
-  const [text, setText] = useState(initialText);
+/** For order entry only: paste a message that did not come by email, check what was understood, then send it on. */
+function PasteOrder({ onSent }: { onSent: () => void }) {
+  const [text, setText] = useState('');
   const [date, setDate] = useState('');
   const [choices, setChoices] = useState<OrderChoices>({});
   const [match, setMatch] = useState<OrderMatch | null>(null);
@@ -146,7 +144,7 @@ export function RequestOrder({ rep, onSent, initialText = '' }: { rep: boolean; 
   const [sent, setSent] = useState<string | null>(null);
   const call = (picked: OrderChoices, send: boolean) => {
     setBusy(true); setError(null); setSent(null);
-    salesOps.requestOrder({ text, source_ref: ref, source: rep ? 'rep' : 'phone', requested_date: date || null, choices: picked, send })
+    salesOps.requestOrder({ text, source_ref: ref, source: 'phone', requested_date: date || null, choices: picked, send })
       .then((r) => {
         if (!r.sent) { setMatch(r.match); return; }
         setSent(`Sent to order entry${r.match.customer.name ? ` for ${r.match.customer.name}` : ''}.`);
@@ -165,11 +163,11 @@ export function RequestOrder({ rep, onSent, initialText = '' }: { rep: boolean; 
   };
   const open = match && (match.customer.status === 'unclear' || match.lines.some((l) => !l.removed && l.status === 'unclear'));
   return (
-    <Panel title={rep ? 'Send an order' : 'Type or paste an order'}>
+    <OrderPanel title={tl('Paste a message with an order', 'Pegar un mensaje con un pedido')}>
       <div className="space-y-3">
         {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
         {sent && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{sent}</p>}
-        <label className="block text-sm font-medium text-slate-800">Write it your way: the customer, the place, then each quantity and product
+        <label className="block text-sm font-medium text-slate-800">{tl('From a text message or a note. It is organized like an email order', 'De un mensaje de texto o una nota. Se organiza como un pedido por correo')}
           <textarea rows={3} className={`${input} mt-1 w-full`} value={text} placeholder="ABC Liquors in Ozone Park 2 la fuerza 1.5, 2 la fuerza 375 and 5 la fuerza"
             onChange={(e) => { setText(e.target.value); setMatch(null); setChoices({}); }} />
         </label>
@@ -183,7 +181,7 @@ export function RequestOrder({ rep, onSent, initialText = '' }: { rep: boolean; 
           <button type="button" className={btn} disabled={busy} onClick={send}>{busy ? 'Working…' : open ? 'Send anyway' : 'Yes, send to order entry'}</button>
         </>)}
       </div>
-    </Panel>
+    </OrderPanel>
   );
 }
 
@@ -202,7 +200,7 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
     salesOps.saveEntrySettings({ collect_on: on, collect_times: times.filter(Boolean), send_desk_orders: desk, send_rep_orders: reps, field_order_route: route, field_order_email: email.trim() }).then(() => { setNote('Saved.'); onSaved(); }).catch((e) => onError(errText(e)));
   };
   return (
-    <Panel title="Settings">
+    <OrderPanel title="Settings">
       <div className="space-y-3 text-sm text-slate-800">
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-1" disabled={!edit} checked={on} onChange={(e) => setOn(e.target.checked)} />
@@ -249,13 +247,14 @@ function EntrySettings({ data, onSaved, onError }: { data: OrderEntryData; onSav
           : <p className="text-xs text-slate-600">A manager or the owner can change these.</p>}
         {note && <span role="status" className="ml-2 text-emerald-700">{note}</span>}
       </div>
-    </Panel>
+    </OrderPanel>
   );
 }
 
 function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; canSend: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
   const [busy, setBusy] = useState(false);
-  const [add, setAdd] = useState('');
+  const [add, setAdd] = useState<{ id: string; name: string } | null>(null);
+  const [addQty, setAddQty] = useState('1');
   const [emailNote, setEmailNote] = useState('');
   const emailRouted = order.asked?.field_dispatch?.mode === 'email';
   const m = order.match_result;
@@ -284,13 +283,15 @@ function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; ca
         <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-800">{m.incomplete}
           <button type="button" disabled={busy} className={btnLight} onClick={() => review({ complete_ok: true })}>I checked, nothing is missing</button></p>
       )}
-      {m && <Understood match={m} prices busy={busy} onChange={review} />}
+      {m && <Understood match={m} prices busy={busy} rep={order.customer_rep} onChange={review} />}
+      {order.asked?.picked && order.notes && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900"><b>{tl('Note', 'Nota')}:</b> {order.notes}</p>}
       {order.entry_note && <p role="alert" className="mt-1 text-sm text-red-700">{order.entry_note}</p>}
       {order.intake_warnings.map((w) => <p key={w} className="mt-1 text-xs text-amber-800">{w}</p>)}
       {m && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input aria-label={`Add a product to ${name}`} placeholder="Add: 5 la fuerza 750" className={`${input} w-48`} value={add} onChange={(e) => setAdd(e.target.value)} />
-          <button type="button" className={btnLight} disabled={busy || !add.trim()} onClick={() => { review({ add: add.trim() }); setAdd(''); }}>Add</button>
+          <OrderProductPicker label={tl(`Add a product to ${name}`, `Agregar un producto a ${name}`)} placeholder={tl('Add a product', 'Agregar un producto')} value={add?.id ?? ''} valueName={add?.name} disabled={busy} onPick={setAdd} />
+          <input aria-label={tl(`Quantity to add to ${name}`, `Cantidad para agregar a ${name}`)} inputMode="decimal" className={`${input} w-16`} value={addQty} onChange={(e) => setAddQty(e.target.value)} />
+          <button type="button" className={btnLight} disabled={busy || !add || !isQty(addQty)} onClick={() => { review({ add_item: { item_id: add!.id, qty: addQty.trim() } }); setAdd(null); setAddQty('1'); }}>{tl('Add', 'Agregar')}</button>
           <span className="ml-auto flex flex-wrap gap-2">
             <button type="button" className={btnLight} disabled={busy} onClick={() => run(salesOps.setStatus(order.id, { status: 'cancelled' }))}>Cancel order</button>
             {emailRouted ? <button type="button" className={btn} disabled={busy} onClick={() => {
@@ -315,19 +316,19 @@ function OrderCard({ order, canSend, onSaved, onError }: { order: EntryOrder; ca
 
 function MyRequests({ orders }: { orders: EntryOrder[] }) {
   return (
-    <Panel title="Waiting in order entry">
-      {orders.length === 0 && <p className="text-sm text-slate-600">None of your orders are waiting.</p>}
+    <OrderPanel title={tl('Waiting in order entry', 'Esperando en entrada de pedidos')}>
+      {orders.length === 0 && <p className="text-sm text-slate-600">{tl('None of your orders are waiting.', 'Ninguno de sus pedidos está esperando.')}</p>}
       <ul className="divide-y divide-slate-100 text-sm text-slate-800">
         {orders.map((o) => (
           <li key={o.id} className="py-2">
-            <b>{o.match_result?.customer.name || 'Customer being checked'}</b> <span className="text-xs text-slate-600">{when(o.created_at)}</span>
+            <b>{o.match_result?.customer.name || tl('Customer being checked', 'Cliente en revisión')}</b> <span className="text-xs text-slate-600">{when(o.created_at)}</span>
             <div>{(o.match_result?.lines ?? []).filter((l) => !l.removed).map((l) => `${l.qty ?? '?'} × ${l.item_name || l.asked}`).join(', ')}</div>
             {o.asked?.field_dispatch?.mode === 'email' && <p className="text-xs text-muted">Email route · Sales Desk confirms delivery</p>}
             {o.intake_warnings?.map((w,i)=><p key={i} className="text-xs text-amber-800">{w}</p>)}
           </li>
         ))}
       </ul>
-    </Panel>
+    </OrderPanel>
   );
 }
 
@@ -370,7 +371,7 @@ export function OrderEntry() {
   };
   const alert = error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>;
   if (!data.can_enter) {
-    return <div className="space-y-4">{alert}<RequestOrder rep onSent={() => void load()} /><MyRequests orders={data.orders} /></div>;
+    return <div className="space-y-4">{alert}<OrderBuilder rep onSent={() => void load()} /><MyRequests orders={data.orders} /></div>;
   }
   const ready = data.orders.filter((o) => o.match_result?.ready).length;
   const canSend = (o: EntryOrder) => (!o.asked?.field_dispatch || o.asked.field_dispatch.mode === 'quickbooks') && Boolean(data.quickbooks?.[o.assigned_rep_id || o.source === 'rep' ? 'rep' : 'desk'].on);
@@ -391,7 +392,7 @@ export function OrderEntry() {
     <div className="space-y-4">
       {alert}
       {data.last_error && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{data.last_error}</div>}
-      <Panel title={`Orders waiting: ${data.orders.length}`} actions={<>
+      <OrderPanel title={`Orders waiting: ${data.orders.length}`} actions={<>
         {sendable.length > 1 && <button type="button" className={btn} disabled={entering !== null} onClick={() => void enterAll()}>
           {entering ?? `Enter all ${sendable.length} ready orders in QuickBooks`}</button>}
         <button type="button" className={btnLight} disabled={gathering} onClick={gather}>{gathering ? 'Gathering…' : 'Gather orders now'}</button>
@@ -406,9 +407,9 @@ export function OrderEntry() {
         <ul className="mt-2 divide-y divide-slate-200">
           {data.orders.map((o) => <OrderCard key={o.id} order={o} canSend={canSend(o) && entering === null} onSaved={() => void load()} onError={setError} />)}
         </ul>
-      </Panel>
+      </OrderPanel>
       {(data.entered?.length ?? 0) > 0 && (
-        <Panel title="Recently entered">
+        <OrderPanel title="Recently entered">
           <ul className="divide-y divide-slate-100 text-sm text-slate-800">
             {data.entered!.map((o) => (
               <li key={o.id} className="flex flex-wrap items-center gap-x-3 py-2">
@@ -418,9 +419,10 @@ export function OrderEntry() {
               </li>
             ))}
           </ul>
-        </Panel>
+        </OrderPanel>
       )}
-      <RequestOrder rep={false} onSent={() => void load()} />
+      <OrderBuilder rep={false} onSent={() => void load()} />
+      <PasteOrder onSent={() => void load()} />
       <EntrySettings key={JSON.stringify(data.settings)} data={data} onSaved={() => void load()} onError={setError} />
     </div>
   );

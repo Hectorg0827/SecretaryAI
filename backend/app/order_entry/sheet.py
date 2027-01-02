@@ -38,6 +38,8 @@ def order_sheet(orders: Iterable[Mapping[str, Any]]) -> bytes:
         customer = match.get("customer") or {}
         name = customer.get("name") or f"CHECK: {customer.get('asked') or order.get('account_name') or 'customer not known'}"
         general = [p for p in (customer.get("note") if customer.get("status") != "matched" else "", match.get("repeat")) if p]
+        if (order.get("asked") or {}).get("picked") and order.get("notes"):
+            general.append(f"Note: {order['notes']}")
         lines = [line for line in match.get("lines") or [] if not line.get("removed")]
         for n, line in enumerate(lines or [{}]):
             checks = [*(general if n == 0 else []), *(line.get("issues") or ([] if line else ["No products could be read"]))]

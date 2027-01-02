@@ -66,13 +66,15 @@ export interface MatchLine {
   candidates: { item_id: string; name: string; sku: string; price: string | null }[];
 }
 export interface OrderMatch {
-  customer: { status: MatchStatus; customer_id: string; name: string; address: string; asked: string; note: string;
+  customer: { status: MatchStatus; customer_id: string; name: string; address: string; phone?: string; email?: string; asked: string; note: string;
     candidates: { customer_id: string; name: string; address: string }[] };
   lines: MatchLine[]; problems: string[]; ready: boolean; total: string; repeat?: string; incomplete?: string;
 }
 export type FieldOrderRoute = 'queue' | 'email' | 'quickbooks';
 export interface EntryOrder extends QueueOrder {
-  asked?: { field_dispatch?: { mode: FieldOrderRoute; recipient?: string } } | null;
+  asked?: { field_dispatch?: { mode: FieldOrderRoute; recipient?: string }; picked?: boolean } | null;
+  /** The sales rep this customer is assigned to. Only for order entry. */
+  customer_rep?: string;
   match_result: OrderMatch | null; po_number: string; notes: string; created_at: string; assigned_rep_id: string | null;
   entry_state: string; entry_note?: string; check_back: 'none' | 'asked' | 'confirmed' | 'changed'; check_back_note: string;
 }
@@ -85,7 +87,13 @@ export interface OrderEntryData {
   last_result?: { new: number; matched: number; ready: number; email: string; at: string } | null;
 }
 export interface LineChoice { item_id?: string; qty?: string; price?: string; ok?: boolean; remove?: boolean }
-export interface OrderChoices { customer_id?: string; customer_ok?: boolean; not_repeat?: boolean; complete_ok?: boolean; lines?: Record<string, LineChoice>; add?: string }
+export interface OrderChoices { customer_id?: string; customer_ok?: boolean; not_repeat?: boolean; complete_ok?: boolean; lines?: Record<string, LineChoice>; add_item?: { item_id: string; qty: string } }
+/** What an order for one customer starts from. ``products`` is null when QuickBooks could not be read. */
+export interface PastProduct { item_id: string; name: string; sku: string; last_qty: string; last_day: string; times: number }
+export interface OrderStart {
+  customer: { id: string; name: string; address: string; phone: string; email: string };
+  products: PastProduct[] | null; last_order: { day: string; lines: { item_id: string; qty: string }[] } | null;
+}
 
 export interface RouteStop { order_id: string; account_name: string; sequence: number; leg_km: string }
 export interface DeliveryPlan { delivery_date: string; zone: string; stops: RouteStop[]; unrouted: { order_id: string; reason: string }[]; total_km: string; caveat: string }
@@ -126,8 +134,11 @@ export const salesOps = {
   reviewOrder: (id: string, body: OrderChoices) => api.post<EntryOrder>(`${base}/order-entry/${id}/review`, body),
   enterOrder: (id: string, total: string) => api.post<{ qb_estimate_number: string }>(`${base}/order-entry/${id}/enter`, { total }),
   enteredByHand: (id: string) => api.post<EntryOrder>(`${base}/order-entry/${id}/by-hand`, {}),
-  requestOrder: (body: { text: string; source_ref: string; source: 'rep' | 'phone'; requested_date: string | null; choices: OrderChoices; send: boolean }) =>
+  requestOrder: (body: { text: string; source_ref: string; source: 'phone'; requested_date: string | null; choices: OrderChoices; send: boolean }) =>
     api.post<{ sent: boolean; duplicate?: boolean; match: OrderMatch }>(`${base}/order-entry/request`, body),
+  orderCustomer: (id: string) => api.get<OrderStart>(`${base}/order-entry/customers/${encodeURIComponent(id)}`),
+  sendPicked: (body: { customer_id: string; items: { item_id: string; qty: string }[]; note: string; source_ref: string; source: 'rep' | 'phone'; requested_date: string | null }) =>
+    api.post<{ sent: boolean; duplicate?: boolean; match: OrderMatch }>(`${base}/order-entry/request`, { ...body, send: true }),
   orderSheet: () => api.download(`${base}/order-entry/sheet.xlsx`),
   confirmOrder: (id: string, body: unknown) => api.post<QueueOrder>(`${base}/orders/${id}/confirm`, body),
   checkOrder: (id: string) => api.post<QueueOrder>(`${base}/orders/${id}/check`, {}),

@@ -134,7 +134,7 @@ export function Picker<T extends Choice>({ label, value, onPick, choices, valueN
 
 type Ready<T extends Choice> = Omit<Props<T>, 'choices' | 'label'> & { label?: string };
 const from = (name: ListName) => () => readList(name);
-const readCustomers = from('customers'), readProducts = from('products'), readSuppliers = from('suppliers');
+const readCustomers = from('customers'), readProducts = from('products'), readSuppliers = from('suppliers'), readOrderProducts = from('order-products');
 
 export function CustomerPicker(p: Ready<CustomerChoice>) {
   return <Picker choices={readCustomers} placeholder={tl('Find a customer', 'Buscar cliente')} {...p} label={p.label ?? tl('Customer', 'Cliente')} />;
@@ -143,6 +143,10 @@ const noCode = () => { const n = withoutCode(); return productsIncomplete() ? tl
 /** Sends the product code. A code that is not in the list can still be used as typed. */
 export function ProductPicker(p: Ready<CustomerChoice>) {
   return <Picker choices={readProducts} note={noCode} allowTyped placeholder={tl('Find a product', 'Buscar producto')} {...p} label={p.label ?? tl('Product', 'Producto')} />;
+}
+/** Products for an order: sends the QuickBooks id, and ``detail`` is the item number. Nothing can be typed in. */
+export function OrderProductPicker(p: Ready<CustomerChoice>) {
+  return <Picker choices={readOrderProducts} placeholder={tl('Find a product by name or item number', 'Buscar producto por nombre o código')} {...p} label={p.label ?? tl('Product', 'Producto')} />;
 }
 export function SupplierPicker(p: Ready<CustomerChoice>) {
   return <Picker choices={readSuppliers} allowTyped placeholder={tl('Find a supplier', 'Buscar proveedor')} {...p} label={p.label ?? tl('Supplier', 'Proveedor')} />;

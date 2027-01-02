@@ -3,9 +3,10 @@ import { api } from './api';
 /** Something you can choose by name. ``id`` is what the form sends. */
 export interface Choice { id: string; name: string; detail?: string; words?: string }
 export interface CustomerChoice extends Choice { state: string; email: string }
-export type ListName = 'customers' | 'products' | 'suppliers';
+/** ``order-products`` is by QuickBooks id, so it also holds products without an item number. */
+export type ListName = 'customers' | 'products' | 'suppliers' | 'order-products';
 
-type Row = { id: string; name: string; city?: string; state?: string; email?: string; rep?: string };
+type Row = { id: string; name: string; city?: string; state?: string; email?: string; rep?: string; sku?: string };
 
 const missing = new Map<ListName, number>();
 /** Products QuickBooks holds without a code: they cannot be chosen, so say so. */
@@ -25,14 +26,14 @@ export function readList(name: ListName): Promise<CustomerChoice[]> {
   const key = `${who}:${name}`;
   const kept = lists.get(key);
   if (who && kept && Date.now() - kept.at < KEEP_MS) return kept.list;
-  const list = api.get<{ items: Row[]; without_code?: number; complete?: boolean }>(`/api/pick/${name}`).then(({ items, without_code, complete }) => {
+  const list = api.get<{ items: Row[]; without_code?: number; complete?: boolean }>(name === 'order-products' ? '/api/sales-ops/order-entry/products' : `/api/pick/${name}`).then(({ items, without_code, complete }) => {
     if (!Array.isArray(items)) throw new Error('The list came back incomplete');
     missing.set(name, without_code ?? 0);
     if (complete === false) partial.add(name); else partial.delete(name);
     return items.map((r) => ({
       id: r.id, name: r.name, state: r.state ?? '', email: r.email ?? '',
       detail: name === 'customers' ? [[r.city, r.state].filter(Boolean).join(', '), r.rep].filter(Boolean).join(' · ')
-        : name === 'products' ? r.id : '',
+        : name === 'products' ? r.id : r.sku ?? '',
     }));
   });
   for (const old of lists.keys()) if (!old.startsWith(`${who}:`)) lists.delete(old);

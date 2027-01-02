@@ -45,6 +45,7 @@ _BY_ROLE: dict[str, tuple[tuple[str, str], ...]] = {
     "warehouse": (
         ("GET", r"/api/inventory/?"),
         ("GET", r"/api/inventory/alerts"),
+        ("GET", r"/api/pick/products"),  # product names and codes only
         ("GET", r"/api/inventory/[^/]+/forecast"),
         # Read-only warehouse previews, mounted under the logistics router.
         ("POST", r"/api/logistics/warehouse/(pick-plan|cycle-count|capacity|claim-preview)"),
@@ -55,6 +56,7 @@ _BY_ROLE: dict[str, tuple[tuple[str, str], ...]] = {
         ("GET", r"/api/compliance/.+"),
         ("POST", r"/api/compliance/.+"),
         ("PUT", r"/api/compliance/.+"),
+        ("GET", r"/api/pick/products"),
         ("GET", r"/api/(rate-changes|pricing-desk)(/.+)?"),
         ("POST", r"/api/(rate-changes|pricing-desk)(/.+)?"),
     ),

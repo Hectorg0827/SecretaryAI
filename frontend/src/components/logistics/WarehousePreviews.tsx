@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ProductPicker } from '../ui/Picker';
 import clsx from 'clsx';
 import { api } from '../../lib/api';
 import { useAuth, type Role } from '../../hooks/useAuth';
@@ -91,13 +92,13 @@ const PREVIEWS: PreviewConfig[] = [
     headerFields: [{ key: 'order_reference', label: 'Order reference', max: 150 }],
     groups: [
       { key: 'lines', label: 'Order lines', columns: [
-        { key: 'sku', label: 'SKU', kind: 'text' },
+        { key: 'sku', label: 'Product', kind: 'text' },
         { key: 'requested_cases', label: 'Cases', kind: 'positiveCases' },
         { key: 'require_expiry', label: 'Needs expiry date', kind: 'checkbox' },
       ] },
       { key: 'bins', label: 'Bin counts', columns: [
         { key: 'bin_id', label: 'Bin', kind: 'text' },
-        { key: 'sku', label: 'SKU', kind: 'text' },
+        { key: 'sku', label: 'Product', kind: 'text' },
         { key: 'lot_code', label: 'Lot', kind: 'optionalText' },
         { key: 'on_hand_cases', label: 'On hand', kind: 'cases' },
         { key: 'allocated_cases', label: 'Already allocated', kind: 'cases', defaultValue: '0' },
@@ -129,7 +130,7 @@ const PREVIEWS: PreviewConfig[] = [
     headerFields: [{ key: 'count_reference', label: 'Count sheet reference', max: 150 }],
     groups: [
       { key: 'lines', label: 'Count lines', columns: [
-        { key: 'sku', label: 'SKU', kind: 'text' },
+        { key: 'sku', label: 'Product', kind: 'text' },
         { key: 'bin_id', label: 'Bin', kind: 'text' },
         { key: 'lot_code', label: 'Lot', kind: 'optionalText' },
         { key: 'expected_cases', label: 'Expected', kind: 'cases' },
@@ -193,7 +194,7 @@ const PREVIEWS: PreviewConfig[] = [
     ],
     groups: [
       { key: 'lines', label: 'Delivery lines', columns: [
-        { key: 'sku', label: 'SKU', kind: 'text' },
+        { key: 'sku', label: 'Product', kind: 'text' },
         { key: 'lot_code', label: 'Lot', kind: 'optionalText' },
         { key: 'expected_cases', label: 'Expected', kind: 'cases' },
         { key: 'accepted_cases', label: 'Good', kind: 'cases' },
@@ -290,6 +291,9 @@ function PreviewForm({ config }: { config: PreviewConfig }) {
               {column.kind === 'checkbox' ?
                 <input type="checkbox" aria-label={`${group.label} row ${index + 1} ${column.label}`} checked={row[column.key] === true}
                   onChange={(event) => updateCell(group.key, index, column.key, event.target.checked)} /> :
+                column.key === 'sku' ?
+                <ProductPicker label={`${group.label} row ${index + 1} ${column.label}`} className="w-52" inTable value={String(row.sku ?? '')}
+                  onPick={(choice) => updateCell(group.key, index, 'sku', choice?.id ?? '')} /> :
                 <input aria-label={`${group.label} row ${index + 1} ${column.label}`} className={INPUT}
                   type={column.kind === 'date' ? 'date' : 'text'}
                   inputMode={column.kind === 'cases' || column.kind === 'positiveCases' ? 'numeric' : undefined}

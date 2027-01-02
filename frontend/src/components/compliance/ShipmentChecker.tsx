@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import clsx from 'clsx';
 import { Package, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { ProductPicker, StatePicker } from '../ui/Picker';
 import { api, ComplianceCheckResult, ComplianceIssue } from '../../lib/api';
 
 interface ShipmentCheckerProps {
@@ -58,27 +59,14 @@ export function ShipmentChecker({ loading: _parentLoading }: ShipmentCheckerProp
           <h2 className="text-sm font-semibold text-slate-700">Shipment Compliance Check</h2>
         </div>
 
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid gap-4 sm:grid-cols-3">
           <div className="col-span-1">
-            <label className="block text-xs font-medium text-slate-500 mb-1">Product code (SKU)</label>
-            <input
-              type="text"
-              value={productId}
-              onChange={(e) => setProductId(e.target.value)}
-              placeholder="e.g. SKU-001"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            />
+            <label className="block text-xs font-medium text-slate-500 mb-1">Product</label>
+            <ProductPicker className="w-full" value={productId} onPick={(p) => setProductId(p?.id ?? '')} />
           </div>
           <div className="col-span-1">
-            <label className="block text-xs font-medium text-slate-500 mb-1">State Code</label>
-            <input
-              type="text"
-              value={stateCode}
-              maxLength={2}
-              onChange={(e) => setStateCode(e.target.value.toUpperCase())}
-              placeholder="e.g. NY"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent uppercase"
-            />
+            <label className="block text-xs font-medium text-slate-500 mb-1">State</label>
+            <StatePicker className="w-full" value={stateCode} onPick={(p) => setStateCode(p?.id ?? '')} />
           </div>
           <div className="col-span-1">
             <label className="block text-xs font-medium text-slate-500 mb-1">Quantity (cases)</label>

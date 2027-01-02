@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ProductPicker, StatePicker } from '../ui/Picker';
 import clsx from 'clsx';
 import { FileText, Tag, Shield, Plus, Upload, X } from 'lucide-react';
 import { StateLicense, BrandRegistration, FederalPermit, api } from '../../lib/api';
@@ -149,15 +150,8 @@ function AddLicenseModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
     <ModalOverlay title="Add State License" onClose={onClose} onSave={handleSave} saving={saving}>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className={labelCls}>State Code <span className="text-red-500">*</span></label>
-          <input
-            className={inputCls}
-            type="text"
-            maxLength={2}
-            placeholder="CA"
-            value={form.state_code}
-            onChange={(e) => setForm({ ...form, state_code: e.target.value.toUpperCase() })}
-          />
+          <label className={labelCls}>State <span className="text-red-500">*</span></label>
+          <StatePicker className="w-full" value={form.state_code} onPick={(c) => setForm({ ...form, state_code: c?.id ?? '' })} />
         </div>
         <div>
           <label className={labelCls}>License Type <span className="text-red-500">*</span></label>
@@ -278,25 +272,12 @@ function AddBrandRegistrationModal({ onClose, onSaved }: { onClose: () => void; 
     <ModalOverlay title="Add Brand Registration" onClose={onClose} onSave={handleSave} saving={saving}>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className={labelCls}>State Code <span className="text-red-500">*</span></label>
-          <input
-            className={inputCls}
-            type="text"
-            maxLength={2}
-            placeholder="CA"
-            value={form.state_code}
-            onChange={(e) => setForm({ ...form, state_code: e.target.value.toUpperCase() })}
-          />
+          <label className={labelCls}>State <span className="text-red-500">*</span></label>
+          <StatePicker className="w-full" value={form.state_code} onPick={(c) => setForm({ ...form, state_code: c?.id ?? '' })} />
         </div>
         <div>
-          <label className={labelCls}>Product ID</label>
-          <input
-            className={inputCls}
-            type="text"
-            placeholder="e.g. prod-uuid or SKU"
-            value={form.product_id}
-            onChange={(e) => setForm({ ...form, product_id: e.target.value })}
-          />
+          <label className={labelCls}>Product</label>
+          <ProductPicker className="w-full" value={form.product_id} onPick={(c) => setForm({ ...form, product_id: c?.id ?? '' })} />
         </div>
         <div>
           <label className={labelCls}>Registration Number</label>

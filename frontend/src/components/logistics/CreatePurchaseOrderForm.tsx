@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ProductPicker, SupplierPicker } from '../ui/Picker';
 import { api } from '../../lib/api';
 import {
   BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, ConfirmPanel, ErrorNote, Field, INPUT,
@@ -99,8 +100,7 @@ export function CreatePurchaseOrderForm({ onCreated, onCancel }: {
               onChange={(event) => setPoNumber(event.target.value)} />
           </Field>
           <Field label="Supplier" htmlFor="new-po-supplier">
-            <input id="new-po-supplier" className={INPUT} value={supplier} maxLength={200}
-              onChange={(event) => setSupplier(event.target.value)} />
+            <SupplierPicker id="new-po-supplier" className="w-full" value={supplier} onPick={(c) => setSupplier(c?.id ?? '')} />
           </Field>
           <Field label="Deliver to warehouse" htmlFor="new-po-warehouse">
             <select id="new-po-warehouse" className={INPUT} value={warehouseId}
@@ -114,9 +114,8 @@ export function CreatePurchaseOrderForm({ onCreated, onCancel }: {
           <legend className="text-sm font-medium text-slate-700">Products (cases)</legend>
           {lines.map((line, index) => <div key={index} className="flex flex-wrap items-end gap-2">
             <div className="flex-1 min-w-[10rem]">
-              <label className="text-xs text-slate-600" htmlFor={`new-po-sku-${index}`}>SKU</label>
-              <input id={`new-po-sku-${index}`} className={INPUT} value={line.sku} maxLength={120}
-                onChange={(event) => updateLine(index, { sku: event.target.value })} />
+              <label className="text-xs text-slate-600" htmlFor={`new-po-sku-${index}`}>Product</label>
+              <ProductPicker id={`new-po-sku-${index}`} className="w-full" value={line.sku} onPick={(c) => updateLine(index, { sku: c?.id ?? '' })} />
             </div>
             <div className="w-32">
               <label className="text-xs text-slate-600" htmlFor={`new-po-cases-${index}`}>Cases</label>

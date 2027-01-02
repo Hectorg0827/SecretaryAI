@@ -1,3 +1,4 @@
+import { pick } from '../ui/pickerTestHelper';
 import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { StockReconciliation } from './StockReconciliation';
@@ -16,7 +17,7 @@ describe('stock check against QuickBooks', () => {
       state: 'missing_explicit_qb_mapping', reconciled: false, scope_warning: 'Ledger includes only onboarded movements.',
     } });
     const container = await render(<StockReconciliation />);
-    await type(field(container, 'SKU'), 'CASE 1');
+    await pick(field(container, 'Product'), 'CASE 1');
     await click(button(container, 'Check stock'));
     expect(get).toHaveBeenCalledWith('/api/logistics/reconciliation/stock/CASE%201');
     expect(container.textContent).toContain('Cola 24pk');
@@ -29,7 +30,7 @@ describe('stock check against QuickBooks', () => {
     setRole('manager');
     mockApi({ '/api/logistics/reconciliation/stock/CASE-1': new Error('QuickBooks inventory unavailable') });
     const container = await render(<StockReconciliation />);
-    await type(field(container, 'SKU'), 'CASE-1');
+    await pick(field(container, 'Product'), 'CASE-1');
     await click(button(container, 'Check stock'));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('QuickBooks inventory unavailable');
     expect(container.textContent).not.toContain('Lion BI total');
@@ -85,7 +86,7 @@ describe('seasonal demand pattern', () => {
       data_months: 6.6, indices, week_start_dates: weeks,
     } });
     const container = await render(<SeasonalIndices />);
-    await type(field(container, 'SKU'), 'CASE-1');
+    await pick(field(container, 'Product'), 'CASE-1');
     await type(field(container, 'Daily sales'), 'date,units\n2026-01-01, 12\n2026-01-02,0\n2026-01-03\t3.5');
     await click(button(container, 'Calculate pattern'));
     expect(post).toHaveBeenCalledWith('/api/logistics/learning/seasonal-indices', {
@@ -103,7 +104,7 @@ describe('seasonal demand pattern', () => {
       data_months: 0.1, indices: [], week_start_dates: [],
     } });
     const container = await render(<SeasonalIndices />);
-    await type(field(container, 'SKU'), 'CASE-1');
+    await pick(field(container, 'Product'), 'CASE-1');
     await type(field(container, 'Daily sales'), '2026-01-01, 12\n2026-01-02, 4');
     await click(button(container, 'Calculate pattern'));
     expect(container.textContent).toContain('at least 182 days of sales are needed');
@@ -114,7 +115,7 @@ describe('seasonal demand pattern', () => {
     setRole('owner');
     const { post } = mockApi();
     const container = await render(<SeasonalIndices />);
-    await type(field(container, 'SKU'), 'CASE-1');
+    await pick(field(container, 'Product'), 'CASE-1');
     await type(field(container, 'Daily sales'), '2026-01-01, 12\nyesterday, 4');
     await click(button(container, 'Calculate pattern'));
     expect(container.textContent).toContain('Line 2 should look like');

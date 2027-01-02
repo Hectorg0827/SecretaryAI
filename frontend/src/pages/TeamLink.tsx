@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Picker } from '../components/ui/Picker';
 import { useAuth } from '../hooks/useAuth';
 import {
   teamLink,
@@ -178,12 +179,15 @@ function InboxTab() {
   );
 }
 
-/** Ask a teammate: Lola suggests who has it, nothing is sent until you tap Yes. */
+const readTeammates = () => teamLink.settings().then((s) => s.teammates.map((t) => ({ id: t.user_id, name: t.display_name, detail: t.role_label })));
+
+/** Ask a teammate: pick the person, or Lola suggests who has it, nothing is sent until you tap Yes. */
 export function AskTeammate({ onSent }: { onSent: () => void }) {
   const [question, setQuestion] = useState('');
   const [urgent, setUrgent] = useState(false);
   const [candidates, setCandidates] = useState<TeamLinkCandidate[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
   const find = async () => {
     setNote(null);
     try {
@@ -196,12 +200,12 @@ export function AskTeammate({ onSent }: { onSent: () => void }) {
       setNote(errorText(e));
     }
   };
-  const ask = async (c: TeamLinkCandidate) => {
+  const ask = async (c: Pick<TeamLinkCandidate, 'user_id' | 'display_name'>) => {
     try {
       await teamLink.ask(c.user_id, question.trim(), urgent ? 'urgent' : 'normal');
       setNote(`Sent. ${c.display_name} will review the answer before it reaches you.`);
       setCandidates(null);
-      setQuestion('');
+      setQuestion(''); setPerson(null);
       onSent();
     } catch (e) {
       setNote(errorText(e));
@@ -212,8 +216,10 @@ export function AskTeammate({ onSent }: { onSent: () => void }) {
       <label htmlFor="team-link-question" className="block font-semibold">Ask a teammate’s Lola</label>
       <textarea id="team-link-question" className="mt-2 w-full rounded-lg border border-line bg-white p-2 text-sm"
         rows={2} maxLength={2000} value={question} onChange={(e) => setQuestion(e.target.value)} />
-      <div className="mt-2 flex items-center gap-3">
-        <button type="button" className={primary} disabled={!question.trim()} onClick={find}>Find who knows</button>
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <Picker label="Teammate" placeholder="Anyone who knows" choices={readTeammates} value={person?.id ?? ''} onPick={setPerson} />
+        {person ? <button type="button" className={primary} disabled={!question.trim()} onClick={() => ask({ user_id: person.id, display_name: person.name })}>Ask {person.name}</button>
+          : <button type="button" className={primary} disabled={!question.trim()} onClick={find}>Find who knows</button>}
         <label className="text-sm"><input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} /> Urgent</label>
       </div>
       {candidates && candidates.length > 0 && (

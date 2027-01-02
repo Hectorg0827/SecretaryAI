@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { api } from '../lib/api';
 import { tl, useT } from '../lib/i18n';
 import {
   salesOps, checkBadge, ORDER_CHANNELS,
@@ -29,6 +30,8 @@ const daysAgo = (n: number) => {
   d.setDate(d.getDate() - n);
   return localIsoDate(d);
 };
+import { CustomerPicker, Picker, ProductPicker, stateCode, StatePicker } from '../components/ui/Picker';
+import type { CustomerChoice } from '../lib/pick';
 import { FieldDesk } from './sales/FieldDesk';
 import { OrderEntry } from './sales/OrderEntry';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
@@ -150,13 +153,16 @@ function ScorecardsTab({ thisMonth, margins }: { thisMonth: boolean; margins: bo
 
 // ── Contests ─────────────────────────────────────────────────────────────────
 
+type Member = { id: string; name: string };
+const readReps = () => api.get<{ reps: Member[] }>('/api/accounts/reps/list').then((r) => r.reps);
+
 function ContestsTab({ canManage }: { canManage: boolean }) {
   const [contests, setContests] = useState<Contest[]>([]);
   const [selected, setSelected] = useState<Contest | null>(null);
   const [board, setBoard] = useState<LeaderRow[] | null>(null);
   const [payouts, setPayouts] = useState<Payout[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: '', metric: 'revenue', start: daysAgo(30), end: today(), participants: '', prizes: '500.00, 250.00' });
+  const [form, setForm] = useState({ name: '', metric: 'revenue', start: daysAgo(30), end: today(), participants: [] as Member[], prizes: '500.00, 250.00' });
   const load = useCallback(() => {
     salesOps.contests().then((r) => setContests(r.contests)).catch((e) => setError(errText(e)));
   }, []);
@@ -171,7 +177,7 @@ function ContestsTab({ canManage }: { canManage: boolean }) {
     setError(null);
     salesOps.createContest({
       name: form.name, metric: form.metric, period_start: form.start, period_end: form.end,
-      participant_user_ids: form.participants.split(',').map((s) => s.trim()).filter(Boolean),
+      participant_user_ids: form.participants.map((p) => p.id),
       payout_rule: { type: 'rank_prizes', prizes: form.prizes.split(',').map((s) => s.trim()).filter(Boolean) },
     }).then(load).catch((err) => setError(errText(err)));
   };
@@ -182,14 +188,20 @@ function ContestsTab({ canManage }: { canManage: boolean }) {
       <Notice error={error} />
       {canManage && (
         <Panel title="New contest">
-          <form onSubmit={create} className="flex flex-wrap gap-2 text-sm">
+          <form onSubmit={create} className="flex flex-wrap items-start gap-2 text-sm">
             <input aria-label="Contest name" placeholder="Name" className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <select aria-label="Metric" className={input} value={form.metric} onChange={(e) => setForm({ ...form, metric: e.target.value })}>
               {['revenue', 'cases', 'gross_margin', 'accounts_sold', 'new_accounts', 'reactivations'].map((m) => <option key={m}>{m}</option>)}
             </select>
             <input aria-label="Start" type="date" className={input} value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} />
             <input aria-label="End" type="date" className={input} value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} />
-            <input aria-label="Participant user ids" placeholder="Rep user ids, comma separated" className={`${input} w-64`} value={form.participants} onChange={(e) => setForm({ ...form, participants: e.target.value })} />
+            <div>
+              <Picker label="Add a rep" choices={readReps} value="" clearOnPick required={form.participants.length === 0}
+                onPick={(p) => { if (p && !form.participants.some((x) => x.id === p.id)) setForm({ ...form, participants: [...form.participants, p] }); }} />
+              {form.participants.length > 0 && <ul aria-label="Reps in this contest" className="mt-1 flex max-w-64 flex-wrap gap-1">{form.participants.map((p) => (
+                <li key={p.id}><button type="button" aria-label={`Remove ${p.name}`} className="min-h-7 rounded-full bg-blue-50 px-2.5 text-xs font-semibold text-blue-800"
+                  onClick={() => setForm({ ...form, participants: form.participants.filter((x) => x.id !== p.id) })}>{p.name} ×</button></li>))}</ul>}
+            </div>
             <input aria-label="Prizes" placeholder="Prizes 1st, 2nd…" className={input} value={form.prizes} onChange={(e) => setForm({ ...form, prizes: e.target.value })} />
             <button className={btn} type="submit">Create</button>
           </form>
@@ -260,6 +272,9 @@ export function CheckSummary({ check }: { check: QueueOrder['check_result'] }) {
   );
 }
 
+/** The customer's own state. Empty when QuickBooks has none, so a person chooses it. */
+const shipTo = (c: CustomerChoice | null, before: string) => (c ? stateCode(c.state) : before);
+
 type EditLine = { sku: string; qty: string; unit_price: string };
 
 /** A person confirms an email/Shopify order's details; only then can it be checked. */
@@ -282,13 +297,13 @@ export function ConfirmOrderForm({ order, onSubmit }: { order: QueueOrder; onSub
   return (
     <form onSubmit={submit} aria-label="Confirm order" className="mt-2 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm">
       <div className="flex flex-wrap gap-2">
-        <input aria-label="Confirm account" placeholder="Account id" required className={input} value={account.account_ref} onChange={(e) => setAccount({ ...account, account_ref: e.target.value })} />
-        <input aria-label="Confirm account name" placeholder="Account name" className={input} value={account.account_name} onChange={(e) => setAccount({ ...account, account_name: e.target.value })} />
-        <input aria-label="Confirm ship state" placeholder="State" required maxLength={2} className={`${input} w-16`} value={account.ship_state} onChange={(e) => setAccount({ ...account, ship_state: e.target.value })} />
+        <CustomerPicker label="Confirm customer" required value={account.account_ref} valueName={account.account_name || undefined}
+          onPick={(c) => setAccount({ account_ref: c?.id ?? '', account_name: c?.name ?? '', ship_state: shipTo(c, account.ship_state) })} />
+        <StatePicker label="Confirm ship state" required value={account.ship_state.toUpperCase()} onPick={(s) => setAccount({ ...account, ship_state: s?.id ?? '' })} />
       </div>
       {lines.map((l, i) => (
         <div key={i} className="flex flex-wrap gap-2">
-          <input aria-label={`Line ${i + 1} SKU`} placeholder="SKU" className={input} value={l.sku} onChange={(e) => setLine(i, { sku: e.target.value })} />
+          <ProductPicker label={`Line ${i + 1} product`} value={l.sku} onPick={(p) => setLine(i, { sku: p?.id ?? '' })} />
           <input aria-label={`Line ${i + 1} cases`} placeholder="Cases" className={`${input} w-20`} value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} />
           <input aria-label={`Line ${i + 1} price`} placeholder="Price/case" className={`${input} w-24`} value={l.unit_price} onChange={(e) => setLine(i, { unit_price: e.target.value })} />
           <button type="button" className={btnLight} onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>
@@ -383,8 +398,8 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
   const [orders, setOrders] = useState<QueueOrder[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState<{ account_ref: string; ship_state: string; sku: string; qty: string;
-    unit_price: string; channel: OrderChannel | '' }>({ account_ref: '', ship_state: '', sku: '', qty: '', unit_price: '', channel: '' });
+  const [form, setForm] = useState<{ account_ref: string; account_name: string; ship_state: string; sku: string; qty: string;
+    unit_price: string; channel: OrderChannel | '' }>({ account_ref: '', account_name: '', ship_state: '', sku: '', qty: '', unit_price: '', channel: '' });
   const [approving, setApproving] = useState<string | null>(null);
   const [summary, setSummary] = useState<ChannelSummary | null>(null);
   const [summaryFailed, setSummaryFailed] = useState(false);
@@ -402,7 +417,7 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
   const add = (e: FormEvent) => {
     e.preventDefault();
     run(salesOps.addOrder({
-      source: 'phone', source_ref: `ui-${Date.now()}`, account_ref: form.account_ref,
+      source: 'phone', source_ref: `ui-${Date.now()}`, account_ref: form.account_ref, account_name: form.account_name,
       ship_state: form.ship_state.toUpperCase(),
       lines: [{ sku: form.sku, qty: form.qty, unit_price: form.unit_price || null }],
       ...(form.channel ? { channel: form.channel } : {}),
@@ -418,9 +433,10 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
         <button className={btnLight} onClick={() => run(salesOps.importShopify())}>Import from Shopify</button>
       )}>
         <form onSubmit={add} className="flex flex-wrap gap-2 text-sm">
-          <input aria-label="Account" placeholder="Account id" className={input} value={form.account_ref} onChange={(e) => setForm({ ...form, account_ref: e.target.value })} />
-          <input aria-label="Ship state" placeholder="State" maxLength={2} className={`${input} w-16`} value={form.ship_state} onChange={(e) => setForm({ ...form, ship_state: e.target.value })} />
-          <input aria-label="SKU" placeholder="SKU" className={input} value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
+          <CustomerPicker required value={form.account_ref} valueName={form.account_name}
+            onPick={(c) => setForm({ ...form, account_ref: c?.id ?? '', account_name: c?.name ?? '', ship_state: shipTo(c, form.ship_state) })} />
+          <StatePicker label="Ship state" value={form.ship_state} onPick={(s) => setForm({ ...form, ship_state: s?.id ?? '' })} />
+          <ProductPicker required value={form.sku} onPick={(p) => setForm({ ...form, sku: p?.id ?? '' })} />
           <input aria-label="Cases" placeholder="Cases" className={`${input} w-20`} value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} />
           <input aria-label="Price per case" placeholder="Price/case" className={`${input} w-24`} value={form.unit_price} onChange={(e) => setForm({ ...form, unit_price: e.target.value })} />
           <ChannelSelect label={t('salesChannel.choose')} value={form.channel} onChange={(c) => setForm({ ...form, channel: c ?? '' })} />
@@ -525,7 +541,8 @@ function LogReturn({ onSaved, onError }: { onSaved: () => void; onError: (m: str
         e.preventDefault(); setMessage(null);
         salesOps.logReturn({ ...r, credit_amount: r.credit_amount || null }).then(() => { setR(NEW_RETURN); setMessage('Return saved. Stock and customer credit were not changed.'); onSaved(); }).catch((err) => onError(errText(err)));
       }}>
-        {field('return_ref', 'Return number', true)}{field('account_ref', 'Account id', true)}{field('account_name', 'Customer')}{field('sku', 'Product code (SKU)', true)}
+        {field('return_ref', 'Return number', true)}<div className="text-xs text-slate-600">Customer<CustomerPicker required value={r.account_ref} valueName={r.account_name} onPick={(c) => setR({ ...r, account_ref: c?.id ?? '', account_name: c?.name ?? '' })} /></div>
+        <div className="text-xs text-slate-600">Product<ProductPicker required value={r.sku} onPick={(p) => setR({ ...r, sku: p?.id ?? '' })} /></div>
         {field('cases', 'Cases', true)}{field('return_date', 'Date', true, 'date')}{field('lot_code', 'Lot')}{field('credit_amount', 'Credit given ($)')}{field('reason', 'Why')}
         <button className={btn} type="submit">Save return</button>
       </form>
@@ -559,8 +576,8 @@ function ServiceTab({ desk }: { desk: boolean }) {
           e.preventDefault(); setMessage(null);
           salesOps.raiseIssue(issue).then(() => setMessage('Draft reply saved to the approval queue. Nothing was sent.')).catch((err) => setError(errText(err)));
         }}>
-          <input aria-label="Issue account" placeholder="Account id" className={input} value={issue.account_ref} onChange={(e) => setIssue({ ...issue, account_ref: e.target.value })} />
-          <input aria-label="Customer name" placeholder="Customer name" className={input} value={issue.account_name} onChange={(e) => setIssue({ ...issue, account_name: e.target.value })} />
+          <CustomerPicker label="Issue customer" required value={issue.account_ref} valueName={issue.account_name}
+            onPick={(c) => setIssue({ ...issue, account_ref: c?.id ?? '', account_name: c?.name ?? '', to_email: c?.email ?? '' })} />
           <input aria-label="Customer email" placeholder="Customer email" className={input} value={issue.to_email} onChange={(e) => setIssue({ ...issue, to_email: e.target.value })} />
           <select aria-label="Issue type" className={input} value={issue.issue_type} onChange={(e) => setIssue({ ...issue, issue_type: e.target.value })}>
             {['quality', 'return', 'late_delivery', 'billing', 'other'].map((t) => <option key={t}>{t}</option>)}
@@ -618,15 +635,15 @@ function AccountsTab() {
             <li key={d.account_id} className="flex items-center gap-2 py-1.5">
               <span>{d.account_name}</span>
               <span className="text-xs text-slate-500">{d.days_since_order} days since last order{d.usual_cycle_days ? ` (usually every ${d.usual_cycle_days})` : ''}</span>
-              <button className={`${btnLight} ml-auto`} onClick={() => explain(d.account_id)}>Why? / ideas</button>
+              <button className={`${btnLight} ml-auto`} onClick={() => { setEmail(''); explain(d.account_id); }}>Why? / ideas</button>
             </li>
           ))}
         </ul>
       </Panel>
-      <form className="flex gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); explain(accountId); }}>
-        <input aria-label="Account id" placeholder="Account id" className={input} value={accountId} onChange={(e) => setAccountId(e.target.value)} />
-        <button className={btn} type="submit">Explain account</button>
-      </form>
+      <div className="text-sm text-slate-700">See how a customer is doing
+        <CustomerPicker value={accountId} valueName={detail?.explanation.account_name}
+          onPick={(c) => { setEmail(c?.email ?? ''); if (c) explain(c.id); else { setAccountId(''); setDetail(null); } }} />
+      </div>
       {detail && (
         <Panel title={detail.explanation.account_name}>
           <p className="text-sm">Last 90 days ${detail.explanation.recent.revenue} ({detail.explanation.recent.orders} orders) vs earlier ${detail.explanation.prior.revenue} ({detail.explanation.prior.orders} orders){detail.explanation.change_pct ? `, ${detail.explanation.change_pct}%` : ''}.</p>

@@ -1,3 +1,4 @@
+import { pick } from '../components/ui/pickerTestHelper';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Simulate } from 'react-dom/test-utils';
@@ -63,7 +64,7 @@ describe('Company Setup', () => {
     await mount(<PricesTab />);
     const submit = async () => { await act(async () => { Simulate.submit(button('Save state').closest('form')!); }); await flush(); };
     await click('Add a state');
-    await type(field('State'), 'ny');
+    await pick(field('State'), 'ny');
     await submit();
     expect(save).not.toHaveBeenCalled();
     await click('Cancel'); await click('Change'); await submit();

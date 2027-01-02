@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
+import { StatePicker } from '../../components/ui/Picker';
 import { CHANNELS, companySetup, errorText, type Channel, type Customer, type License } from '../../lib/companySetup';
 import { btn, cell, Field, Grid, input, Notice, Panel, row, Tag } from '../pricing/ui';
 
@@ -14,7 +15,7 @@ function Licenses({ customer, onError }: { customer: Customer; onError: (e: unkn
       {list?.length === 0 && <p className="text-sm text-slate-600">No license recorded.</p>}
       {list?.map((x) => <p key={`${x.state_code}-${x.license_number}`} className="text-sm text-slate-700">{x.state_code} {x.license_number} {x.license_type} · {x.expiration_date ? `expires ${x.expiration_date}` : 'no end date'} · {x.status}</p>)}
       <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <Field label="State"><input required maxLength={2} pattern="[A-Za-z]{2}" className={`${input} w-16 uppercase`} value={l.state_code} onChange={(e) => setL({ ...l, state_code: e.target.value.toUpperCase() })} /></Field>
+        <Field label="State"><StatePicker required value={l.state_code} onPick={(p) => setL({ ...l, state_code: p?.id ?? '' })} /></Field>
         <Field label="License number"><input required maxLength={60} className={input} value={l.license_number} onChange={(e) => setL({ ...l, license_number: e.target.value })} /></Field>
         <Field label="Type"><input maxLength={60} className={input} value={l.license_type} onChange={(e) => setL({ ...l, license_type: e.target.value })} /></Field>
         <Field label="Expires"><input type="date" className={input} value={l.expiration_date ?? ''} onChange={(e) => setL({ ...l, expiration_date: e.target.value || null })} /></Field>

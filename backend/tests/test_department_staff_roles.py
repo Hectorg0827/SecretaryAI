@@ -48,6 +48,11 @@ def test_finance_roles_unchanged():
 @pytest.mark.parametrize("role,method,path,allowed", [
     ("warehouse", "GET", "/api/inventory", True),
     ("warehouse", "GET", "/api/inventory/alerts", True),
+    ("warehouse", "GET", "/api/pick/products", True),
+    ("warehouse", "GET", "/api/pick/customers", False),
+    ("compliance", "GET", "/api/pick/products", True),
+    ("compliance", "GET", "/api/pick/suppliers", False),
+    ("accounting", "GET", "/api/pick/products", False),
     ("warehouse", "POST", "/api/logistics/warehouse/pick-plan", True),
     ("warehouse", "POST", "/api/logistics/warehouse/claim-preview", True),
     ("warehouse", "POST", "/api/warehouse/pick-plan", False),  # no such route

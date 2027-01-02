@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { SupplierPicker } from '../../components/ui/Picker';
 import { billBacks, errorText, PROOF, type Arrangement, type Basis, type Method, type Proof, type Supplier } from '../../lib/billBacks';
 import { btn, btnLight, Field, input, Notice } from '../pricing/ui';
 
@@ -29,7 +30,7 @@ export function ArrangementForm({ names, supplier, isNew, onDone, onCancel }: {
       <h3 className="text-sm font-semibold text-slate-900">{isNew ? 'Add a supplier' : names.length > 1 ? `Same details for ${names.length} suppliers` : names[0]}</h3>
       <Notice error={error} />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {isNew && <Field label="Supplier"><input required maxLength={120} className={`${input} w-full`} value={name} onChange={(e) => setName(e.target.value)} /></Field>}
+        {isNew && <Field label="Supplier"><SupplierPicker required className="w-full" value={name} onPick={(c) => setName(c?.id ?? '')} /></Field>}
         <Field label="Pays bill backs by"><select className={`${input} w-full`} value={(now('settlement_method') as string) ?? ''} onChange={(e) => setSet({ ...set, settlement_method: (e.target.value || null) as Method | null })}>
           <option value="">I don’t know yet</option><option value="credit">Credit on our account</option><option value="check">Check</option></select></Field>
         <Field label="What it pays"><select className={`${input} w-full`} value={basis ?? ''} onChange={(e) => setSet({ ...set, pays_basis: (e.target.value || null) as Basis | null, pays_rate: null })}>

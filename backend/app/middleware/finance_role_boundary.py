@@ -56,6 +56,7 @@ _PRICING_PATTERNS: tuple[tuple[str, str], ...] = (
                      r"|pricing-suggestions|cost-creep|landed-price-builder|shipment-pricing"
                      r")(/[A-Za-z0-9_.%/\-]+)?"),
     ("GET|POST|PUT", r"/api/(pricing-desk|rate-changes|bill-backs)(/[A-Za-z0-9_.%/\-]+)?"),
+    ("GET", r"/api/pick/(products|suppliers)"),  # names and codes only
 )
 _CONTROLLER_PATTERNS: tuple[tuple[str, str], ...] = (
     ("GET", r"/api/pricing-desk/[A-Za-z0-9_.%/\-]+"),

@@ -86,15 +86,15 @@ function RepFieldNotice({ status }: { status: SalesReportResponse['rep_field'] }
   const box = 'rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900';
   if (status === 'not_supported') {
     return <p role="note" className={box}>
-      {tl('Sales by rep are not available for QuickBooks Desktop yet.', 'Las ventas por vendedor aún no están disponibles para QuickBooks Desktop.')}
+      {tl('The rep on the invoice is not read from QuickBooks Desktop yet, so each sale counts for the rep its customer is assigned to.', 'El vendedor de la factura aún no se lee de QuickBooks Desktop, así que cada venta cuenta para el vendedor asignado al cliente.')}
     </p>;
   }
   return (
     <div role="note" className={`${box} space-y-1`}>
       <div className="font-semibold">
         {status === 'missing'
-          ? tl('Your QuickBooks invoices have no “Sales Rep” field yet, so sales cannot be split by rep.',
-            'Sus facturas de QuickBooks aún no tienen el campo “Sales Rep”, así que no se pueden separar por vendedor.')
+          ? tl('Your QuickBooks invoices have no “Sales Rep” field yet, so each sale counts for the rep its customer is assigned to in Lion BI.',
+            'Sus facturas de QuickBooks aún no tienen el campo “Sales Rep”, así que cada venta cuenta para el vendedor asignado al cliente en Lion BI.')
           : tl('Lion BI could not confirm a “Sales Rep” field in QuickBooks.', 'Lion BI no pudo confirmar el campo “Sales Rep” en QuickBooks.')}
       </div>
       <div>{tl('To set it up once in QuickBooks: Gear → Account and settings → Sales → Custom fields → Add field. Name it Sales Rep, turn it on for Invoices, and save. Then fill it in on new invoices.',

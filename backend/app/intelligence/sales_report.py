@@ -18,6 +18,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Iterable
 
 from app.intelligence.net_sales import OTHER_ITEM_ID, OTHER_ITEM_NAME, detailed_sales
+from app.intelligence.rep_credit import RepCredit
 
 EXCLUDED_STATUSES = frozenset({
     "void", "voided", "cancelled", "canceled", "deleted", "draft", "refunded",
@@ -110,6 +111,7 @@ def build_sales_facts(
     current_credits: Iterable[Any] = (),
     prior_receipts: Iterable[Any] = (),
     prior_credits: Iterable[Any] = (),
+    credit: RepCredit | None = None,
 ) -> dict:
     """Return compact facts plus lookup tables for customers, products and reps.
 
@@ -118,6 +120,7 @@ def build_sales_facts(
     0 at the first day of that fact's own period. ``invoice`` is -1 on a credit
     or refund: it lowers sales and quantity but is not an order.
     """
+    credit = credit or RepCredit()
     customers = _Index.new()
     customer_names: dict[str, str] = {}
     products = _Index.new()
@@ -153,7 +156,7 @@ def build_sales_facts(
             seen.add((period_flag, invoice_id))
             customer_id = _clean(invoice.customer_id, 64)
             customer_names.setdefault(customer_id, _clean(invoice.customer_name, 120) or customer_id)
-            rep_name = _clean(invoice.sales_rep, 80)
+            rep_name = _clean(credit.name(customer_id, invoice.sales_rep), 80)
             quality["invoices_used"] += invoice.is_order
             inv_index = invoices.add(f"{period_flag}:{invoice_id}") if invoice.is_order else -1
             cust_index = customers.add(customer_id)

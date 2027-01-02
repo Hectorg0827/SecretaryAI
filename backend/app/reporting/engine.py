@@ -11,6 +11,7 @@ from typing import Any, Iterable, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.intelligence.net_sales import NO_CUSTOMER_ID, OTHER_ITEM_ID, OTHER_ITEM_NAME, DetailedSale, detailed_sales
+from app.intelligence.rep_credit import RepCredit
 from app.intelligence.sales_report import validate_period
 from app.reporting.access import ONE_ITEM_ONLY, REPORTS, Access, AccessDenied
 
@@ -124,14 +125,15 @@ def scoped_sales(inputs: dict, access: Access, which: str, period: tuple[date, d
     return [s for s in found if period[0] <= s.date <= period[1]]
 
 
-def _who(group: str, sale: DetailedSale, line: dict, items: dict, brands: dict) -> tuple[str, str]:
+def _who(group: str, sale: DetailedSale, line: dict, items: dict, brands: dict, credit: RepCredit) -> tuple[str, str]:
     item_id = str(line["item_id"])
     if group == "customer":
         if sale.customer_id == NO_CUSTOMER_ID:
             return sale.customer_id, "(no customer)"
         return sale.customer_id, sale.customer_name or sale.customer_id
     if group == "rep":
-        return (sale.sales_rep.casefold(), sale.sales_rep) if sale.sales_rep else ("", "(no sales rep)")
+        rep = credit.name(sale.customer_id, sale.sales_rep)
+        return (rep.casefold(), rep) if rep else ("", "(no sales rep)")
     if item_id == OTHER_ITEM_ID:
         return item_id, OTHER_ITEM_NAME
     info = items.get(item_id) or {}
@@ -142,7 +144,7 @@ def _who(group: str, sale: DetailedSale, line: dict, items: dict, brands: dict) 
 
 
 def sales_table(definition: ReportDefinition, access: Access, inputs: dict, brands: dict,
-                prior: tuple[date, date]) -> dict:
+                prior: tuple[date, date], credit: RepCredit = RepCredit()) -> dict:
     allow(definition, access)
     items = inputs.get("items") or {}
     groups: dict[str, dict] = {}
@@ -151,7 +153,7 @@ def sales_table(definition: ReportDefinition, access: Access, inputs: dict, bran
                                           ("prior", "before", "prior_orders", prior)):
         for sale in scoped_sales(inputs, access, which, period):
             for line in sale.line_items:
-                key, label = _who(definition.group_by, sale, line, items, brands)
+                key, label = _who(definition.group_by, sale, line, items, brands, credit)
                 row = groups.setdefault(key, {"label": label, "now": ZERO, "before": ZERO,
                                               "orders": set(), "prior_orders": set()})
                 for each in (row, everything):
@@ -170,7 +172,8 @@ def sales_table(definition: ReportDefinition, access: Access, inputs: dict, bran
     return _table(definition, {k: figures(v) for k, v in groups.items()}, figures(everything), "net_sales", notes=notes)
 
 
-def profit_table(definition: ReportDefinition, access: Access, inputs: dict, costs: dict, brands: dict) -> dict:
+def profit_table(definition: ReportDefinition, access: Access, inputs: dict, costs: dict, brands: dict,
+                 credit: RepCredit = RepCredit()) -> dict:
     """Product sales against today's purchase cost. An estimate, never the books."""
     allow(definition, access)
     groups: dict[str, dict] = {}
@@ -181,7 +184,7 @@ def profit_table(definition: ReportDefinition, access: Access, inputs: dict, cos
             if line["item_id"] == OTHER_ITEM_ID:
                 continue
             item_id, amount, quantity = str(line["item_id"]), line["amount"], line.get("quantity")
-            key, label = _who(definition.group_by, sale, line, costs, brands)
+            key, label = _who(definition.group_by, sale, line, costs, brands, credit)
             unit = (costs.get(item_id) or {}).get("unit_cost")
             for each in (groups.setdefault(key, {"label": label, **blank}), everything):
                 each["product_sales"] += amount

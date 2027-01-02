@@ -7,6 +7,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { LionBrand } from './components/lola/LionBrand';
 import { AutomationPausedIndicator } from './components/safety/AutomationPausedIndicator';
 import { AccountNotices } from './components/layout/AccountNotices';
+import { DigPanel } from './components/dig/DigPanel';
 import { LolaFloatingAssistant } from './components/layout/LolaFloatingAssistant';
 import { RepNav } from './components/layout/RepNav';
 import { AreaTabs } from './components/layout/AreaTabs';
@@ -302,6 +303,7 @@ function AppShell() {
         <RepNav />
       </main>
       <LolaFloatingAssistant />
+      <DigPanel />
     </div>
   );
 }

@@ -755,7 +755,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             total = decimal_field(item.get("TotalAmt"), f"QBO {entity} TotalAmt")
             result.append({
                 "id": str(item["Id"]), "txn_date": item.get("TxnDate"), "customer_id": customer_id,
-                "customer_name": customer_name, "total": total,
+                "customer_name": customer_name, "total": total, "number": str(item.get("DocNumber") or "") or None,
                 "status": self._invoice_status(item, total, Decimal("0")), **self._tax_and_rate(item),
                 "sales_rep": _invoice_sales_rep(item), "line_items": self._product_lines(item),
             })

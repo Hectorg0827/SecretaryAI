@@ -371,3 +371,132 @@ def test_the_backup_ai_may_read_an_order_picture_but_not_a_screenshot(monkeypatc
     assert switchboard._order(kwargs, "setup_guidance") == ["anthropic"]
     item = openai_backup._input_items(kwargs["messages"])[0]
     assert item["content"] == [{"type": "input_image", "image_url": "data:image/png;base64,QQ=="}]
+
+
+# ── orders chosen from the lists ─────────────────────────────────────────────
+
+def _sold(ref, day, customer, *lines):
+    return {"qb_id": ref, "date": day, "customer_id": customer, "status": "paid", "sales_rep": "Nobody",
+            "line_items": [{"item_id": i, "quantity": q, "amount": "50", "unit_price": "10"} for i, q in lines]}
+
+
+def test_picking_a_customer_shows_what_they_bought_without_prices(desk):
+    client, _, adapter = desk
+    today = datetime.now(timezone.utc).date()
+    adapter.invoices = [_sold("7", today - timedelta(days=40), "a1", ("0", 3), ("2", 5)), _sold("9", today - timedelta(days=9), "a1", ("2", 2), ("2", 1), ("gone", 4)),
+                        _sold("8", today - timedelta(days=3), "a2", ("5", 90)), {**_sold("10", today - timedelta(days=1), "a1", ("4", 70)), "status": "void"}]
+    got = client.get(f"{URL}/customers/a1", headers=auth("sales_rep"))
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["customer"]["address"] == "101-10 Liberty Ave, Queens, NY, 11417" and body["customer"]["email"] == "abc@example.com"
+    # Most often bought first, with the latest quantity. A product no longer sold is not offered.
+    assert [(p["item_id"], p["sku"], p["last_qty"], p["times"]) for p in body["products"]] == [("2", "LF-750", "3", 2), ("0", "LF-15", "3", 1)]
+    assert body["last_order"] == {"day": (today - timedelta(days=9)).isoformat(), "lines": [{"item_id": "2", "qty": "3"}]}
+    assert not any(word in got.text for word in ("price", "amount", "cost"))
+    assert client.get(f"{URL}/customers/b1", headers=auth("sales_rep")).status_code == 403
+    assert client.get(f"{URL}/customers/b1", headers=auth("back_office")).status_code == 200
+    assert client.get(f"{URL}/customers/a1", headers=auth("warehouse")).status_code == 403
+    adapter.fail = {"sales"}
+    assert client.get(f"{URL}/customers/a1", headers=auth("sales_rep")).json()["products"] is None   # not "never bought anything"
+
+
+def test_order_products_include_those_without_an_item_number(desk):
+    client, _, adapter = desk
+    adapter.products = [*ITEMS, {"id": "99", "name": "New Rum 12x1L", "sku": "", "price": "9"}, {"id": "98", "name": "Old Rum", "sku": "OLD", "active": False}]
+    got = client.get(f"{URL}/products", headers=auth("sales_rep"))
+    found = {i["id"]: i for i in got.json()["items"]}
+    assert found["99"]["sku"] == "" and "98" not in found and "price" not in got.text
+    assert client.get(f"{URL}/products", headers=auth("viewer")).status_code == 403
+
+
+def test_a_picked_order_reaches_the_desk_exactly_as_chosen(desk):
+    client, db, _ = desk
+    body = {"customer_id": "a1", "items": [{"item_id": "1", "qty": "2"}, {"item_id": "2", "qty": "5"}], "note": "Deliver after 3",
+            "source_ref": "rep-0000009", "requested_date": "2027-01-08", "send": True}
+    sent = client.post(f"{URL}/request", json=body, headers=auth("sales_rep"))
+    assert sent.status_code == 200 and sent.json()["sent"] is True, sent.text
+    order = db.tables["order_queue"][0]
+    match = order["match_result"]
+    assert match["ready"] is True and match["customer"]["customer_id"] == "a1" and match["customer"]["email"] == "abc@example.com"
+    assert [(x["item_id"], x["sku"], x["qty"], x["status"]) for x in match["lines"]] == [("1", "LF-375", "2", "matched"), ("2", "LF-750", "5", "matched")]
+    assert order["notes"] == "Deliver after 3" and order["assigned_rep_id"] == "user-sales_rep" and order["check_back"] == "confirmed"
+    assert client.post(f"{URL}/request", json=body, headers=auth("sales_rep")).json()["duplicate"] is True
+    changed = client.post(f"{URL}/request", json={**body, "note": "Deliver after 5"}, headers=auth("sales_rep"))
+    assert changed.status_code == 409 and "already received" in changed.text       # never dropped in silence
+    assert len(db.tables["order_queue"]) == 1
+    mine = client.get(URL, headers=auth("sales_rep"))
+    for text in (sent.text, mine.text):
+        assert "120.00" not in text and '"price"' not in text and '"unit_price":"' not in text and "total" not in text
+    book = load_workbook(io.BytesIO(client.get(f"{URL}/sheet.xlsx", headers=auth("back_office")).content)).active
+    assert book["O2"].value == "Note: Deliver after 3"
+
+
+def test_a_picked_order_is_checked(desk):
+    client, db, _ = desk
+    good = {"customer_id": "a1", "items": [{"item_id": "1", "qty": "2"}], "source_ref": "rep-0000010", "send": True}
+
+    def sent(role="sales_rep", **over):
+        return client.post(f"{URL}/request", json={**good, **over}, headers=auth(role)).status_code
+    assert sent(customer_id="b1") == 403                                        # not their account
+    assert sent("back_office", customer_id="zz") == 422                         # not in QuickBooks
+    assert sent(items=[{"item_id": "zz", "qty": "2"}]) == 422
+    assert sent(items=[{"item_id": "1", "qty": "0"}]) == 422
+    assert sent(items=[{"item_id": "1", "qty": "1"}, {"item_id": "1", "qty": "2"}]) == 422
+    assert sent(customer_id=None) == 422
+    assert sent(choices={"lines": {"0": {"price": "1"}}}) == 422                # prices are for order entry
+    assert not db.tables.get("order_queue")
+
+
+def test_the_desk_adds_a_product_and_changes_the_customer_from_the_lists(desk):
+    client, db, _ = desk
+    client.post(f"{URL}/request", json={"text": "bergen crown 2 malta real can", "source_ref": "call-000001", "source": "phone", "send": True}, headers=auth("back_office"))
+    oid = db.tables["order_queue"][0]["id"]
+    got = client.post(f"{URL}/{oid}/review", json={"add_item": {"item_id": "5", "qty": "3"}, "lines": {"0": {"price": "11"}}}, headers=auth("back_office"))
+    assert got.status_code == 200, got.text
+    assert [(x["sku"], x["qty"], x["price"]) for x in got.json()["match_result"]["lines"]] == [("MR-C", "2", "11.00"), ("CN-GIN", "3", "114.00")]
+    got = client.post(f"{URL}/{oid}/review", json={"customer_id": "a1"}, headers=auth("back_office")).json()
+    assert got["match_result"]["customer"]["name"] == "ABC Liquors"
+    assert got["match_result"]["lines"][0]["price"] == "18.00"                  # the price agreed for Bergen Crown stays there
+    assert client.post(f"{URL}/{oid}/review", json={"add_item": {"item_id": "zz", "qty": "3"}}, headers=auth("back_office")).status_code == 422
+    assert client.get(URL, headers=auth("back_office")).json()["orders"][0]["customer_rep"] == "Sam"
+
+
+def test_quickbooks_is_asked_for_one_customer_only():
+    from app.connectors.qb_online import QBOnlineAdapter
+    asked = []
+
+    async def query(entity, where="", **_k):
+        asked.append((entity, where))
+        return []
+    online = QBOnlineAdapter.__new__(QBOnlineAdapter)
+    online._query_all = query
+    day = NOW.date()
+    assert run(online.get_customer_invoices("12", day, day)) == []
+    assert asked == [("Invoice", "CustomerRef = '12' AND TxnDate >= '2026-12-29' AND TxnDate <= '2026-12-29'")]
+    assert run(online.get_customer_invoices("1' OR '1'='1", day, day)) == [] and len(asked) == 1
+
+
+def test_a_rep_cannot_send_for_a_customer_that_is_not_theirs_even_in_words(desk, monkeypatch):
+    client, db, _ = desk
+    body = {"text": "bergen crown 2 malta real can", "source_ref": "rep-0000002", "send": True}
+    assert client.post(f"{URL}/request", json=body, headers=auth("sales_rep")).status_code == 403
+    # Given to another rep while QuickBooks was being read.
+    from app.api.sales_ops import order_entry as page
+    for send in (lambda: client.get(f"{URL}/customers/a1", headers=auth("sales_rep")),
+                 lambda: client.post(f"{URL}/request", json={"customer_id": "a1", "items": [{"item_id": "1", "qty": "2"}], "source_ref": "rep-0000011", "send": True}, headers=auth("sales_rep"))):
+        answers = iter([True, False])
+        monkeypatch.setattr(page, "rep_owns_account", lambda *_a: next(answers))
+        assert send().status_code == 403
+    assert not db.tables.get("order_queue")
+
+
+def test_a_correction_made_meanwhile_is_not_written_over(desk):
+    client, db, adapter = desk
+    client.post(f"{URL}/request", json={"text": REP, "source_ref": "call-000001", "source": "phone", "send": True}, headers=auth("back_office"))
+    order = db.tables["order_queue"][0]
+    order["updated_at"] = "2027-01-01T10:00:00+00:00"
+    stale = dict(order)
+    order["updated_at"] = "2027-01-01T10:00:05+00:00"
+    books = run(collect.Books.load(db, A, adapter))
+    with pytest.raises(RuntimeError):
+        collect.rematch(db, A, stale, books, recent=[])

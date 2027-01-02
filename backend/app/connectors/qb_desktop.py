@@ -259,6 +259,12 @@ class QBDesktopAdapter(QuickBooksAdapter):
         # Pending invoices are not posted in QuickBooks yet, so they are not sales.
         return [self._normalize_invoice(i) for i in raw if i.get("isPending") is not True]
 
+    async def get_customer_invoices(self, customer_id: str, date_from: date, date_to: date) -> list[Invoice]:
+        """One customer's full invoices, without reading everyone else's."""
+        raw = await self._paginate("/quickbooks-desktop/invoices", {
+            "customerIds": customer_id, "transactionDateFrom": date_from.isoformat(), "transactionDateTo": date_to.isoformat()})
+        return [self._normalize_invoice(i) for i in raw if i.get("isPending") is not True]
+
     async def get_open_invoice_summaries(self) -> list[Invoice]:
         """Every unpaid invoice, however old."""
         raw = await self._paginate("/quickbooks-desktop/invoices", {"paymentStatus": "not_paid"})
@@ -331,7 +337,8 @@ class QBDesktopAdapter(QuickBooksAdapter):
             out.append({
                 "id": str(raw["id"]), "name": " ".join(str(raw.get("fullName") or raw.get("name") or "").split()), "email": raw.get("email") or "",
                 "street": " ".join(str(address[k]) for k in ("line1", "line2", "line3", "line4") if address.get(k)),
-                "city": address.get("city") or "", "state": address.get("state") or "", "zip": address.get("postalCode") or ""})
+                "city": address.get("city") or "", "state": address.get("state") or "", "zip": address.get("postalCode") or "",
+                "phone": raw.get("phone") or ""})
         return [c for c in out if c["name"]]
 
     async def get_order_catalog(self) -> list[dict]:

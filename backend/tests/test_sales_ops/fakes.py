@@ -156,6 +156,11 @@ class FakeAdapter:
             raise ConnectionError("qb down")
         return self.customers
 
+    async def get_customer_invoices(self, customer_id, date_from, date_to):
+        if "sales" in self.fail:
+            raise ConnectionError("qb down")
+        return [i for i in self.invoices if i["customer_id"] == customer_id and date_from <= i["date"] <= date_to]
+
     def email_provider(self):
         return "gmail" if self.emails or "email" in self.fail else None
 

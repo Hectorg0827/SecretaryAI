@@ -239,8 +239,11 @@ def rematch(db, company_id: str, order: dict, books: Books, *, recent: list[dict
         # The stock, price and licence check was for the old details.
         extra = {**(extra or {}), "status": "new", "check_result": None, "checked_at": None, "hold_reason": ""}
     changes = {**match_fields(match), **(extra or {}), "collected_at": order.get("collected_at") or store.now_iso(), "updated_at": store.now_iso()}
-    written = store.rows(db.table("order_queue").update(changes).eq("company_id", company_id).eq("id", order["id"])
-                         .in_("entry_state", ("none", "failed")).eq("status", order["status"]).execute())
+    save = (db.table("order_queue").update(changes).eq("company_id", company_id).eq("id", order["id"])
+            .in_("entry_state", ("none", "failed")).eq("status", order["status"]))
+    if order.get("updated_at"):
+        save = save.eq("updated_at", order["updated_at"])     # someone else's correction is never written over
+    written = store.rows(save.execute())
     if len(written) != 1:
         raise RuntimeError("The order changed meanwhile")
     return written[0]

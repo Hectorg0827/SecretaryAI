@@ -25,6 +25,7 @@ from decimal import Decimal
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import get_adapter, get_db
@@ -44,6 +45,7 @@ from app.intelligence.finance.collection_reminders import (
 from app.intelligence.finance.margins import DIMENSIONS, build_margin_report
 from app.intelligence.finance.payables import CATEGORIES, build_payables_report
 from app.intelligence.receivables import age_invoice_balances
+from app.intelligence.rep_credit import load_rep_credit
 from app.utils.company_date import company_today
 
 log = logging.getLogger(__name__)
@@ -344,9 +346,17 @@ async def compute_margins(adapter, db, company_id: str, *, dimension: str, start
     for item_id, brand in overrides.items():
         if item_id in items and brand:
             items[item_id] = {**items[item_id], "brand": brand}
+    credit = None
+    if dimension == "rep":
+        try:
+            credit = await run_in_threadpool(load_rep_credit, db, company_id)
+        except Exception as exc:
+            raise HTTPException(503, "Sales rep assignments could not be read; nothing was calculated") from exc
     customer_map = {
         str(row_value(c, "qb_id") or row_value(c, "id")): {
-            "name": row_value(c, "name"), "territory": row_value(c, "state"), "rep": None,
+            "name": row_value(c, "name"), "territory": row_value(c, "state"),
+            # Only when the invoice names nobody.
+            "rep": credit.name(str(row_value(c, "qb_id") or row_value(c, "id")), "") if credit else None,
         } for c in customers
     }
     foreign = [m for m in memos if m.get("currency") and m.get("currency") != currency]

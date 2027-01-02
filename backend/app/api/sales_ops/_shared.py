@@ -79,7 +79,7 @@ def db_rows(call, what: str) -> list[dict]:
 async def subtract_returns(adapter, lines: list[SalesLine], start: date, end: date) -> list[SalesLine]:
     """``lines`` plus one negative line for every product credited in the period.
 
-    A credit belongs to the rep who has that customer. When a customer's sales
+    A credit belongs to the rep who made the sale. When a customer's sales
     were made by several reps, the credit goes to the rep of the latest sale of
     that product (or of anything, if that product was never sold to them).
     """
@@ -174,7 +174,7 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date, *,
         brand_overrides=overrides, rep_names=rep_names,
     )
     if is_rep_scoped(user):
-        lines = scope_to_rep(lines, str(user.get("sub") or ""))
+        lines = scope_to_rep(lines, str(user.get("sub") or ""), rep_names)
     elif not full_view(user):
         raise HTTPException(403, "Your role cannot see sales by account")
     quality["cost_source"] = cost_source

@@ -210,7 +210,7 @@ class _DB:
                 return self
 
             def execute(self):
-                if db.fail:
+                if db.fail is True and name == "product_brand_overrides" or db.fail == name:
                     raise RuntimeError("table missing")
                 if name == "product_brand_overrides" and db.upserts:
                     rows = db.upsert_rows if db.upsert_rows is not None else [db.upserts[-1]]
@@ -269,6 +269,13 @@ def test_report_still_works_when_brand_storage_missing(client):
     assert body["products"][0]["brand"] == "Casa Verde"
 
 
+def test_report_refuses_when_rep_assignments_cannot_be_read(client):
+    """A sale credited to the wrong rep is worse than no report."""
+    adapter = _adapter()
+    assert client(adapter=adapter, db=_DB(fail="accounts")).get(URL, params=_period()).status_code == 503
+    adapter.get_sales_report_inputs.assert_not_awaited()
+
+
 def test_report_source_failure_is_503_not_empty(client):
     adapter = AsyncMock()
     adapter.get_sales_report_inputs.side_effect = RuntimeError("QBO down SECRET")
@@ -298,8 +305,11 @@ def test_cached_report_skips_quickbooks(client, monkeypatch):
 
 
 def test_cache_key_is_tenant_hashed():
-    key = route._cache_key("tenant-a", *CUR)
-    assert "tenant-a" not in key and key.endswith("2026-01-01:2026-03-31")
+    credit = route.RepCredit({"c1": "u1"}, {"u1": "Elena Ruiz"})
+    key = route._cache_key("tenant-a", *CUR, credit)
+    assert "tenant-a" not in key and "Elena" not in key and "2026-01-01:2026-03-31" in key
+    # Giving a customer to another rep must not show the earlier answer.
+    assert key != route._cache_key("tenant-a", *CUR, route.RepCredit({"c1": "u2"}, {"u1": "Elena Ruiz"}))
 
 
 def test_owner_can_set_and_clear_brand(client):

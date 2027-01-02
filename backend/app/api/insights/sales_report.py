@@ -3,8 +3,7 @@
 The UI receives compact per-line facts for the chosen period and the same
 period last year, then groups and filters them in the browser so changing a
 filter never re-reads QuickBooks. Brand = owner/manager override, else the
-QuickBooks parent item / category. Rep = the QuickBooks invoice "Sales Rep"
-custom field. Analysis only: nothing is written to QuickBooks.
+QuickBooks parent item / category. Rep = see app.intelligence.rep_credit. Analysis only: nothing is written to QuickBooks.
 """
 from __future__ import annotations
 
@@ -21,6 +20,7 @@ from app.api.deps import get_adapter, get_db
 from app.api.insights._common import advisory_response, read_source
 from app.auth.rbac import require_permission
 from app.config import get_settings
+from app.intelligence.rep_credit import RepCredit, load_rep_credit
 from app.intelligence.sales_report import (
     build_sales_facts, prior_period, validate_period,
 )
@@ -36,9 +36,10 @@ _BRAND_EDITORS = frozenset({"owner", "manager"})
 
 # ── small Redis cache (fail-open: a cache outage only costs speed) ─────────────
 
-def _cache_key(company_id: str, start: date, end: date) -> str:
+def _cache_key(company_id: str, start: date, end: date, credit: RepCredit) -> str:
     tenant = hashlib.sha256(company_id.encode("utf-8")).hexdigest()
-    return f"lionbi:sales-report:v3:{tenant}:{start.isoformat()}:{end.isoformat()}"
+    reps = hashlib.sha256(credit.stamp().encode("utf-8")).hexdigest()[:16]
+    return f"lionbi:sales-report:v4:{tenant}:{start.isoformat()}:{end.isoformat()}:{reps}"
 
 
 def _redis():
@@ -126,7 +127,12 @@ async def sales_report(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     company_id = user["company_id"]
-    key = _cache_key(company_id, start, end)
+    try:
+        credit = load_rep_credit(db, company_id)
+    except Exception:
+        log.warning("Rep assignments unavailable")
+        raise HTTPException(503, "Sales rep assignments could not be read; no report was produced") from None
+    key = _cache_key(company_id, start, end, credit)
     cached = None if refresh else _cache_get(key)
     if cached is None:
         prior = prior_period(start, end)
@@ -140,7 +146,7 @@ async def sales_report(
                     "current_invoices", "current_receipts", "current_credits",
                     "prior_invoices", "prior_receipts", "prior_credits")},
                 current=(start, end), prior=prior,
-                items=inputs["items"], brand_overrides={},
+                items=inputs["items"], brand_overrides={}, credit=credit,
             )
         except ValueError as exc:  # an unreadable total: no report beats a wrong one
             log.warning("Sales report source document invalid")

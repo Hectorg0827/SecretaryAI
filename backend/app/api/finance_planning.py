@@ -322,7 +322,8 @@ async def cash_forecast(
     forecast = await compute_cash_forecast(adapter, currency=currency,
                                            threshold=settings["low_cash_threshold"], today=company_today(db, user["company_id"]),
                                            detail=detail)
-    forecast["alert_stored_for_briefing"] = store_cash_alert(db, user["company_id"], forecast)
+    # Opening a figure is not a new forecast: only the page itself keeps one for the briefing.
+    forecast["alert_stored_for_briefing"] = False if detail else store_cash_alert(db, user["company_id"], forecast)
     return advisory_response({"report_status": forecast["forecast_status"], **forecast},
                              source="connected_data")
 
@@ -394,7 +395,7 @@ async def margins(
     authorize(db, user, "ledger", "pricing")
     _period(start, end, date.today())
     only = dict(part.partition(":")[::2] for part in within)
-    if len(only) != len(within) or not set(only) <= set(DIMENSIONS) or any(len(k) > 200 for k in only.values()):
+    if any(":" not in part or part.endswith(":") and part != "sku:" for part in within) or len(only) != len(within) or not set(only) <= set(DIMENSIONS) or any(len(k) > 200 for k in only.values()):
         raise HTTPException(422, "Choose each group once")
     settings = load_settings(db, user["company_id"])
     currency = await _resolve_currency(currency, settings, adapter)
@@ -457,6 +458,7 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
         )
 
     rows, skipped, foreign = [], 0, 0
+    printed: dict[str, Any] = {}
     seen: set[str] = set()
     for inv in invoices:
         source_id = str(row_value(inv, "qb_id") or row_value(inv, "id") or "")
@@ -480,6 +482,7 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
             skipped += 1
             continue
         seen.add(source_id)
+        printed[source_id] = row_value(inv, "number")
         rows.append(row)
     aging = age(rows)
     names = {str(row_value(c, "qb_id")): str(row_value(c, "name") or "") for c in customers}
@@ -491,7 +494,6 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
             overdue_counts[c["customer_id"]] = overdue_counts.get(c["customer_id"], 0) + 1
     # QuickBooks' own customer balance already takes off unused credits and
     # payments, so it can be lower than the overdue invoices.
-    printed = {str(row_value(i, "qb_id") or row_value(i, "id") or ""): row_value(i, "number") for i in invoices}
     written = {str(row_value(i, "customer_id") or ""): row_value(i, "customer_name") for i in invoices}
     by_id = {r["source_invoice_id"]: r for r in rows}
 

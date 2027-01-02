@@ -68,7 +68,9 @@ function figuresFrom(scope: MoneyScope, raw: Record<string, unknown>): Read {
     : [[['You owe vendors', 'Usted debe a proveedores'], 'open_total'], [['Late', 'Vencido'], 'overdue_total'],
       [['Due this week', 'Vence esta semana'], 'due_this_week_total']];
   const show: Record<string, string> = { total_open: 'open', open_total: 'open', due_this_week_total: 'week' };
-  const rows = wanted.map(([label, key]) => [label, from?.[key], show[key] ?? 'late'] as const);
+  const rows = wanted.map(([label, key]) => [label, from?.[key], show[key] ?? 'late'] as const)
+    // Part of what is late may be in dispute; then this figure is not the list of late invoices.
+    .map((row, _i, all) => (row[0][0] === 'You can collect now' && row[1] !== all[1][1] ? [row[0], row[1], ''] as const : row));
   if (typeof raw?.currency !== 'string' || rows.some(([, v]) => typeof v !== 'string')) return 'failed';
   const partial = Array.isArray(raw.exceptions) && raw.exceptions.some((e) => LEFT_OUT.includes(String(e)));
   return { currency: raw.currency, partial, asOf: String(raw.as_of ?? ''), rows: rows as Figures['rows'] };
@@ -184,7 +186,7 @@ export function FinanceWorkspace() {
               {read && typeof read === 'object' && <>
                 <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                   {read.rows.map(([label, amount, show]) => <div key={label[0]}><dt className="text-muted">{tl(...label)}</dt>
-                    <dd className="text-xl font-semibold text-ink">{canPlan ? <button type="button" className="text-left underline decoration-line-strong underline-offset-4 hover:decoration-current"
+                    <dd className="text-xl font-semibold text-ink">{canPlan && show ? <button type="button" className="text-left underline decoration-line-strong underline-offset-4 hover:decoration-current"
                       onClick={() => open({ view: scope === 'ar' ? 'owed' : 'bills', steps: [{ kind: 'show', key: show }] })}>{read.currency} {groupDigits(amount)}</button> : <>{read.currency} {groupDigits(amount)}</>}</dd></div>)}
                 </dl>
                 {read.partial && <p role="status" className="mt-3 text-sm text-amber-800">{tl(

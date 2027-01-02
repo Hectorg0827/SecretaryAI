@@ -209,7 +209,8 @@ def build_margin_report(
         "totals": {
             "gross_revenue": money(totals["gross_revenue"]),
             "credits_and_returns": money(totals["credits_and_returns"]),
-            "credit_memo_documents_total": money(credit_total),
+            # Whole documents cannot be split between groups, so a part of the report has no such total.
+            "credit_memo_documents_total": None if within else money(credit_total),
             "net_revenue": money(net_total),
             "cost_of_goods": money(totals["cost_of_goods"]),
             "gross_margin": money(margin_total),

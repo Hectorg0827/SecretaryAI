@@ -521,6 +521,9 @@ class QBDesktopAdapter(QuickBooksAdapter):
                 "expected_date": item.get("expectedDate"), "billed": billed,
                 "currency": self._currency(item),
                 "number": str(item.get("refNumber") or "") or None, "order_date": item.get("transactionDate"),
+                "lines": [{"item_id": self._ref(line, "item")[0], "name": self._ref(line, "item")[1], "detail": line.get("description"),
+                           "quantity": line.get("quantity"), "unit_price": line.get("rate"), "amount": line.get("amount")}
+                          for line in item.get("lines") or [] if isinstance(line, dict) and (line.get("item") or line.get("amount"))],
             })
         return result
 

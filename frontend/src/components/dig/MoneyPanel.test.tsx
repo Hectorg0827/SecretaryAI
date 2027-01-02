@@ -88,6 +88,23 @@ describe('MoneyPanel', () => {
     for (const text of ['$200.00', 'Rioja 12x750', '3 days late']) expect(el.textContent).toContain(text);
   });
 
+  it('asks for the currency instead of failing on a deep link, and keeps an answer after the sign-in renews', async () => {
+    mocks.get.mockResolvedValueOnce({ report_status: 'unavailable', exceptions: ['currency_unverified'] });
+    await show({ view: 'owed', steps: [{ kind: 'customer', key: 'c1' }] });
+    expect(el.textContent).toContain('set the company currency');
+    await act(async () => root?.unmount()); el.remove();
+    const token = (sub: string, n: number) => `h.${btoa(JSON.stringify({ sub, company_id: 'c', role: 'owner', exp: n }))}.s`;
+    localStorage.setItem('secretary_token', token('me', 1));
+    mocks.get.mockImplementationOnce(async () => { localStorage.setItem('secretary_token', token('me', 2)); return OWED; });
+    await show({ view: 'owed', steps: [] });
+    expect(el.textContent).toContain('$220.15');
+    await act(async () => root?.unmount()); el.remove();
+    mocks.get.mockImplementationOnce(async () => { localStorage.setItem('secretary_token', token('other', 2)); return BILLS; });
+    await show({ view: 'bills', steps: [] });
+    expect(el.textContent).not.toContain('Rioja');
+    localStorage.clear();
+  });
+
   it('opens the supplier credits', async () => {
     mocks.get.mockResolvedValue(BILLS);
     await show({ view: 'bills', steps: [{ kind: 'show', key: 'credits' }] });
@@ -103,6 +120,8 @@ describe('MoneyPanel', () => {
     for (const text of ['$325.02', 'starts with $500.00', 'Bayside · Invoice 101', 'part of $100.10', 'spread over several weeks']) expect(el.textContent).toContain(text);
     await press('Money in');
     expect(el.textContent).not.toContain('Rioja SL');
+    expect(el.textContent).toContain('Bayside · Invoice 101');
+    expect(el.textContent).toContain('$25.02');
     await press('Everything');
     await press('Rioja SL · Bill F-9');
     expect(el.textContent).toContain('Rioja 12x750');

@@ -213,6 +213,8 @@ def build_cash_forecast(
             unscheduled.append({"type": "purchase_order", "id": str(po.get("source_po_id")),
                                 "name": clean_text(po.get("vendor_name")), "amount": money(amount),
                                 "reason": "no expected date"})
+            entry("purchase_order", po.get("source_po_id"), po.get("number"), po.get("vendor_id"), po.get("vendor_name"),
+                  None, None, amount, [], lines=shown_lines(po.get("lines")))
             continue
         idx = _week_index(expected, as_of)
         if idx is None:

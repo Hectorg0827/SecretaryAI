@@ -42,6 +42,7 @@ def test_what_is_in_each_cash_week_adds_up_to_the_week():
                 inv("far", "C2", "5", "5", 200), inv("old", "C2", "77", "77", -120)]
     orders = [{"source_po_id": "p1", "number": "PO-9", "vendor_id": "v", "vendor_name": "Rioja SL", "total": D("30"), "expected_date": (TODAY + timedelta(days=15)).isoformat(),
                "billed": False, "currency": None, "lines": [{"item_id": "1", "name": "Rioja", "quantity": D("3"), "unit_price": D("10")}]}]
+    orders.append({**orders[0], "source_po_id": "p2", "expected_date": None})
     forecast = build_cash_forecast(as_of=TODAY, bank_accounts=[{"name": "Checking", "balance": "500"}], open_invoices=invoices, payment_history=[],
                                    open_bills=[bill("1", -9, "60"), bill("2", 9, "20")], open_purchase_orders=orders, low_cash_threshold=None, detail=True, **SOURCE)
     for week in forecast["weeks"]:
@@ -51,6 +52,7 @@ def test_what_is_in_each_cash_week_adds_up_to_the_week():
     by_id = {e["id"]: e for e in forecast["entries"]}
     assert len(by_id["late"]["weeks"]) == 4 and by_id["late"]["basis"] == "late" and by_id["far"]["weeks"] == []
     assert "old" not in by_id     # doubtful, listed on its own
+    assert by_id["p2"]["weeks"] == [] and by_id["p2"]["expected"] is None and by_id["p2"]["lines"]     # no date, still opens
     assert by_id["p1"]["number"] == "PO-9" and by_id["p1"]["lines"][0]["unit_price"] == "10.00"
 
 
@@ -85,13 +87,17 @@ def test_the_records_are_sent_only_when_asked_and_only_to_the_right_role(env):  
                                  "due_date": (TODAY - timedelta(days=40)).isoformat(), "total": "300.00", "balance": "300.00", "bucket": "days_31_60", "days_late": 40}]
     assert owed["totals"]["total_overdue"] == "300.00"
     assert client.get(f"{BASE}/ap?currency=USD&detail=true", headers=auth("ar_specialist")).status_code == 403
+    assert client.get(f"{BASE}/cash-forecast?currency=USD&detail=true", headers=auth("owner")).json()["alert_stored_for_briefing"] is False
 
 
 def test_margin_inside_a_brand_over_http(env):  # noqa: F811
     client, _, _ = env
     got = client.get(f"{BASE}/margins?{PERIOD}&dimension=sku&currency=USD&within=brand:Bodega", headers=auth("owner"))
     assert [r["label"] for r in got.json()["rows"]] == ["R1"]
-    for bad in ("within=brand:A&within=brand:B", "within=cost:A"):
+    assert got.json()["totals"]["net_revenue"] == "300.00" and got.json()["totals"]["credit_memo_documents_total"] is None
+    other = client.get(f"{BASE}/margins?{PERIOD}&dimension=sku&currency=USD&within=brand:Other", headers=auth("owner")).json()
+    assert other["rows"] == [] and other["totals"]["net_revenue"] == "0.00"
+    for bad in ("within=brand:A&within=brand:B", "within=cost:A", "within=brand", "within=brand:"):
         assert client.get(f"{BASE}/margins?{PERIOD}&currency=USD&{bad}", headers=auth("owner")).status_code == 422
 
 

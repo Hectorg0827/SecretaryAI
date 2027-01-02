@@ -67,7 +67,15 @@ export interface Detail {
   scope: 'own_accounts' | 'all_accounts'; invoices_invalid: number | null;
 }
 
-export const signedIn = () => { try { return localStorage.getItem('secretary_token'); } catch { return null; } };
+/** Who is signed in. The same person after the sign-in renewed itself. */
+export function signedIn(): string | null {
+  let token: string | null = null;
+  try {
+    token = localStorage.getItem('secretary_token');
+    const part = JSON.parse(atob(token!.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))) as { sub?: string; company_id?: string; role?: string };
+    return part.sub ? `${part.sub}|${part.company_id}|${part.role}` : token;
+  } catch { return token; }
+}
 
 export async function readDetail(start: string, end: string, fresh = false): Promise<Detail> {
   const key = `dig:${start}:${end}`;

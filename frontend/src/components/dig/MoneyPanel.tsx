@@ -158,6 +158,9 @@ const partName = (p: CashPart) => ({ collections: tl('Money in', 'Entradas'), bi
 const why = (basis?: string) => (({ late: tl('already late, so spread over several weeks', 'ya vencida: se reparte en varias semanas'), customer_history: tl('when this customer usually pays', 'cuando este cliente suele pagar'),
   company_history: tl('when customers usually pay', 'cuando los clientes suelen pagar'), due_date: tl('on its due date', 'en su fecha de vencimiento') } as Record<string, string>)[basis ?? ''] ?? '');
 
+/** Has a date, but after the 13 weeks. */
+const isLater = (e: CashEntry) => !e.weeks.length && e.expected !== null;
+
 function Cash({ d, place, open, lang }: Level<CashData>) {
   const text = (v: string | bigint) => moneyText(v, d.currency, lang);
   const part = key(place, 'part'), number = key(place, 'week'), orderId = key(place, 'order');
@@ -208,12 +211,12 @@ function Cash({ d, place, open, lang }: Level<CashData>) {
         note: [{ invoice: tl('Invoice', 'Factura de cliente'), bill: tl('Bill', 'Factura de proveedor') }[r.type] ?? tl('Purchase order', 'Orden de compra'), r.days_overdue ? late(r.days_overdue) : ''].filter(Boolean).join(' · ') }))} /></>;
   }
   if (part === 'later') {
-    const rows = d.entries.filter((e) => !e.weeks.length);
+    const rows = d.entries.filter(isLater);
     return <><Small>{tl('Expected after these 13 weeks.', 'Se espera después de estas 13 semanas.')}</Small>
       <List empty={tl('Nothing here.', 'Nada aquí.')} items={rows.map((e) => ({ id: e.type + e.id, name: named(e), note: due(lang, e.due_date), amount: `${e.type === 'invoice' ? '' : '−'}${text(e.balance)}`, go: go(e.type, e.id, e.party_id) }))} /></>;
   }
   const other: [string, string, number][] = [['doubtful', tl('Left out: very late invoices', 'No incluido: facturas muy vencidas'), d.doubtful_receivables_excluded.length],
-    ['undated', tl('Left out: no date', 'No incluido: sin fecha'), d.unscheduled.length], ['later', tl('After these 13 weeks', 'Después de estas 13 semanas'), d.entries.filter((e) => !e.weeks.length).length]];
+    ['undated', tl('Left out: no date', 'No incluido: sin fecha'), d.unscheduled.length], ['later', tl('After these 13 weeks', 'Después de estas 13 semanas'), d.entries.filter(isLater).length]];
   return <>
     <Big>{d.opening_cash == null ? '—' : text(d.opening_cash)}</Big>
     <button type="button" className={`${linkButton} min-h-9 text-sm`} onClick={() => open(at(place, { kind: 'part', key: 'bank' }))}>{tl('In the bank today. See the accounts', 'En el banco hoy. Ver las cuentas')}</button>
@@ -225,7 +228,7 @@ function Cash({ d, place, open, lang }: Level<CashData>) {
 
 /** The same group in the sales panel. Blank names there have no key. */
 const asSales = (s: MoneyStep): Step => ({ brand: { kind: 'brand', key: s.key === 'Unbranded' ? '' : s.key }, sku: { kind: 'item', key: s.key }, account: { kind: 'account', key: s.key },
-  rep: { kind: 'rep', key: s.key === 'Unassigned' ? '' : `name=${s.key}` }, territory: { kind: 'state', key: s.key === 'Unknown territory' ? '' : s.key } } as Record<string, Step>)[s.kind];
+  rep: { kind: 'rep', key: s.key === 'Unassigned' ? '' : `name=${s.key}` }, territory: { kind: 'state', key: s.key === 'Unknown territory' ? '' : s.key.slice(0, 2).toUpperCase() } } as Record<string, Step>)[s.kind];
 
 function Margin({ d, place, open, lang }: Level<MarginData>) {
   const { hasPermission } = useAuth();
@@ -240,8 +243,8 @@ function Margin({ d, place, open, lang }: Level<MarginData>) {
     {left.length > 0 && <Chips options={left.map((k) => [k, marginName(k)])} value={by} pick={(k) => open({ ...place, by: k })} />}
     {left.length > 0 && <List key={by + place.steps.length} empty={tl('No sales here in these dates.', 'No hay ventas aquí en estas fechas.')} items={d.rows.map((r) => ({ id: r.key, name: r.label, amount: text(r.gross_margin), bad: r.gross_margin.startsWith('-'),
       note: [percent(r.gross_margin_pct), tl(`${text(r.net_revenue)} in sales`, `${text(r.net_revenue)} en ventas`)].join(' · '), go: () => open({ ...place, by: undefined, steps: [...place.steps, { kind: by, key: r.key }] }) }))} />}
-    {hasPermission('view_all') && <button type="button" className={`${linkButton} min-h-9 text-sm`} onClick={() => sales({ start: place.start!, end: place.end!, by: 'document', steps: place.steps.map(asSales) })}>{tl('See these sales, invoice by invoice', 'Ver estas ventas, factura por factura')}</button>}
-    <Small>{tl('Margin is sales minus today’s product cost in QuickBooks. Sales without a known cost are not in it.', 'El margen es ventas menos el costo actual del producto en QuickBooks. No incluye ventas sin costo conocido.')}</Small>
+    {hasPermission('view_all') && <button type="button" className={`${linkButton} min-h-9 text-sm`} onClick={() => sales({ start: place.start!, end: place.end!, by: 'document', steps: place.steps.map(asSales) })}>{tl('See the sales, one by one', 'Ver las ventas, una por una')}</button>}
+    <Small>{tl('Margin is sales minus today’s product cost in QuickBooks. Sales without a known cost are not in it. Margin counts invoices and credits; the sales list also counts sales receipts and discounts, so it can add up differently.', 'El margen es ventas menos el costo actual del producto en QuickBooks. No incluye ventas sin costo conocido. El margen cuenta facturas y créditos; la lista de ventas también cuenta recibos de venta y descuentos, así que puede sumar distinto.')}</Small>
   </>;
 }
 
@@ -251,7 +254,7 @@ const LEFT_OUT = ['bills_skipped_invalid', 'bill_rows_skipped', 'foreign_currenc
   'lines_skipped_invalid', 'bank_accounts_excluded', 'purchase_orders_not_read', 'purchase_order_rows_skipped'];
 
 function stepName(data: MoneyData | null, place: MoneyPlace, s: MoneyStep, lang: Lang): string {
-  if (!data) return '…';
+  if (!data || !data.currency) return '…';
   if (place.view === 'owed') { const row = (data as OwedData).invoices.find((i) => (s.kind === 'customer' ? i.customer_id : i.id) === s.key); return row ? (s.kind === 'customer' ? row.customer_name : invoiceName(row.number)) : '—'; }
   if (place.view === 'bills') { const row = (data as BillsData).bills.find((b) => (s.kind === 'vendor' ? b.vendor_id : b.source_bill_id) === s.key); return row ? (s.kind === 'vendor' ? row.vendor_name : billName(row.doc_number)) : '—'; }
   if (place.view === 'cash') {

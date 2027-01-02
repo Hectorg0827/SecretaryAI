@@ -302,7 +302,7 @@ class QBDesktopAdapter(QuickBooksAdapter):
             tax = optional_decimal_field(item.get("salesTaxTotal"), f"Conductor {path} salesTaxTotal")
             result.append({
                 "id": str(item["id"]), "txn_date": item.get("transactionDate"), "customer_id": customer_id,
-                "customer_name": customer_name,
+                "customer_name": customer_name, "number": str(item.get("refNumber") or "") or None,
                 "total": total, "tax": tax,
                 "line_items": self._product_lines(item, total - (tax or Decimal("0"))),
                 "exchange_rate": optional_decimal_field(item.get("exchangeRate"), "Conductor exchangeRate"),

@@ -5,6 +5,7 @@ import {
   Mail, StickyNote, DollarSign, Calendar, Building2,
 } from 'lucide-react';
 import { InlineAssistant } from '../layout/InlineAssistant';
+import { useDig } from '../../lib/dig';
 import { api, Account } from '../../lib/api';
 import { communications } from '../../lib/communicationsApi';
 import { useAuth } from '../../hooks/useAuth';
@@ -80,6 +81,8 @@ function isOrdersResponse(data: unknown): data is AccountOrdersResponse {
 
 /** Invoices for one account. A failed read is shown as an error, never as "no orders". */
 export function AccountOrders({ accountId }: { accountId: string }) {
+  const { open } = useDig();
+  const canDig = useAuth().hasPermission('view_own_accounts');
   const [state, setState] = useState<OrdersState>({ status: 'loading' });
   const [reload, setReload] = useState(0);
 
@@ -144,7 +147,9 @@ export function AccountOrders({ accountId }: { accountId: string }) {
         </p>
       )}
       {orders.map((o) => (
-        <div key={o.id} className="flex items-center justify-between p-3 rounded-lg border border-slate-100 hover:bg-slate-50 transition-colors">
+        <button key={o.id} type="button" disabled={!canDig || !o.invoice_date} aria-label={tl(`Open invoice of ${fmtDate(o.invoice_date)}, ${fmtMoney(o.total_amount)}`, `Abrir factura del ${fmtDate(o.invoice_date)}, ${fmtMoney(o.total_amount)}`)}
+          onClick={() => o.invoice_date && open({ start: o.invoice_date, end: o.invoice_date, steps: [{ kind: 'account', key: accountId }, { kind: 'document', key: o.id }] })}
+          className="flex w-full items-center justify-between rounded-lg border border-slate-100 p-3 text-left transition-colors enabled:hover:bg-slate-50">
           <div>
             <p className="text-xs font-medium text-slate-700">{tl('QuickBooks ref', 'Ref. de QuickBooks')} {o.id}</p>
             <p className="text-xs text-slate-400">{fmtDate(o.invoice_date)}</p>
@@ -156,7 +161,7 @@ export function AccountOrders({ accountId }: { accountId: string }) {
               <p className="text-xs text-slate-500">{fmtMoney(o.balance_due)} {tl('still owed', 'por pagar')}</p>
             )}
           </div>
-        </div>
+        </button>
       ))}
     </div>
   );

@@ -1,3 +1,4 @@
+import { useDig, type Step } from '../../../lib/dig';
 import { usePeriod } from '../../../lib/period';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -262,6 +263,12 @@ export default function SalesReport() {
   const active = GROUPS.filter((g) => filters[g]);
   const labelOf = (g: GroupBy) => rowName(options[g].find((o) => o.value === filters[g])?.label ?? filters[g]);
   const next = drillGroup(group, filters);
+  // Below the last level of this report are the invoices themselves.
+  const { open: dig } = useDig();
+  const step = (g: GroupBy, key: string): Step => (key === BLANK ? { kind: g === 'customer' ? 'account' : g === 'product' ? 'item' : g, key: '' }
+    : g === 'customer' ? { kind: 'account', key } : g === 'product' ? { kind: 'item', key } : g === 'rep' ? { kind: 'rep', key: `name=${key}` } : { kind: 'brand', key: key === OTHER ? OTHER_AMOUNTS : key });
+  const invoices = (row?: Row) => dig({ start, end, by: 'document',
+    steps: [...GROUPS.filter((g) => filters[g] && !(row && g === group)).map((g) => step(g, filters[g])), ...(row ? [step(group, row.key || BLANK)] : [])] });
   const open = (g: GroupBy, row: Row) => {
     setSearch(''); setShowAll(false);
     change({ [g]: row.key || BLANK, by: drillGroup(g, filters) ?? group, show: null });
@@ -348,7 +355,7 @@ export default function SalesReport() {
             <div className="min-w-0">
               <div className="text-sm text-slate-600">{tl('Sales', 'Ventas')}, {day(data.period.start)} – {day(data.period.end)}</div>
               <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="text-3xl font-semibold text-slate-900">{money(lang, hl.sales)}</span>
+                <button type="button" className="text-3xl font-semibold text-slate-900 hover:underline" aria-label={`${money(lang, hl.sales)}: ${tl('see invoices', 'ver facturas')}`} onClick={() => invoices()}>{money(lang, hl.sales)}</button>
                 <span className="text-sm text-slate-600">
                   <Change value={hl.sales - hl.priorSales} pct={hl.changePct} />{' '}
                   {tl('from', 'desde')} {money(lang, hl.priorSales)} {tl('last year', 'el año pasado')}
@@ -443,7 +450,9 @@ export default function SalesReport() {
                           className="inline-flex min-h-6 items-center gap-1 whitespace-normal! text-left font-medium hover:underline"
                           aria-label={`${rowName(r.label)}: ${tl('see by', 'ver por')} ${groupName(next).toLowerCase()}`}>
                           {rowName(r.label)}<ChevronRight size={14} className="shrink-0 text-slate-500" aria-hidden="true" />
-                        </button> : rowName(r.label)}
+                        </button> : <button type="button" onClick={() => invoices(r)} aria-label={`${rowName(r.label)}: ${tl('see invoices', 'ver facturas')}`}
+                          className="inline-flex min-h-6 items-center gap-1 whitespace-normal! text-left font-medium hover:underline">
+                          {rowName(r.label)}<ChevronRight size={14} className="shrink-0 text-slate-500" aria-hidden="true" /></button>}
                       </td>
                       {volume ? <>
                         {(['qty', 'priorQty', 'qtyChange', 'buyers'] as const).map(col => (
@@ -452,7 +461,7 @@ export default function SalesReport() {
                           </td>
                         ))}
                       </> : <>
-                        <td className="px-2 py-2 sm:px-3 text-right font-medium tabular-nums text-slate-900">{money(lang, r.sales)}</td>
+                        <td className="px-2 py-2 sm:px-3 text-right font-medium tabular-nums text-slate-900"><button type="button" className="min-h-6 text-blue-700 hover:underline" aria-label={`${rowName(r.label)}, ${money(lang, r.sales)}: ${tl('see invoices', 'ver facturas')}`} onClick={() => invoices(r)}>{money(lang, r.sales)}</button></td>
                         <td className="hidden px-2 py-2 sm:px-3 text-right tabular-nums text-slate-600 sm:table-cell">{money(lang, r.priorSales)}</td>
                         <td className={`px-2 py-2 sm:px-3 text-right tabular-nums ${r.change === 0 ? 'text-slate-600' : r.change > 0 ? 'text-emerald-700' : 'text-red-700'}`}>{signed(lang, r.change)}</td>
                         <td className="hidden px-2 py-2 sm:px-3 text-right sm:table-cell"><Change value={r.change} pct={r.changePct} fresh={rowView(r) === 'new'} /></td>

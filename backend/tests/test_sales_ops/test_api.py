@@ -388,3 +388,50 @@ def test_a_credit_goes_to_the_rep_of_this_period_not_of_last_year(env):
         "start": (TODAY - timedelta(days=30)).isoformat(), "end": TODAY.isoformat(), "group_by": "rep"})
     assert result.status_code == 200, result.text
     assert [(r["label"], r["revenue"]) for r in result.json()["rows"]] == [("Luis", "60.00")]
+
+
+# ── every sale behind a total ──────────────────────────────────────────────────
+
+def _detail(client, role, **more):
+    return client.get("/api/sales-ops/reports/detail", params={**period(), **more}, headers=auth(role))
+
+
+def test_the_detail_adds_up_to_the_scorecards_for_everyone_who_may_see_it(env):
+    client, _, adapter = env
+    adapter.receipts = [{"id": "7", "txn_date": TODAY.isoformat(), "customer_id": "c1", "total": "20", "number": "SR-7",
+                         "line_items": [{"item_id": "i1", "amount": "20", "quantity": "2"}]}]
+    adapter.sales_credits = [{"id": "8", "txn_date": TODAY.isoformat(), "customer_id": "c1", "total": "35",
+                              "line_items": [{"item_id": "i1", "amount": "30", "quantity": "3"}]}]
+    for role in ("owner", "manager", "sales_rep"):
+        cards = client.get("/api/sales-ops/reports/scorecards", params=period(), headers=auth(role)).json()["scorecards"]
+        response = _detail(client, role)
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "private, no-store"
+        body, totals = response.json(), {}
+        for document, _item, cents, _qty in body["lines"]:
+            rep = body["reps"][body["documents"][document]["rep"]]["key"]
+            totals[rep] = totals.get(rep, 0) + cents
+        assert totals == {c["rep_key"]: int(Decimal(c["revenue"]) * 100) for c in cards}
+        assert "margin" not in response.text and "cost" not in response.text
+    papers = {d["key"]: d for d in _detail(client, "owner").json()["documents"]}
+    assert set(papers) == {"1", "2", "receipt:7", "credit:8"}  # not the one from last year
+    assert (papers["receipt:7"]["number"], papers["receipt:7"]["kind"], papers["credit:8"]["kind"]) == ("SR-7", "receipt", "credit")
+
+
+def test_a_rep_gets_no_trace_of_other_customers(env):
+    client, *_ = env
+    response = _detail(client, "sales_rep")
+    assert [a["key"] for a in response.json()["accounts"]] == ["c1"] and response.json()["scope"] == "own_accounts"
+    assert '"c2"' not in response.text and "Rae" not in response.text and "Beer" not in response.text
+    for role in ("viewer", "back_office", "warehouse", "finance_controller"):
+        assert _detail(client, role).status_code == 403
+
+
+def test_detail_outage_wrong_dates_and_foreign_amounts(env):
+    client, _, adapter = env
+    adapter.invoices = [{**inv("5", 1, "c1", [{"item_id": "i1", "amount": "10.00", "quantity": "1"}]), "exchange_rate": "2", "balance": "4"}]
+    body = _detail(client, "owner").json()
+    assert body["lines"][0][2] == 2000 and body["documents"][0]["balance"] is None  # sales in home currency; never mixed
+    assert _detail(client, "owner", end=(TODAY + timedelta(days=9)).isoformat()).status_code == 422
+    adapter.fail.add("sales")
+    assert _detail(client, "owner").status_code == 503

@@ -123,15 +123,20 @@ async def subtract_returns(adapter, lines: list[SalesLine], start: date, end: da
 
 
 async def load_sales_lines(adapter, db, user: dict, start: date, end: date, *,
-                           net: bool = False) -> tuple[list[SalesLine], dict]:
+                           net: bool = False, lookback_days: int = LOOKBACK_DAYS,
+                           source: dict | None = None) -> tuple[list[SalesLine], dict]:
     """Sales lines from (start - lookback) to end, scoped for sales reps.
 
     ``net=True`` for any figure shown as sales: after credits, refunds and
     discounts, as on the dashboard. The default is invoiced product lines only,
     for contests (which subtract returns by their own rules) and buying habits.
+
+    ``lookback_days=0`` reads only the period itself, for a view that needs no
+    history. ``source`` is filled with the documents as QuickBooks gave them;
+    the caller may show only those that appear in the returned, scoped lines.
     """
     company_id = user["company_id"]
-    lookback = start - timedelta(days=LOOKBACK_DAYS)
+    lookback = start - timedelta(days=lookback_days)
     try:
         inputs = await adapter.get_sales_report_inputs(current=(lookback, end), prior=(lookback, lookback))
     except QuickBooksNotConnected:
@@ -140,6 +145,8 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date, *,
         log.warning("Sales-ops invoice read failed")
         raise HTTPException(503, "QuickBooks sales history is unavailable; nothing was calculated") from exc
     invoices = inputs.get("current_invoices") or []
+    if source is not None:
+        source.update(inputs)
     if net:
         try:
             invoices = detailed_sales(

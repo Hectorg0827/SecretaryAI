@@ -132,8 +132,8 @@ _FAST_INTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(ttb\b|colas?\b|fda\s+registration|liquor\s+licenses?|state\s+licenses?|"
             r"brand\s+registrations?|federal\s+permits?|basic\s+permits?|excise\s+tax|"
-            r"price\s+posting|sla\s+(?:license|permit)|market\s+access|out[- ]of[- ]state\s+(?:vendor|supplier|permit|authorization)|"
-            r"non[- ]?resident\s+(?:vendor|supplier|permit|license)|certificate\s+of\s+compliance|interstate\s+(?:permit|license|authorization)|"
+            r"price\s+posting|sla\s+(?:license|permit)|market[- ]access|out[- ]of[- ]state\s+(?:authorized\s+)?(?:vendors?|suppliers?|permits?|authorizations?)|"
+            r"non[- ]?resident\s+(?:vendors?|suppliers?|permits?|licenses?)|certificate\s+of\s+compliance|interstate\s+(?:permits?|licenses?|authorizations?)|"
             r"proveedor\s+no\s+residente|permiso\s+interestatal|licencias?\s+de\s+licor|"
             r"permisos?\s+federales|registro\s+de\s+marca)\b",
             re.IGNORECASE,

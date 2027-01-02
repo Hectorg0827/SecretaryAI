@@ -245,6 +245,11 @@ echo '── validating compliance department rulebook, drafts, packets, journey
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090000_compliance_department.sql
 psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20261221090100_compliance_rulebook_seed.sql
 psql -v ON_ERROR_STOP=1 -f scripts/test_compliance_department.sql
+echo '── validating interstate market access transaction and audit guard'
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20270102090000_compliance_market_access.sql
+psql -v ON_ERROR_STOP=1 -f backend/supabase/migrations/20270102090000_compliance_market_access.sql
+psql -v ON_ERROR_STOP=1 -f scripts/test_compliance_market_access.sql
+echo '✓ Market access migration replay, role constraints and atomic audit rollback verified.'
 echo '✓ Unverified seeds, verified-evidence rules, tenant isolation and append-only history passed.'
 
 echo '── validating supplier bill backs (arrangements, claims, settlements)'

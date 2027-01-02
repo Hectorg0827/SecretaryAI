@@ -17,7 +17,7 @@ SOURCES = {
 }
 AGENCY_DIRECTORY = 'https://www.ttb.gov/business-central/alcohol-beverage-control-boards/'
 
-_MARKET_QUESTION = re.compile(r'\b(?:market access|out[- ]of[- ]state (?:vendor|supplier|permit|authorization)|non[- ]?resident (?:vendor|supplier|permit|license)|certificate of compliance|interstate (?:permit|license|authorization)|proveedor no residente|permiso interestatal)\b', re.I)
+_MARKET_QUESTION = re.compile(r'\b(?:market[- ]access|out[- ]of[- ]state (?:authorized )?(?:vendors?|suppliers?|permits?|authorizations?)|non[- ]?resident (?:vendors?|suppliers?|permits?|licenses?)|certificate of compliance|interstate (?:permits?|licenses?|authorizations?)|proveedor no residente|permiso interestatal)\b', re.I)
 
 
 def is_market_question(question: str) -> bool:

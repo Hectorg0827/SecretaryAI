@@ -85,9 +85,9 @@ describe('order entry', () => {
       { item_id: '2', name: 'Malta Real 24x12oz', sku: '', last_qty: '3', last_day: '2026-11-02', times: 1 }],
     last_order: { day: '2026-12-20', lines: [{ item_id: '1', qty: '5' }] } };
   const serve = (start: unknown = START, main: OrderEntryData = REP) => vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
-    if (path === '/api/pick/customers') return { items: [{ id: 'a1', name: 'ABC Liquors', city: 'Queens', state: 'NY' }] };
+    if (path === '/api/pick/customers') return { items: [{ id: 'a1', name: 'ABC Liquors', city: 'Queens', state: 'NY' }, { id: 'h1', name: 'Hudson Vine', city: 'Hoboken', state: 'NJ' }] };
     if (path.endsWith('/order-entry/products')) return { items: [{ id: '1', name: 'La Fuerza 12x750ml', sku: 'LF-750' }, { id: '9', name: 'Cayo Gin 12x1L', sku: 'CG-1' }] };
-    if (path.includes('/order-entry/customers/a1')) return start;
+    if (path.includes('/order-entry/customers/')) return start;
     return main;
   });
   const field = (label: string) => el.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
@@ -141,9 +141,28 @@ describe('order entry', () => {
     await flush();
     expect(post).toHaveBeenLastCalledWith('/api/sales-ops/order-entry/o1/review', { lines: { 0: { item_id: '9' } } });
     await press('Change customer');
-    await pick(field('Pick the customer'), 'abc');
+    await pick(field('Pick the customer'), 'hudson');
     await flush();
-    expect(post).toHaveBeenLastCalledWith('/api/sales-ops/order-entry/o1/review', { customer_id: 'a1' });
+    expect(post).toHaveBeenLastCalledWith('/api/sales-ops/order-entry/o1/review', { customer_id: 'h1' });
+  });
+
+  it('another customer starts an empty order, and an order already received is never resent by itself', async () => {
+    await show(REP);
+    const get = serve();
+    await pick(field('Customer'), 'abc');
+    await flush();
+    await press('Add 3');
+    const post = vi.spyOn(api, 'post').mockRejectedValue(Object.assign(new Error('already received'), { status: 409 }));
+    get.mockClear();
+    await press('Send to order entry');
+    expect(el.textContent).toContain('already received');
+    expect(get).toHaveBeenCalledWith('/api/sales-ops/order-entry');
+    await press('Send to order entry');
+    const refs = post.mock.calls.map((c) => (c[1] as { source_ref: string }).source_ref);
+    expect(refs[0]).not.toBe(refs[1]);
+    await pick(field('Customer'), 'hudson');
+    await flush();
+    expect(el.textContent).toContain('Add products to start.');
   });
 
   it('one press enters ready orders only where the switch is on', async () => {

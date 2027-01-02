@@ -10,7 +10,12 @@ interface Line { item_id: string; name: string; sku: string; qty: string }
 const FIRST = 8;
 
 function Quantity({ line, onChange }: { line: Line; onChange: (qty: string) => void }) {
-  const step = (by: number) => onChange(String(Math.max(1, Math.round(((Number(line.qty) || 0) + by) * 10_000) / 10_000)));
+  // Only the whole part moves, so 2.5 becomes 3.5 exactly.
+  const step = (by: number) => {
+    const [whole, part] = (isQty(line.qty) ? line.qty.trim() : '0').split('.');
+    const next = parseInt(whole, 10) + by;
+    onChange(next < 1 ? '1' : part ? `${next}.${part}` : String(next));
+  };
   const round = 'inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 disabled:opacity-40';
   return <span className="flex items-center gap-1">
     <button type="button" className={round} disabled={!(Number(line.qty) > 1)} aria-label={tl(`One less ${line.name}`, `Uno menos de ${line.name}`)} onClick={() => step(-1)}><Minus size={16} /></button>
@@ -69,7 +74,11 @@ export function OrderBuilder({ rep, onSent }: { rep: boolean; onSent: () => void
           : tl(`Sent to order entry for ${customer.name}.`, `Enviado a entrada de pedidos para ${customer.name}.`));
         setCustomer(null); setLines([]); setDate(''); setNote(''); setRef(crypto.randomUUID()); onSent();
       })
-      .catch((e) => setError(errText(e))).finally(() => setBusy(false));
+      .catch((e) => {
+        setError(errText(e));
+        // An earlier version got through. Sending again is then a new order, on purpose.
+        if ((e as { status?: number }).status === 409) { setRef(crypto.randomUUID()); onSent(); }
+      }).finally(() => setBusy(false));
   };
 
   return <OrderPanel title={rep ? tl('New order', 'Nuevo pedido') : tl('New order by phone', 'Nuevo pedido por teléfono')}>
@@ -78,7 +87,7 @@ export function OrderBuilder({ rep, onSent }: { rep: boolean; onSent: () => void
       <div>
         <p className="mb-1 font-medium">1. {tl('Customer', 'Cliente')}</p>
         <CustomerPicker value={customer?.id ?? ''} valueName={customer?.name} placeholder={tl('Find a customer by name or city', 'Buscar cliente por nombre o ciudad')} disabled={busy} className="w-full max-w-xl"
-          onPick={(c) => { setSent(null); setCustomer(c ? { id: c.id, name: c.name } : null); }} />
+          onPick={(c) => { setSent(null); if (c?.id !== customer?.id) setLines([]); setCustomer(c ? { id: c.id, name: c.name } : null); }} />
         {start && <p className="mt-2 break-words text-slate-600">{[start.customer.address || tl('No address in QuickBooks', 'Sin dirección en QuickBooks'), start.customer.phone, start.customer.email].filter(Boolean).join(' · ')}</p>}
       </div>
 

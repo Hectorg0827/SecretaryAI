@@ -108,6 +108,8 @@ async def order_customer(customer_id: str, response: Response, user: dict = Depe
         # The order can still be made by searching; say so instead of showing an empty history.
         log.warning("Customer history not read (%s)", type(exc).__name__)
         past = {"products": None, "last_order": None}
+    if not _can_enter(user) and not rep_owns_account(db, user, customer_id):
+        raise HTTPException(403, "This is not one of your accounts")     # reassigned while QuickBooks was read
     return {"customer": {"id": customer_id, "name": found["name"], "address": address_text(found), "phone": found.get("phone") or "",
                          "email": found.get("email") or ""}, **past}
 
@@ -132,6 +134,11 @@ async def order_entry(user: dict = Depends(_require_enter_or_rep), db=Depends(ge
         waiting = store.open_orders(db, company_id, rep_id=None if enter else str(user.get("sub")))
     except Exception as exc:
         raise HTTPException(503, "Order entry could not be read") from exc
+    if not enter:
+        for order in waiting:
+            order["match_result"] = _without_prices(order.get("match_result"))
+            order["check_result"] = None     # the desk's price and stock check
+            order["lines"] = [{k: v for k, v in line.items() if k not in PRICES} for line in order.get("lines") or []]
     companies = db_rows(lambda: db.table("companies").select("id,timezone").eq("id", company_id).execute(), "Company settings")
     out: dict[str, Any] = {
         "orders": waiting, "can_enter": enter, "can_edit_settings": "approve_actions" in perms(user),
@@ -439,12 +446,35 @@ async def request_order(body: RequestIn, user: dict = Depends(_require_enter_or_
     return _send_request(db, user, body, rep, asked, choices, books)
 
 
+PRICES = ("price", "their_price", "our_price", "price_status", "amount", "unit_price")
+
+
+def _without_prices(match: dict | None) -> dict | None:
+    """A match as a sales rep may have it: products and quantities, no money."""
+    if not match:
+        return match
+    lines = [{**{k: v for k, v in line.items() if k not in PRICES},
+              **({"candidates": [{k: v for k, v in c.items() if k not in PRICES} for c in line["candidates"]]} if line.get("candidates") else {}),
+              "issues": [i for i in line.get("issues") or [] if "price" not in i.lower()]} for line in match.get("lines") or []]
+    return {**{k: v for k, v in match.items() if k != "total"}, "lines": lines,
+            "problems": [p for p in match.get("problems") or [] if "price" not in p.lower()]}
+
+
+def _same_request(saved: dict, record: dict) -> bool:
+    return (all((saved.get(k) or "") == (record.get(k) or "") for k in ("asked", "notes", "raw_excerpt"))
+            and str(saved.get("requested_date") or "")[:10] == str(record.get("requested_date") or ""))
+
+
 def _send_request(db, user: dict, body: RequestIn, rep: bool, asked: dict, choices: dict, books: collecting.Books) -> dict:
     match = books.match(asked, choices)
     if rep and match["customer"]["status"] == "unclear" and not match["customer"]["candidates"]:
-        match["customer"]["note"] = "This is not one of your accounts. You can still send it; order entry will check"
+        match["customer"]["note"] = "This is not one of your accounts"
+    shown = _without_prices(match) if rep else match
     if not body.send:
-        return {"sent": False, "match": match, "message": check_back_message(match)}
+        return {"sent": False, "match": shown, "message": check_back_message(match)}
+    # QuickBooks was read meanwhile; the customer may have gone to another rep.
+    if rep and not rep_owns_account(db, user, match["customer"]["customer_id"]):
+        raise HTTPException(403, "You can only send orders for your own accounts")
     record = {
         "company_id": user["company_id"], "source": "rep" if rep else body.source, "source_ref": clean(body.source_ref, 100),
         "status": "needs_review", "asked": asked, "match_choices": choices, "requested_date": body.requested_date.isoformat() if body.requested_date else None,
@@ -456,8 +486,14 @@ def _send_request(db, user: dict, body: RequestIn, rep: bool, asked: dict, choic
         written = store.rows(db.table("order_queue").upsert(record, on_conflict="company_id,source,source_ref", ignore_duplicates=True).execute())
     except Exception as exc:
         raise HTTPException(503, "The order could not be sent; try again") from exc
+    if not written:
+        saved = db_rows(lambda: db.table("order_queue").select("asked,notes,raw_excerpt,requested_date").eq("company_id", user["company_id"])
+                        .eq("source", record["source"]).eq("source_ref", record["source_ref"]).execute(), "The order")
+        if saved and not _same_request(saved[0], record):
+            raise HTTPException(409, "An earlier version of this order was already received. Check the waiting orders before sending this one as a new order")
+        return {"sent": True, "duplicate": True, "match": shown}
     _audit(db, user, "order_request_sent", source=record["source"], customer=record["account_name"], lines=len(asked["lines"]))
-    return {"sent": True, "duplicate": not written, "match": match}
+    return {"sent": True, "duplicate": False, "match": shown}
 
 
 @router.post("/{order_id}/prepare-email")

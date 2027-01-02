@@ -421,6 +421,12 @@ def test_a_picked_order_reaches_the_desk_exactly_as_chosen(desk):
     assert [(x["item_id"], x["sku"], x["qty"], x["status"]) for x in match["lines"]] == [("1", "LF-375", "2", "matched"), ("2", "LF-750", "5", "matched")]
     assert order["notes"] == "Deliver after 3" and order["assigned_rep_id"] == "user-sales_rep" and order["check_back"] == "confirmed"
     assert client.post(f"{URL}/request", json=body, headers=auth("sales_rep")).json()["duplicate"] is True
+    changed = client.post(f"{URL}/request", json={**body, "note": "Deliver after 5"}, headers=auth("sales_rep"))
+    assert changed.status_code == 409 and "already received" in changed.text       # never dropped in silence
+    assert len(db.tables["order_queue"]) == 1
+    mine = client.get(URL, headers=auth("sales_rep"))
+    for text in (sent.text, mine.text):
+        assert "120.00" not in text and '"price"' not in text and '"unit_price":"' not in text and "total" not in text
     book = load_workbook(io.BytesIO(client.get(f"{URL}/sheet.xlsx", headers=auth("back_office")).content)).active
     assert book["O2"].value == "Note: Deliver after 3"
 
@@ -468,3 +474,29 @@ def test_quickbooks_is_asked_for_one_customer_only():
     assert run(online.get_customer_invoices("12", day, day)) == []
     assert asked == [("Invoice", "CustomerRef = '12' AND TxnDate >= '2026-12-29' AND TxnDate <= '2026-12-29'")]
     assert run(online.get_customer_invoices("1' OR '1'='1", day, day)) == [] and len(asked) == 1
+
+
+def test_a_rep_cannot_send_for_a_customer_that_is_not_theirs_even_in_words(desk, monkeypatch):
+    client, db, _ = desk
+    body = {"text": "bergen crown 2 malta real can", "source_ref": "rep-0000002", "send": True}
+    assert client.post(f"{URL}/request", json=body, headers=auth("sales_rep")).status_code == 403
+    # Given to another rep while QuickBooks was being read.
+    from app.api.sales_ops import order_entry as page
+    for send in (lambda: client.get(f"{URL}/customers/a1", headers=auth("sales_rep")),
+                 lambda: client.post(f"{URL}/request", json={"customer_id": "a1", "items": [{"item_id": "1", "qty": "2"}], "source_ref": "rep-0000011", "send": True}, headers=auth("sales_rep"))):
+        answers = iter([True, False])
+        monkeypatch.setattr(page, "rep_owns_account", lambda *_a: next(answers))
+        assert send().status_code == 403
+    assert not db.tables.get("order_queue")
+
+
+def test_a_correction_made_meanwhile_is_not_written_over(desk):
+    client, db, adapter = desk
+    client.post(f"{URL}/request", json={"text": REP, "source_ref": "call-000001", "source": "phone", "send": True}, headers=auth("back_office"))
+    order = db.tables["order_queue"][0]
+    order["updated_at"] = "2027-01-01T10:00:00+00:00"
+    stale = dict(order)
+    order["updated_at"] = "2027-01-01T10:00:05+00:00"
+    books = run(collect.Books.load(db, A, adapter))
+    with pytest.raises(RuntimeError):
+        collect.rematch(db, A, stale, books, recent=[])

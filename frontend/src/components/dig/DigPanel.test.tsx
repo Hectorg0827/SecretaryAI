@@ -41,6 +41,10 @@ describe('where the panel is', () => {
     const place = { start: '2026-12-01', end: '2026-12-31', steps: [{ kind: 'rep' as const, key: 'name:A~B & "C"=ñ' }, { kind: 'brand' as const, key: '' }], by: 'item' as const };
     expect(readPlace(writePlace(place))).toEqual(place);
     expect(readPlace(new URLSearchParams(digLink(place).slice(1)).get('see'))).toEqual(place);
+    window.history.replaceState(null, '', '/?period=last_quarter');
+    const kept = new URLSearchParams(digLink(place).slice(1));
+    window.history.replaceState(null, '', '/');
+    expect([kept.get('period'), readPlace(kept.get('see'))]).toEqual(['last_quarter', place]);
     for (const bad of [null, '', 'x~y', '2026-12-01']) expect(readPlace(bad)).toBeNull();
   });
 });

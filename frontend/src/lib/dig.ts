@@ -32,8 +32,12 @@ export function readPlace(text: string | null): Place | null {
   return place;
 }
 
-/** For a link: the same page with the panel open. */
-export const digLink = (place: Place): string => `?see=${encodeURIComponent(writePlace(place))}`;
+/** For a link: the same page, with its period and filters, and the panel open. */
+export function digLink(place: Place): string {
+  const out = new URLSearchParams(window.location.search);
+  out.set('see', writePlace(place));
+  return `?${out}`;
+}
 
 export function useDig(): { place: Place | null; open: (place: Place) => void; close: () => void } {
   const [params, setParams] = useSearchParams();

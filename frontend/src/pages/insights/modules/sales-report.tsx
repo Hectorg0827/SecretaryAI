@@ -266,7 +266,7 @@ export default function SalesReport() {
   // Below the last level of this report are the invoices themselves.
   const { open: dig } = useDig();
   const step = (g: GroupBy, key: string): Step => (key === BLANK ? { kind: g === 'customer' ? 'account' : g === 'product' ? 'item' : g, key: '' }
-    : g === 'customer' ? { kind: 'account', key } : g === 'product' ? { kind: 'item', key } : g === 'rep' ? { kind: 'rep', key: `name=${key}` } : { kind: 'brand', key: key === OTHER ? OTHER_AMOUNTS : key });
+    : g === 'customer' ? { kind: 'account', key } : g === 'product' ? { kind: 'item', key } : g === 'rep' ? { kind: 'rep', key: `name=${key}` } : key === OTHER ? { kind: 'item', key } : { kind: 'brand', key });
   const invoices = (row?: Row) => dig({ start, end, by: 'document',
     steps: [...GROUPS.filter((g) => filters[g] && !(row && g === group)).map((g) => step(g, filters[g])), ...(row ? [step(group, row.key || BLANK)] : [])] });
   const open = (g: GroupBy, row: Row) => {

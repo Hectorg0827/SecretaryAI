@@ -22,17 +22,20 @@ import { useAuth } from '../hooks/useAuth';
 import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
 import { RecallsPanel } from '../components/compliance/RecallsPanel';
-import { ComplianceDepartmentPanel } from '../components/compliance/ComplianceDepartmentPanel';
+import { MarketAccessPanel } from '../components/compliance/MarketAccessPanel';
+import { ComplianceIntelligenceCards } from '../components/compliance/ComplianceIntelligenceCards';
+import { ComplianceDepartmentPanel, type ComplianceDepartmentView } from '../components/compliance/ComplianceDepartmentPanel';
 
 // ─── Tab definitions ──────────────────────────────────────────────────────────
 
-type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting' | 'department' | 'recalls';
+type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting' | 'department' | 'recalls' | 'market-access';
 
 const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
-  { id: 'status',    label: 'Status',          icon: 'compliance' },
+  { id: 'status',    label: 'Overview',          icon: 'compliance' },
   { id: 'alerts',    label: 'Alerts',          icon: 'notification' },
   { id: 'deadlines', label: 'Deadlines',       icon: 'calendar' },
   { id: 'licenses',  label: 'Licenses',        icon: 'document' },
+  { id: 'market-access', label: 'Market Access', icon: 'document' },
   { id: 'check',     label: 'Check Shipment',  icon: 'search' },
   { id: 'price-posting', label: 'Price Posting', icon: 'document' },
   { id: 'department', label: 'Taxes, Rules & New Products', icon: 'calendar' },
@@ -53,18 +56,19 @@ function StateStatusGrid({ status }: { status: ComplianceStatus }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 mt-4">
       {entries.map(([state, health]) => {
+        const knownOk = health === 'ok';
         const icon =
           health === 'critical' ? <AlertCircle   size={12} className="text-red-500" />
           : health === 'warning' ? <AlertTriangle size={12} className="text-amber-500" />
-          : <CheckCircle2 size={12} className="text-emerald-500" />;
+          : knownOk ? <CheckCircle2 size={12} className="text-slate-500" /> : <AlertTriangle size={12} className="text-amber-500" />;
         const bg =
           health === 'critical' ? 'bg-red-50 border-red-200'
           : health === 'warning' ? 'bg-amber-50 border-amber-200'
-          : 'bg-emerald-50 border-emerald-200';
+          : knownOk ? 'bg-slate-50 border-slate-200' : 'bg-amber-50 border-amber-200';
         return (
           <div key={state} className={clsx('flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm font-medium', bg)}>
             {icon}
-            {state}
+            {state}<span className="text-xs font-normal">{knownOk ? 'No recorded issues' : health === 'critical' ? 'Critical' : health === 'warning' ? 'Review' : 'Unknown'}</span>
           </div>
         );
       })}
@@ -100,7 +104,8 @@ export function Compliance() {
   // This tab reads pricing sources, which compliance staff may not open.
   const tabs = role === 'compliance' ? TABS.filter((tab) => tab.id !== 'price-posting') : TABS;
   const [activeTab, setActiveTab] = useState<TabId>('status');
-  const cached = readViewCache<CachedComplianceSnapshot>('compliance:snapshot');
+  const [departmentView, setDepartmentView] = useState<ComplianceDepartmentView>('confirm');
+  const cached = readViewCache<CachedComplianceSnapshot>('compliance:snapshot:v2');
 
   // Data state
   const [status, setStatus]               = useState<ComplianceStatus | null>(() => cached?.status ?? null);
@@ -117,7 +122,7 @@ export function Compliance() {
   // Source failures are not empty registries or evidence of compliance.
   const [sourceErrors, setSourceErrors] = useState<string[]>([]);
   const markUnavailable = (source: string) => {
-    clearViewCache('compliance:snapshot');
+    clearViewCache('compliance:snapshot:v2');
     setSourceErrors((current) => current.includes(source) ? current : [...current, source]);
   };
 
@@ -160,8 +165,8 @@ export function Compliance() {
   }
 
   function fetchAll(forceCold = false) {
-    if (forceCold) clearViewCache('compliance:snapshot');
-    const warm = !forceCold && readViewCache<CachedComplianceSnapshot>('compliance:snapshot') !== null;
+    if (forceCold) clearViewCache('compliance:snapshot:v2');
+    const warm = !forceCold && readViewCache<CachedComplianceSnapshot>('compliance:snapshot:v2') !== null;
     setSourceErrors([]);
     if (!warm) {
       setSetupState('loading');
@@ -182,7 +187,6 @@ export function Compliance() {
         }
         const resolved: 'complete' | 'incomplete' = setup.is_setup ? 'complete' : 'incomplete';
         setSetupState(resolved);
-        if (!setup.is_setup) setShowSetupWizard(true);
         return resolved;
       })
       .catch(() => {
@@ -223,7 +227,7 @@ export function Compliance() {
     void Promise.all([pSetup, pStatus, pAlerts, pDeadlines, pLicenses]).then(
       ([resolvedSetup, resStatus, resAlerts, resDeadlines, resLicenses]) => {
         if (resolvedSetup && resStatus.ok && resAlerts.ok && resDeadlines.ok && resLicenses) {
-          writeViewCache('compliance:snapshot', {
+          writeViewCache('compliance:snapshot:v2', {
             setupState: resolvedSetup,
             status: resStatus.value,
             alerts: resAlerts.value,
@@ -231,7 +235,7 @@ export function Compliance() {
             ...resLicenses,
           });
         } else {
-          clearViewCache('compliance:snapshot');
+          clearViewCache('compliance:snapshot:v2');
         }
       },
     );
@@ -272,9 +276,9 @@ export function Compliance() {
             <LionUIIcon kind="compliance" size={20} className="text-indigo-600" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Compliance Manager</h1>
+            <h1 className="text-xl font-bold text-slate-900">Compliance Control Center</h1>
             <p className="text-sm text-slate-400 mt-0.5">
-              Licenses · COLA · Brand registrations · Pre-shipment checks · 50-state rules
+              Market access · licenses · products · obligations · shipment checks
             </p>
           </div>
 
@@ -406,6 +410,10 @@ export function Compliance() {
                       accent={status.deadlines_due_7_days > 0 ? 'text-amber-600' : undefined}
                     />
                   </div>
+                  <ComplianceIntelligenceCards
+                    onCatalog={() => setActiveTab('market-access')}
+                    onRules={() => { setDepartmentView('confirm'); setActiveTab('department'); }}
+                    onMarket={() => setActiveTab('market-access')} />
                   <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wider mb-2">
                     State-by-State Status
                   </h2>
@@ -423,27 +431,29 @@ export function Compliance() {
 
           {/* Alerts tab */}
           {activeTab === 'alerts' && (
-            <AlertsPanel alerts={alerts} loading={loadingAlerts} />
+            sourceErrors.includes('Compliance alerts') ? <p className="p-6" role="status">Alert evidence unavailable. Retry the source before relying on this list.</p> : <AlertsPanel alerts={alerts} loading={loadingAlerts} />
           )}
 
           {/* Deadlines tab */}
           {activeTab === 'deadlines' && (
-            <DeadlinesPanel deadlines={deadlines} loading={loadingDeadlines} />
+            sourceErrors.includes('Compliance deadlines') ? <p className="p-6" role="status">Deadline evidence unavailable. Retry the source before relying on this list.</p> : <DeadlinesPanel deadlines={deadlines} loading={loadingDeadlines} />
           )}
 
           {/* Licenses tab */}
           {activeTab === 'licenses' && (
-            <LicenseRegistry
+            sourceErrors.includes('Licenses and permits') ? <p className="p-6" role="status">Registry evidence unavailable. Retry before viewing or changing records.</p> : <LicenseRegistry
               licenses={licenses}
               brandRegistrations={brandRegs}
               federalPermits={federalPermits}
               loading={loadingLicenses}
               onRefresh={() => {
-                clearViewCache('compliance:snapshot');
+                clearViewCache('compliance:snapshot:v2');
                 void fetchLicenses(false);
               }}
             />
           )}
+
+          {activeTab === 'market-access' && <MarketAccessPanel onProducts={() => setShowSetupWizard(true)} onCheck={() => setActiveTab('check')} />}
 
           {/* Check Shipment tab */}
           {activeTab === 'check' && <ShipmentChecker loading={false} />}
@@ -452,7 +462,7 @@ export function Compliance() {
           {activeTab === 'price-posting' && <PricePostingReviewPanel />}
 
           {/* Verified rulebook, calendar, product journey and excise drafts; never files */}
-          {activeTab === 'department' && <ComplianceDepartmentPanel />}
+          {activeTab === 'department' && <ComplianceDepartmentPanel initialView={departmentView} />}
 
           {activeTab === 'recalls' && <RecallsPanel />}
         </div>

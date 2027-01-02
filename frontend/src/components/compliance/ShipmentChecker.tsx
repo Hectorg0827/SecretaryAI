@@ -46,7 +46,7 @@ export function ShipmentChecker({ loading: _parentLoading }: ShipmentCheckerProp
     }
   };
 
-  const isValid = productId.trim() && stateCode.trim().length === 2 && Number(quantity) > 0;
+  const isValid = productId.trim() && stateCode.trim().length === 2 && Number.isInteger(Number(quantity)) && Number(quantity) > 0 && Number(quantity) <= 1000000;
 
   const feeEntries = result ? Object.entries(result.fees).filter(([, v]) => v > 0) : [];
 
@@ -119,10 +119,10 @@ export function ShipmentChecker({ loading: _parentLoading }: ShipmentCheckerProp
           {/* Banner */}
           <div className={clsx(
             'flex items-center gap-3 px-5 py-4 rounded-xl border text-base font-bold',
-            result.approved && result.rules_confirmed === false
+            result.rules_confirmed === false && !result.issues.some(i => ['blocker','critical','error'].includes(i.severity.toLowerCase()))
               ? 'bg-amber-50 border-amber-200 text-amber-800'
               : result.approved
-              ? 'bg-green-50 border-green-200 text-green-700'
+              ? 'bg-slate-50 border-slate-200 text-slate-700'
               : 'bg-red-50 border-red-200 text-red-700',
           )}>
             {result.approved ? (
@@ -130,11 +130,12 @@ export function ShipmentChecker({ loading: _parentLoading }: ShipmentCheckerProp
             ) : (
               <XCircle size={20} />
             )}
-            {!result.approved ? 'Do not ship yet. Fix the items below'
-              : result.rules_confirmed === false ? 'Your records look complete, but the state rule is not confirmed yet'
-              : 'Your records and the confirmed rules allow this shipment'}
+            {result.rules_confirmed === false && !result.issues.some(i => ['blocker','critical','error'].includes(i.severity.toLowerCase())) ? 'Review required: state rule not confirmed'
+              : !result.approved ? 'Do not ship yet. Review the findings below'
+              : 'Recorded checks passed — human clearance still required'}
           </div>
 
+          <p className="text-xs text-slate-600">This is an advisory registry check, not a regulator decision or release authorization.</p>
           {/* Issues */}
           {result.issues.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">

@@ -307,7 +307,25 @@ async def run_check(row: dict, user: dict, adapter, db) -> dict:
     result = order_check.check_order(row, available=available, price_entries=price_entries,
                                      customer_licenses=licenses, registry=registry, confirmed_rule=confirmed_rule,
                                      today=company_today(db, company_id))
-    result["sources"] = {"stock": stock_source, "price_book": "pricing_price_book (approved rows)",
+    # Recall evidence is required at both initial check and approval, not only dispatch.
+    from app.intelligence.compliance.department.operational_controls import open_recalls, recall_hit
+    try:
+        recalls = open_recalls(db, company_id)
+    except Exception:
+        recalls = None
+    recall_statuses = []
+    for line in result["lines"]:
+        status = "unknown" if recalls is None else "problem" if recall_hit(recalls, line["sku"]) else "ok"
+        line["checks"]["recall"] = {"status": status, "label": status,
+            "message": "Recall evidence unavailable" if status == "unknown" else
+                       "Active recall on this SKU: hold until lot-level review" if status == "problem" else
+                       "No active recall on record for this SKU"}
+        recall_statuses.append(status)
+    if "problem" in recall_statuses:
+        result.update(verdict="problem", verdict_label="Problem — do not ship")
+    elif "unknown" in recall_statuses and result["verdict"] != "problem":
+        result.update(verdict="unknown", verdict_label="unknown — verify")
+    result["sources"] = {"recalls": "compliance_recalls", "stock": stock_source, "price_book": "pricing_price_book (approved rows)",
                          "customer_license": "customer_licenses",
                          "brand_registration": "compliance registry records"}
     return result
@@ -342,7 +360,7 @@ class StatusIn(BaseModel):
 
 @router.post("/{order_id}/status")
 async def set_status(order_id: str, body: StatusIn, user: dict = Depends(get_current_user),
-                     db=Depends(get_db)):
+                     db=Depends(get_db), adapter=Depends(get_adapter)):
     _require_desk(user)
     row = load_order(db, user, order_id)
     current = row.get("status", "")
@@ -372,6 +390,27 @@ async def set_status(order_id: str, body: StatusIn, user: dict = Depends(get_cur
             if parsed is None or abs(parsed) > limit:
                 raise HTTPException(422, f"Invalid {key}")
             changes[key] = str(parsed)
+    if body.status == "approved":
+        # A cached OK is not a release decision. Re-read stock, price, license,
+        # registry and rulebook just before approval, for the actual delivery date.
+        candidate = {**row, **changes}
+        if candidate.get("delivery_date"):
+            candidate["requested_date"] = candidate["delivery_date"]
+        fresh = await run_check(candidate, user, adapter, db)
+        if fresh.get("verdict") != "ok":
+            _update(db, user, order_id, current, {"status": "on_hold", "check_result": fresh,
+                    "checked_at": datetime.now(timezone.utc).isoformat(), "hold_reason": fresh["verdict_label"]})
+            raise HTTPException(409, "Current compliance or order evidence changed; order placed on hold")
+        changes.update(check_result=fresh, checked_at=datetime.now(timezone.utc).isoformat())
+    if body.status == "shipped":
+        from app.intelligence.compliance.department.operational_controls import eligibility
+        today = company_today(db, user["company_id"])
+        fresh = eligibility(db, user["company_id"], row.get("account_ref"), row.get("ship_state"),
+                            row.get("lines") or [], today, _load_registry)
+        if fresh["verdict"] != "ok":
+            _update(db, user, order_id, current, {"status": "on_hold", "hold_reason":
+                    "Dispatch compliance check requires review", "checked_at": datetime.now(timezone.utc).isoformat()})
+            raise HTTPException(409, "Dispatch held: recheck licenses, brand registration and active recalls")
     updated = _update(db, user, order_id, current, changes)
     try:
         from app.utils.audit import write_audit_event

@@ -132,7 +132,9 @@ _FAST_INTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(ttb\b|colas?\b|fda\s+registration|liquor\s+licenses?|state\s+licenses?|"
             r"brand\s+registrations?|federal\s+permits?|basic\s+permits?|excise\s+tax|"
-            r"price\s+posting|sla\s+(?:license|permit)|licencias?\s+de\s+licor|"
+            r"price\s+posting|sla\s+(?:license|permit)|market[- ]access|out[- ]of[- ]state\s+(?:authorized\s+)?(?:vendors?|suppliers?|permits?|authorizations?)|"
+            r"non[- ]?resident\s+(?:vendors?|suppliers?|permits?|licenses?)|certificate\s+of\s+compliance|interstate\s+(?:permits?|licenses?|authorizations?)|"
+            r"proveedor\s+no\s+residente|permiso\s+interestatal|licencias?\s+de\s+licor|"
             r"permisos?\s+federales|registro\s+de\s+marca)\b",
             re.IGNORECASE,
         ),
@@ -472,9 +474,19 @@ async def _verified_compliance_context(user: dict, db, question: str = "") -> di
     except Exception as exc:
         log.warning("Rulebook unavailable for chat (%s)", type(exc).__name__)
         rule_answers = ["The rulebook could not be read. Do not state any rule, rate or deadline."]
+    market_summary = None
+    from app.intelligence.compliance.department.market_access import is_market_question
+    if is_market_question(question):
+        try:
+            from app.api.compliance_department import market_applications
+            market_summary = (await market_applications(user=user, db=db))["summary"]
+        except Exception as exc:
+            log.warning("Market access records unavailable for chat (%s)", type(exc).__name__)
+            market_summary = {"unavailable": True}
     return {
         "compliance": {
             "rules": rule_answers,
+            "market_access": market_summary,
             "source": "company-scoped Lion BI compliance registry",
             "source_quality": "registry_observed_not_regulator_verified",
             "is_setup": setup["is_setup"],
@@ -1095,6 +1107,8 @@ async def send_message(
         bool(ui_context and ui_context.workspace == "logistics")
         and intent == "general_question"
     )
+    from app.intelligence.compliance.department.market_access import is_market_question
+    market_lookup = role in {"owner", "manager"} and is_market_question(request.message)
     finance_lookup = intent in {"receivables_aging", "collections_priority"} or (
         bool(ui_context and ui_context.workspace == "finance")
         and intent == "general_question"
@@ -1104,13 +1118,13 @@ async def send_message(
         data_summary = await rep_scoped_chat_context(user, adapter, db, request.message)
     elif role == "sales_rep" and intent == "general_question":
         data_summary = build_query_context(intent, {})
-    elif intent == "compliance_check" and not get_settings().compliance_enabled:
+    elif (intent == "compliance_check" or market_lookup) and not get_settings().compliance_enabled:
         data_summary = _switched_off("compliance: licenses, permits and state rules")
     elif logistics_lookup and not get_settings().logistics_enabled:
         data_summary = _switched_off("logistics: containers, customs and shipments")
-    elif intent == "compliance_check":
+    elif intent == "compliance_check" or market_lookup:
         data = await _verified_compliance_context(user, db, request.message)
-        data_summary = build_query_context(intent, data)
+        data_summary = build_query_context("compliance_check", data)
     elif logistics_lookup:
         data_summary = _verified_logistics_chat_context(user, db, focus + request.message)
     elif finance_lookup:

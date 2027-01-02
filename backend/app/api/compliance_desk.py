@@ -136,6 +136,26 @@ def confirm_official(body: ConfirmOfficial, user: dict = Depends(APPROVE), db=De
 # ─── Products: what the tax report needs to know ─────────────────────────────
 
 
+@router.get("/market-access/catalog")
+async def market_catalog(user: dict = Depends(READ), db=Depends(get_db), adapter=Depends(get_adapter)):
+    """Read-only reconciliation. An exact SKU match is not regulatory approval."""
+    from app.intelligence.compliance.department.market_access import reconcile_catalog
+    company_id, _ = _identity(user)
+    products = await _quickbooks(adapter.get_product_items(), "products")
+    registry = []
+    for offset in range(0, 100000, 500):
+        batch = _rows("compliance_products", db.table("compliance_products")
+                      .select("id,company_id,sku").eq("company_id", company_id).order("id").range(offset, offset + 499))
+        if any(r.get("company_id") != company_id for r in batch):
+            raise HTTPException(503, "Registry evidence unavailable")
+        registry.extend(batch)
+        if len(batch) < 500:
+            break
+    else:
+        raise HTTPException(503, "Registry evidence exceeds safe read limit")
+    return reconcile_catalog(products, registry)
+
+
 @router.get("/excise/products")
 async def tax_products(user: dict = Depends(READ), db=Depends(get_db), adapter=Depends(get_adapter)):
     company_id, _ = _identity(user)

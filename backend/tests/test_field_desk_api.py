@@ -162,6 +162,7 @@ class FieldDeskTests(IsolatedAsyncioTestCase):
             await f.field_order("private", body, ctx=self.ctx, db=None, adapter=None)
         self.assertEqual(denied.exception.status_code, 403)
         books = MagicMock()
+        books.today = TODAY
         books.catalog.by_id = {"item": {"id": "item", "name": "Product", "sku": "SKU"}}
         books.match.return_value = {"customer": {"customer_id": "mine", "name": "Mine", "state": "NY"},
                                     "lines": [{"item_id": "item", "item_name": "Product", "sku": "SKU",
@@ -171,6 +172,7 @@ class FieldDeskTests(IsolatedAsyncioTestCase):
              patch.object(f, "_field_stock", new=AsyncMock(return_value={"item": Decimal("2")})):
             preview = await f.field_order("mine", body, ctx=self.ctx, db=None, adapter=None)
             self.assertFalse(preview["sent"])
+            self.assertEqual(preview["compliance"]["verdict"], "unknown")
             self.assertEqual(preview["stock"][0]["potential_backorder"], "3")
             self.assertEqual(preview["stock"][0]["requested_cases"], 5)
             db = MagicMock()

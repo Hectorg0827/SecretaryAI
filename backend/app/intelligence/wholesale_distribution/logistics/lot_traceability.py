@@ -388,6 +388,8 @@ class SupabaseLotStore:
         except Exception as exc:  # noqa: BLE001
             # The database trigger (migration 20261221071000) serializes outbound
             # movements per lot and rejects any that would oversell it.
+            if "active recall quarantine" in str(exc).lower():
+                raise LotBalanceConflict("Active recall quarantine: choose an unaffected lot after review") from exc
             if "insufficient lot balance" in str(exc).lower():
                 raise LotBalanceConflict(
                     "another sale used this lot's stock first; reload and try again") from exc

@@ -499,7 +499,11 @@ async def _field_stock(adapter):
 @router.get("/catalog/{key}")
 async def field_catalog(key: str, ctx=Depends(access), db=Depends(get_db), adapter=Depends(get_adapter)):
     from app.intelligence.sales_ops.order_match import our_price
-    books, _ = await _field_books(key, ctx, db, adapter)
+    from app.api.sales_ops.orders import _load_registry
+    from app.intelligence.compliance.department.operational_controls import eligibility
+    books, customer = await _field_books(key, ctx, db, adapter)
+    state = str(customer.get("state") or "")
+    checks = eligibility(db, ctx[0], key, state, books.catalog.items, books.today, _load_registry)
     stock = await _field_stock(adapter)
     settings = ctx[4].get("product", {})
     return {"products": [
@@ -508,8 +512,8 @@ async def field_catalog(key: str, ctx=Depends(access), db=Depends(get_db), adapt
              image=settings.get(item["id"], {}).get("image"),
              units_per_case=settings.get(item["id"], {}).get("units_per_case"),
              case_price=our_price(item, key, books.book, books.today),
-             distributor_on_hand=stock.get(item["id"]))
-        for item in books.catalog.items
+             distributor_on_hand=stock.get(item["id"]), compliance=check)
+        for item, check in zip(books.catalog.items, checks["lines"])
     ]}
 
 
@@ -570,10 +574,19 @@ async def field_order(key: str, body: FieldOrder, ctx=Depends(access), db=Depend
         for l, wanted in zip(match["lines"], body.lines)
     ):
         raise HTTPException(409, "Order no longer matches the selected account and products")
+    from app.api.sales_ops.orders import _load_registry
+    from app.intelligence.compliance.department.operational_controls import eligibility
+    checks = eligibility(db, company, key, match["customer"]["state"], lines, books.today, _load_registry,
+                         on=max(books.today, body.requested_date) if body.requested_date else books.today)
+    asked["field_compliance"] = checks
+    for item, check in zip(lines, checks["lines"]):
+        if check["status"] != "ok":
+            warnings.append(f'{item["text"]}: compliance {"hold" if check["status"] == "problem" else "verification required"}; request is not shipment clearance')
     asked["field_customer_address"] = match["customer"].get("address") or ""
     asked["field_rep_name"] = ctx[3].get(actor) or "Assigned representative"
     if not body.send:
-        return {"sent": False, "match": match, "stock": snapshot, "warnings": warnings, "route": dispatch["mode"]}
+        return {"sent": False, "match": match, "stock": snapshot, "warnings": warnings, "compliance": checks, "route": dispatch["mode"],
+                "email_held": dispatch["mode"] == "email" and checks["verdict"] != "ok"}
     source_ref = f"field:{actor}:{body.id}"
     record = dict(company_id=company, source="rep", source_ref=source_ref, status="needs_review",
                   asked=asked, match_choices=choices, requested_date=body.requested_date.isoformat() if body.requested_date else None,
@@ -599,14 +612,14 @@ async def field_order(key: str, body: FieldOrder, ctx=Depends(access), db=Depend
     if written:
         write_audit_event(db, company_id=company, actor_id=actor, event_type="field_order_requested",
                           metadata={"account": key, "source_ref": source_ref, "lines": len(lines)})
-    if dispatch["mode"] == "email":
+    if dispatch["mode"] == "email" and checks["verdict"] == "ok":
         try:
             if record.get("status") != "cancelled" and record.get("entry_state") not in ("entered", "by_hand", "sending"):
                 field_dispatch.prepare_email(db, company, actor, record)
         except Exception as exc:
             raise HTTPException(503, "Order request saved, but the email draft was not confirmed. Retry the same request or ask Sales Desk to prepare the email.") from exc
     return {"sent": True, "duplicate": not written, "match": match, "stock": snapshot, "warnings": warnings,
-            "route": dispatch["mode"]}
+            "route": dispatch["mode"], "compliance": checks, "email_held": dispatch["mode"] == "email" and checks["verdict"] != "ok"}
 
 
 # Discovery uses the entire company's address index only for matching and peer

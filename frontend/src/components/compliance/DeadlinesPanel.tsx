@@ -11,8 +11,8 @@ interface DeadlinesPanelProps {
 function daysUntil(dueDateStr: string): number {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const due = new Date(dueDateStr);
-  due.setHours(0, 0, 0, 0);
+  const [year, month, day] = dueDateStr.split('-').map(Number);
+  const due = new Date(year, month - 1, day);
   return Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
@@ -47,7 +47,7 @@ export function DeadlinesPanel({ deadlines, loading }: DeadlinesPanelProps) {
         </div>
         <div className="text-center">
           <p className="text-sm font-medium text-slate-500">No upcoming deadlines</p>
-          <p className="text-xs mt-1 text-slate-400">No compliance deadlines in the selected period</p>
+          <p className="text-xs mt-1 text-slate-400">No recorded deadlines in the selected period. Unverified filing obligations may still apply.</p>
         </div>
       </div>
     );

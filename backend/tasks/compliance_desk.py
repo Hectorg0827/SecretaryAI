@@ -72,6 +72,13 @@ def daily_all(self):
                 if automation_paused_for(db, company["id"], "compliance_desk"):
                     summary["skipped"] += 1
                     continue
+                # This monitoring is independent of a QuickBooks connection.
+                from app.intelligence.compliance.department.operational_controls import attention
+                from tasks.bill_backs import _tell
+                from app.utils.company_date import company_today
+                for item in attention(db, company["id"], company_today(db, company["id"])):
+                    _tell(db, company["id"], PEOPLE, kind=item["kind"], title=item["title"],
+                          body=item["detail"], key=item["key"], urgent=item["urgent"])
                 check_company(db, company, build_adapter)
                 summary["checked"] += 1
             except Exception as exc:

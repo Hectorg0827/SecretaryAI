@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.ai.model_router import model_for
 from app.ai.switchboard import Switchboard
 from app.ai.system_prompts import MORNING_BRIEFING_PROMPT
+from app.scheduler.briefing_email import briefing_html
 from app.i18n import ENGLISH, SPANISH, normalize_language, t
 
 settings = get_settings()
@@ -39,6 +40,8 @@ async def generate_morning_briefing(
     preferred_language: str,
     data_summary: str,
     recipient_email: str,
+    figures: dict | None = None,
+    inventory_alerts: list[dict] | None = None,
 ) -> str:
     """Generate and deliver the daily morning briefing."""
     client = Switchboard(company_id)
@@ -66,7 +69,10 @@ async def generate_morning_briefing(
     sendgrid_key = _secret_str(settings.sendgrid_api_key)
     if _direct_briefing_send_enabled() and recipient_email and (resend_key or sendgrid_key):
         subject = t("briefing.subject", language, company_name=company_name)
-        html_body = _to_html(briefing_text, language)
+        html_body = briefing_html(
+            briefing_text, language, company_name=company_name, figures=figures,
+            inventory_alerts=inventory_alerts, app_url=_secret_str(settings.frontend_url),
+        )
         try:
             if resend_key:
                 async with httpx.AsyncClient(timeout=10.0) as http_client:
@@ -145,28 +151,3 @@ def _prompt_language(language: str) -> str:
             "contenedor, distribuidor)"
         )
     return ENGLISH
-
-
-def _to_html(text: str, language: str = ENGLISH) -> str:
-    """Convert plain-text briefing to simple HTML for email delivery."""
-    lines = text.split("\n")
-    html_lines = []
-    for line in lines:
-        stripped = line.strip()
-        if not stripped:
-            html_lines.append("<br>")
-        elif stripped.startswith("# "):
-            html_lines.append(f"<h2 style='color:#1e293b'>{stripped[2:]}</h2>")
-        elif stripped.startswith("## "):
-            html_lines.append(f"<h3 style='color:#334155'>{stripped[3:]}</h3>")
-        elif stripped.startswith("- ") or stripped.startswith("* "):
-            html_lines.append(f"<li>{stripped[2:]}</li>")
-        else:
-            html_lines.append(f"<p style='margin:4px 0'>{stripped}</p>")
-    body = "\n".join(html_lines)
-    return (
-        f"<div lang='{'es' if language == SPANISH else 'en'}' "
-        "style='font-family:sans-serif;max-width:600px;color:#1e293b'>"
-        f"{body}"
-        "</div>"
-    )

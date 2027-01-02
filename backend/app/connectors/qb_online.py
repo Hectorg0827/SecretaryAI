@@ -610,6 +610,7 @@ class QBOnlineAdapter(QuickBooksAdapter):
             line_items=[],  # Not loaded by this explicitly header-only method.
             line_items_observed=False,
             currency=_source_currency(raw),
+            number=str(raw.get("DocNumber") or "") or None,
             **self._tax_and_rate(raw),
         )
 
@@ -1009,12 +1010,20 @@ class QBOnlineAdapter(QuickBooksAdapter):
                 descriptions.append(str(item["name"]))
             if line.get("Description"):
                 descriptions.append(str(line["Description"]))
+        lines = []
+        for line in raw.get("Line") or []:
+            if not isinstance(line, dict) or line.get("Amount") in (None, ""):
+                continue
+            item, spent = (line.get(k) if isinstance(line.get(k), dict) else {}
+                           for k in ("ItemBasedExpenseLineDetail", "AccountBasedExpenseLineDetail"))
+            lines.append({"name": self._ref(item, "ItemRef")[1] or self._ref(spent, "AccountRef")[1], "detail": line.get("Description"),
+                          "quantity": item.get("Qty"), "amount": line["Amount"]})
         return {
             "source_bill_id": str(raw["Id"]), "doc_number": raw.get("DocNumber"),
             "vendor_id": vendor_id, "vendor_name": vendor_name,
             "txn_date": raw.get("TxnDate"), "due_date": raw.get("DueDate"),
             "total": total, "balance": balance, "currency": self._currency(raw),
-            "line_accounts": accounts[:20], "line_descriptions": descriptions[:20],
+            "line_accounts": accounts[:20], "line_descriptions": descriptions[:20], "lines": lines,
         }
 
     async def get_open_bills_read_only(self) -> list[dict]:

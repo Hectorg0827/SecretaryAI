@@ -16,6 +16,7 @@ vi.mock('../../hooks/useAuth', () => ({
 vi.mock('../../components/chat/ChatInterface', () => ({ ChatInterface: () => null }));
 
 import { readPlace } from '../../lib/dig';
+import { readMoney } from '../../lib/money';
 import { rangeOf } from '../../lib/period';
 import { useLanguageStore } from '../../lib/i18n';
 import { writeDeviceCopy } from '../../lib/deviceCopy';
@@ -51,6 +52,7 @@ async function home(role: string) {
 }
 const asked = () => mocks.get.mock.calls.map(([path]) => String(path)).filter((p) => p.startsWith('/api/home/') && !p.includes('last=true')).map((p) => p.split('?')[0].slice(10)).sort();
 const link = (name: string) => [...node.querySelectorAll('a')].find((a) => a.textContent?.includes(name))?.getAttribute('href');
+const behind = (name: string) => readMoney(new URL(link(name)!, 'http://x').searchParams.get('money'));
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -110,7 +112,7 @@ describe('the owner picks another period', () => {
     expect(text).not.toContain('short of your goal');
     const opens = (name: string) => readPlace(new URL(link(name)!, 'http://x').searchParams.get('see'));
     expect(opens('Sales')).toMatchObject({ start: from, end: to, steps: [] });
-    expect(link('Profit margin')).toBe('/finance/planning?tab=margins&period=last_quarter');
+    expect(behind('Profit margin')).toMatchObject({ view: 'margin', start: from, end: to, steps: [] });
     expect(opens('Bayside')).toMatchObject({ start: from, end: to, steps: [{ kind: 'account' }] });
   });
 
@@ -262,7 +264,9 @@ describe('role Homes', () => {
 
   it('opens each report on the same dates as the figure', async () => {
     await home('owner');
-    expect(link('Profit margin')).toBe('/finance/planning?tab=margins&period=mtd');
+    expect(behind('Profit margin')).toMatchObject({ view: 'margin', start: rangeOf('mtd')[0], end: rangeOf('mtd')[1] });
+    expect(behind('Past due to you')).toMatchObject({ view: 'owed', steps: [{ kind: 'show', key: 'late' }] });
+    expect(behind('Cash in bank')).toMatchObject({ view: 'cash', steps: [] });
     await act(async () => root.unmount());
     root = createRoot(node);
     await home('sales_rep');

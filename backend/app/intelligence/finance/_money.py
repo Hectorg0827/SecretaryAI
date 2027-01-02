@@ -89,3 +89,18 @@ def check_currency(currency: Any) -> str:
     if not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha() or not currency.isupper():
         raise ValueError("A confirmed 3-letter currency code is required")
     return currency
+
+
+def shown_lines(lines: Any, limit: int = 200) -> list[dict]:
+    """What is printed on a bill or purchase order. Text is cleaned; an unreadable number is left blank."""
+    out = []
+    for line in (lines or [])[:limit]:
+        row = {"name": clean_text(line.get("name")), "detail": clean_text(line.get("detail"), 200)}
+        for key, source in (("quantity", "quantity"), ("unit_price", "unit_price"), ("amount", "amount")):
+            try:
+                value = optional_decimal(line.get(source), key, allow_negative=True)
+            except ValueError:
+                value = None
+            row[key] = None if value is None else format(value.normalize(), "f") if key == "quantity" else money(value)
+        out.append(row)
+    return out

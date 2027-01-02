@@ -411,6 +411,10 @@ class QBDesktopAdapter(QuickBooksAdapter):
                 "total": total, "balance": balance, "currency": self._currency(item),
                 "line_accounts": [a for a in accounts if a][:20],
                 "line_descriptions": [d for d in descriptions if d][:20],
+                "lines": [{"name": self._ref(line, "item")[1] or self._ref(line, "account")[1], "detail": line.get("memo") or line.get("description"),
+                           "quantity": line.get("quantity"), "amount": line["amount"]}
+                          for line in [*(item.get("itemLines") or []), *(item.get("expenseLines") or [])]
+                          if isinstance(line, dict) and line.get("amount") not in (None, "")],
             })
         return result
 
@@ -516,6 +520,7 @@ class QBDesktopAdapter(QuickBooksAdapter):
                 "total": decimal_field(item.get("totalAmount"), "Conductor PO totalAmount"),
                 "expected_date": item.get("expectedDate"), "billed": billed,
                 "currency": self._currency(item),
+                "number": str(item.get("refNumber") or "") or None, "order_date": item.get("transactionDate"),
             })
         return result
 

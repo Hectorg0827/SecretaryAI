@@ -21,7 +21,7 @@ from statistics import median
 from typing import Any, Iterable, Mapping
 
 from app.intelligence.finance._money import (
-    ZERO, check_currency, clean_text, money, to_date, to_decimal,
+    ZERO, check_currency, clean_text, money, shown_lines, to_date, to_decimal,
 )
 from app.intelligence.sales_ops.common import split_evenly
 
@@ -74,7 +74,9 @@ def build_cash_forecast(
     open_bills: Iterable[Mapping[str, Any]],
     open_purchase_orders: Iterable[Mapping[str, Any]] | None,
     low_cash_threshold: Decimal | None,
+    detail: bool = False,
 ) -> dict:
+    """``detail`` adds the invoice, bill or order behind every amount in every week."""
     currency = check_currency(currency)
     exceptions: list[str] = []
     opening = ZERO
@@ -108,6 +110,17 @@ def build_cash_forecast(
     basis_counts = {"customer_history": 0, "company_history": 0, "due_date": 0}
     foreign_invoices: list[dict] = []
     late_total = ZERO
+    entries: list[dict] = []
+
+    def entry(kind: str, ref: Any, number: Any, party: Any, name: Any, due: date | None, expected: date | None,
+              balance: Decimal, parts: list[tuple[int, Decimal]], **more: Any) -> None:
+        """``parts``: (week, amount). None: after the 13 weeks."""
+        if detail:
+            entries.append({
+                "type": kind, "id": str(ref), "number": clean_text(number, 40) or None, "party_id": str(party or ""),
+                "name": clean_text(name), "due_date": due.isoformat() if due else None,
+                "expected": expected.isoformat() if expected else None, "balance": money(balance),
+                "weeks": [{"week": w, "amount": money(a)} for w, a in parts], **more})
 
     for inv in open_invoices:
         get = (lambda k: inv.get(k)) if isinstance(inv, dict) else (lambda k: getattr(inv, k, None))
@@ -141,12 +154,15 @@ def build_cash_forecast(
             shift, basis = 0, "due_date"
         basis_counts[basis] += 1
         expected = due + timedelta(days=shift)
+        invoice = ("invoice", ref["id"], get("number"), cid, get("customer_name"), due)
         if expected < as_of:
             # Already later than this customer usually pays. Nobody knows the
             # day, so it is spread out instead of all counted this week.
             weeks = LATE_SPREAD_WEEKS if (as_of - expected).days <= 30 else VERY_LATE_SPREAD_WEEKS
-            for i, part in enumerate(split_evenly(balance, weeks)):
+            parts = split_evenly(balance, weeks)
+            for i, part in enumerate(parts):
                 inflow[i] += part
+            entry(*invoice, None, balance, [(i + 1, part) for i, part in enumerate(parts)], basis="late")
             late_total += balance
             continue
         idx = _week_index(expected, as_of)
@@ -154,6 +170,7 @@ def build_cash_forecast(
             beyond["ar"] += balance
         else:
             inflow[idx] += balance
+        entry(*invoice, expected, balance, [] if idx is None else [(idx + 1, balance)], basis=basis)
 
     for bill in open_bills:
         try:
@@ -174,6 +191,8 @@ def build_cash_forecast(
             beyond["ap"] += balance
         else:
             outflow_ap[idx] += balance
+        entry("bill", bill.get("source_bill_id"), bill.get("doc_number"), bill.get("vendor_id"), bill.get("vendor_name"),
+              due, due, balance, [] if idx is None else [(idx + 1, balance)])
 
     po_excluded_billed = 0
     if open_purchase_orders is None:
@@ -200,6 +219,8 @@ def build_cash_forecast(
             beyond["po"] += amount
         else:
             outflow_po[idx] += amount
+        entry("purchase_order", po.get("source_po_id"), po.get("number"), po.get("vendor_id"), po.get("vendor_name"),
+              expected, expected, amount, [] if idx is None else [(idx + 1, amount)], lines=shown_lines(po.get("lines")))
 
     if foreign_invoices:
         exceptions.append("foreign_currency_invoices_excluded")
@@ -249,6 +270,7 @@ def build_cash_forecast(
         "bank_accounts": banks_used, "bank_accounts_excluded": banks_excluded,
         "low_cash_threshold": money(threshold),
         "weeks": weeks if banks_used else [],
+        **({"entries": entries if banks_used else []} if detail else {}),
         "lowest_week": {"week": lowest[1], "closing": money(lowest[0])} if lowest and banks_used else None,
         "alert": alert,
         "totals": {

@@ -35,6 +35,7 @@ export function readPlace(text: string | null): Place | null {
 /** For a link: the same page, with its period and filters, and the panel open. */
 export function digLink(place: Place): string {
   const out = new URLSearchParams(window.location.search);
+  out.delete('money'); // one panel at a time
   out.set('see', writePlace(place));
   return `?${out}`;
 }
@@ -43,7 +44,7 @@ export function useDig(): { place: Place | null; open: (place: Place) => void; c
   const [params, setParams] = useSearchParams();
   const go = useCallback((place: Place | null) => setParams((old) => {
     const out = new URLSearchParams(old);
-    if (place) out.set('see', writePlace(place)); else out.delete('see');
+    if (place) { out.delete('money'); out.set('see', writePlace(place)); } else out.delete('see');
     return out;
   }), [setParams]);
   return { place: readPlace(params.get('see')), open: go, close: useCallback(() => go(null), [go]) };
@@ -66,7 +67,7 @@ export interface Detail {
   scope: 'own_accounts' | 'all_accounts'; invoices_invalid: number | null;
 }
 
-const signedIn = () => { try { return localStorage.getItem('secretary_token'); } catch { return null; } };
+export const signedIn = () => { try { return localStorage.getItem('secretary_token'); } catch { return null; } };
 
 export async function readDetail(start: string, end: string, fresh = false): Promise<Detail> {
   const key = `dig:${start}:${end}`;

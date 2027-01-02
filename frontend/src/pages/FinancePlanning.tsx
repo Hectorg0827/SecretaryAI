@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
-import { localIsoDate } from '../lib/localDate';
+import { PeriodPicker } from '../components/ui/PeriodPicker';
+import { rangeOf, usePeriod } from '../lib/period';
 import { CollectionsPanel } from './CollectionsPanel';
 import { tl, useT } from '../lib/i18n';
 
@@ -22,19 +23,12 @@ const DIMENSIONS: Record<string, [string, string]> = {
   brand: ['brand', 'marca'], sku: ['sku', 'producto'], account: ['account', 'cliente'], rep: ['rep', 'vendedor'], territory: ['territory', 'territorio'],
 };
 
-function isoDaysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return localIsoDate(d); // not UTC, which is already tomorrow in the evening
-}
+const ninetyDays = () => { const [start, end] = rangeOf('90d'); return { start, end }; };
 
-type Period = '90d' | 'mtd';
-
-export function pathFor(tab: Tab, currency: string, dimension: string, range: Period = '90d'): string {
+export function pathFor(tab: Tab, currency: string, dimension: string, { start, end } = ninetyDays()): string {
   // Wait for all three letters: a half-typed code is not a currency.
   const cur = currency.length === 3 ? `currency=${encodeURIComponent(currency)}` : '';
-  const end = isoDaysAgo(0);
-  const period = `start=${range === 'mtd' ? `${end.slice(0, 8)}01` : isoDaysAgo(89)}&end=${end}`;
+  const period = `start=${start}&end=${end}`;
   if (tab === 'ap') return `/api/finance/planning/ap?${cur}`;
   if (tab === 'cash') return `/api/finance/planning/cash-forecast?${cur}`;
   if (tab === 'margins') return `/api/finance/planning/margins?${period}&dimension=${dimension}&${cur}`;
@@ -65,12 +59,11 @@ export function FinancePlanning() {
   // The open tab is in the address, so Home and bookmarks can link to it.
   const [params, setParams] = useSearchParams();
   const tab = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'ap';
-  const range: Period = params.get('period') === 'mtd' ? 'mtd' : '90d';
-  const open = (nextTab: Tab, nextRange: Period) => setParams(
-    { tab: nextTab, ...(nextRange === 'mtd' ? { period: 'mtd' } : {}) }, { replace: true });
-  const setTab = (next: Tab) => open(next, range);
+  const [period, setPeriod] = usePeriod('90d');
+  const setTab = (next: Tab) => setParams((old) => { const out = new URLSearchParams(old); out.set('tab', next); return out; }, { replace: true });
   const [currency, setCurrency] = useState('');
   const [dimension, setDimension] = useState<string>('brand');
+  const { start, end } = period;
   const [data, setData] = useState<Json | null>(null);
   const [error, setError] = useState(false);
 
@@ -79,11 +72,11 @@ export function FinancePlanning() {
     setData(null);
     setError(false);
     if (tab === 'collections') return undefined; // that view reads its own data
-    api.get<Json>(pathFor(tab, currency, dimension, range))
+    api.get<Json>(pathFor(tab, currency, dimension, { start, end }))
       .then((r) => { if (active) setData(r); })
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [tab, currency, dimension, range]);
+  }, [tab, currency, dimension, start, end]);
 
   const unavailable = data?.report_status === 'unavailable';
   const cur = String(data?.currency ?? '');
@@ -102,13 +95,14 @@ export function FinancePlanning() {
             onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
             className="w-16 rounded border border-line bg-white px-2 py-1 text-ink" />
         </label>
-        {(tab === 'margins' || tab === 'brand') && <select aria-label={tl('Period', 'Período')} value={range} onChange={(e) => open(tab, e.target.value as Period)}
-          className="rounded border border-line bg-white px-2 py-1 text-sm text-ink">
-          <option value="90d">{tl('Last 90 days', 'Últimos 90 días')}</option><option value="mtd">{tl('This month', 'Este mes')}</option></select>}
         {tab === 'margins' && <select aria-label={tl('Group by', 'Agrupar por')} value={dimension} onChange={(e) => setDimension(e.target.value)}
           className="rounded border border-line bg-white px-2 py-1 text-sm text-ink">
           {Object.entries(DIMENSIONS).map(([d, name]) => <option key={d} value={d}>{tl(name[0], name[1])}</option>)}</select>}
       </div>
+
+      {(tab === 'margins' || tab === 'brand') ? <PeriodPicker value={period} onChange={setPeriod} />
+        : <p className="text-sm text-muted">{tab === 'cash' ? tl('From today, for the next 13 weeks.', 'Desde hoy, para las próximas 13 semanas.')
+          : tl('As of today. QuickBooks keeps the current balance only.', 'Al día de hoy. QuickBooks solo guarda el saldo actual.')}</p>}
 
       {error && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
         {tl('This finance view is unavailable or not part of your role. No zero balances are implied.', 'Esta vista financiera no está disponible o no es parte de su puesto. No significa que los saldos sean cero.')}

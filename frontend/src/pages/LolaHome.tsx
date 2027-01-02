@@ -1,5 +1,5 @@
 import { LolaAssignments } from '../components/lola/LolaAssignments';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Link } from 'react-router-dom';
 import { ChatInterface } from '../components/chat/ChatInterface';
@@ -20,10 +20,14 @@ import { isQuickBooksNotConnected } from '../lib/quickbooks';
 import { verifiedDashboardSummary } from '../lib/sourceEvidence';
 import { useChatStore } from '../stores/chatStore';
 import { currentLang, tl, translate, useT, localeFor, type Lang } from '../lib/i18n';
-import { homeKind, useFigures } from './home/figures';
+import { PeriodPicker } from '../components/ui/PeriodPicker';
+import { PAST, usePeriod } from '../lib/period';
+import { homeKind, useFigures, usePeriodFigures } from './home/figures';
 import { RepTop } from './home/RepTop';
 import { Freshness, TodayBody, TodayHeadline, type MailCount } from './home/RoleToday';
 import './lola-home.css';
+
+const HOME_PERIODS = ['mtd', 'next_month', ...PAST.filter((id) => id !== 'mtd')] as const;
 
 /** Wait between checks, and how many: about 90 seconds in all. */
 const REFRESH_WAIT_MS = 3000;
@@ -80,7 +84,12 @@ export function LolaHome() {
   const [snapshotLoading, setSnapshotLoading] = useState(() => canReadSnapshot && cachedSummary === null);
   const [moreOpen, setMoreOpen] = useState(false);
   const kind = homeKind(role);
-  const { figures, reload } = useFigures(role);
+  const base = useFigures(role);
+  const [period, setPeriod] = usePeriod('mtd', HOME_PERIODS);
+  const chosen = usePeriodFigures(kind === 'owner', period);
+  // What needs doing and today's balances stay; only the figures of a period change.
+  const figures = useMemo(() => ({ ...base.figures, ...chosen.figures }), [base.figures, chosen.figures]);
+  const reload = () => { base.reload(); chosen.reload(); };
   const mail = useMailCount(kind === 'owner');
   const [prompt, setPrompt] = useState('');
   const [conversationActive, setConversationActive] = useState(false);
@@ -280,7 +289,8 @@ export function LolaHome() {
             </div>
             {kind && <Freshness figures={figures} reload={reload} />}
             {kind === 'rep' && <RepTop figures={figures} />}
-            {kind && <TodayHeadline kind={kind} role={role} figures={figures} reload={reload} />}
+            {kind === 'owner' && <div className="mt-5"><PeriodPicker value={period} onChange={setPeriod} options={HOME_PERIODS} /></div>}
+            {kind && <TodayHeadline kind={kind} role={role} figures={figures} reload={reload} period={period} />}
 
             {canAccessChat ? (
               <>
@@ -315,7 +325,7 @@ export function LolaHome() {
             )}
           </section>
 
-          {kind && <TodayBody kind={kind} figures={figures} mail={mail} summary={kind === 'owner' ? summary : null}
+          {kind && <TodayBody kind={kind} period={period} figures={figures} mail={mail} summary={kind === 'owner' ? summary : null}
             summaryMissing={kind === 'owner' && !snapshotLoading && !summary
               ? sourceLine : null} />}
           {kind === 'owner' && canReadSnapshot && !snapshotLoading && summary && sourceLine}

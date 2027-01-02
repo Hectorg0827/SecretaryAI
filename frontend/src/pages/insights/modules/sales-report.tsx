@@ -1,3 +1,4 @@
+import { usePeriod } from '../../../lib/period';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowDownRight, ArrowUpRight, ChevronRight, Download, RefreshCw, X } from 'lucide-react';
@@ -187,7 +188,10 @@ export default function SalesReport() {
   const [params, setParams] = useSearchParams();
   const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T =>
     (allowed.includes(params.get(key) as T) ? params.get(key) as T : fallback);
-  const preset = pick('period', Object.keys(PRESET_LABELS) as Preset[], 'ytd');
+  const [shared, share] = usePeriod('ytd', [...Object.keys(PRESET_LABELS) as Preset[], 'last_year', '30d', '90d']);
+  // A period this report does not name is shown by its dates.
+  const preset: Preset = params.has('period') ? pick('period', Object.keys(PRESET_LABELS) as Preset[], 'ytd')
+    : shared.id in PRESET_LABELS ? shared.id as Preset : 'custom';
   const group = pick('by', GROUPS, 'customer');
   const view = pick('show', VIEWS, 'all');
   const customer = params.get('customer') ?? '';
@@ -213,7 +217,7 @@ export default function SalesReport() {
 
   const fallback = presetRange('mtd');
   const [start, end] = preset === 'custom'
-    ? [params.get('from') ?? fallback[0], params.get('to') ?? fallback[1]] : presetRange(preset);
+    ? [params.get('from') ?? shared.start ?? fallback[0], params.get('to') ?? shared.end ?? fallback[1]] : presetRange(preset);
   const validDates = Boolean(start && end && start <= end);
   const path = validDates
     ? `/api/insights/sales-report?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${forceRefresh ? '&refresh=true' : ''}`
@@ -294,15 +298,19 @@ export default function SalesReport() {
         'Comparado con las mismas fechas del año pasado. Haga clic en una fila para ver el detalle.')}>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label={tl('Period', 'Período')} value={preset} className={`${control} font-medium`}
-          onChange={(e) => change({ period: e.target.value, from: null, to: null })}>
+          onChange={(e) => {
+            const id = e.target.value as Preset;
+            const [from, to] = id === 'custom' ? [start, end] : presetRange(id);
+            share({ id, start: from, end: to });
+          }}>
           {(Object.keys(PRESET_LABELS) as Preset[]).map((p) => <option key={p} value={p}>{presetName(p)}</option>)}
         </select>
         {preset === 'custom' && <>
           <input type="date" aria-label={tl('Start date', 'Fecha inicial')} value={start} className={control}
-            onChange={(e) => change({ from: e.target.value }, true)} />
+            onChange={(e) => share({ id: 'custom', ...{ start: e.target.value, end } })} />
           <span className="text-sm text-slate-600">{tl('to', 'a')}</span>
           <input type="date" aria-label={tl('End date', 'Fecha final')} value={end} className={control}
-            onChange={(e) => change({ to: e.target.value }, true)} />
+            onChange={(e) => share({ id: 'custom', ...{ start, end: e.target.value } })} />
         </>}
         {active.map((g) => (
           <button key={g} type="button" onClick={() => change({ [g]: null })}

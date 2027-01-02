@@ -32,6 +32,8 @@ const daysAgo = (n: number) => {
 };
 import { CustomerPicker, Picker, ProductPicker, stateCode, StatePicker } from '../components/ui/Picker';
 import type { CustomerChoice } from '../lib/pick';
+import { PeriodPicker } from '../components/ui/PeriodPicker';
+import { usePeriod } from '../lib/period';
 import { FieldDesk } from './sales/FieldDesk';
 import { OrderEntry } from './sales/OrderEntry';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
@@ -64,10 +66,10 @@ const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm';
 
 // ── Scorecards & reports ─────────────────────────────────────────────────────
 
-function ScorecardsTab({ thisMonth, margins }: { thisMonth: boolean; margins: boolean }) {
+function ScorecardsTab({ margins }: { margins: boolean }) {
   // From Home: the same dates as the figure that was clicked.
-  const [start, setStart] = useState(thisMonth ? `${today().slice(0, 8)}01` : daysAgo(30));
-  const [end, setEnd] = useState(today());
+  const [period, setPeriod] = usePeriod('30d');
+  const { start, end } = period;
   const [groupBy, setGroupBy] = useState('brand');
   const cacheKey = `sales-desk:scorecards:${start}:${end}:${groupBy}`;
   const cached = readViewCache<{ cards: ScorecardResponse; report: SalesResponse }>(cacheKey);
@@ -75,6 +77,7 @@ function ScorecardsTab({ thisMonth, margins }: { thisMonth: boolean; margins: bo
   const [report, setReport] = useState<SalesResponse | null>(() => cached?.report ?? null);
   const [error, setError] = useState<string | null>(null);
   const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
+  const latest = useRef('');
   const load = useCallback(() => {
     const key = `sales-desk:scorecards:${start}:${end}:${groupBy}`;
     const warm = readViewCache<{ cards: ScorecardResponse; report: SalesResponse }>(key);
@@ -82,25 +85,26 @@ function ScorecardsTab({ thisMonth, margins }: { thisMonth: boolean; margins: bo
       setCards(warm.cards);
       setReport(warm.report);
     }
+    latest.current = key; // a slow answer about earlier dates is not shown under these
+    if (!warm) { setCards(null); setReport(null); }
     setError(null); setNeedsQuickBooks(false);
     Promise.all([salesOps.scorecards(start, end), salesOps.sales(start, end, groupBy)])
       .then(([c, r]) => {
         writeViewCache(key, { cards: c, report: r });
-        setCards(c); setReport(r);
+        if (latest.current === key) { setCards(c); setReport(r); }
       })
       .catch((e) => {
         clearViewCache(key);
+        if (latest.current !== key) return;
         setCards(null); setReport(null); setNeedsQuickBooks(isQuickBooksNotConnected(e)); setError(errText(e));
       });
   }, [start, end, groupBy]);
   useEffect(() => { load(); }, [load]);
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-2 text-sm">
-        <label>From <input aria-label="From" type="date" className={input} value={start} onChange={(e) => setStart(e.target.value)} /></label>
-        <label>To <input aria-label="To" type="date" className={input} value={end} onChange={(e) => setEnd(e.target.value)} /></label>
-      </div>
+      <PeriodPicker value={period} onChange={setPeriod} />
       {needsQuickBooks ? <ConnectQuickBooks /> : <Notice error={error} />}
+      {!cards && !error && !needsQuickBooks && <p role="status" className="text-sm text-slate-600">{tl('Reading your QuickBooks…', 'Leyendo su QuickBooks…')}</p>}
       <Panel title="Rep scorecards">
         {cards && cards.scorecards.length === 0 && <p className="text-sm text-slate-500">No sales in this period.</p>}
         {cards && cards.scorecards.length > 0 && (
@@ -698,7 +702,7 @@ export function SalesDesk() {
         </div>
       </div>
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        {active === 'scorecards' && sales && <ScorecardsTab thisMonth={params.get('period') === 'mtd'} margins={role !== 'sales_rep'} />}
+        {active === 'scorecards' && sales && <ScorecardsTab margins={role !== 'sales_rep'} />}
         {active === 'contests' && sales && <ContestsTab canManage={hasPermission('approve_actions')} />}
         {active === 'entry' && <OrderEntry />}
         {active === 'orders' && <OrdersTab desk={desk} canApprove={hasPermission('approve_actions')} />}

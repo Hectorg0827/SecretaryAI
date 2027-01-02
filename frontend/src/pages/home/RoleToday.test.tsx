@@ -15,6 +15,7 @@ vi.mock('../../hooks/useAuth', () => ({
 }));
 vi.mock('../../components/chat/ChatInterface', () => ({ ChatInterface: () => null }));
 
+import { rangeOf } from '../../lib/period';
 import { useLanguageStore } from '../../lib/i18n';
 import { writeDeviceCopy } from '../../lib/deviceCopy';
 import { LolaHome } from '../LolaHome';
@@ -54,6 +55,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
   mocks.answers = { sales: { ...month, goal, goal_status: 'observed' }, receivables, payables, cash,
     margin: { ...observed, margin_pct: '31.24', cost_coverage_pct: '94.0' }, 'my-customers': mine, 'my-payments': { due_soon: 5, past_due: 0, read_at: AT } };
   mocks.last = {};
@@ -83,6 +85,56 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => { root.unmount(); useLanguageStore.setState({ lang: 'en' }); });
   node.remove();
+});
+
+const choose = async (id: string) => {
+  const select = node.querySelector<HTMLSelectElement>('select[aria-label="Period"]')!;
+  await act(async () => { select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await flush();
+  return node.textContent ?? '';
+};
+
+describe('the owner picks another period', () => {
+  it('changes sales and margin, and says which balances are only about today', async () => {
+    await home('owner');
+    mocks.answers.sales = { ...month, sales: '300.00', last_year: '400.00', change_pct: '-25.0', goal: null, goal_status: 'observed' };
+    mocks.get.mockClear();
+    const text = await choose('last_quarter');
+    expect(asked()).toEqual(['margin', 'sales']); // balances are not read again
+    const [from, to] = rangeOf('last_quarter');
+    for (const [path] of mocks.get.mock.calls) if (String(path).startsWith('/api/home/')) expect(path).toContain(`start=${from}&end=${to}`);
+    expect(text).toContain('Last quarter: $300 in sales, down 25% from a year earlier.');
+    expect(text).toContain('Cash in bank (today)');
+    expect(text).toContain('Past due to you (today)');
+    expect(text).not.toContain('short of your goal');
+    expect(link('Sales')).toBe('/insights/sales-report?period=last_quarter');
+    expect(link('Profit margin')).toBe('/finance/planning?tab=margins&period=last_quarter');
+    expect(link('Bayside')).toContain('period=last_quarter&by=product');
+  });
+
+  it('shows the goal and the money due for a month that has not started, never a sales figure', async () => {
+    await home('owner');
+    mocks.answers.ahead = { ...observed, start: '2027-01-01', end: '2027-01-31', last_year: '9000.00', last_year_start: '2026-01-01', last_year_end: '2026-01-31',
+      customers_due: '700.00', customers_due_count: 2, bills_due: '50.00', bills_due_count: 1, left_out: 4, goal: null, goal_status: 'observed' };
+    const text = await choose('next_month');
+    for (const part of ['has not started', '$9,000 in sales', 'No goal is set', '$700', 'Open invoices due that month: 2', '$50', 'missing details): 4']) expect(text).toContain(part);
+    expect(text).not.toContain('$468,200');
+    expect(text).not.toContain('Customers that changed the most');
+  });
+
+  it('never shows the earlier period under the new name when the read fails, and keeps the choice', async () => {
+    await home('owner');
+    mocks.answers.sales = new Error('down');
+    expect(await choose('last_month')).not.toContain('$468,200');
+    act(() => root.unmount()); root = createRoot(node);
+    await home('owner');
+    expect(node.querySelector<HTMLSelectElement>('select[aria-label="Period"]')!.value).toBe('last_month');
+  });
+
+  it('is not offered where the figures are about now', async () => {
+    await home('sales_rep');
+    expect(node.querySelector('select[aria-label="Period"]')).toBeNull();
+  });
 });
 
 describe('role Homes', () => {

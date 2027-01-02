@@ -4,6 +4,7 @@ import type { Role } from '../../hooks/useAuth';
 import type { DashboardSummary } from '../../lib/api';
 import { formatCurrency, formatDate, tl, useT, type Lang } from '../../lib/i18n';
 import { salesOps, type Contest, type LeaderRow } from '../../lib/salesOps';
+import { periodQuery, periodTitle, type Period } from '../../lib/period';
 import { workspace, type TaskSummary } from '../../lib/workspace';
 import { money, ready, type Bucket, type Figure, type FigureSet, type HomeKind, type LateCustomer, type Mover } from './figures';
 import './role-today.css';
@@ -19,7 +20,32 @@ const pct = (lang: Lang, value: string) => `${Math.abs(Number(value)).toLocaleSt
 
 // ── headline: the one sentence worth reading ──────────────────────────────────
 
-export function headline(kind: HomeKind, role: Role, figures: FigureSet, lang: Lang): { head: string; sub: string } | null {
+/** One sentence about a period other than this month. */
+function periodHeadline(period: Period, figures: FigureSet, lang: Lang): { head: string; sub: string } | null {
+  const name = periodTitle(period, lang);
+  if (period.id === 'next_month') {
+    const d = money(figures.ahead);
+    if (!d) return null;
+    const goal = d.goal;
+    return {
+      head: goal ? tl(`${goal.title}: ${whole(lang, goal.target, goal.currency)} by ${day(lang, goal.end)}.`, `${goal.title}: ${whole(lang, goal.target, goal.currency)} para el ${day(lang, goal.end)}.`)
+        : tl(`${name} has not started.`, `${name} no ha empezado.`),
+      sub: tl(`${name} last year: ${whole(lang, d.last_year, d.currency)} in sales.`, `${name} del año pasado: ${whole(lang, d.last_year, d.currency)} en ventas.`)
+        + (goal ? '' : d.goal_status === 'unavailable' ? tl(' Your goals could not be read.', ' No se pudieron leer sus metas.')
+          : tl(' No goal is set for it yet.', ' Aún no tiene una meta para ese mes.')) };
+  }
+  const sales = ready(figures.sales);
+  if (!sales) return null;
+  const change = sales.change_pct == null ? null : Number(sales.change_pct);
+  const sub = tl(`The same dates a year earlier: ${whole(lang, sales.last_year)}.`, `Las mismas fechas un año antes: ${whole(lang, sales.last_year)}.`);
+  const total = whole(lang, sales.sales);
+  return { sub, head: !change ? tl(`${name}: ${total} in sales.`, `${name}: ${total} en ventas.`)
+    : change > 0 ? tl(`${name}: ${total} in sales, up ${pct(lang, sales.change_pct!)} from a year earlier.`, `${name}: ${total} en ventas, ${pct(lang, sales.change_pct!)} más que un año antes.`)
+      : tl(`${name}: ${total} in sales, down ${pct(lang, sales.change_pct!)} from a year earlier.`, `${name}: ${total} en ventas, ${pct(lang, sales.change_pct!)} menos que un año antes.`) };
+}
+
+export function headline(kind: HomeKind, role: Role, figures: FigureSet, lang: Lang, period?: Period): { head: string; sub: string } | null {
+  if (kind === 'owner' && period && period.id !== 'mtd') return periodHeadline(period, figures, lang);
   if (kind === 'owner') {
     const sales = ready(figures.sales);
     if (!sales) return null;
@@ -100,10 +126,10 @@ export function Freshness({ figures, reload }: { figures: FigureSet; reload: () 
   </p>;
 }
 
-export function TodayHeadline({ kind, role, figures, reload }: { kind: HomeKind; role: Role; figures: FigureSet; reload: () => void }) {
+export function TodayHeadline({ kind, role, figures, reload, period }: { kind: HomeKind; role: Role; figures: FigureSet; reload: () => void; period?: Period }) {
   const { lang } = useT();
   const all = Object.values(figures) as Figure<unknown>[];
-  const main = headline(kind, role, figures, lang);
+  const main = headline(kind, role, figures, lang, period);
   const loading = all.some((f) => f.status === 'loading');
   const text = main ?? (loading
     ? { head: tl('Reading your QuickBooks…', 'Leyendo su QuickBooks…'), sub: tl('The first time today can take a minute.', 'La primera vez del día puede tardar un minuto.') }
@@ -151,25 +177,38 @@ function changeDetail(lang: Lang, change: string | null, lastYear: string): Pick
       : tl(`Down ${pct(lang, change)} from last year`, `Bajó ${pct(lang, change)} frente al año pasado`) };
 }
 
-export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang): Tile[] {
+export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang, period?: Period): Tile[] {
   const out: (Tile | null)[] = [];
-  const pastDue = () => moneyTile<{ past_due: string; over_60: string }>(figures.receivables as Figure<never>, tl('Past due to you', 'Vencido por cobrar'), '/finance/planning?tab=collections', kind, (d) => ({
+  const other = kind === 'owner' && period && period.id !== 'mtd' ? period : null;
+  // Balances are only known as of today, whatever period is chosen.
+  const now = (text: string) => (other ? `${text} ${tl('(today)', '(hoy)')}` : text);
+  const pastDue = () => moneyTile<{ past_due: string; over_60: string }>(figures.receivables as Figure<never>, now(tl('Past due to you', 'Vencido por cobrar')), '/finance/planning?tab=collections', kind, (d) => ({
     value: whole(lang, d.past_due, d.currency), tone: Number(d.over_60) > 0 ? 'bad' : undefined,
     detail: tl(`${whole(lang, d.over_60, d.currency)} over 60 days`, `${whole(lang, d.over_60, d.currency)} con más de 60 días`) }));
   type CashData = { in_bank: string; lowest: string; lowest_week_start: string; partial: boolean; orders_missing: boolean };
   const lowest = (d: { currency: string } & CashData) => tl(`Lowest ${whole(lang, d.lowest, d.currency)}, week of ${day(lang, d.lowest_week_start)}`, `Mínimo ${whole(lang, d.lowest, d.currency)}, semana del ${day(lang, d.lowest_week_start)}`)
     + (d.orders_missing ? tl(', before purchase orders', ', sin órdenes de compra') : d.partial ? tl(' (incomplete)', ' (incompleto)') : '');
-  if (kind === 'owner') {
+  if (other?.id === 'next_month') {
+    const ahead = figures.ahead as Figure<never>;
+    type AheadData = { last_year: string; last_year_start: string; last_year_end: string; customers_due: string; customers_due_count: number; bills_due: string; bills_due_count: number };
+    const d = money(figures.ahead);
+    out.push(moneyTile<AheadData>(ahead, tl('Sales that month last year', 'Ventas de ese mes el año pasado'),
+      d ? `/insights/sales-report?period=custom&from=${d.last_year_start}&to=${d.last_year_end}` : '/insights/sales-report', kind, (x) => ({ value: whole(lang, x.last_year, x.currency), detail: tl('See what sold', 'Ver qué se vendió') })));
+    out.push(moneyTile<AheadData>(ahead, tl('Customer payments due', 'Cobros que vencen'), '/finance/planning?tab=collections', kind, (x) => ({
+      value: whole(lang, x.customers_due, x.currency), detail: tl(`Open invoices due that month: ${x.customers_due_count}`, `Facturas abiertas que vencen ese mes: ${x.customers_due_count}`) })));
+    out.push(moneyTile<AheadData>(ahead, tl('Bills to pay', 'Facturas por pagar'), '/finance/planning?tab=ap', kind, (x) => ({
+      value: whole(lang, x.bills_due, x.currency), detail: tl(`Bills due that month: ${x.bills_due_count}`, `Facturas que vencen ese mes: ${x.bills_due_count}`) })));
+  } else if (kind === 'owner') {
     const f = figures.sales;
-    if (f) out.push({ label: tl('Sales this month', 'Ventas de este mes'), to: '/insights/sales-report?period=mtd',
+    if (f) out.push({ label: other ? tl('Sales', 'Ventas') : tl('Sales this month', 'Ventas de este mes'), to: `/insights/sales-report?${other ? periodQuery(other) : 'period=mtd'}`,
       ...(f.status === 'ready' ? { value: whole(lang, f.data.sales), ...changeDetail(lang, f.data.change_pct, f.data.last_year) }
         : { value: f.status === 'loading' ? '…' : '—', detail: waiting(f.status) }) });
-    out.push(moneyTile<{ margin_pct: string | null; cost_coverage_pct: string | null }>(figures.margin as Figure<never>, tl('Profit margin', 'Margen de ganancia'), '/finance/planning?tab=margins&period=mtd', kind, (d) => ({
+    out.push(moneyTile<{ margin_pct: string | null; cost_coverage_pct: string | null }>(figures.margin as Figure<never>, tl('Profit margin', 'Margen de ganancia'), `/finance/planning?tab=margins&${other ? periodQuery(other) : 'period=mtd'}`, kind, (d) => ({
       value: d.margin_pct == null ? '—' : `${Number(d.margin_pct).toLocaleString(lang === 'es' ? 'es-419' : 'en-US', { maximumFractionDigits: 1 })}%`,
-      detail: d.margin_pct == null ? tl('No product costs this month', 'Sin costos de producto este mes')
+      detail: d.margin_pct == null ? tl('No product costs for these sales', 'Sin costos de producto para estas ventas')
         : tl(`Cost known for ${pct(lang, d.cost_coverage_pct ?? '0')} of sales`, `Costo conocido en ${pct(lang, d.cost_coverage_pct ?? '0')} de las ventas`) })));
     out.push(pastDue());
-    out.push(moneyTile<CashData>(figures.cash as Figure<never>, tl('Cash in bank', 'Efectivo en banco'), '/finance/planning?tab=cash', kind, (d) => ({ value: whole(lang, d.in_bank, d.currency), detail: lowest(d) })));
+    out.push(moneyTile<CashData>(figures.cash as Figure<never>, now(tl('Cash in bank', 'Efectivo en banco')), '/finance/planning?tab=cash', kind, (d) => ({ value: whole(lang, d.in_bank, d.currency), detail: lowest(d) })));
   }
   if (kind === 'rep') {
     const f = figures['my-customers'];
@@ -336,18 +375,18 @@ function Bars({ title, note, rows }: { title: string; note: string; rows: { key:
   </section>;
 }
 
-function MoverBars({ title, movers, link }: { title: string; movers: Mover[]; link: boolean }) {
+function MoverBars({ title, movers, link }: { title: string; movers: Mover[]; link?: string }) {
   const { lang } = useT();
   return <Bars title={title} note={tl('Sales after credits, refunds and discounts, before tax. Compared with the same dates last year.', 'Ventas después de créditos, reembolsos y descuentos, antes de impuestos. Comparadas con las mismas fechas del año pasado.')}
     rows={movers.map((m) => ({ key: m.id, label: m.name, amount: Number(m.change),
       text: formatCurrency(lang, Number(m.change), 'USD', { maximumFractionDigits: 0, signDisplay: 'exceptZero' }),
-      to: link ? `/insights/sales-report?period=mtd&by=product&customer=${encodeURIComponent(m.id)}` : undefined }))} />;
+      to: link ? `/insights/sales-report?${link}&by=product&customer=${encodeURIComponent(m.id)}` : undefined }))} />;
 }
 
 // ── the page body ─────────────────────────────────────────────────────────────
 
-export function TodayBody({ kind, figures, summary, summaryMissing, mail }: {
-  kind: HomeKind; figures: FigureSet; summary: DashboardSummary | null; summaryMissing: ReactNode; mail: MailCount | null | undefined;
+export function TodayBody({ kind, figures, summary, summaryMissing, mail, period }: {
+  kind: HomeKind; period?: Period; figures: FigureSet; summary: DashboardSummary | null; summaryMissing: ReactNode; mail: MailCount | null | undefined;
 }) {
   const { lang } = useT();
   const [tasks, setTasks] = useState<TaskSummary | null>(); // undefined: still reading; null: could not be read
@@ -359,7 +398,7 @@ export function TodayBody({ kind, figures, summary, summaryMissing, mail }: {
     return () => { active = false; };
   }, []);
 
-  const strip = [...tiles(kind, figures, lang), ...(contest ? [contest] : [])];
+  const strip = [...tiles(kind, figures, lang, period), ...(contest ? [contest] : [])];
   const todo = steps(kind, figures, summary, mail, tasks, lang);
   const sources = Object.values(figures);
   const loading = sources.some((f) => f.status === 'loading' || (f.status === 'ready' && f.earlier === 'updating')) || tasks === undefined
@@ -369,10 +408,10 @@ export function TodayBody({ kind, figures, summary, summaryMissing, mail }: {
     || (f.status === 'ready' && ((f.data as { state?: string }).state === 'currency_needed' || (f.data as { partial?: boolean }).partial === true)))
     || tasks === null || (kind === 'owner' && mail === null) || Boolean(summaryMissing);
   const month = kind === 'owner' ? ready(figures.sales) : ready(figures['my-customers']);
-  const movers = month && 'movers' in month ? month.movers : [];
+  const movers = month && 'movers' in month && !(kind === 'owner' && period?.id === 'next_month') ? month.movers : [];
   const owed = kind === 'finance' ? money(figures.receivables) : null;
   const read = Object.values(figures).flatMap((f) => (f.status === 'ready' ? [(f.data as { read_at?: string }).read_at ?? ''] : [])).filter(Boolean).sort()[0];
-  const leftOut = (money(figures.receivables)?.left_out ?? 0) + (money(figures.payables)?.left_out ?? 0);
+  const leftOut = (money(figures.receivables)?.left_out ?? 0) + (money(figures.payables)?.left_out ?? 0) + (money(figures.ahead)?.left_out ?? 0);
   const buckets: [Bucket, string][] = [['days_1_30', tl('1 to 30 days', '1 a 30 días')], ['days_31_60', tl('31 to 60 days', '31 a 60 días')],
     ['days_61_90', tl('61 to 90 days', '61 a 90 días')], ['days_91_plus', tl('Over 90 days', 'Más de 90 días')]];
 
@@ -394,7 +433,7 @@ export function TodayBody({ kind, figures, summary, summaryMissing, mail }: {
         {all ? tl('Show fewer', 'Ver menos') : tl(`Show ${todo.length - 4} more`, `Ver ${todo.length - 4} más`)}</button>}
     </section>
 
-    {movers.length > 0 && <MoverBars link={kind === 'owner'} movers={movers}
+    {movers.length > 0 && <MoverBars link={kind === 'owner' ? period && period.id !== 'mtd' ? periodQuery(period) : 'period=mtd' : undefined} movers={movers}
       title={kind === 'rep' ? tl('My customers that changed the most', 'Mis clientes que más cambiaron') : tl('Customers that changed the most', 'Clientes que más cambiaron')} />}
     {owed && Number(owed.past_due) > 0 && <Bars title={tl('Past due by age', 'Vencido por antigüedad')}
       note={tl('Open customer invoices after their due date.', 'Facturas de clientes abiertas después de su fecha de vencimiento.')}

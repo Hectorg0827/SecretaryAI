@@ -8,6 +8,8 @@ import { VisitWorkspace } from './VisitWorkspace';
 import { Prospecting, PlacementOpportunities } from './Prospecting';
 import { TeamPerformance } from './TeamPerformance';
 import { Goals } from './Goals';
+import { PeriodPicker } from '../../components/ui/PeriodPicker';
+import { PAST, periodTitle, usePeriod, type PeriodId } from '../../lib/period';
 import { Bars, byMonth, MonthChart } from './fieldCharts';
 import { Button, buttonClass, card, field, Pill, Section, Tile, type Tone } from './fieldUi';
 
@@ -89,6 +91,7 @@ type Visit = {
   created_at: string;
   data: { notes: string; follow_up?: string; follow_up_done?: string | null; counts: { sku: string; stock?: number | null; order?: number | null; shelf_units?: number | null; backroom_units?: number | null; display_units?: number | null }[] };
 };
+const yearStart = (today: string) => new Date(Date.parse(today) - 365 * 86400000).toISOString().slice(0, 10);
 const cash = (v: number | null) =>
   v == null ? tl('Unknown', 'Desconocido') : v.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const day = (iso: string) =>
@@ -110,6 +113,9 @@ const BUCKETS: { id: string; color: string; has: (late: number | null) => boolea
   { id: 'Over 60 days late', color: RED, has: (n) => n !== null && n > 60 },
   { id: 'No due date', color: GRAY, has: (n) => n === null },
 ];
+/** This page reads 365 days of invoices, so it offers only periods that fit in them. */
+const FIELD_PERIODS: PeriodId[] = PAST.filter((id) => id !== 'last_year');
+
 const TABS = ['Overview', 'Performance', 'Customers', 'Money owed', 'Licenses', 'Products', 'Nearby', 'Prospecting'] as const;
 const SHOWN: Record<string, string> = {
   Overview: 'Resumen', Performance: 'Desempeño', Customers: 'Clientes', 'Money owed': 'Por cobrar', Licenses: 'Licencias', Products: 'Productos', Nearby: 'Cerca', Prospecting: 'Prospectos', Goals: 'Metas', Team: 'Equipo',
@@ -157,7 +163,7 @@ function startAt(asked: string | null): { mode: Mode; bucket: string } {
 
 /** `view` and `customer` come from the address, so Home and the phone menu can open one place directly. */
 export function FieldDesk({ view: asked = null, customer = null }: { view?: string | null; customer?: string | null }) {
-  useT();
+  const { lang } = useT();
   const [d, set] = useState<Desk>();
   const [error, fail] = useState('');
   const [connect, needConnect] = useState(false);
@@ -169,6 +175,7 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
   const [bucket, choose] = useState(first.bucket);
   const [rep, filter] = useState('');
   const [area, locate] = useState<Area>();
+  const [period, setPeriod] = usePeriod('last_12m', FIELD_PERIODS);
   const [finding, find] = useState(false);
   const load = () =>
     api
@@ -213,7 +220,9 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
   // One filter row: everything below it uses the same customers.
   const accounts = d.accounts.filter((a) => (!rep || a.rep === rep) && a.name.toLowerCase().includes(q.trim().toLowerCase()));
   const shown = new Map(accounts.map((a) => [a.id, a]));
-  const billed = d.invoices.filter((i) => shown.has(i.customer));
+  const yearBilled = d.invoices.filter((i) => shown.has(i.customer));
+  const billed = period.id === 'last_12m' ? yearBilled : yearBilled.filter((i) => i.invoice_date >= period.start && i.invoice_date <= period.end);
+  const when = period.id === 'last_12m' ? tl('in the last 365 days', 'en los últimos 365 días') : periodTitle(period, lang);
   const unpaid = [...d.invoices, ...d.older].filter((i) => (i.balance_due ?? 0) > 0 && shown.has(i.customer));
   const late = unpaid.filter((i) => isLate(i, d.today));
   const inBucket = unpaid.filter((i) =>
@@ -227,7 +236,7 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
   const lateBy = new Map(perCustomer(late, (i) => i.balance_due).map((r) => [r.key, r.value]));
   const renew = accounts.filter((a) => a.days != null && a.days <= 30).sort((a, b) => a.days! - b.days!);
   const linked = accounts.filter((a) => a.permit).length;
-  const months = byMonth(billed, d.today);
+  const months = byMonth(yearBilled, d.today);
   const repName = (a: Account) => d.staff[a.rep] || tl('No rep assigned', 'Sin vendedor');
   const go = (m: Mode, b = 'All') => { view(m); drill([]); choose(b); };
 
@@ -305,11 +314,15 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
         </div>
       )}
 
+      {(mode === 'Overview' || mode === 'Products') && <PeriodPicker value={period} onChange={setPeriod} options={FIELD_PERIODS} earliest={yearStart(d.today)} />}
+      {(mode === 'Overview' || mode === 'Products') && period.start < yearStart(d.today) && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">{tl('This page reads the last 365 days, so older invoices are missing here. The Sales report has them.', 'Esta página lee los últimos 365 días, así que aquí faltan facturas más antiguas. El informe de ventas las tiene.')}</p>}
       {mode === 'Overview' && (
         <>
           {partial}
           <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-            <Tile label={tl('Billed this month', 'Facturado este mes')} value={cash(months[11].total)} note={tl(`${cash(months[10].total)} in all of last month`, `${cash(months[10].total)} en todo el mes pasado`)} />
+            {period.id === 'last_12m' || period.id === 'mtd'
+              ? <Tile label={tl('Billed this month', 'Facturado este mes')} value={cash(months[11].total)} note={tl(`${cash(months[10].total)} in all of last month`, `${cash(months[10].total)} en todo el mes pasado`)} />
+              : <Tile label={tl('Billed', 'Facturado')} value={cash(add(billed.map((i) => i.total_amount)))} note={when} />}
             <Tile label={tl('Unpaid invoices', 'Facturas sin pagar')} value={cash(add(unpaid.map((i) => i.balance_due)))} note={tl(`${unpaid.length} open`, `${unpaid.length} abiertas`)} onClick={() => go('Money owed')} />
             <Tile label={tl('Past due', 'Vencido')} value={cash(add(late.map((i) => i.balance_due)))} tone={late.length ? 'bad' : 'good'}
               note={late.length ? tl(`${lateBy.size} ${lateBy.size === 1 ? 'customer' : 'customers'} to call`, `${lateBy.size} ${lateBy.size === 1 ? 'cliente' : 'clientes'} por llamar`) : tl('Nothing past due', 'Nada vencido')} onClick={() => go('Money owed', 'Past due')} />
@@ -320,7 +333,7 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
             <MonthChart months={months} today={d.today} />
           </Section>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Section title={tl('Biggest customers', 'Clientes más grandes')} note={tl('Billed in the last 365 days', 'Facturado en los últimos 365 días')}>
+            <Section title={tl('Biggest customers', 'Clientes más grandes')} note={tl(`Billed: ${when}`, `Facturado: ${when}`)}>
               <Bars rows={perCustomer(billed, (i) => i.total_amount).slice(0, 6)} onPick={open} empty={tl('No invoices yet.', 'Todavía no hay facturas.')} />
             </Section>
             <Section title={tl('Call first', 'Llamar primero')} note={tl('Most money past due', 'Los que más deben vencido')}>
@@ -360,7 +373,7 @@ export function FieldDesk({ view: asked = null, customer = null }: { view?: stri
 
       {mode === 'Products' && (
         <Section title={path.length < 3 ? [tl('Sales by supplier', 'Ventas por proveedor'), tl('Sales by product', 'Ventas por producto'), tl('Sales by size', 'Ventas por tamaño')][path.length] : tl('Customers who bought this', 'Clientes que compraron esto')}
-          note={path.length ? path.join(' › ') : tl('Billed in the last 365 days. Press a row to look inside.', 'Facturado en los últimos 365 días. Toque una fila para ver el detalle.')}
+          note={path.length ? path.join(' › ') : tl(`Billed: ${when}. Press a row to look inside.`, `Facturado: ${when}. Toque una fila para ver el detalle.`)}
           actions={path.length > 0 && <Button onClick={() => drill(path.slice(0, -1))}><ArrowLeft size={16} aria-hidden="true" />{tl('Back', 'Atrás')}</Button>}>
           <Bars rows={productBars} onPick={(key) => (path.length < 3 ? drill([...path, key]) : open(key))} empty={tl('No product sales found.', 'No se encontraron ventas de productos.')} />
           {lines.some(({ l }) => l.amount == null) && <p className="mt-3 text-amber-900">{tl('Some invoice lines have no amount, so these totals may be low.', 'Algunas líneas no tienen monto, así que estos totales pueden ser bajos.')}</p>}

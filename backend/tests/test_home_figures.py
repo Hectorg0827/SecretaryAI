@@ -149,6 +149,7 @@ ALLOWED = {
     "payables": {"owner", "manager", "finance_controller", "ap_specialist"},
     "cash": {"owner", "manager", "finance_controller"},
     "margin": {"owner", "manager"},
+    "ahead?start=2100-01-01&end=2100-01-31": {"owner", "manager"},
 }
 
 
@@ -340,3 +341,62 @@ def test_money_uses_the_companys_day(client, monkeypatch):
     monkeypatch.setattr(api.planning, "compute_cash_forecast", record)
     client.get("/api/home/cash", headers=auth("owner"))
     assert seen == [date(2026, 12, 28)]
+
+
+def test_a_past_period_has_its_own_figures_and_no_goal(use):
+    first, last = date(TODAY.year - 1, 3, 1), date(TODAY.year - 1, 3, 31)
+    goal = {**GOAL, "company_id": "tenant-a", "period_start": START.isoformat(),
+            "deadline": (START + timedelta(days=40)).isoformat(), "target_value": "1000"}
+    client = use(SalesAdapter([doc("1", last, "c1", "80.00"), doc("2", last + timedelta(days=1), "c1", "500.00"),
+                               doc("3", first.replace(year=first.year - 1), "c1", "100.00")]), fakes.FakeDB({"owner_goals": [goal]}))
+    body = client.get(f"/api/home/sales?start={first}&end={last}", headers=auth("owner")).json()
+    assert (body["sales"], body["last_year"], body["change_pct"]) == ("80.00", "100.00", "-20.0")
+    assert body["goal"] is None and (body["start"], body["end"]) == (str(first), str(last))
+
+
+@pytest.mark.parametrize("query", [
+    "start=2026-01-01", "start=2026-02-01&end=2026-01-01", "start=2024-01-01&end=2026-01-01", "start=2099-01-01&end=2099-01-31"])
+def test_periods_that_make_no_sense_are_refused(client, query):
+    for path in ("sales", "margin"):
+        assert client.get(f"/api/home/{path}?{query}", headers=auth("owner")).status_code == 422
+
+
+def test_a_saved_answer_belongs_to_its_dates(use, monkeypatch):
+    store = {}
+    monkeypatch.setattr(api, "_redis", lambda: type("M", (), {
+        "get": lambda self, k: store.get(k), "setex": lambda self, k, s, v: store.__setitem__(k, v)})())
+    client = use(SalesAdapter([doc("1", TODAY, "c1", "100.00")]), fakes.FakeDB())
+    past = f"start={TODAY - timedelta(days=60)}&end={TODAY - timedelta(days=40)}"
+    assert client.get("/api/home/sales", headers=auth("owner")).json()["sales"] == "100.00"
+    assert client.get(f"/api/home/sales?{past}", headers=auth("owner")).json()["sales"] == "0.00"
+
+
+def test_the_coming_month_counts_only_money_due_in_it(use):
+    first = (TODAY.replace(day=1) + timedelta(days=32)).replace(day=1)
+    final = (first + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+
+    class Adapter(finance.FakeAdapter):
+        async def get_invoice_summaries_last_n_days(self, days):
+            def owed(number, due, balance, **more):
+                return {"id": number, "qb_id": number, "customer_id": "C1", "customer_name": "C", "date": TODAY, "due_date": due,
+                        "total": Decimal(balance), "balance": Decimal(balance), "status": "open", **more}
+            return [owed("1", first, "10.00"), owed("2", final, "5.50"), owed("3", final + timedelta(days=1), "99.00"),
+                    owed("4", first - timedelta(days=1), "99.00"), owed("5", first, "99.00", status="void"),
+                    owed("6", first, "99.00", currency="EUR"), owed("7", None, "99.00"), owed("8", "soon", "99.00")]
+
+        async def get_open_bills_read_only(self):
+            bill = (await super().get_open_bills_read_only())[0]
+            return [{**bill, "source_bill_id": str(n), "due_date": due.isoformat(), "balance": Decimal("20.00")}
+                    for n, due in enumerate((first, final, final + timedelta(days=1), TODAY))]
+
+        async def get_sales_documents_between(self, start, end):
+            assert (start, end) == prior_period(first, final)
+            return [{"id": "x", "date": start, "total": "321.00", "tax": "0", "customer_id": "C1", "customer_name": "C"}], [], []
+    db = finance.FakeDB(roles=list(ROLE_PERMISSIONS))
+    db.tables["finance_planning_settings"] = [{"company_id": "tenant-a", "currency": "USD"}]
+    client = use(Adapter(), db)
+    body = client.get(f"/api/home/ahead?start={first}&end={final}", headers=auth("owner")).json()
+    assert (body["customers_due"], body["customers_due_count"]) == ("15.50", 2)
+    assert (body["bills_due"], body["bills_due_count"]) == ("40.00", 2)
+    assert body["last_year"] == "321.00" and body["left_out"] == 3 and body["accounting_reconciled"] is False
+    assert client.get(f"/api/home/ahead?start={TODAY}&end={final}", headers=auth("owner")).status_code == 422

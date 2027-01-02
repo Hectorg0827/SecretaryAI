@@ -54,9 +54,15 @@ def build_margin_report(
     source_system: str,
     source_observed_at: str,
     credit: RepCredit | None = None,
+    within: Mapping[str, str] | None = None,
 ) -> dict:
+    """``within`` keeps only the lines of one or more groups, for example {"brand": "Rioja"}."""
     if dimension not in DIMENSIONS:
         raise ValueError("Unknown margin dimension")
+    within = dict(within or {})
+    if any(d not in DIMENSIONS for d in within):
+        raise ValueError("Unknown margin dimension")
+    within_names: dict[str, str] = {}
     currency = check_currency(currency)
     groups: dict[str, dict] = {}
     lines_skipped = 0
@@ -90,6 +96,11 @@ def build_margin_report(
             return
         item = items.get(item_id, {})
         customer = customers.get(customer_id, {})
+        for name, wanted in within.items():
+            found, shown = _group_key(name, item_id=item_id, item=item, customer_id=customer_id, customer=customer, rep=rep)
+            if found != wanted:
+                return
+            within_names[name] = shown
         key, label = _group_key(dimension, item_id=item_id, item=item, customer_id=customer_id,
                                 customer=customer, rep=rep)
         g = group(key, label)
@@ -191,13 +202,15 @@ def build_margin_report(
         exceptions.append("credit_memos_rep_unattributed")
     public_rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
     return {
+        **({"within": [{"dimension": d, "key": k, "label": within_names.get(d, k)} for d, k in within.items()]} if within else {}),
         "dimension": dimension, "start": start.isoformat(), "end": end.isoformat(),
         "currency": currency, "source_system": source_system,
         "source_observed_at": source_observed_at, "accounting_reconciled": False,
         "totals": {
             "gross_revenue": money(totals["gross_revenue"]),
             "credits_and_returns": money(totals["credits_and_returns"]),
-            "credit_memo_documents_total": money(credit_total),
+            # Whole documents cannot be split between groups, so a part of the report has no such total.
+            "credit_memo_documents_total": None if within else money(credit_total),
             "net_revenue": money(net_total),
             "cost_of_goods": money(totals["cost_of_goods"]),
             "gross_margin": money(margin_total),

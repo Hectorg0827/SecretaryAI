@@ -5,7 +5,8 @@ import type { DashboardSummary } from '../../lib/api';
 import { formatCurrency, formatDate, tl, useT, type Lang } from '../../lib/i18n';
 import { salesOps, type Contest, type LeaderRow } from '../../lib/salesOps';
 import { digLink } from '../../lib/dig';
-import { periodQuery, periodTitle, type Period } from '../../lib/period';
+import { moneyLink, type MoneyView } from '../../lib/money';
+import { periodQuery, periodTitle, rangeOf, type Period } from '../../lib/period';
 import { workspace, type TaskSummary } from '../../lib/workspace';
 import { money, ready, type Bucket, type Figure, type FigureSet, type HomeKind, type LateCustomer, type Mover } from './figures';
 import './role-today.css';
@@ -178,12 +179,17 @@ function changeDetail(lang: Lang, change: string | null, lastYear: string): Pick
       : tl(`Down ${pct(lang, change)} from last year`, `Bajó ${pct(lang, change)} frente al año pasado`) };
 }
 
+/** Opens what is behind a money figure, over this screen. */
+const behind = (view: MoneyView, ...steps: [string, string][]) => moneyLink({ view, steps: steps.map(([kind, key]) => ({ kind, key })) });
+
 export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang, period?: Period): Tile[] {
   const out: (Tile | null)[] = [];
   const other = kind === 'owner' && period && period.id !== 'mtd' ? period : null;
   // Balances are only known as of today, whatever period is chosen.
   const now = (text: string) => (other ? `${text} ${tl('(today)', '(hoy)')}` : text);
-  const pastDue = () => moneyTile<{ past_due: string; over_60: string }>(figures.receivables as Figure<never>, now(tl('Past due to you', 'Vencido por cobrar')), '/finance/planning?tab=collections', kind, (d) => ({
+  const [start, end] = other ? [other.start, other.end] : rangeOf('mtd');
+  const marginTo = moneyLink({ view: 'margin', start, end, steps: [] });
+  const pastDue = () => moneyTile<{ past_due: string; over_60: string }>(figures.receivables as Figure<never>, now(tl('Past due to you', 'Vencido por cobrar')), behind('owed', ['show', 'late']), kind, (d) => ({
     value: whole(lang, d.past_due, d.currency), tone: Number(d.over_60) > 0 ? 'bad' : undefined,
     detail: tl(`${whole(lang, d.over_60, d.currency)} over 60 days`, `${whole(lang, d.over_60, d.currency)} con más de 60 días`) }));
   type CashData = { in_bank: string; lowest: string; lowest_week_start: string; partial: boolean; orders_missing: boolean };
@@ -195,21 +201,21 @@ export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang, period?: P
     const d = money(figures.ahead);
     out.push(moneyTile<AheadData>(ahead, tl('Sales that month last year', 'Ventas de ese mes el año pasado'),
       d ? digLink({ start: d.last_year_start, end: d.last_year_end, steps: [] }) : '/insights/sales-report', kind, (x) => ({ value: whole(lang, x.last_year, x.currency), detail: tl('See what sold', 'Ver qué se vendió') })));
-    out.push(moneyTile<AheadData>(ahead, tl('Customer payments due', 'Cobros que vencen'), '/finance/planning?tab=collections', kind, (x) => ({
+    out.push(moneyTile<AheadData>(ahead, tl('Customer payments due', 'Cobros que vencen'), d ? behind('owed', ['show', `${d.start}..${d.end}`]) : '/finance/planning?tab=collections', kind, (x) => ({
       value: whole(lang, x.customers_due, x.currency), detail: tl(`Open invoices due that month: ${x.customers_due_count}`, `Facturas abiertas que vencen ese mes: ${x.customers_due_count}`) })));
-    out.push(moneyTile<AheadData>(ahead, tl('Bills to pay', 'Facturas por pagar'), '/finance/planning?tab=ap', kind, (x) => ({
+    out.push(moneyTile<AheadData>(ahead, tl('Bills to pay', 'Facturas por pagar'), d ? behind('bills', ['show', `${d.start}..${d.end}`]) : '/finance/planning?tab=ap', kind, (x) => ({
       value: whole(lang, x.bills_due, x.currency), detail: tl(`Bills due that month: ${x.bills_due_count}`, `Facturas que vencen ese mes: ${x.bills_due_count}`) })));
   } else if (kind === 'owner') {
     const f = figures.sales;
     if (f) out.push({ label: other ? tl('Sales', 'Ventas') : tl('Sales this month', 'Ventas de este mes'), to: f.status === 'ready' ? digLink({ start: f.data.start, end: f.data.end, steps: [] }) : `/insights/sales-report?${other ? periodQuery(other) : 'period=mtd'}`,
       ...(f.status === 'ready' ? { value: whole(lang, f.data.sales), ...changeDetail(lang, f.data.change_pct, f.data.last_year) }
         : { value: f.status === 'loading' ? '…' : '—', detail: waiting(f.status) }) });
-    out.push(moneyTile<{ margin_pct: string | null; cost_coverage_pct: string | null }>(figures.margin as Figure<never>, tl('Profit margin', 'Margen de ganancia'), `/finance/planning?tab=margins&${other ? periodQuery(other) : 'period=mtd'}`, kind, (d) => ({
+    out.push(moneyTile<{ margin_pct: string | null; cost_coverage_pct: string | null }>(figures.margin as Figure<never>, tl('Profit margin', 'Margen de ganancia'), marginTo, kind, (d) => ({
       value: d.margin_pct == null ? '—' : `${Number(d.margin_pct).toLocaleString(lang === 'es' ? 'es-419' : 'en-US', { maximumFractionDigits: 1 })}%`,
       detail: d.margin_pct == null ? tl('No product costs for these sales', 'Sin costos de producto para estas ventas')
         : tl(`Cost known for ${pct(lang, d.cost_coverage_pct ?? '0')} of sales`, `Costo conocido en ${pct(lang, d.cost_coverage_pct ?? '0')} de las ventas`) })));
     out.push(pastDue());
-    out.push(moneyTile<CashData>(figures.cash as Figure<never>, now(tl('Cash in bank', 'Efectivo en banco')), '/finance/planning?tab=cash', kind, (d) => ({ value: whole(lang, d.in_bank, d.currency), detail: lowest(d) })));
+    out.push(moneyTile<CashData>(figures.cash as Figure<never>, now(tl('Cash in bank', 'Efectivo en banco')), behind('cash'), kind, (d) => ({ value: whole(lang, d.in_bank, d.currency), detail: lowest(d) })));
   }
   if (kind === 'rep') {
     const f = figures['my-customers'];
@@ -222,9 +228,9 @@ export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang, period?: P
     }
   }
   if (kind === 'finance') {
-    out.push(moneyTile<CashData>(figures.cash as Figure<never>, tl('Cash in bank', 'Efectivo en banco'), '/finance/planning?tab=cash', kind, (d) => ({ value: whole(lang, d.in_bank, d.currency), detail: lowest(d) })));
+    out.push(moneyTile<CashData>(figures.cash as Figure<never>, tl('Cash in bank', 'Efectivo en banco'), behind('cash'), kind, (d) => ({ value: whole(lang, d.in_bank, d.currency), detail: lowest(d) })));
     out.push(pastDue());
-    out.push(moneyTile<{ due_this_week: string; due_this_week_count: number; late_count: number }>(figures.payables as Figure<never>, tl('Bills due in 7 days', 'Facturas que vencen en 7 días'), '/finance/planning?tab=ap', kind, (d) => ({
+    out.push(moneyTile<{ due_this_week: string; due_this_week_count: number; late_count: number }>(figures.payables as Figure<never>, tl('Bills due in 7 days', 'Facturas que vencen en 7 días'), behind('bills', ['show', 'week']), kind, (d) => ({
       value: whole(lang, d.due_this_week, d.currency), tone: d.late_count ? 'bad' : undefined,
       detail: d.late_count ? tl(`${d.due_this_week_count} due, ${d.late_count} already late`, `${d.due_this_week_count} por vencer, ${d.late_count} ya vencidas`)
         : tl(`${d.due_this_week_count} due, none late`, `${d.due_this_week_count} por vencer, ninguna vencida`) })));
@@ -278,20 +284,20 @@ export function steps(kind: HomeKind, figures: FigureSet, summary: DashboardSumm
     title: tl('Cash may fall below your limit', 'El efectivo podría bajar de su límite'),
     detail: tl(`${whole(lang, cash.lowest, cash.currency)} in the lowest week; your limit is ${whole(lang, cash.threshold ?? '0', cash.currency)}`, `${whole(lang, cash.lowest, cash.currency)} en la semana más baja; su límite es ${whole(lang, cash.threshold ?? '0', cash.currency)}`),
     why: tl('From the 13-week forecast: bank balance, plus invoices when each customer usually pays, minus bills and purchase orders.', 'Del pronóstico de 13 semanas: saldo del banco, más facturas cuando cada cliente suele pagar, menos cuentas y órdenes de compra.'),
-    action: { label: tl('Open forecast', 'Abrir pronóstico'), to: '/finance/planning?tab=cash' } });
+    action: { label: tl('Open forecast', 'Abrir pronóstico'), to: behind('cash') } });
   for (const row of (owed?.first ?? []).slice(0, kind === 'owner' ? 1 : 3)) out.push({ key: `owed-${row.customer_id}`,
     title: tl(`${row.name} owes ${whole(lang, row.past_due, owed!.currency)} past due`, `${row.name} debe ${whole(lang, row.past_due, owed!.currency)} vencidos`),
     detail: Number(row.over_60) > 0 ? tl(`${whole(lang, row.over_60, owed!.currency)} is more than 60 days late`, `${whole(lang, row.over_60, owed!.currency)} con más de 60 días de atraso`)
       : tl(`Late invoices: ${row.invoices}`, `Facturas vencidas: ${row.invoices}`),
     why: tl('Customers with invoices over 60 days late come first, then the largest amounts.', 'Primero van los clientes con más de 60 días de atraso y luego los montos más grandes.')
       + (row.credit_to_apply ? tl(' QuickBooks also shows a credit or payment not yet applied: apply it before you ask for money.', ' QuickBooks también muestra un crédito o pago sin aplicar: aplíquelo antes de cobrar.') : ''),
-    action: { label: tl('Open collections', 'Abrir cobranza'), to: '/finance/planning?tab=collections' } });
+    action: { label: tl('See invoices', 'Ver facturas'), to: behind('owed', ['show', 'late'], ['customer', row.customer_id]) } });
   const bills = money(figures.payables);
   for (const row of (bills?.first ?? []).slice(0, 2)) out.push({ key: `bill-${row.bill_id}`,
     title: tl(`Pay ${row.name}: ${whole(lang, row.balance, bills!.currency)}`, `Pagar a ${row.name}: ${whole(lang, row.balance, bills!.currency)}`),
     detail: row.days_late > 0 ? tl(`Days late: ${row.days_late}`, `Días de atraso: ${row.days_late}`) : tl(`Due ${row.due_date ? day(lang, row.due_date) : '—'}`, `Vence el ${row.due_date ? day(lang, row.due_date) : '—'}`),
     why: tl('Late bills come first, then those due soonest. Lion BI does not pay bills.', 'Primero van las facturas vencidas y luego las más próximas. Lion BI no paga facturas.'),
-    action: { label: tl('Open bills', 'Abrir facturas'), to: '/finance/planning?tab=ap' } });
+    action: { label: tl('Open the bill', 'Abrir la factura'), to: behind('bills', ['show', 'open'], ['bill', row.bill_id]) } });
   const mine = ready(figures['my-customers']);
   for (const row of mine?.state === 'observed' ? mine.late : []) out.push({ key: `late-${row.id}`, late: row,
     title: tl(`Call ${row.name}`, `Llame a ${row.name}`),
@@ -438,7 +444,7 @@ export function TodayBody({ kind, figures, summary, summaryMissing, mail, period
       title={kind === 'rep' ? tl('My customers that changed the most', 'Mis clientes que más cambiaron') : tl('Customers that changed the most', 'Clientes que más cambiaron')} />}
     {owed && Number(owed.past_due) > 0 && <Bars title={tl('Past due by age', 'Vencido por antigüedad')}
       note={tl('Open customer invoices after their due date.', 'Facturas de clientes abiertas después de su fecha de vencimiento.')}
-      rows={buckets.map(([key, label]) => ({ key, label, amount: Number(owed.buckets[key]), text: whole(lang, owed.buckets[key], owed.currency) }))} />}
+      rows={buckets.map(([key, label]) => ({ key, label, to: Number(owed.buckets[key]) ? behind('owed', ['show', key]) : undefined, amount: Number(owed.buckets[key]), text: whole(lang, owed.buckets[key], owed.currency) }))} />}
 
     {read && <p className="today__note">
       {tl(`Read from QuickBooks at ${formatDate(lang, read, { hour: 'numeric', minute: '2-digit' })}`, `Leído de QuickBooks a las ${formatDate(lang, read, { hour: 'numeric', minute: '2-digit' })}`)}

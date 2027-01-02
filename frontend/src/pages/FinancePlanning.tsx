@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { PeriodPicker } from '../components/ui/PeriodPicker';
 import { rangeOf, usePeriod } from '../lib/period';
+import { useMoney, type MoneyPlace, type MoneyView } from '../lib/money';
 import { CollectionsPanel } from './CollectionsPanel';
 import { tl, useT } from '../lib/i18n';
 
@@ -39,19 +40,25 @@ const card = 'rounded-2xl border border-line bg-white p-5';
 const th = 'px-3 py-2 text-left text-xs font-medium text-muted';
 const td = 'px-3 py-2 text-sm text-ink';
 
-function Table({ columns, rows }: { columns: Array<[string, string]>; rows: Json[] }) {
+/** ``go`` opens what is behind a cell. */
+type Column = [string, string, ((row: Json) => (() => void) | undefined)?];
+const press = 'rounded text-left text-accent-strong underline decoration-line-strong underline-offset-4 hover:decoration-current';
+
+function Table({ columns, rows }: { columns: Column[]; rows: Json[] }) {
   if (!rows.length) return <p className="text-sm text-muted">{tl('Nothing to show.', 'No hay nada que mostrar.')}</p>;
   return <div className="overflow-x-auto"><table className="w-full">
     <thead><tr>{columns.map(([, label]) => <th key={label} className={th}>{label}</th>)}</tr></thead>
     <tbody>{rows.map((row, i) => <tr key={i} className="border-t border-line">
-      {columns.map(([key]) => <td key={key} className={td}>{String(row[key] ?? '—')}</td>)}
+      {columns.map(([key, , go]) => { const text = String(row[key] ?? '—'), open = go?.(row);
+        return <td key={key} className={td}>{open && text !== '—' ? <button type="button" className={`${press} min-h-6`} onClick={open}>{text}</button> : text}</td>; })}
     </tr>)}</tbody>
   </table></div>;
 }
 
-function Stat({ label, value }: { label: string; value: unknown }) {
+function Stat({ label, value, go }: { label: string; value: unknown; go?: () => void }) {
+  const text = value == null ? '—' : String(value);
   return <div><dt className="text-xs text-muted">{label}</dt>
-    <dd className="text-xl font-semibold text-ink">{value == null ? '—' : String(value)}</dd></div>;
+    <dd className="text-xl font-semibold text-ink">{go && value != null ? <button type="button" className={press} onClick={go}>{text}</button> : text}</dd></div>;
 }
 
 export function FinancePlanning() {
@@ -78,6 +85,15 @@ export function FinancePlanning() {
     return () => { active = false; };
   }, [tab, currency, dimension, start, end]);
 
+  const { open } = useMoney();
+  const typed = currency.length === 3 ? currency : undefined;
+  const go = (view: MoneyView, ...steps: [string, unknown][]) => () => open({ view, currency: typed, steps: steps.map(([kind, key]) => ({ kind, key: String(key) })) });
+  const margin = (...steps: MoneyPlace['steps']) => () => open({ view: 'margin', currency: typed, start, end, steps });
+  const vendor = (show: string) => (row: Json) => go('bills', ['show', show], ['vendor', row.vendor_id]);
+  const bill = (show: string) => (row: Json) => go('bills', ['show', show], ['vendor', row.vendor_id], ['bill', row.source_bill_id]);
+  const week = (part?: string) => (row: Json) => go('cash', ...(part ? [['part', part] as [string, unknown]] : []), ['week', row.week]);
+  const inGroup = (row: Json) => margin({ kind: dimension, key: String(row.key) });
+  const inBrand = (row: Json) => margin({ kind: 'brand', key: String(row.brand) });
   const unavailable = data?.report_status === 'unavailable';
   const cur = String(data?.currency ?? '');
 
@@ -118,40 +134,40 @@ export function FinancePlanning() {
 
         {tab === 'ap' && <>
           <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`}>
-            <Stat label={tl('Open bills', 'Facturas por pagar abiertas')} value={data.open_total} /><Stat label={tl('Overdue', 'Vencido')} value={data.overdue_total} />
-            <Stat label={tl('Due this week', 'Vence esta semana')} value={data.due_this_week_total} /><Stat label={tl('Unapplied vendor credits', 'Créditos de proveedores sin aplicar')} value={data.vendor_credits_available} />
+            <Stat label={tl('Open bills', 'Facturas por pagar abiertas')} value={data.open_total} go={go('bills', ['show', 'open'])} /><Stat label={tl('Overdue', 'Vencido')} value={data.overdue_total} go={go('bills', ['show', 'late'])} />
+            <Stat label={tl('Due this week', 'Vence esta semana')} value={data.due_this_week_total} go={go('bills', ['show', 'week'])} /><Stat label={tl('Unapplied vendor credits', 'Créditos de proveedores sin aplicar')} value={data.vendor_credits_available} go={go('bills', ['show', 'credits'])} />
           </dl>
           <section className={card} aria-label={tl('Due this week', 'Vence esta semana')}><h2 className="mb-3 font-semibold">{tl('Due this week', 'Vence esta semana')}</h2>
-            <Table columns={[['due_date', tl('Due', 'Vence')], ['vendor_name', tl('Vendor', 'Proveedor')], ['category', tl('Type', 'Tipo')], ['balance', tl('Amount', 'Monto')]]} rows={(data.due_this_week as Json[]) ?? []} /></section>
+            <Table columns={[['due_date', tl('Due', 'Vence')], ['vendor_name', tl('Vendor', 'Proveedor'), vendor('week')], ['category', tl('Type', 'Tipo')], ['balance', tl('Amount', 'Monto'), bill('week')]]} rows={(data.due_this_week as Json[]) ?? []} /></section>
           <section className={card} aria-label={tl('Overdue bills', 'Facturas vencidas')}><h2 className="mb-3 font-semibold">{tl('Overdue', 'Vencido')}</h2>
-            <Table columns={[['days_overdue', tl('Days late', 'Días de atraso')], ['vendor_name', tl('Vendor', 'Proveedor')], ['category', tl('Type', 'Tipo')], ['balance', tl('Amount', 'Monto')]]} rows={(data.overdue as Json[]) ?? []} /></section>
+            <Table columns={[['days_overdue', tl('Days late', 'Días de atraso')], ['vendor_name', tl('Vendor', 'Proveedor'), vendor('late')], ['category', tl('Type', 'Tipo')], ['balance', tl('Amount', 'Monto'), bill('late')]]} rows={(data.overdue as Json[]) ?? []} /></section>
         </>}
 
         {tab === 'cash' && <>
           {Boolean(data.alert) && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{String((data.alert as Json).message)}</div>}
           <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`}>
-            <Stat label={tl('Opening cash', 'Efectivo inicial')} value={data.opening_cash} /><Stat label={tl('Low-cash threshold', 'Límite de efectivo bajo')} value={data.low_cash_threshold ?? tl('not set', 'sin definir')} />
-            <Stat label={tl('Lowest week', 'Semana más baja')} value={(data.lowest_week as Json | null)?.closing} /><Stat label={tl('Doubtful (left out)', 'Cobro dudoso (no incluido)')} value={data.doubtful_total} />
+            <Stat label={tl('Opening cash', 'Efectivo inicial')} value={data.opening_cash} go={go('cash', ['part', 'bank'])} /><Stat label={tl('Low-cash threshold', 'Límite de efectivo bajo')} value={data.low_cash_threshold ?? tl('not set', 'sin definir')} />
+            <Stat label={tl('Lowest week', 'Semana más baja')} value={(data.lowest_week as Json | null)?.closing} go={go('cash', ['week', (data.lowest_week as Json | null)?.week])} /><Stat label={tl('Doubtful (left out)', 'Cobro dudoso (no incluido)')} value={data.doubtful_total} go={go('cash', ['part', 'doubtful'])} />
           </dl>
           <section className={card} aria-label={tl('13 weeks', '13 semanas')}>
-            <Table columns={[['week', tl('Week', 'Semana')], ['week_start', tl('Starts', 'Empieza')], ['collections', tl('Money in', 'Entradas')], ['bills', tl('Bills', 'Facturas')], ['purchase_orders', tl('POs', 'Órdenes')], ['closing', tl('Closing', 'Cierre')]]} rows={(data.weeks as Json[]) ?? []} />
+            <Table columns={[['week', tl('Week', 'Semana')], ['week_start', tl('Starts', 'Empieza'), week()], ['collections', tl('Money in', 'Entradas'), week('collections')], ['bills', tl('Bills', 'Facturas'), week('bills')], ['purchase_orders', tl('POs', 'Órdenes'), week('purchase_orders')], ['closing', tl('Closing', 'Cierre'), week()]]} rows={(data.weeks as Json[]) ?? []} />
           </section>
           <ul className="list-disc pl-5 text-xs text-muted">{((data.assumptions as string[]) ?? []).map((a) => <li key={a}>{a}</li>)}</ul>
         </>}
 
         {tab === 'margins' && Boolean(data.totals) && <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`}>
-          <Stat label={tl('Net revenue', 'Ventas netas')} value={(data.totals as Json).net_revenue} />
-          <Stat label={tl('Gross margin', 'Margen bruto')} value={(data.totals as Json).gross_margin} />
-          <Stat label={tl('Margin %', 'Margen %')} value={(data.totals as Json).gross_margin_pct} />
+          <Stat label={tl('Net revenue', 'Ventas netas')} value={(data.totals as Json).net_revenue} go={margin()} />
+          <Stat label={tl('Gross margin', 'Margen bruto')} value={(data.totals as Json).gross_margin} go={margin()} />
+          <Stat label={tl('Margin %', 'Margen %')} value={(data.totals as Json).gross_margin_pct} go={margin()} />
           <Stat label={tl('Cost coverage %', 'Cobertura de costo %')} value={(data.totals as Json).cost_coverage_pct} />
         </dl>}
         {tab === 'margins' && <section className={card} aria-label={tl('Margins', 'Márgenes')}>
-          <Table columns={[['label', tl(DIMENSIONS[dimension][0], DIMENSIONS[dimension][1])], ['net_revenue', tl('Net revenue', 'Ventas netas')], ['credits_and_returns', tl('Credits & returns', 'Créditos y devoluciones')], ['gross_margin', tl('Gross margin', 'Margen bruto')], ['gross_margin_pct', tl('Margin %', 'Margen %')], ['cost_coverage_pct', tl('Cost coverage %', 'Cobertura de costo %')]]} rows={(data.rows as Json[]) ?? []} />
+          <Table columns={[['label', tl(DIMENSIONS[dimension][0], DIMENSIONS[dimension][1]), inGroup], ['net_revenue', tl('Net revenue', 'Ventas netas'), inGroup], ['credits_and_returns', tl('Credits & returns', 'Créditos y devoluciones')], ['gross_margin', tl('Gross margin', 'Margen bruto'), inGroup], ['gross_margin_pct', tl('Margin %', 'Margen %'), inGroup], ['cost_coverage_pct', tl('Cost coverage %', 'Cobertura de costo %')]]} rows={(data.rows as Json[]) ?? []} />
         </section>}
 
         {tab === 'brand' && <>
           <section className={card} aria-label={tl('Brand P&L', 'Resultados por marca')}>
-            <Table columns={[['brand', tl('Brand', 'Marca')], ['net_revenue', tl('Net revenue', 'Ventas netas')], ['gross_margin', tl('Gross margin', 'Margen bruto')], ['allocated_costs', tl('Allocated costs', 'Costos asignados')], ['brand_profit', tl('Brand profit', 'Ganancia de la marca')]]} rows={(data.rows as Json[]) ?? []} />
+            <Table columns={[['brand', tl('Brand', 'Marca'), inBrand], ['net_revenue', tl('Net revenue', 'Ventas netas'), inBrand], ['gross_margin', tl('Gross margin', 'Margen bruto'), inBrand], ['allocated_costs', tl('Allocated costs', 'Costos asignados')], ['brand_profit', tl('Brand profit', 'Ganancia de la marca')]]} rows={(data.rows as Json[]) ?? []} />
           </section>
           <ul className="list-disc pl-5 text-xs text-muted">
             {((data.explanations as Json[]) ?? []).map((e) => <li key={String(e.pool)}>{String(e.explanation)} ({String(e.amount)})</li>)}

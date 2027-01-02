@@ -36,7 +36,7 @@ from app.config import get_settings
 from app.connectors.errors import QuickBooksNotConnected
 from app.domain.finance_access import finance_scopes_for_role
 from app.intelligence.collections import prioritize_ar_collections
-from app.intelligence.finance._money import money, to_decimal
+from app.intelligence.finance._money import clean_text, money, to_date, to_decimal
 from app.intelligence.finance.brand_pnl import build_brand_pnl, validate_allocation_model
 from app.intelligence.finance.cash_forecast import build_cash_forecast
 from app.intelligence.finance.collection_reminders import (
@@ -201,14 +201,14 @@ async def put_planning_settings(
 
 # ── accounts payable ──────────────────────────────────────────────────────────
 
-async def compute_payables(adapter, *, currency: str, vendor_categories: dict, today: date) -> dict:
+async def compute_payables(adapter, *, currency: str, vendor_categories: dict, today: date, detail: bool = False) -> dict:
     source_system = _source_system(adapter)
     bills = await read_source(adapter.get_open_bills_read_only(), source_name="QuickBooks bills")
     credits = await read_source(adapter.get_vendor_credits_read_only(),
                                 source_name="QuickBooks vendor credits")
     return build_payables_report(
         bills, credits, as_of=today, currency=currency, source_system=source_system,
-        source_observed_at=_now_iso(), vendor_categories=vendor_categories,
+        source_observed_at=_now_iso(), vendor_categories=vendor_categories, detail=detail,
     )
 
 
@@ -216,6 +216,7 @@ async def compute_payables(adapter, *, currency: str, vendor_categories: dict, t
 async def accounts_payable(
     response: Response,
     currency: Optional[str] = Query(None, pattern=r"^[A-Z]{3}$"),
+    detail: bool = Query(False, description="Also every record behind the totals"),
     user: dict = Depends(require_permission("view_finance_workspace")),
     db=Depends(get_db),
     adapter=Depends(get_adapter),
@@ -228,7 +229,8 @@ async def accounts_payable(
     if not currency:
         return _unavailable("currency_unverified")
     report = await compute_payables(adapter, currency=currency,
-                                    vendor_categories=settings["vendor_categories"], today=company_today(db, user["company_id"]))
+                                    vendor_categories=settings["vendor_categories"], today=company_today(db, user["company_id"]),
+                                    detail=detail)
     return advisory_response({"report_status": "available_unreconciled", **report},
                              source="connected_data")
 
@@ -249,7 +251,7 @@ def _payment_history(payments: list[dict], invoices: list) -> list[dict]:
 
 
 async def compute_cash_forecast(adapter, *, currency: str, threshold: Optional[Decimal],
-                                today: date) -> dict:
+                                today: date, detail: bool = False) -> dict:
     from app.connectors.unified_adapter import read_open_invoices, side_by_side
 
     source_system = _source_system(adapter)
@@ -279,7 +281,7 @@ async def compute_cash_forecast(adapter, *, currency: str, threshold: Optional[D
         source_observed_at=_now_iso(), bank_accounts=banks,
         open_invoices=[i for i in invoices if (row_value(i, "balance") or 0) > 0],
         payment_history=_payment_history(payments, invoices), open_bills=bills,
-        open_purchase_orders=purchase_orders, low_cash_threshold=threshold,
+        open_purchase_orders=purchase_orders, low_cash_threshold=threshold, detail=detail,
     )
 
 
@@ -305,6 +307,7 @@ def store_cash_alert(db, company_id: str, forecast: dict) -> bool:
 async def cash_forecast(
     response: Response,
     currency: Optional[str] = Query(None, pattern=r"^[A-Z]{3}$"),
+    detail: bool = Query(False, description="Also every record behind the totals"),
     user: dict = Depends(require_permission("view_finance_workspace")),
     db=Depends(get_db),
     adapter=Depends(get_adapter),
@@ -317,8 +320,10 @@ async def cash_forecast(
     if not currency:
         return _unavailable("currency_unverified")
     forecast = await compute_cash_forecast(adapter, currency=currency,
-                                           threshold=settings["low_cash_threshold"], today=company_today(db, user["company_id"]))
-    forecast["alert_stored_for_briefing"] = store_cash_alert(db, user["company_id"], forecast)
+                                           threshold=settings["low_cash_threshold"], today=company_today(db, user["company_id"]),
+                                           detail=detail)
+    # Opening a figure is not a new forecast: only the page itself keeps one for the briefing.
+    forecast["alert_stored_for_briefing"] = False if detail else store_cash_alert(db, user["company_id"], forecast)
     return advisory_response({"report_status": forecast["forecast_status"], **forecast},
                              source="connected_data")
 
@@ -331,7 +336,7 @@ def _period(start: date, end: date, today: date) -> None:
 
 
 async def compute_margins(adapter, db, company_id: str, *, dimension: str, start: date, end: date,
-                          currency: str) -> dict:
+                          currency: str, within: Optional[dict[str, str]] = None) -> dict:
     source_system = _source_system(adapter)
     invoices = await read_source(adapter.get_invoices_between(start, end), source_name="QuickBooks invoices")
     memos = await read_source(adapter.get_credit_memos_read_only(start, end),
@@ -347,7 +352,7 @@ async def compute_margins(adapter, db, company_id: str, *, dimension: str, start
         if item_id in items and brand:
             items[item_id] = {**items[item_id], "brand": brand}
     credit = None
-    if dimension == "rep":
+    if dimension == "rep" or "rep" in (within or {}):
         try:
             credit = await run_in_threadpool(load_rep_credit, db, company_id)
         except Exception as exc:
@@ -362,7 +367,7 @@ async def compute_margins(adapter, db, company_id: str, *, dimension: str, start
     report = build_margin_report(
         invoices, memos, items=items, customers=customer_map, dimension=dimension,
         start=start, end=end, currency=currency, source_system=source_system,
-        source_observed_at=_now_iso(), credit=credit,
+        source_observed_at=_now_iso(), credit=credit, within=within,
     )
     if foreign:
         report["exceptions"].append("foreign_currency_credit_memos_excluded")
@@ -379,6 +384,7 @@ async def margins(
     start: date = Query(...),
     end: date = Query(...),
     dimension: Literal["brand", "sku", "account", "rep", "territory"] = Query("brand"),
+    within: list[str] = Query(default=[], max_length=len(DIMENSIONS), description="Only these groups: dimension:key"),
     currency: Optional[str] = Query(None, pattern=r"^[A-Z]{3}$"),
     user: dict = Depends(require_permission("view_finance_workspace")),
     db=Depends(get_db),
@@ -388,13 +394,16 @@ async def margins(
     _no_store(response)
     authorize(db, user, "ledger", "pricing")
     _period(start, end, date.today())
+    only = dict(part.partition(":")[::2] for part in within)
+    if any(":" not in part or part.endswith(":") and part != "sku:" for part in within) or len(only) != len(within) or not set(only) <= set(DIMENSIONS) or any(len(k) > 200 for k in only.values()):
+        raise HTTPException(422, "Choose each group once")
     settings = load_settings(db, user["company_id"])
     currency = await _resolve_currency(currency, settings, adapter)
     if not currency:
         return _unavailable("currency_unverified")
     assert dimension in DIMENSIONS
     report = await compute_margins(adapter, db, user["company_id"], dimension=dimension,
-                                   start=start, end=end, currency=currency)
+                                   start=start, end=end, currency=currency, within=only)
     return advisory_response({"report_status": "available_unreconciled", **_public(report)},
                              source="connected_data")
 
@@ -449,6 +458,7 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
         )
 
     rows, skipped, foreign = [], 0, 0
+    printed: dict[str, Any] = {}
     seen: set[str] = set()
     for inv in invoices:
         source_id = str(row_value(inv, "qb_id") or row_value(inv, "id") or "")
@@ -472,6 +482,7 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
             skipped += 1
             continue
         seen.add(source_id)
+        printed[source_id] = row_value(inv, "number")
         rows.append(row)
     aging = age(rows)
     names = {str(row_value(c, "qb_id")): str(row_value(c, "name") or "") for c in customers}
@@ -483,9 +494,21 @@ async def compute_collections(adapter, *, tenant_id: str, currency: str, today: 
             overdue_counts[c["customer_id"]] = overdue_counts.get(c["customer_id"], 0) + 1
     # QuickBooks' own customer balance already takes off unused credits and
     # payments, so it can be lower than the overdue invoices.
+    written = {str(row_value(i, "customer_id") or ""): row_value(i, "customer_name") for i in invoices}
+    by_id = {r["source_invoice_id"]: r for r in rows}
+
+    def open_invoice(part: dict) -> dict:
+        row, customer = by_id[part["source_invoice_id"]], part["customer_id"]
+        issued, due = to_date(row["date"], "date"), to_date(row["due_date"], "due date")
+        return {"id": part["source_invoice_id"], "number": clean_text(printed.get(part["source_invoice_id"]), 40) or None,
+                "customer_id": customer, "customer_name": clean_text(names.get(customer) or written.get(customer)) or customer,
+                "date": issued.isoformat() if issued else None, "due_date": due.isoformat() if due else None,
+                "total": money(Decimal(str(row["total"]))), "balance": money(part["balance"]), "bucket": part["bucket"],
+                "days_late": max((today - due).days, 0) if due else 0}
+    open_invoices = [open_invoice(c) for c in aging.get("contributions") or []]
     net_balances = {str(row_value(c, "qb_id")): row_value(c, "balance") for c in customers}
     return {"result": result, "buckets": aging.get("buckets"), "emails": emails, "overdue_counts": overdue_counts, "net_balances": net_balances,
-            "skipped": skipped, "foreign": foreign, "source_system": source_system}
+            "open_invoices": open_invoices, "skipped": skipped, "foreign": foreign, "source_system": source_system}
 
 
 def _serialize_priority(row: dict) -> dict:
@@ -500,6 +523,7 @@ def _serialize_priority(row: dict) -> dict:
 async def ar_collections(
     response: Response,
     currency: Optional[str] = Query(None, pattern=r"^[A-Z]{3}$"),
+    detail: bool = Query(False, description="Also every record behind the totals"),
     user: dict = Depends(require_permission("view_finance_workspace")),
     db=Depends(get_db),
     adapter=Depends(get_adapter),
@@ -519,6 +543,7 @@ async def ar_collections(
         "source_system": data["source_system"], "accounting_reconciled": False,
         "totals": {k: money(v) for k, v in (result["totals"] or {}).items()} or None,
         "priorities": [_serialize_priority(r) for r in result["priorities"]],
+        **({"invoices": data["open_invoices"]} if detail else {}),
         "invoice_rows_skipped": data["skipped"],
         "foreign_currency_invoices_excluded": data["foreign"],
         "exceptions": result["exceptions"] + (["invoice_rows_skipped"] if data["skipped"] else [])

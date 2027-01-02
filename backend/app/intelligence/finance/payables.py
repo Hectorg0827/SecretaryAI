@@ -14,7 +14,7 @@ from typing import Any, Iterable, Mapping
 
 from app.intelligence.finance._money import (
     AGING_BUCKETS, OVERDUE_BUCKETS, ZERO, aging_bucket, check_currency, clean_text,
-    money, optional_decimal, to_date, to_decimal,
+    money, optional_decimal, shown_lines, to_date, to_decimal,
 )
 
 CATEGORIES = ("supplier", "duties", "freight", "customs_broker", "other")
@@ -54,13 +54,16 @@ def build_payables_report(
     source_observed_at: str,
     vendor_categories: Mapping[str, str] | None = None,
     due_soon_days: int = 7,
+    detail: bool = False,
 ) -> dict:
+    """``detail`` adds every open bill, with what is on it, so a total can be opened."""
     currency = check_currency(currency)
     week_end = as_of + timedelta(days=due_soon_days - 1)
     buckets = {b: ZERO for b in AGING_BUCKETS}
     by_category = {c: ZERO for c in CATEGORIES}
     vendors: dict[str, dict] = {}
     due_this_week: list[dict] = []
+    every_bill: list[dict] = []
     overdue_list: list[dict] = []
     skipped: list[dict] = []
     foreign: list[dict] = []
@@ -114,6 +117,13 @@ def build_payables_report(
             "due_date": due.isoformat() if due else None, "balance": money(balance),
             "days_overdue": (as_of - due).days if due and due < as_of else 0, "bucket": bucket,
         }
+        if detail:
+            try:
+                issued = to_date(bill.get("txn_date"), "bill date")
+            except ValueError:
+                issued = None
+            every_bill.append({**row, "date": issued.isoformat() if issued else None, "total": money(total),
+                               "due_this_week": due is not None and as_of <= due <= week_end, "lines": shown_lines(bill.get("lines"))})
         if bucket in OVERDUE_BUCKETS:
             entry["overdue"] += balance
             overdue_list.append(row)
@@ -175,6 +185,7 @@ def build_payables_report(
             "credits_available": money(row["credits_available"]),
             "categories": sorted(row["categories"]),
         } for row in vendor_rows],
+        **({"bills": every_bill} if detail else {}),
         "skipped": skipped,
         "foreign_currency_excluded": foreign,
         "exceptions": exceptions,

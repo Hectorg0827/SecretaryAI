@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { centsText, matches, nextKind, readDetail, rowsOf, useDig, type Detail, type Doc, type Kind, type Place, type Row, type Step } from '../../lib/dig';
 import { formatDate, tl, useT, type Lang } from '../../lib/i18n';
 import { datesText } from '../../lib/period';
 import { isQuickBooksNotConnected } from '../../lib/quickbooks';
-import { ConnectQuickBooks } from '../ui/ConnectQuickBooks';
+import { SidePanel } from './SidePanel';
 
 const SHOWN = 100;
 const kindName = (k: Kind): string => ({
@@ -118,18 +118,10 @@ export function DigPanel() {
   const { hasPermission } = useAuth();
   const { place, open, close } = useDig();
   const allowed = hasPermission('view_own_accounts');
-  const box = useRef<HTMLDialogElement>(null);
-  const scroll = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Detail | null>(null);
   const [problem, setProblem] = useState<'connect' | 'error' | null>(null);
   const [round, setRound] = useState(0);
   const shown = Boolean(place && allowed), start = place?.start, end = place?.end;
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    if (shown && !el.open) { if (el.showModal) el.showModal(); else el.setAttribute('open', ''); }
-    if (!shown && el.open) { if (el.close) el.close(); else el.removeAttribute('open'); }
-  }, [shown]);
   useEffect(() => {
     if (!shown || !start || !end) return undefined;
     let active = true;
@@ -140,33 +132,12 @@ export function DigPanel() {
   }, [shown, start, end, round]);
   const steps = place?.steps ?? [];
   const at = steps.map((s) => `${s.kind}=${s.key}`).join('~');
-  useEffect(() => { scroll.current?.scrollTo?.(0, 0); }, [at]);
   if (!allowed) return null;
-  const crumb = 'min-h-8 max-w-full truncate rounded text-left';
-  return <dialog ref={box} aria-label={tl('Sales details', 'Detalle de ventas')} onCancel={(e) => { e.preventDefault(); close(); }}
-    onClick={(e) => { if (e.target === e.currentTarget) close(); }}
-    className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-xl border-l border-slate-200 bg-slate-50 p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/40">
-    {shown && place && <div className="flex h-full flex-col">
-      <header className="flex items-start gap-2 border-b border-slate-200 bg-white px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <nav aria-label={tl('Where you are', 'Dónde está')}><ol className="flex flex-wrap items-center gap-x-1 text-sm">
-            {[null, ...steps].map((s, i) => <li key={i} className="flex min-w-0 max-w-full items-center gap-1">
-              {i > 0 && <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-slate-400" />}
-              {i === steps.length ? <span aria-current="page" className={`${crumb} flex items-center font-semibold`}>{s ? (data ? label(data, s) : '…') : tl('Sales', 'Ventas')}</span>
-                : <button type="button" className={`${crumb} text-blue-700 hover:underline`} onClick={() => open({ start: place.start, end: place.end, steps: steps.slice(0, i) })}>{s ? (data ? label(data, s) : '…') : tl('Sales', 'Ventas')}</button>}
-            </li>)}
-          </ol></nav>
-          <p className="text-xs text-slate-600">{datesText(place, lang)}</p>
-        </div>
-        <button type="button" aria-label={tl('Close details', 'Cerrar detalle')} onClick={close} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
-      </header>
-      <div ref={scroll} className="flex-1 space-y-4 overflow-y-auto p-4">
-        {problem === 'connect' ? <ConnectQuickBooks /> : problem ? <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          {tl('These sales could not be read. This does not mean they are zero.', 'No se pudieron leer estas ventas. Esto no significa que sean cero.')}{' '}
-          <button type="button" className="font-semibold underline" onClick={() => setRound((n) => n + 1)}>{tl('Try again', 'Intentar de nuevo')}</button></div>
-          : !data ? <p role="status" className="text-sm text-slate-600">{tl('Reading these sales from QuickBooks… After this, every click is instant.', 'Leyendo estas ventas de QuickBooks… Después, cada clic es inmediato.')}</p>
-            : <Body d={data} place={place} open={(next) => open({ ...place, ...next })} />}
-      </div>
-    </div>}
-  </dialog>;
+  return <SidePanel name={tl('Sales details', 'Detalle de ventas')} shown={shown} at={at} onClose={close} problem={problem} retry={() => setRound((n) => n + 1)}
+    note={place ? datesText(place, lang) : ''}
+    crumbs={place ? [null, ...steps].map((s, i) => ({ text: s ? (data ? label(data, s) : '…') : tl('Sales', 'Ventas'), open: () => open({ start: place.start, end: place.end, steps: steps.slice(0, i) }) })) : []}
+    failed={tl('These sales could not be read. This does not mean they are zero.', 'No se pudieron leer estas ventas. Esto no significa que sean cero.')}>
+    {!data || !place ? <p role="status" className="text-sm text-slate-600">{tl('Reading these sales from QuickBooks… After this, every click is instant.', 'Leyendo estas ventas de QuickBooks… Después, cada clic es inmediato.')}</p>
+      : <Body d={data} place={place} open={(next) => open({ ...place, ...next })} />}
+  </SidePanel>;
 }

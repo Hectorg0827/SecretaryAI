@@ -126,6 +126,6 @@ function TradeReview() {
       <button className={btnLight} type="button" disabled={busy||state.length!==2||!/^\d+(\.\d{1,2})?$/.test(amount)} onClick={()=>void check()}>{busy?'Checking…':'Check practice'}</button>
     </div>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    {result && <div role="status" className="mt-2 text-sm space-y-1"><strong className={result.overall==='within_verified_limits'?'text-emerald-700':'text-amber-700'}>{result.overall.replaceAll('_',' ')}</strong>{result.findings.map(f=><p key={f.jurisdiction_code}>{f.jurisdiction_code}: {f.explanation}</p>)}<p>Human review of the complete transaction is still required.</p></div>}
+    {result && <div role="status" className="mt-2 text-sm space-y-1"><strong className={result.overall==='within_verified_limits'?'text-emerald-700':'text-amber-700'}>{result.overall.replace(/_/g,' ')}</strong>{result.findings.map(f=><p key={f.jurisdiction_code}>{f.jurisdiction_code}: {f.explanation}</p>)}<p>Human review of the complete transaction is still required.</p></div>}
   </Panel>;
 }

@@ -585,7 +585,8 @@ async def field_order(key: str, body: FieldOrder, ctx=Depends(access), db=Depend
     asked["field_customer_address"] = match["customer"].get("address") or ""
     asked["field_rep_name"] = ctx[3].get(actor) or "Assigned representative"
     if not body.send:
-        return {"sent": False, "match": match, "stock": snapshot, "warnings": warnings, "compliance": checks, "route": dispatch["mode"]}
+        return {"sent": False, "match": match, "stock": snapshot, "warnings": warnings, "compliance": checks, "route": dispatch["mode"],
+                "email_held": dispatch["mode"] == "email" and checks["verdict"] != "ok"}
     source_ref = f"field:{actor}:{body.id}"
     record = dict(company_id=company, source="rep", source_ref=source_ref, status="needs_review",
                   asked=asked, match_choices=choices, requested_date=body.requested_date.isoformat() if body.requested_date else None,

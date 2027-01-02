@@ -307,7 +307,25 @@ async def run_check(row: dict, user: dict, adapter, db) -> dict:
     result = order_check.check_order(row, available=available, price_entries=price_entries,
                                      customer_licenses=licenses, registry=registry, confirmed_rule=confirmed_rule,
                                      today=company_today(db, company_id))
-    result["sources"] = {"stock": stock_source, "price_book": "pricing_price_book (approved rows)",
+    # Recall evidence is required at both initial check and approval, not only dispatch.
+    from app.intelligence.compliance.department.operational_controls import open_recalls, recall_hit
+    try:
+        recalls = open_recalls(db, company_id)
+    except Exception:
+        recalls = None
+    recall_statuses = []
+    for line in result["lines"]:
+        status = "unknown" if recalls is None else "problem" if recall_hit(recalls, line["sku"]) else "ok"
+        line["checks"]["recall"] = {"status": status, "label": status,
+            "message": "Recall evidence unavailable" if status == "unknown" else
+                       "Active recall on this SKU: hold until lot-level review" if status == "problem" else
+                       "No active recall on record for this SKU"}
+        recall_statuses.append(status)
+    if "problem" in recall_statuses:
+        result.update(verdict="problem", verdict_label="Problem — do not ship")
+    elif "unknown" in recall_statuses and result["verdict"] != "problem":
+        result.update(verdict="unknown", verdict_label="unknown — verify")
+    result["sources"] = {"recalls": "compliance_recalls", "stock": stock_source, "price_book": "pricing_price_book (approved rows)",
                          "customer_license": "customer_licenses",
                          "brand_registration": "compliance registry records"}
     return result

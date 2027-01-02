@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ marketOptions: vi.fn(), marketApplications: vi.fn(), marketCatalog: vi.fn(),
-  marketHistory: vi.fn(), marketCreate: vi.fn(), marketStatus: vi.fn() }));
+  coverage: vi.fn(), attention: vi.fn(), marketHistory: vi.fn(), marketCreate: vi.fn(), marketStatus: vi.fn() }));
 vi.mock('../../lib/complianceDepartmentApi', () => ({ complianceDepartmentApi: mocks }));
 vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ role: 'compliance' }) }));
 import { MarketAccessPanel } from './MarketAccessPanel';
@@ -21,10 +21,12 @@ async function mount() {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
-  mocks.marketOptions.mockResolvedValue({states:['NY','MA'],programs:['nonresident_vendor'],categories:['wine'],research_sources:{},checklist:{}});
+  mocks.marketOptions.mockResolvedValue({states:['NY','MA'],programs:['nonresident_vendor'],categories:['wine','spirits'],research_sources:{},checklist:{}});
   mocks.marketApplications.mockResolvedValue({ applications: [record] });
   mocks.marketCatalog.mockResolvedValue({ count: 81, matched: 0, products: [] });
   mocks.marketHistory.mockResolvedValue({events:[]});
+  mocks.coverage.mockResolvedValue({topics:[{topic:'brand_registration.required',status:'missing'}],notice:'Not clearance'});
+  mocks.attention.mockResolvedValue({items:[{key:'r',title:'Active recall requires attention',detail:'Review quarantine',urgent:true}]});
 });
 afterEach(async () => { await act(async () => root.unmount()); el.remove(); });
 describe('Market access', () => {
@@ -36,6 +38,13 @@ describe('Market access', () => {
     await act(async () => card.click());
     expect(el.textContent).toContain('Reviewed agency guidance');
     expect([...el.querySelectorAll('option')].map(o => o.value)).not.toContain('signed_off');
+  });
+  it('shows missing scoped evidence and actionable current attention', async () => {
+    await mount();
+    const button = [...el.querySelectorAll('button')].find(b => b.textContent === 'Review evidence')!;
+    await act(async () => button.click());
+    expect(el.textContent).toContain('Missing evidence');
+    expect(el.textContent).toContain('Active recall requires attention');
   });
   it('shows data unavailable rather than zero for source outage', async () => {
     mocks.marketApplications.mockRejectedValue(new Error('Synthetic outage'));

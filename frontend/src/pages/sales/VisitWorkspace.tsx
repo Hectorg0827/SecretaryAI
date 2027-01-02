@@ -288,7 +288,7 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved, follo
     </footer>}
     {phase==='review' && review && <div className="visit-review">
       <h3 className="font-semibold">{tl('Confirm full request', 'Confirmar pedido completo')}</h3>
-      <Pill tone="info">{review.route==='email'?tl('Email (approval required)', 'Correo (requiere aprobación)'):review.route==='quickbooks'?tl('QuickBooks (review required)', 'QuickBooks (requiere revisión)'):tl('Sales Desk review', 'Revisión de la oficina')}</Pill>
+      <Pill tone="info">{review.email_held?tl('Email held — compliance review', 'Correo retenido — revisión de cumplimiento'):review.route==='email'?tl('Email (approval required)', 'Correo (requiere aprobación)'):review.route==='quickbooks'?tl('QuickBooks (review required)', 'QuickBooks (requiere revisión)'):tl('Sales Desk review', 'Revisión de la oficina')}</Pill>
       <p className="text-sm text-muted">{tl('The Sales Desk will review the order, including any unfilled demand. Prices are indicative until verified.', 'La oficina revisará el pedido, incluido lo que falte. Los precios son indicativos hasta verificarse.')}</p>
       {review.match.lines.filter(l=>!l.removed).map(l=><div key={l.n} className="visit-review-line"><span>{l.item_name} · {l.qty} {tl('cases', 'cajas')}</span><strong>{cash(l.amount)}</strong></div>)}
       <div className="visit-review-line"><strong>{tl('Estimated total', 'Total estimado')}</strong><strong>{review.match.lines.some(l=>!l.removed && l.amount==null)?tl('Incomplete', 'Incompleto'):cash(review.match.total)}</strong></div>

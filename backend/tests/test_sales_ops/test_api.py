@@ -457,3 +457,18 @@ def test_detail_keeps_sales_with_no_customer_and_stops_before_it_is_too_big(env,
     assert body["invoices_invalid"] == 0 and _detail(client, "sales_rep").json()["invoices_invalid"] is None
     monkeypatch.setattr(reports, "MAX_DETAIL_LINES", 1)
     assert _detail(client, "owner").status_code == 422
+
+
+def test_active_recall_holds_order_at_check_and_dispatch(env):
+    client, db, _ = env
+    oid = client.post("/api/sales-ops/orders", json=ORDER, headers=auth("back_office")).json()["id"]
+    db.tables["compliance_recalls"] = [{"id":"recall-a","company_id":A,"sku":"w1","lot_code":"L","status":"open"}]
+    held = client.post(f"/api/sales-ops/orders/{oid}/check", headers=auth("manager"))
+    assert held.status_code == 200, held.text
+    assert held.json()["status"] == "on_hold"
+    assert held.json()["check_result"]["lines"][0]["checks"]["recall"]["status"] == "problem"
+    # A previously scheduled order is checked again before its dispatch transition.
+    db.tables["order_queue"][0]["status"] = "scheduled"
+    r = client.post(f"/api/sales-ops/orders/{oid}/status", json={"status":"shipped"}, headers=auth("manager"))
+    assert r.status_code == 409
+    assert db.tables["order_queue"][0]["status"] == "on_hold"

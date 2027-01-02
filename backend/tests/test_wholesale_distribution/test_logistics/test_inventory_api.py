@@ -185,3 +185,19 @@ def test_allocation_retry_over_api_is_idempotent_and_conflict_is_409():
     finally:
         _Q.execute = original
     assert r.status_code == 409
+
+
+def test_recalled_lot_is_blocked_on_preview_and_save():
+    client, db = _client()
+    assert client.post("/api/logistics/inventory/lots/receipts", json={
+        "receipt_ref":"R", "supplier_name":"Supplier", "received_on":"2026-11-01",
+        "lines":[{"sku":"RIOJA","lot":"L-A","good_cases":"10"}]}).status_code == 201
+    db.tables["compliance_recalls"] = [{"id":"r", "company_id":CID, "sku":"rioja", "lot_code":"l-a", "status":"open"}]
+    body = {"sku":"RIOJA", "quantity_cases":"2", "customer_id":"C", "invoice_ref":"I",
+            "invoice_date":"2026-12-01", "lot_code":"L-A"}
+    for dry_run in (True, False):
+        r = client.post("/api/logistics/inventory/lots/allocations", json={**body,"dry_run":dry_run})
+        assert r.status_code == 409, r.text
+    assert not any(m["movement_type"] == "sale_allocation" for m in db.tables["inventory_lot_movements"])
+    db.fail = "compliance_recalls"
+    assert client.post("/api/logistics/inventory/lots/allocations", json=body).status_code == 503

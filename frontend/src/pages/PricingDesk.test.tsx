@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Simulate } from 'react-dom/test-utils';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../lib/api';
 import { pricingDesk, rateChanges, showRate, type ImportPreview, type Product, type Proposal, type RateChange } from '../lib/pricingDesk';
 import { ApprovalsTab } from './pricing/ApprovalsTab';
 import { ImportPanel } from './pricing/ImportPanel';
@@ -156,4 +157,17 @@ describe('Rate Changes', () => {
     expect(showRate('10', 'percent_of_value')).toBe('10%');
     expect(showRate('1.070', 'USD_per_wine_gallon')).toBe('$1.07 per gallon');
   });
+});
+
+
+it('shows a blocked trade practice rather than approval', async () => {
+  vi.spyOn(pricingDesk, 'proposals').mockResolvedValue({proposals: [], can_approve: true, can_post: true});
+  const checkTrade = vi.spyOn(api, 'post').mockResolvedValue({overall:'blocked_by_verified_rule',
+    findings:[{jurisdiction_code:'US-NY',explanation:'Verified rule prohibits this.'}]});
+  await mount(<ApprovalsTab />);
+  await type(field('Proposed value'), '25');
+  await click('Check practice');
+  expect(checkTrade).toHaveBeenCalledWith('/api/pricing-desk/trade-review', {state:'NY',category:'spirits',kind:'discount',value_usd:'25'});
+  expect(box.textContent).toContain('blocked by verified rule');
+  expect(box.textContent).toContain('Human review of the complete transaction');
 });

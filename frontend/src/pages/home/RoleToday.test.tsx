@@ -15,6 +15,7 @@ vi.mock('../../hooks/useAuth', () => ({
 }));
 vi.mock('../../components/chat/ChatInterface', () => ({ ChatInterface: () => null }));
 
+import { readPlace } from '../../lib/dig';
 import { rangeOf } from '../../lib/period';
 import { useLanguageStore } from '../../lib/i18n';
 import { writeDeviceCopy } from '../../lib/deviceCopy';
@@ -97,19 +98,20 @@ const choose = async (id: string) => {
 describe('the owner picks another period', () => {
   it('changes sales and margin, and says which balances are only about today', async () => {
     await home('owner');
-    mocks.answers.sales = { ...month, sales: '300.00', last_year: '400.00', change_pct: '-25.0', goal: null, goal_status: 'observed' };
+    const [from, to] = rangeOf('last_quarter');
+    mocks.answers.sales = { ...month, start: from, end: to, sales: '300.00', last_year: '400.00', change_pct: '-25.0', goal: null, goal_status: 'observed' };
     mocks.get.mockClear();
     const text = await choose('last_quarter');
     expect(asked()).toEqual(['margin', 'sales']); // balances are not read again
-    const [from, to] = rangeOf('last_quarter');
     for (const [path] of mocks.get.mock.calls) if (String(path).startsWith('/api/home/')) expect(path).toContain(`start=${from}&end=${to}`);
     expect(text).toContain('Last quarter: $300 in sales, down 25% from a year earlier.');
     expect(text).toContain('Cash in bank (today)');
     expect(text).toContain('Past due to you (today)');
     expect(text).not.toContain('short of your goal');
-    expect(link('Sales')).toBe('/insights/sales-report?period=last_quarter');
+    const opens = (name: string) => readPlace(new URL(link(name)!, 'http://x').searchParams.get('see'));
+    expect(opens('Sales')).toMatchObject({ start: from, end: to, steps: [] });
     expect(link('Profit margin')).toBe('/finance/planning?tab=margins&period=last_quarter');
-    expect(link('Bayside')).toContain('period=last_quarter&by=product');
+    expect(opens('Bayside')).toMatchObject({ start: from, end: to, steps: [{ kind: 'account' }] });
   });
 
   it('shows the goal and the money due for a month that has not started, never a sales figure', async () => {
@@ -144,8 +146,10 @@ describe('role Homes', () => {
     expect(text).toContain('At this pace you will finish about $31,600 short of your goal.');
     expect(text).toContain('You need $20,450 a day; the average so far is $17,300.');
     for (const part of ['$468,200', 'Up 8.2% from last year', '31.2%', '$84,300', '$21,400 over 60 days', '$212,600']) expect(text).toContain(part);
-    expect(link('Sales this month')).toBe('/insights/sales-report?period=mtd');
-    expect(link('Bayside')).toBe('/insights/sales-report?period=mtd&by=product&customer=c%201');
+    // Both open the details over this screen, for the same dates.
+    const see = (name: string) => readPlace(new URLSearchParams(link(name)!.split('?')[1]).get('see'));
+    expect(see('Sales this month')).toEqual({ start: '2026-12-01', end: '2026-12-28', steps: [] });
+    expect(see('Bayside')).toEqual({ start: '2026-12-01', end: '2026-12-28', steps: [{ kind: 'account', key: 'c 1' }] });
     expect(text).toContain('Bayside owes $18,900 past due');
     expect(text).not.toContain('Metro owes'); // one customer is enough on the owner's list
   });
@@ -270,7 +274,7 @@ describe('role Homes', () => {
     expect(asked()).toEqual(['my-customers', 'my-payments']);
     expect(text).toContain('One of your customers is late to reorder.');
     expect(text).toContain('38 of 47');
-    expect(link('Bayside')).toBeUndefined(); // the full sales report is not a rep's
+    expect(link('Bayside')).toContain('/?see='); // their own customer's sales; the full sales report is not a rep's
     expect(mocks.summary).not.toHaveBeenCalled();
     mocks.post.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce({ id: 't1' });
     const remind = () => [...node.querySelectorAll<HTMLButtonElement>('.today__steps button.today__button')][0];

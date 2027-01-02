@@ -4,6 +4,7 @@ import type { Role } from '../../hooks/useAuth';
 import type { DashboardSummary } from '../../lib/api';
 import { formatCurrency, formatDate, tl, useT, type Lang } from '../../lib/i18n';
 import { salesOps, type Contest, type LeaderRow } from '../../lib/salesOps';
+import { digLink } from '../../lib/dig';
 import { periodQuery, periodTitle, type Period } from '../../lib/period';
 import { workspace, type TaskSummary } from '../../lib/workspace';
 import { money, ready, type Bucket, type Figure, type FigureSet, type HomeKind, type LateCustomer, type Mover } from './figures';
@@ -193,14 +194,14 @@ export function tiles(kind: HomeKind, figures: FigureSet, lang: Lang, period?: P
     type AheadData = { last_year: string; last_year_start: string; last_year_end: string; customers_due: string; customers_due_count: number; bills_due: string; bills_due_count: number };
     const d = money(figures.ahead);
     out.push(moneyTile<AheadData>(ahead, tl('Sales that month last year', 'Ventas de ese mes el año pasado'),
-      d ? `/insights/sales-report?period=custom&from=${d.last_year_start}&to=${d.last_year_end}` : '/insights/sales-report', kind, (x) => ({ value: whole(lang, x.last_year, x.currency), detail: tl('See what sold', 'Ver qué se vendió') })));
+      d ? digLink({ start: d.last_year_start, end: d.last_year_end, steps: [] }) : '/insights/sales-report', kind, (x) => ({ value: whole(lang, x.last_year, x.currency), detail: tl('See what sold', 'Ver qué se vendió') })));
     out.push(moneyTile<AheadData>(ahead, tl('Customer payments due', 'Cobros que vencen'), '/finance/planning?tab=collections', kind, (x) => ({
       value: whole(lang, x.customers_due, x.currency), detail: tl(`Open invoices due that month: ${x.customers_due_count}`, `Facturas abiertas que vencen ese mes: ${x.customers_due_count}`) })));
     out.push(moneyTile<AheadData>(ahead, tl('Bills to pay', 'Facturas por pagar'), '/finance/planning?tab=ap', kind, (x) => ({
       value: whole(lang, x.bills_due, x.currency), detail: tl(`Bills due that month: ${x.bills_due_count}`, `Facturas que vencen ese mes: ${x.bills_due_count}`) })));
   } else if (kind === 'owner') {
     const f = figures.sales;
-    if (f) out.push({ label: other ? tl('Sales', 'Ventas') : tl('Sales this month', 'Ventas de este mes'), to: `/insights/sales-report?${other ? periodQuery(other) : 'period=mtd'}`,
+    if (f) out.push({ label: other ? tl('Sales', 'Ventas') : tl('Sales this month', 'Ventas de este mes'), to: f.status === 'ready' ? digLink({ start: f.data.start, end: f.data.end, steps: [] }) : `/insights/sales-report?${other ? periodQuery(other) : 'period=mtd'}`,
       ...(f.status === 'ready' ? { value: whole(lang, f.data.sales), ...changeDetail(lang, f.data.change_pct, f.data.last_year) }
         : { value: f.status === 'loading' ? '…' : '—', detail: waiting(f.status) }) });
     out.push(moneyTile<{ margin_pct: string | null; cost_coverage_pct: string | null }>(figures.margin as Figure<never>, tl('Profit margin', 'Margen de ganancia'), `/finance/planning?tab=margins&${other ? periodQuery(other) : 'period=mtd'}`, kind, (d) => ({
@@ -375,12 +376,12 @@ function Bars({ title, note, rows }: { title: string; note: string; rows: { key:
   </section>;
 }
 
-function MoverBars({ title, movers, link }: { title: string; movers: Mover[]; link?: string }) {
+function MoverBars({ title, movers, link }: { title: string; movers: Mover[]; link?: { start: string; end: string } }) {
   const { lang } = useT();
   return <Bars title={title} note={tl('Sales after credits, refunds and discounts, before tax. Compared with the same dates last year.', 'Ventas después de créditos, reembolsos y descuentos, antes de impuestos. Comparadas con las mismas fechas del año pasado.')}
     rows={movers.map((m) => ({ key: m.id, label: m.name, amount: Number(m.change),
       text: formatCurrency(lang, Number(m.change), 'USD', { maximumFractionDigits: 0, signDisplay: 'exceptZero' }),
-      to: link ? `/insights/sales-report?${link}&by=product&customer=${encodeURIComponent(m.id)}` : undefined }))} />;
+      to: link ? digLink({ ...link, steps: [{ kind: 'account', key: m.id }] }) : undefined }))} />;
 }
 
 // ── the page body ─────────────────────────────────────────────────────────────
@@ -433,7 +434,7 @@ export function TodayBody({ kind, figures, summary, summaryMissing, mail, period
         {all ? tl('Show fewer', 'Ver menos') : tl(`Show ${todo.length - 4} more`, `Ver ${todo.length - 4} más`)}</button>}
     </section>
 
-    {movers.length > 0 && <MoverBars link={kind === 'owner' ? period && period.id !== 'mtd' ? periodQuery(period) : 'period=mtd' : undefined} movers={movers}
+    {movers.length > 0 && <MoverBars link={month && 'start' in month ? { start: month.start, end: month.end } : undefined} movers={movers}
       title={kind === 'rep' ? tl('My customers that changed the most', 'Mis clientes que más cambiaron') : tl('Customers that changed the most', 'Clientes que más cambiaron')} />}
     {owed && Number(owed.past_due) > 0 && <Bars title={tl('Past due by age', 'Vencido por antigüedad')}
       note={tl('Open customer invoices after their due date.', 'Facturas de clientes abiertas después de su fecha de vencimiento.')}

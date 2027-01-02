@@ -34,6 +34,7 @@ import { CustomerPicker, Picker, ProductPicker, stateCode, StatePicker } from '.
 import type { CustomerChoice } from '../lib/pick';
 import { PeriodPicker } from '../components/ui/PeriodPicker';
 import { usePeriod } from '../lib/period';
+import { useDig, type Kind, type Step } from '../lib/dig';
 import { FieldDesk } from './sales/FieldDesk';
 import { OrderEntry } from './sales/OrderEntry';
 import { ConnectQuickBooks } from '../components/ui/ConnectQuickBooks';
@@ -63,6 +64,8 @@ function Notice({ error }: { error: string | null }) {
 const btn = 'inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 bg-blue-600 text-white hover:bg-blue-700';
 const btnLight = 'inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50';
 const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm';
+/** A name or figure that opens what is behind it. */
+const digs = 'min-h-8 text-left font-medium text-blue-700 hover:underline focus-visible:outline-2 focus-visible:outline-blue-600';
 
 // ── Scorecards & reports ─────────────────────────────────────────────────────
 
@@ -70,6 +73,8 @@ function ScorecardsTab({ margins }: { margins: boolean }) {
   // From Home: the same dates as the figure that was clicked.
   const [period, setPeriod] = usePeriod('30d');
   const { start, end } = period;
+  const { open } = useDig();
+  const dig = (...steps: Step[]) => open({ start, end, steps });
   const [groupBy, setGroupBy] = useState('brand');
   const cacheKey = `sales-desk:scorecards:${start}:${end}:${groupBy}`;
   const cached = readViewCache<{ cards: ScorecardResponse; report: SalesResponse }>(cacheKey);
@@ -116,7 +121,9 @@ function ScorecardsTab({ margins }: { margins: boolean }) {
               <tbody>
                 {cards.scorecards.map((c) => (
                   <tr key={c.rep_key || 'none'} className="border-t border-slate-100">
-                    <td>{c.rep_label}</td><td>${c.revenue}</td><td>{c.accounts_ordering}</td>
+                    <td><button type="button" className={digs} onClick={() => dig({ kind: 'rep', key: c.rep_key })}>{c.rep_label}</button></td>
+                    <td><button type="button" className={digs} aria-label={tl(`Sales of ${c.rep_label}: $${c.revenue}`, `Ventas de ${c.rep_label}: $${c.revenue}`)} onClick={() => open({ start, end, steps: [{ kind: 'rep', key: c.rep_key }], by: 'document' })}>${c.revenue}</button></td>
+                    <td><button type="button" className={digs} aria-label={tl(`Customers of ${c.rep_label}: ${c.accounts_ordering}`, `Clientes de ${c.rep_label}: ${c.accounts_ordering}`)} onClick={() => dig({ kind: 'rep', key: c.rep_key })}>{c.accounts_ordering}</button></td>
                     <td>{c.revenue_per_account ? `$${c.revenue_per_account}` : '—'}</td>
                     <td>{c.new_accounts}</td><td>{c.reactivations}</td>
                     {margins && <td title={`Cost known for ${c.margin_cost_coverage_pct ?? 0}% of revenue`}>
@@ -137,18 +144,19 @@ function ScorecardsTab({ margins }: { margins: boolean }) {
         </select>
       )}>
         {report && (
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto"><table className="w-full text-sm">
             <thead><tr className="text-left text-xs text-slate-500"><th>{groupBy}</th><th>Revenue</th><th>Share</th><th>Accounts</th>{margins && <th>Margin</th>}</tr></thead>
             <tbody>
               {report.rows.map((r) => (
                 <tr key={r.key || 'unknown'} className="border-t border-slate-100">
-                  <td>{r.label}</td><td>${r.revenue}</td><td>{r.share_pct ?? '—'}%</td><td>{r.accounts}</td>
+                  <td><button type="button" className={digs} onClick={() => dig({ kind: groupBy as Kind, key: r.key })}>{r.label}</button></td>
+                  <td><button type="button" className={digs} aria-label={tl(`Sales of ${r.label}: $${r.revenue}`, `Ventas de ${r.label}: $${r.revenue}`)} onClick={() => open({ start, end, steps: [{ kind: groupBy as Kind, key: r.key }], by: 'document' })}>${r.revenue}</button></td><td>{r.share_pct ?? '—'}%</td><td>{r.accounts}</td>
                   {margins && <td>{r.gross_margin ? `$${r.gross_margin}` : 'unknown'}</td>}
                 </tr>
               ))}
-              <tr className="border-t font-semibold"><td>Total</td><td>${report.total_revenue}</td><td /><td />{margins && <td />}</tr>
+              <tr className="border-t font-semibold"><td>Total</td><td><button type="button" className={digs} aria-label={tl(`All sales: $${report.total_revenue}`, `Todas las ventas: $${report.total_revenue}`)} onClick={() => dig()}>${report.total_revenue}</button></td><td /><td />{margins && <td />}</tr>
             </tbody>
-          </table>
+          </table></div>
         )}
       </Panel>
     </div>

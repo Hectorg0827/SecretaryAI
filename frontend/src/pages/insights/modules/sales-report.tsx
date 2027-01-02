@@ -307,10 +307,10 @@ export default function SalesReport() {
         </select>
         {preset === 'custom' && <>
           <input type="date" aria-label={tl('Start date', 'Fecha inicial')} value={start} className={control}
-            onChange={(e) => change({ from: e.target.value }, true)} />
+            onChange={(e) => share({ id: 'custom', ...{ start: e.target.value, end } })} />
           <span className="text-sm text-slate-600">{tl('to', 'a')}</span>
           <input type="date" aria-label={tl('End date', 'Fecha final')} value={end} className={control}
-            onChange={(e) => change({ to: e.target.value }, true)} />
+            onChange={(e) => share({ id: 'custom', ...{ start, end: e.target.value } })} />
         </>}
         {active.map((g) => (
           <button key={g} type="button" onClick={() => change({ [g]: null })}

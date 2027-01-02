@@ -15,6 +15,7 @@ vi.mock('../../hooks/useAuth', () => ({
 }));
 vi.mock('../../components/chat/ChatInterface', () => ({ ChatInterface: () => null }));
 
+import { rangeOf } from '../../lib/period';
 import { useLanguageStore } from '../../lib/i18n';
 import { writeDeviceCopy } from '../../lib/deviceCopy';
 import { LolaHome } from '../LolaHome';
@@ -100,6 +101,8 @@ describe('the owner picks another period', () => {
     mocks.get.mockClear();
     const text = await choose('last_quarter');
     expect(asked()).toEqual(['margin', 'sales']); // balances are not read again
+    const [from, to] = rangeOf('last_quarter');
+    for (const [path] of mocks.get.mock.calls) if (String(path).startsWith('/api/home/')) expect(path).toContain(`start=${from}&end=${to}`);
     expect(text).toContain('Last quarter: $300 in sales, down 25% from a year earlier.');
     expect(text).toContain('Cash in bank (today)');
     expect(text).toContain('Past due to you (today)');
@@ -112,9 +115,9 @@ describe('the owner picks another period', () => {
   it('shows the goal and the money due for a month that has not started, never a sales figure', async () => {
     await home('owner');
     mocks.answers.ahead = { ...observed, start: '2027-01-01', end: '2027-01-31', last_year: '9000.00', last_year_start: '2026-01-01', last_year_end: '2026-01-31',
-      customers_due: '700.00', customers_due_count: 2, bills_due: '50.00', bills_due_count: 1, left_out: 0, goal: null, goal_status: 'observed' };
+      customers_due: '700.00', customers_due_count: 2, bills_due: '50.00', bills_due_count: 1, left_out: 4, goal: null, goal_status: 'observed' };
     const text = await choose('next_month');
-    for (const part of ['has not started', '$9,000 in sales', 'No goal is set', '$700', 'Open invoices due that month: 2', '$50']) expect(text).toContain(part);
+    for (const part of ['has not started', '$9,000 in sales', 'No goal is set', '$700', 'Open invoices due that month: 2', '$50', 'missing details): 4']) expect(text).toContain(part);
     expect(text).not.toContain('$468,200');
     expect(text).not.toContain('Customers that changed the most');
   });

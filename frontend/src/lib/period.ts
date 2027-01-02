@@ -11,7 +11,8 @@ export const PAST: readonly PeriodId[] = ['mtd', 'last_month', 'qtd', 'last_quar
 export const LONGEST_DAYS = 366;
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+  && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v; // February 30 is not a date
 const daysIn = (start: string, end: string) => Math.round((Date.parse(end) - Date.parse(start)) / 86_400_000) + 1;
 
 export function periodName(id: PeriodId): string {
@@ -38,7 +39,7 @@ export function rangeOf(id: Exclude<PeriodId, 'custom'>, now = new Date()): [str
     case 'last_quarter': return [iso(new Date(y, q - 3, 1)), iso(new Date(y, q, 0))];
     case 'ytd': return [iso(new Date(y, 0, 1)), today];
     case 'last_year': return [iso(new Date(y - 1, 0, 1)), iso(new Date(y - 1, 12, 0))];
-    case '30d': return [back(30), today];
+    case '30d': return [back(29), today];
     case '90d': return [back(89), today];
     case 'last_12m': return [back(364), today];
   }

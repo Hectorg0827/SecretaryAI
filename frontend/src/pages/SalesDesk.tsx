@@ -77,6 +77,7 @@ function ScorecardsTab({ margins }: { margins: boolean }) {
   const [report, setReport] = useState<SalesResponse | null>(() => cached?.report ?? null);
   const [error, setError] = useState<string | null>(null);
   const [needsQuickBooks, setNeedsQuickBooks] = useState(false);
+  const latest = useRef('');
   const load = useCallback(() => {
     const key = `sales-desk:scorecards:${start}:${end}:${groupBy}`;
     const warm = readViewCache<{ cards: ScorecardResponse; report: SalesResponse }>(key);
@@ -84,14 +85,17 @@ function ScorecardsTab({ margins }: { margins: boolean }) {
       setCards(warm.cards);
       setReport(warm.report);
     }
+    latest.current = key; // a slow answer about earlier dates is not shown under these
+    if (!warm) { setCards(null); setReport(null); }
     setError(null); setNeedsQuickBooks(false);
     Promise.all([salesOps.scorecards(start, end), salesOps.sales(start, end, groupBy)])
       .then(([c, r]) => {
         writeViewCache(key, { cards: c, report: r });
-        setCards(c); setReport(r);
+        if (latest.current === key) { setCards(c); setReport(r); }
       })
       .catch((e) => {
         clearViewCache(key);
+        if (latest.current !== key) return;
         setCards(null); setReport(null); setNeedsQuickBooks(isQuickBooksNotConnected(e)); setError(errText(e));
       });
   }, [start, end, groupBy]);
@@ -100,6 +104,7 @@ function ScorecardsTab({ margins }: { margins: boolean }) {
     <div className="space-y-4">
       <PeriodPicker value={period} onChange={setPeriod} />
       {needsQuickBooks ? <ConnectQuickBooks /> : <Notice error={error} />}
+      {!cards && !error && !needsQuickBooks && <p role="status" className="text-sm text-slate-600">{tl('Reading your QuickBooks…', 'Leyendo su QuickBooks…')}</p>}
       <Panel title="Rep scorecards">
         {cards && cards.scorecards.length === 0 && <p className="text-sm text-slate-500">No sales in this period.</p>}
         {cards && cards.scorecards.length > 0 && (

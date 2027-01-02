@@ -382,7 +382,7 @@ def test_the_coming_month_counts_only_money_due_in_it(use):
                         "total": Decimal(balance), "balance": Decimal(balance), "status": "open", **more}
             return [owed("1", first, "10.00"), owed("2", final, "5.50"), owed("3", final + timedelta(days=1), "99.00"),
                     owed("4", first - timedelta(days=1), "99.00"), owed("5", first, "99.00", status="void"),
-                    owed("6", first, "99.00", currency="EUR"), owed("7", None, "99.00")]
+                    owed("6", first, "99.00", currency="EUR"), owed("7", None, "99.00"), owed("8", "soon", "99.00")]
 
         async def get_open_bills_read_only(self):
             bill = (await super().get_open_bills_read_only())[0]
@@ -398,5 +398,5 @@ def test_the_coming_month_counts_only_money_due_in_it(use):
     body = client.get(f"/api/home/ahead?start={first}&end={final}", headers=auth("owner")).json()
     assert (body["customers_due"], body["customers_due_count"]) == ("15.50", 2)
     assert (body["bills_due"], body["bills_due_count"]) == ("40.00", 2)
-    assert body["last_year"] == "321.00" and body["left_out"] == 2
+    assert body["last_year"] == "321.00" and body["left_out"] == 3 and body["accounting_reconciled"] is False
     assert client.get(f"/api/home/ahead?start={TODAY}&end={final}", headers=auth("owner")).status_code == 422

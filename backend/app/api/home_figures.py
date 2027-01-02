@@ -109,9 +109,12 @@ def chosen_period(start: date | None = Query(None), end: date | None = Query(Non
 
 
 def _past(period: tuple[date, date] | None, today: date) -> tuple[date, date]:
-    if period and period[1] > today:
+    if not period:
+        return today.replace(day=1), today
+    # The viewer's calendar can be a day ahead of the company's around midnight.
+    if period[1] > today + timedelta(days=1) or period[0] > today:
         raise HTTPException(422, "Sales can only be shown up to today")
-    return period or (today.replace(day=1), today)
+    return period[0], min(period[1], today)
 
 
 # ── sales ─────────────────────────────────────────────────────────────────────
@@ -373,7 +376,9 @@ async def ahead(
     if start <= company_today(db, user["company_id"]):
         raise HTTPException(422, "This view is for a period that has not started")
     try:
-        goal, goal_status = month_goal(goal_store.list_goals(db, user["company_id"]), start), "observed"
+        goals = goal_store.list_goals(db, user["company_id"])
+        # One that starts later in the month counts too.
+        goal, goal_status = month_goal(goals, start) or month_goal(goals, end), "observed"
     except goal_store.GoalStoreUnavailable:
         goal, goal_status = None, "unavailable"
 
@@ -396,8 +401,13 @@ async def ahead(
             if balance is None or due is None or (_field(invoice, "currency") or currency) != currency:
                 left_out += 1
                 continue
-            balance = Decimal(str(balance))
-            if balance > 0 and start <= (due if isinstance(due, date) else date.fromisoformat(str(due)[:10])) <= end:
+            try:
+                balance = Decimal(str(balance))
+                due = due if isinstance(due, date) else date.fromisoformat(str(due)[:10])
+            except (ValueError, ArithmeticError):
+                left_out += 1
+                continue
+            if balance > 0 and start <= due <= end:
                 coming, count = coming + balance, count + 1
         # The same calculation as "due this week", over these dates instead.
         bills = planning.build_payables_report(
@@ -407,6 +417,7 @@ async def ahead(
             vendor_categories=settings["vendor_categories"])
         return {
             "start": start.isoformat(), "end": end.isoformat(),
+            "source_system": bills["source_system"], "accounting_reconciled": False,
             "last_year": _cents(sum((d.amount for d in before), Decimal("0"))),
             "last_year_start": prior[0].isoformat(), "last_year_end": prior[1].isoformat(),
             "customers_due": _cents(coming), "customers_due_count": count,

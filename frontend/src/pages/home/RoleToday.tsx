@@ -30,7 +30,7 @@ function periodHeadline(period: Period, figures: FigureSet, lang: Lang): { head:
     return {
       head: goal ? tl(`${goal.title}: ${whole(lang, goal.target, goal.currency)} by ${day(lang, goal.end)}.`, `${goal.title}: ${whole(lang, goal.target, goal.currency)} para el ${day(lang, goal.end)}.`)
         : tl(`${name} has not started.`, `${name} no ha empezado.`),
-      sub: tl(`${name} last year: ${whole(lang, d.last_year)} in sales.`, `${name} del año pasado: ${whole(lang, d.last_year)} en ventas.`)
+      sub: tl(`${name} last year: ${whole(lang, d.last_year, d.currency)} in sales.`, `${name} del año pasado: ${whole(lang, d.last_year, d.currency)} en ventas.`)
         + (goal ? '' : d.goal_status === 'unavailable' ? tl(' Your goals could not be read.', ' No se pudieron leer sus metas.')
           : tl(' No goal is set for it yet.', ' Aún no tiene una meta para ese mes.')) };
   }
@@ -411,7 +411,7 @@ export function TodayBody({ kind, figures, summary, summaryMissing, mail, period
   const movers = month && 'movers' in month && !(kind === 'owner' && period?.id === 'next_month') ? month.movers : [];
   const owed = kind === 'finance' ? money(figures.receivables) : null;
   const read = Object.values(figures).flatMap((f) => (f.status === 'ready' ? [(f.data as { read_at?: string }).read_at ?? ''] : [])).filter(Boolean).sort()[0];
-  const leftOut = (money(figures.receivables)?.left_out ?? 0) + (money(figures.payables)?.left_out ?? 0);
+  const leftOut = (money(figures.receivables)?.left_out ?? 0) + (money(figures.payables)?.left_out ?? 0) + (money(figures.ahead)?.left_out ?? 0);
   const buckets: [Bucket, string][] = [['days_1_30', tl('1 to 30 days', '1 a 30 días')], ['days_31_60', tl('31 to 60 days', '31 a 60 días')],
     ['days_61_90', tl('61 to 90 days', '61 a 90 días')], ['days_91_plus', tl('Over 90 days', 'Más de 90 días')]];
 

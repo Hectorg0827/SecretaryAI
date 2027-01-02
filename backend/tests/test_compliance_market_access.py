@@ -40,6 +40,15 @@ class MarketAccessTests(unittest.TestCase):
         row["status"] = "draft"
         self.assertEqual(m.calendar_entries(row), [])
 
+    def test_summary_preserves_unknown_clearance(self):
+        case = {"status":"accepted","home_state":"NY","destination_state":"MA","category":"wine","program":"nonresident_vendor","renewal":{"level":"due_soon","days_left":3}}
+        res = m.case_summary([case])
+        self.assertEqual(res["renewal_attention"],1)
+        self.assertEqual(res["clearance"],"not_determined")
+        self.assertTrue(m.is_market_question("Our out-of-state vendor authorization"))
+        self.assertTrue(m.is_market_question("Necesito un proveedor no residente"))
+        self.assertFalse(m.is_market_question("How much stock?"))
+
     def test_catalog_does_not_guess_sku(self):
         products = [{"id":str(i), "sku":sku, "name":str(i)} for i,sku in enumerate([" A ","b","B","", "c","d"])]
         products.append({"id":"inactive","sku":"z","active":False})

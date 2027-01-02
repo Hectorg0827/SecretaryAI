@@ -23,6 +23,8 @@ OWNER_B = "44444444-4444-4444-4444-444444444444"
 class Query:
     def __init__(self, db, table):
         self.db, self.table, self.filters, self.op, self.payload = db, table, [], "select", None
+        self.market_only = False
+        self.bounds = None
 
     def select(self, _cols="*"):
         return self
@@ -33,7 +35,22 @@ class Query:
 
     def is_(self, field, value):
         assert value == "null"
-        self.filters.append((field, None))
+        if self.market_only:
+            assert field == "payload->market_access"
+        else:
+            self.filters.append((field, None))
+        return self
+
+    @property
+    def not_(self):
+        self.market_only = True
+        return self
+
+    def order(self, field):
+        return self
+
+    def range(self, start, end):
+        self.bounds = (start, end)
         return self
 
     def insert(self, row):
@@ -60,7 +77,9 @@ class Query:
             rows.append(row)
             self.db.writes.append((self.table, "insert", row))
             return SimpleNamespace(data=[dict(row)])
-        matched = [r for r in rows if self._match(r)]
+        matched = [r for r in rows if self._match(r) and (not self.market_only or (r.get("payload") or {}).get("market_access"))]
+        if self.bounds:
+            matched = matched[self.bounds[0]:self.bounds[1]+1]
         if self.op == "update":
             for r in matched:
                 r.update(self.payload)
@@ -318,6 +337,8 @@ def test_market_access_control_lifecycle(env):
     assert created.status_code == 201, created.text
     case = created.json()
     assert case["clearance"] == "not_determined" and case["status"] == "draft"
+    listed = client.get(url).json()
+    assert listed["summary"]["count"] == 1 and listed["applications"][0]["id"] == case["id"]
     assert client.post(url, json=body).json()["id"] == case["id"]
     assert client.post(url, json=dict(body, category="beer")).status_code == 409
     status = f"{url}/{case['id']}/status"
@@ -330,6 +351,7 @@ def test_market_access_control_lifecycle(env):
     assert ready.status_code == 200, ready.text
     state["user"] = {"sub": OWNER_B, "company_id": B, "role":"owner"}
     assert client.post(status, json={"status":"signed_off","note":"Confirmed application scope"}).status_code == 404
+    assert client.get(url).json()["applications"] == []
     state["user"] = {"sub":OWNER_A,"company_id":A,"role":"compliance"}
     assert client.post(status, json={"status":"signed_off","note":"Confirmed application scope"}).status_code == 403
     state["user"]["role"] = "owner"
@@ -343,3 +365,13 @@ def test_market_access_control_lifecycle(env):
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["clearance"] == "not_determined"
     # Real database trigger is validated separately during migration staging.
+
+
+def test_market_access_audit_readiness_fails_closed(env, monkeypatch):
+    client, db, _ = env
+    monkeypatch.setattr(db, "rpc", lambda name: SimpleNamespace(execute=lambda: SimpleNamespace(data=False)))
+    response = client.post("/d/market-access/applications", json={
+        "request_id": str(uuid.uuid4()), "home_state":"NY", "destination_state":"MA",
+        "program":"nonresident_vendor", "category":"wine","activity":"Supply licensed wholesalers"})
+    assert response.status_code == 503
+    assert not db.tables.get(dept.T_PACKETS)

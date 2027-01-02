@@ -172,7 +172,7 @@ export interface TradeCheck {
 
 export interface MarketOptions {
   states: string[]; programs: string[]; categories: string[];
-  research_sources: Record<string, string>; checklist: Record<string, string>;
+  research_sources: Record<string, string>; checklist: Record<string, string>; agency_directory: string;
 }
 export interface MarketApplicationInput {
   request_id: string; home_state: string; destination_state: string; program: string; category: string; activity: string;
@@ -184,6 +184,9 @@ export interface MarketApplication extends Omit<MarketApplicationInput, 'request
   certificate_url?: string; issued_on?: string; expires_on?: string; no_expiry_attested?: boolean;
   renewal: { days_left: number; level: 'expired' | 'due_soon' | 'recorded' } | null;
   clearance: 'not_determined';
+}
+export interface MarketSummary {
+  count: number; status_counts: Record<string, number>; renewal_attention: number; clearance: "not_determined";
 }
 export interface MarketDecision {
   status: MarketStatus; note?: string; source_url?: string; checklist?: string[];
@@ -197,7 +200,7 @@ export interface CatalogReadiness {
 
 export const complianceDepartmentApi = {
   marketOptions: () => api.get<MarketOptions>(`${BASE}/market-access/options`),
-  marketApplications: () => api.get<{ applications: MarketApplication[] }>(`${BASE}/market-access/applications`),
+  marketApplications: () => api.get<{ applications: MarketApplication[]; summary: MarketSummary }>(`${BASE}/market-access/applications`),
   marketCreate: (body: MarketApplicationInput) => api.post<MarketApplication>(`${BASE}/market-access/applications`, body),
   marketStatus: (id: string, body: MarketDecision) => api.post<MarketApplication>(`${BASE}/market-access/applications/${encodeURIComponent(id)}/status`, body),
   marketHistory: (id: string) => api.get<{ events: RecallEvent[] }>(`${BASE}/market-access/applications/${encodeURIComponent(id)}/history`),

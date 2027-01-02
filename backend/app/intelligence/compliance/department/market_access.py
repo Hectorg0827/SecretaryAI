@@ -1,5 +1,6 @@
 """Market-access case management; never a legal entitlement or regulator submission."""
 from datetime import date, timedelta
+import re
 from urllib.parse import urlsplit
 
 STATES = tuple("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split())
@@ -14,6 +15,15 @@ SOURCES = {
     "VA": "https://www.abc.virginia.gov/licenses/val/definitions/beer-importer",
     "NY": "https://sla.ny.gov/",
 }
+AGENCY_DIRECTORY = 'https://www.ttb.gov/business-central/alcohol-beverage-control-boards/'
+
+_MARKET_QUESTION = re.compile(r'\b(?:market access|out[- ]of[- ]state (?:vendor|supplier|permit|authorization)|non[- ]?resident (?:vendor|supplier|permit|license)|certificate of compliance|interstate (?:permit|license|authorization)|proveedor no residente|permiso interestatal)\b', re.I)
+
+
+def is_market_question(question: str) -> bool:
+    return bool(_MARKET_QUESTION.search(question or ''))
+
+
 CHECKLIST = {
     "scope": "Confirm the exact agency program, business activity, product category and receiving-party eligibility",
     "entity": "Review entity registration, home-state and federal permits; document exemptions if applicable",
@@ -90,3 +100,18 @@ def reconcile_catalog(products: list[dict], registry: list[dict]) -> dict:
         results.append({"item_id": str(p["id"]), "name": str(p.get("name") or ""), "sku": key, "status": state})
     return {"count": len(results), "matched": sum(r["status"] == "matched" for r in results),
             "products": sorted(results, key=lambda r: (r["status"] == "matched", r["name"].casefold()))}
+
+def case_summary(applications: list[dict]) -> dict:
+    """Bounded data-only intelligence for the control center and Lola."""
+    from collections import Counter
+    counts = Counter(a["status"] for a in applications)
+    attention = [a for a in applications if a.get("renewal") and a["renewal"]["level"] != "recorded"]
+    ordered = sorted(applications, key=lambda a: (
+        0 if a.get("renewal") and a["renewal"]["level"] != "recorded" else 1 if a["status"] == "ready_for_review" else 2,
+        str(a.get("created_at") or "")))
+    return {"count": len(applications), "status_counts": dict(counts),
+            "renewal_attention": len(attention),
+            "cases": [{k: a.get(k) for k in ("home_state", "destination_state", "program", "category", "status", "renewal")}
+                      for a in ordered[:20]],
+            "truncated": len(ordered) > 20, "clearance": "not_determined",
+            "agency_directory": AGENCY_DIRECTORY}

@@ -670,7 +670,7 @@ def _market_case(db, case_id: str, company_id: str) -> dict:
 async def market_options(user: dict = Depends(READ)):
     return {"states": market_access.STATES, "programs": market_access.PROGRAMS,
             "categories": market_access.CATEGORIES, "research_sources": market_access.SOURCES,
-            "checklist": market_access.CHECKLIST}
+            "checklist": market_access.CHECKLIST, "agency_directory": market_access.AGENCY_DIRECTORY}
 
 
 @router.get("/market-access/applications")
@@ -688,7 +688,8 @@ async def market_applications(user: dict = Depends(READ), db=Depends(get_db)):
             break
     else:
         raise HTTPException(503, "Market-access results exceeded safe read limit")
-    return {"applications": sorted(out, key=lambda r: str(r.get("created_at") or ""), reverse=True)}
+    return {"applications": sorted(out, key=lambda r: str(r.get("created_at") or ""), reverse=True),
+            "summary": market_access.case_summary(out)}
 
 
 @router.post("/market-access/applications", status_code=201)

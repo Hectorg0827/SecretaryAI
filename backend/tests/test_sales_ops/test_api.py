@@ -281,6 +281,7 @@ def test_full_check_ok_then_approve_and_route(env):
     revoked = client.post(f"/api/sales-ops/orders/{oid}/status", headers=auth("manager"), json={"status":"approved"})
     assert revoked.status_code == 409
     db.tables["compliance_rulebook_rules"] = prior_rules
+    assert client.post(f"/api/sales-ops/orders/{oid}/status", json={"status":"new"}, headers=auth("back_office")).status_code == 200
     assert client.post(f"/api/sales-ops/orders/{oid}/check", headers=auth("back_office")).json()["status"] == "checked"
     ok = client.post(f"/api/sales-ops/orders/{oid}/status", headers=auth("manager"), json={
         "status": "approved", "delivery_date": TODAY.isoformat(), "delivery_zone": "Z1",

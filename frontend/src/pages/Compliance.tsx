@@ -23,7 +23,8 @@ import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache'
 import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
 import { RecallsPanel } from '../components/compliance/RecallsPanel';
 import { MarketAccessPanel } from '../components/compliance/MarketAccessPanel';
-import { ComplianceDepartmentPanel } from '../components/compliance/ComplianceDepartmentPanel';
+import { ComplianceIntelligenceCards } from '../components/compliance/ComplianceIntelligenceCards';
+import { ComplianceDepartmentPanel, type ComplianceDepartmentView } from '../components/compliance/ComplianceDepartmentPanel';
 
 // ─── Tab definitions ──────────────────────────────────────────────────────────
 
@@ -103,6 +104,7 @@ export function Compliance() {
   // This tab reads pricing sources, which compliance staff may not open.
   const tabs = role === 'compliance' ? TABS.filter((tab) => tab.id !== 'price-posting') : TABS;
   const [activeTab, setActiveTab] = useState<TabId>('status');
+  const [departmentView, setDepartmentView] = useState<ComplianceDepartmentView>('confirm');
   const cached = readViewCache<CachedComplianceSnapshot>('compliance:snapshot:v2');
 
   // Data state
@@ -408,18 +410,10 @@ export function Compliance() {
                       accent={status.deadlines_due_7_days > 0 ? 'text-amber-600' : undefined}
                     />
                   </div>
-                  <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {([
-                      ['market-access', 'Expand to a new state', 'Prepare vendor authorization or permit applications'],
-                      ['department', 'Reconcile products & rules', 'Complete product files and confirm legal sources'],
-                      ['check', 'Evaluate a shipment', 'Review registry evidence before release'],
-                    ] as const).map(([id,title,detail]) => (
-                      <button key={id} onClick={() => setActiveTab(id)} className="rounded-xl border border-slate-200 p-4 text-left hover:border-blue-500">
-                        <span className="block text-sm font-semibold text-slate-900">{title}</span>
-                        <span className="mt-1 block text-xs text-slate-600">{detail}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <ComplianceIntelligenceCards
+                    onCatalog={() => setActiveTab('market-access')}
+                    onRules={() => { setDepartmentView('confirm'); setActiveTab('department'); }}
+                    onMarket={() => setActiveTab('market-access')} />
                   <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wider mb-2">
                     State-by-State Status
                   </h2>
@@ -459,7 +453,7 @@ export function Compliance() {
             />
           )}
 
-          {activeTab === 'market-access' && <MarketAccessPanel onProducts={() => setActiveTab('department')} onCheck={() => setActiveTab('check')} />}
+          {activeTab === 'market-access' && <MarketAccessPanel onProducts={() => setShowSetupWizard(true)} onCheck={() => setActiveTab('check')} />}
 
           {/* Check Shipment tab */}
           {activeTab === 'check' && <ShipmentChecker loading={false} />}
@@ -468,7 +462,7 @@ export function Compliance() {
           {activeTab === 'price-posting' && <PricePostingReviewPanel />}
 
           {/* Verified rulebook, calendar, product journey and excise drafts; never files */}
-          {activeTab === 'department' && <ComplianceDepartmentPanel />}
+          {activeTab === 'department' && <ComplianceDepartmentPanel initialView={departmentView} />}
 
           {activeTab === 'recalls' && <RecallsPanel />}
         </div>

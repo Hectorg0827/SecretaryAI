@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowRight, FileCheck, Search, ShieldCheck, Plus } from 'lucide-react';
+import { ArrowRight, FileCheck, Search, ShieldCheck, Plus, Download } from 'lucide-react';
 import { complianceDepartmentApi as api, type MarketApplication, type MarketOptions,
   type MarketDecision, type MarketStatus, type CatalogReadiness, type RecallEvent } from '../../lib/complianceDepartmentApi';
 import { useAuth } from '../../hooks/useAuth';
@@ -24,6 +24,33 @@ const action: Partial<Record<MarketStatus, string>> = {
   ready_for_review: 'Send for review', signed_off: 'Sign off', draft: 'Return to draft',
   submitted_externally: 'Record submission', accepted: 'Record agency acceptance', rejected: 'Record rejection', void: 'Void application',
 };
+
+function downloadBrief(record: MarketApplication, options: MarketOptions) {
+  const contents = [
+    'LION BI — INTERSTATE APPLICATION PREPARATION BRIEF (NOT AN AGENCY FORM)',
+    'Case: ' + record.id, 'Status: ' + labels[record.status],
+    'Home: ' + record.home_state + '  Destination: ' + record.destination_state,
+    'Proposed program: ' + readable(record.program), 'Category: ' + readable(record.category),
+    'Intended activity: ' + record.activity,
+    'Agency directory: ' + options.agency_directory,
+    'Guidance: ' + (record.source_url || options.research_sources[record.destination_state] || 'Confirm official agency source'),
+    'Review notes: ' + (record.review_note || 'Not recorded'),
+    '', 'Preparation checklist (confirm applicability against agency requirements):',
+    ...Object.entries(options.checklist).map(([key, label]) => (record.checklist?.includes(key) ? '[x] ' : '[ ] ') + label),
+    '', 'External submission reference: ' + (record.submitted_reference || 'Not recorded'),
+    'Authorization number: ' + (record.authorization_number || 'Not recorded'),
+    'Issued: ' + (record.issued_on || 'Not recorded'),
+    'Expiry: ' + (record.expires_on || (record.no_expiry_attested ? 'No expiry attested' : 'Not recorded')),
+    'Evidence: ' + (record.certificate_url || 'Not recorded'),
+    '', 'No agency filing is transmitted. Confirm the official form, evidence, fees, eligibility, signatures, and other requirements with the regulator. Not authorization to sell or ship.',
+  ].join('\n');
+  const url = URL.createObjectURL(new Blob([contents], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url; link.download = 'market-access-' + record.destination_state + '-' + record.id + '.txt';
+  document.body.appendChild(link); link.click(); link.remove();
+  // Delay revocation until the browser has started downloading.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function DecisionForm({ record, options, onSaved, approver }: {
   record: MarketApplication; options: MarketOptions; onSaved: (r: MarketApplication) => void; approver: boolean;
@@ -170,6 +197,7 @@ export function MarketAccessPanel({ onProducts, onCheck }: { onProducts: () => v
         <label className="text-sm font-medium">Product category<select className={input} required value={category} onChange={e => setCategory(e.target.value)}><option value="">Choose category</option>{options.categories.map(s => <option key={s} value={s}>{readable(s)}</option>)}</select></label>
       </div>
       <label className="block text-sm font-medium">Intended activity and receiving party<textarea className={input} rows={3} required minLength={5} maxLength={1000} placeholder="e.g., supply licensed wholesalers in the destination state" value={activity} onChange={e => setActivity(e.target.value)} /></label>
+      {destination && safeLink(options.agency_directory) && <a href={options.agency_directory} className="block text-sm font-medium text-blue-700 underline" target="_blank" rel="noreferrer">TTB directory of state and local alcohol authorities</a>}
       {destination && (safeLink(options.research_sources[destination]) ? <a className="text-sm font-semibold text-blue-700 underline" href={safeLink(options.research_sources[destination])} target="_blank" rel="noreferrer">Official agency research starting point</a> : <p className="text-sm text-amber-800">No agency starting link curated for this state. Confirm the agency and exact program before review.</p>)}
       <div className="flex gap-2"><button type="submit" className={primary} disabled={busy || home === destination}>{busy ? 'Saving…' : 'Create draft'}</button>
         <button type="button" className={secondary} disabled={busy} onClick={() => setCreating(false)}>Cancel</button></div>
@@ -191,6 +219,8 @@ export function MarketAccessPanel({ onProducts, onCheck }: { onProducts: () => v
         {record && options ? <>
           <div><h3 className="text-lg font-semibold">{record.home_state} → {record.destination_state}</h3><p className="text-sm capitalize text-slate-600">{readable(record.program)} · {readable(record.category)}</p></div>
           <p className="text-sm">{record.activity}</p><p className="text-sm font-medium">{labels[record.status]}</p>
+          <button type="button" className={secondary + " inline-flex items-center gap-2"} onClick={() => downloadBrief(record, options)}><Download size={15} /> Download preparation brief</button>
+          {safeLink(options.research_sources[record.destination_state] || options.agency_directory) && <a href={options.research_sources[record.destination_state] || options.agency_directory} target="_blank" rel="noreferrer" className="block text-sm font-medium text-blue-700 underline">Find official agency application instructions</a>}
           {record.source_url && safeLink(record.source_url) && <a href={record.source_url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">Reviewed agency guidance</a>}
           {record.review_note && <p className="text-sm text-slate-600">{record.review_note}</p>}
           {record.submitted_reference && <p className="text-sm">Submission reference: {record.submitted_reference}</p>}
@@ -209,7 +239,7 @@ export function MarketAccessPanel({ onProducts, onCheck }: { onProducts: () => v
       {catalogError && <div className="mt-3 text-sm text-red-700" role="alert">{catalogError} <button className={secondary} onClick={reloadCatalog}>Retry</button></div>}
       {showCatalog && catalog && <div className="mt-3 max-h-72 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th className="p-2">Product</th><th className="p-2">SKU</th><th className="p-2">Registry match</th></tr></thead>
         <tbody>{catalog.products.map(p => <tr key={p.item_id} className="border-t"><td className="p-2">{p.name}</td><td className="p-2">{p.sku || 'Missing'}</td><td className="p-2 capitalize">{readable(p.status)}</td></tr>)}</tbody></table></div>}
-      <div className="mt-3 flex flex-wrap gap-2"><button className={secondary} onClick={onProducts}>Manage products</button><button className={secondary} onClick={onCheck}>Check shipment</button></div>
+      <div className="mt-3 flex flex-wrap gap-2"><button className={secondary} onClick={onProducts}>Set up compliance registry</button><button className={secondary} onClick={onCheck}>Check shipment</button></div>
     </div>
   </section>;
 }

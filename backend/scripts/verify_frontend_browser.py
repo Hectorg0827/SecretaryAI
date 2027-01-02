@@ -100,6 +100,19 @@ def _mock_internal_api(context, modules=None):
                 "active_states": 0, "total_products": 0,
                 "deadlines_due_7_days": 0, "state_status": {},
             }
+        elif path.endswith("/api/compliance/department/market-access/options"):
+            payload = {"states": ["NY", "MA"], "programs": ["nonresident_vendor", "out_of_state_supplier"],
+                       "categories": ["wine", "beer", "spirits"], "research_sources": {"MA": "https://www.mass.gov/"},
+                       "agency_directory": "https://www.ttb.gov/business-central/alcohol-beverage-control-boards/",
+                       "checklist": {"scope": "Confirm exact scope"}}
+        elif path.endswith("/api/compliance/department/market-access/applications"):
+            payload = {"applications": [], "summary": {"count": 0, "status_counts": {}, "renewal_attention": 0,
+                                                         "clearance": "not_determined"}}
+        elif path.endswith("/api/compliance/department/market-access/catalog"):
+            payload = {"products": [{"item_id": "test", "name": "Synthetic wine", "sku": "W1",
+                                     "status": "missing_registry"}], "count": 1, "matched": 0}
+        elif path.endswith("/api/compliance/department/official"):
+            payload = {"rules": [{"key": "test"}], "count": 1, "confirmed": 0}
         elif any(path.endswith(suffix) for suffix in (
             "/api/compliance/alerts", "/api/compliance/deadlines",
             "/api/compliance/licenses", "/api/compliance/federal-permits",
@@ -282,7 +295,7 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
 
     # Compliance must never trap users behind an undismissable onboarding wizard.
     page.goto(base + "/compliance", wait_until="networkidle")
-    assert page.get_by_role("heading", name="Compliance Manager").is_visible(), (
+    assert page.get_by_role("heading", name="Compliance Control Center").is_visible(), (
         "Owner must be able to enter Compliance"
     )
     setup = page.get_by_role("dialog", name="Compliance setup")
@@ -305,6 +318,19 @@ def _authenticated_navigation(browser, engine: str, base: str, artifacts: Path, 
     page.keyboard.press("Escape")
     setup.wait_for(state="hidden", timeout=5000)
     _measure(page, "compliance " + str(width))
+    page.get_by_role("button", name="Market Access", exact=True).click()
+    page.get_by_role("heading", name="Market access", exact=True).wait_for()
+    page.get_by_role("button", name="New application").click()
+    page.get_by_label("Home state").select_option("NY")
+    page.get_by_label("Destination state").select_option("MA")
+    page.get_by_label("Program (to confirm)").select_option("nonresident_vendor")
+    page.get_by_label("Product category").select_option("wine")
+    page.get_by_label("Intended activity and receiving party").fill("Supply licensed wholesalers")
+    assert page.get_by_role("button", name="Create draft").is_enabled()
+    assert page.get_by_role("link", name="Official agency research starting point").is_visible()
+    assert page.get_by_role("link", name="TTB directory of state and local alcohol authorities").is_visible()
+    _measure(page, "market access " + str(width))
+    page.screenshot(path=str(artifacts / (engine + "-market-access-" + str(width) + ".png")), full_page=True)
     context.close()
 
 

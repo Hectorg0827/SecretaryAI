@@ -1,3 +1,4 @@
+import { pick } from '../components/ui/pickerTestHelper';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -123,6 +124,8 @@ function setInput(el: HTMLElement, label: string, value: string) {
   node.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+const CUSTOMERS = [{ id: 'c1', name: 'Bar Uno', city: 'Bronx', state: 'NY', email: 'uno@x.co', rep: 'Elena Ruiz' }, { id: 'c2', name: 'Bar Dos', city: '', state: '', email: '', rep: '' }];
+
 const ORDER = {
   id: 'o1', source: 'email', source_ref: 'm1', account_ref: '', account_name: '', ship_state: '',
   requested_date: null, delivery_date: null, hold_reason: '', raw_excerpt: 'Subject: PO', intake_warnings: [],
@@ -131,7 +134,7 @@ const ORDER = {
 
 async function openOrders(role: string, order: Record<string, unknown>) {
   signIn(role);
-  vi.spyOn(api, 'get').mockImplementation(async (path: string) => (path.includes('/orders')
+  vi.spyOn(api, 'get').mockImplementation(async (path: string) => (path === '/api/pick/customers' ? { items: CUSTOMERS } : path.includes('/orders')
     ? { orders: [order], counts: {} }
     : { orders: [], scorecards: [], rows: [], total_revenue: '0.00', basis: {} }));
   const post = vi.spyOn(api, 'post').mockResolvedValue({});
@@ -147,16 +150,15 @@ describe('order queue review flows', () => {
     const { el, post } = await openOrders('back_office', { ...ORDER, status: 'needs_review' });
     const form = el.querySelector('form[aria-label="Confirm order"]');
     expect(form).not.toBeNull();
-    expect(el.querySelector<HTMLInputElement>('[aria-label="Line 1 SKU"]')?.value).toBe('W1');
-    await act(async () => {
-      setInput(el, 'Confirm account', 'c1');
-      setInput(el, 'Confirm ship state', 'ny');
-      setInput(el, 'Line 1 price', '12.50');
-    });
+    expect(el.querySelector<HTMLInputElement>('[aria-label="Line 1 product"]')?.value).toBe('W1');
+    // The customer is found by name; the state comes with it.
+    await pick(el.querySelector('[aria-label="Confirm customer"]'), 'uno');
+    expect(el.querySelector<HTMLInputElement>('[aria-label="Confirm ship state"]')?.value).toBe('New York');
+    await act(async () => { setInput(el, 'Line 1 price', '12.50'); });
     await act(async () => { Simulate.submit(form!); });
     await flush();
     expect(post).toHaveBeenCalledWith('/api/sales-ops/orders/o1/confirm', {
-      account_ref: 'c1', account_name: '', ship_state: 'NY',
+      account_ref: 'c1', account_name: 'Bar Uno', ship_state: 'NY',
       lines: [{ sku: 'W1', qty: '5', unit_price: '12.50' }],
     });
   });
@@ -224,6 +226,7 @@ describe('orders by channel', () => {
   it('sends the chosen channel on a new order and when re-tagging an order', async () => {
     signIn('back_office');
     vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/api/pick/customers') return { items: CUSTOMERS };
       if (path.includes('/orders/by-channel')) return SUMMARY;
       if (path.includes('/orders')) return { orders: [{ ...ORDER, source: 'phone', status: 'new', account_name: 'Bar Uno', channel: null }], counts: {} };
       return { orders: [] };
@@ -246,13 +249,13 @@ describe('orders by channel', () => {
     await flush();
     expect(post).toHaveBeenCalledWith('/api/sales-ops/orders/o1/channel', { channel: 'retail_chain' });
 
+    await pick(el.querySelector('[aria-label="Customer"]'), 'bar uno');
+    await pick(el.querySelector('[aria-label="Product"]'), 'W1');
     await act(async () => {
-      setInput(el, 'Account', 'c1');
-      setInput(el, 'SKU', 'W1');
       setInput(el, 'Cases', '2');
       choose('Channel (optional)', 'export');
     });
-    const form = el.querySelector<HTMLInputElement>('[aria-label="Account"]')!.closest('form')!;
+    const form = el.querySelector<HTMLInputElement>('[aria-label="Customer"]')!.closest('form')!;
     await act(async () => { Simulate.submit(form); });
     await flush();
     expect(post).toHaveBeenCalledWith('/api/sales-ops/orders', expect.objectContaining({

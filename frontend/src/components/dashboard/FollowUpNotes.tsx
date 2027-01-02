@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { CustomerPicker } from '../ui/Picker';
 import clsx from 'clsx';
 import { Plus, Check, StickyNote, Loader2, X, CalendarDays } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -147,12 +148,7 @@ export function FollowUpNotes() {
             className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white"
           />
           <div className="flex gap-2">
-            <input
-              value={acct}
-              onChange={(e) => setAcct(e.target.value)}
-              placeholder={t('notes.accountPlaceholder')}
-              className="flex-1 text-xs border border-slate-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white"
-            />
+            <CustomerPicker className="flex-1" allowTyped value={acct} placeholder={t('notes.accountPlaceholder')} onPick={(c) => setAcct(c?.name ?? '')} />
             <input
               type="date"
               value={due}

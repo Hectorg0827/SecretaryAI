@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ProductPicker } from '../ui/Picker';
 import {
   complianceDepartmentApi as dept, type Recall, type RecallEvent, type RecallStatus,
 } from '../../lib/complianceDepartmentApi';
@@ -50,9 +51,9 @@ function StartRecall({ onStarted }: { onStarted: (recall: Recall) => void }) {
     <form onSubmit={submit} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
       <h3 className="text-sm font-semibold text-slate-900">Start a recall</h3>
       <div className="grid gap-3 sm:grid-cols-3">
-        <label className="text-xs font-medium text-slate-700">Product code (SKU)
-          <input required maxLength={80} aria-label="Product code" className={INPUT} value={form.sku} onChange={set('sku')} />
-        </label>
+        <div className="text-xs font-medium text-slate-700">Product
+          <ProductPicker required className="w-full" value={form.sku} onPick={(p) => setForm({ ...form, sku: p?.id ?? '' })} />
+        </div>
         <label className="text-xs font-medium text-slate-700">Lot number
           <input required maxLength={80} aria-label="Lot number" className={INPUT} value={form.lot_code} onChange={set('lot_code')} />
         </label>

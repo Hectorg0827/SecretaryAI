@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ProductPicker } from '../ui/Picker';
 import { api } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 import { CustomsPortal } from './CustomsPortal';
@@ -160,8 +161,8 @@ export function SeasonalIndices() {
       Paste one line per day (date, cases sold), oldest first, with no missing days — enter 0 for days without sales.
       At least 182 days are needed. Nothing is saved.
     </p>
-    <Field label="SKU" htmlFor="seasonal-sku">
-      <input id="seasonal-sku" className={INPUT} value={sku} maxLength={120} onChange={(event) => setSku(event.target.value)} />
+    <Field label="Product" htmlFor="seasonal-sku">
+      <ProductPicker id="seasonal-sku" className="w-full" value={sku} onPick={(c) => setSku(c?.id ?? '')} />
     </Field>
     <Field label="Daily sales" htmlFor="seasonal-history">
       <textarea id="seasonal-history" className={`${INPUT} font-mono`} rows={6} value={history}

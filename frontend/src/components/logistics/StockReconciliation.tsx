@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ProductPicker } from '../ui/Picker';
 import { api } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -65,8 +66,8 @@ export function StockReconciliation() {
     </div>
     <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void lookUp(); }}>
       <div className="flex-1 min-w-[12rem]">
-        <Field label="SKU" htmlFor="reconcile-sku">
-          <input id="reconcile-sku" className={INPUT} value={sku} maxLength={120} onChange={(event) => setSku(event.target.value)} />
+        <Field label="Product" htmlFor="reconcile-sku">
+          <ProductPicker id="reconcile-sku" className="w-full" value={sku} onPick={(c) => setSku(c?.id ?? '')} />
         </Field>
       </div>
       <button type="submit" className={BUTTON_PRIMARY} disabled={loading}>{loading ? 'Checking…' : 'Check stock'}</button>

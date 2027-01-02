@@ -1,3 +1,4 @@
+import { pick } from '../ui/pickerTestHelper';
 import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WarehousePreviews } from './WarehousePreviews';
@@ -21,11 +22,11 @@ describe('warehouse checks', () => {
     await type(field(container, 'Warehouse'), 'MAIN');
     await type(field(container, 'Counts taken at'), '2026-10-20T09:30');
     await type(field(container, 'Order reference'), 'SO-9');
-    await type(byLabel(container, 'Order lines row 1 SKU'), 'CASE-1');
+    await pick(byLabel(container, 'Order lines row 1 Product'), 'CASE-1');
     await type(byLabel(container, 'Order lines row 1 Cases'), '7');
     await check(byLabel(container, 'Order lines row 1 Needs expiry date'));
     await type(byLabel(container, 'Bin counts row 1 Bin'), 'A1');
-    await type(byLabel(container, 'Bin counts row 1 SKU'), 'CASE-1');
+    await pick(byLabel(container, 'Bin counts row 1 Product'), 'CASE-1');
     await type(byLabel(container, 'Bin counts row 1 Lot'), 'L1');
     await type(byLabel(container, 'Bin counts row 1 On hand'), '5');
     await type(byLabel(container, 'Bin counts row 1 Expiry'), '2027-01-31');
@@ -73,7 +74,7 @@ describe('warehouse checks', () => {
     await click(button(container, 'Cycle count check'));
     await type(field(container, 'Warehouse'), 'MAIN');
     await type(field(container, 'Count sheet reference'), 'CC-1');
-    await type(byLabel(container, 'Count lines row 1 SKU'), 'CASE-1');
+    await pick(byLabel(container, 'Count lines row 1 Product'), 'CASE-1');
     await type(byLabel(container, 'Count lines row 1 Bin'), 'A1');
     await type(byLabel(container, 'Count lines row 1 Expected'), 'ten');
     await type(byLabel(container, 'Count lines row 1 Counted'), '9');

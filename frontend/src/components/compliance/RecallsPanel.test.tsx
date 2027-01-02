@@ -1,3 +1,4 @@
+import { pick } from '../ui/pickerTestHelper';
 import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { button, byLabel, check, cleanup, click, flush, mockApi, render, setRole, type } from '../logistics/logisticsTestHarness';
@@ -20,7 +21,7 @@ describe('recalls', () => {
     const { post } = mockApi({ [PATH]: { recalls: [] } }, { [PATH]: saved });
     const node = await render(<RecallsPanel />);
     expect(node.textContent).toContain('No recalls have been recorded.');
-    await type(byLabel(node, 'Product code'), 'GIN');
+    await pick(byLabel(node, 'Product'), 'GIN');
     await type(byLabel(node, 'Lot number'), 'L7');
     await type(byLabel(node, 'What is wrong'), 'Broken seals');
     await click(button(node, 'Start recall'));

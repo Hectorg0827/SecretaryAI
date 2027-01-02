@@ -1,3 +1,4 @@
+import { pick } from '../ui/pickerTestHelper';
 import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PurchasingRecords } from './PurchasingRecords';
@@ -85,12 +86,12 @@ describe('creating a draft purchase order', () => {
     const container = await render(<PurchasingRecords />);
     await click(button(container, 'New purchase order'));
     await type(container.querySelector('#new-po-number'), ' PO-77 ');
-    await type(container.querySelector('#new-po-supplier'), 'Acme Imports');
+    await pick(container.querySelector('#new-po-supplier'), 'Acme Imports');
     await type(container.querySelector('#new-po-warehouse'), WAREHOUSE_ID);
-    await type(container.querySelector('#new-po-sku-0'), 'CASE-1');
+    await pick(container.querySelector('#new-po-sku-0'), 'CASE-1');
     await type(container.querySelector('#new-po-cases-0'), '40');
     await click(button(container, 'Add product'));
-    await type(container.querySelector('#new-po-sku-1'), 'CASE-2');
+    await pick(container.querySelector('#new-po-sku-1'), 'CASE-2');
     await type(container.querySelector('#new-po-cases-1'), '10');
     await click(button(container, 'Review draft'));
 
@@ -119,12 +120,12 @@ describe('creating a draft purchase order', () => {
     const container = await render(<PurchasingRecords />);
     await click(button(container, 'New purchase order'));
     await type(container.querySelector('#new-po-number'), 'PO-1');
-    await type(container.querySelector('#new-po-supplier'), 'Acme');
+    await pick(container.querySelector('#new-po-supplier'), 'Acme');
     await type(container.querySelector('#new-po-warehouse'), WAREHOUSE_ID);
-    await type(container.querySelector('#new-po-sku-0'), 'CASE-1');
+    await pick(container.querySelector('#new-po-sku-0'), 'CASE-1');
     await type(container.querySelector('#new-po-cases-0'), '5');
     await click(button(container, 'Add product'));
-    await type(container.querySelector('#new-po-sku-1'), 'CASE-1');
+    await pick(container.querySelector('#new-po-sku-1'), 'CASE-1');
     await type(container.querySelector('#new-po-cases-1'), '5');
     await click(button(container, 'Review draft'));
     expect(dialog(container)).toBeNull();

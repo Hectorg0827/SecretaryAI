@@ -9,19 +9,19 @@ Sources (all already tenant-scoped by the caller):
 - unit_costs: item id -> Decimal purchase cost per unit (QuickBooks purchase
   cost, NOT landed cost). Missing cost means margin is unknown for that line.
 
-Rep identity: an account's ``assigned_rep_id`` wins ("user:<id>"); otherwise
-the invoice Sales Rep name ("name:<text>"); otherwise unassigned (""). Only a
-``user:`` assignment can scope a sales rep's own view: a free-text invoice
-name is never treated as proof of identity.
+Rep credit follows ``app.intelligence.rep_credit``: the name on the invoice, then
+the customer's ``assigned_rep_id``. What a sales rep may SEE is decided only by
+``owner_id``, the assignment: an invoice name is never proof of identity.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Iterable, Mapping, Optional
 
 from app.intelligence.net_sales import OTHER_ITEM_ID, OTHER_ITEM_NAME
+from app.intelligence.rep_credit import RepCredit
 
 from .common import as_date, clean, dec, field
 
@@ -49,6 +49,7 @@ class SalesLine:
     revenue: Decimal
     cost: Optional[Decimal]   # extended cost (unit cost x qty) or None
     is_order: bool = True     # False for a credit memo or refund
+    owner_id: str = ""        # Lion BI user the customer is assigned to; decides access, not credit
 
     @property
     def margin(self) -> Optional[Decimal]:
@@ -85,7 +86,7 @@ def build_sales_lines(
 ) -> tuple[list[SalesLine], dict]:
     """Return (lines, quality counters). Nothing is guessed or zero-filled."""
     brand_overrides = brand_overrides or {}
-    rep_names = rep_names or {}
+    credit = RepCredit({k: a.get("assigned_rep_id") or "" for k, a in accounts.items()}, rep_names)
     customer_states = customer_states or {}
     quality = {
         "invoices_used": 0, "invoices_excluded_status": 0, "invoices_invalid": 0,
@@ -112,14 +113,8 @@ def build_sales_lines(
         is_order = bool(field(invoice, "is_order", True))
         quality["invoices_used"] += is_order
         acct = accounts.get(account_id, {})
-        assigned = acct.get("assigned_rep_id") or ""
-        invoice_rep = clean(field(invoice, "sales_rep"), 80)
-        if assigned:
-            rep_key, rep_label = f"user:{assigned}", rep_names.get(assigned) or "Assigned rep"
-        elif invoice_rep:
-            rep_key, rep_label = f"name:{invoice_rep}", invoice_rep
-        else:
-            rep_key, rep_label = UNASSIGNED, "Unassigned"
+        rep_key, rep_label = credit.of(account_id, field(invoice, "sales_rep"))
+        rep_label = rep_label or "Unassigned"
         territory = acct.get("territory") or ""
         state = acct.get("state") or clean(customer_states.get(account_id), 2).upper()
         name = clean(field(invoice, "customer_name"), 120) or acct.get("name") or account_id
@@ -155,13 +150,18 @@ def build_sales_lines(
                 rep_key=rep_key, rep_label=rep_label, territory=territory, state=state,
                 item_id=item_id, item_name=clean(raw.get("name") or info.get("name"), 120) or item_id,
                 brand=brand, category=category, qty=qty, revenue=amount, cost=cost, is_order=is_order,
+                owner_id=acct.get("assigned_rep_id") or "",
             ))
     return lines, quality
 
 
-def scope_to_rep(lines: Iterable[SalesLine], user_id: str) -> list[SalesLine]:
-    """Only lines on accounts assigned to this Lion BI user. Fails closed."""
+def scope_to_rep(lines: Iterable[SalesLine], user_id: str, names: Mapping[str, str] = {}) -> list[SalesLine]:
+    """Only lines on accounts assigned to this Lion BI user. Fails closed.
+
+    A rep's own screens are about their customers ("my customers' sales"), so
+    each line counts for them, and another rep's name never reaches them.
+    """
     if not user_id:
         return []
-    key = f"user:{user_id}"
-    return [line for line in lines if line.rep_key == key]
+    return [replace(line, rep_key=f"user:{user_id}", rep_label=names.get(user_id) or "Assigned rep")
+            for line in lines if line.owner_id == user_id]

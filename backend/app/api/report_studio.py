@@ -21,6 +21,7 @@ from app.api._desk_access import desk_user
 from app.api.deps import get_adapter, get_db
 from app.auth.rbac import ROLE_PERMISSIONS
 from app.connectors.errors import QuickBooksNotConnected
+from app.intelligence.rep_credit import RepCredit, load_rep_credit
 from app.intelligence.sales_report import prior_period
 from app.reporting import access as rules
 from app.reporting import engine
@@ -116,14 +117,16 @@ async def _read(db, user: dict, definition: ReportDefinition, access: Access) ->
         table = engine.movement_table(definition, access, await adapter.get_stock_items_read_only(), inputs, brands, period)
         return table, {"start": period[0].isoformat(), "end": period[1].isoformat()}
     period = (definition.start, definition.end)
+    credit = (await run_in_threadpool(load_rep_credit, db, user["company_id"])
+              if definition.group_by == "rep" else RepCredit())
     if report == "sales":
         prior = prior_period(*period)
         inputs = await adapter.get_sales_report_inputs(current=period, prior=prior)
-        table = await run_in_threadpool(engine.sales_table, definition, access, inputs, brands, prior)
+        table = await run_in_threadpool(engine.sales_table, definition, access, inputs, brands, prior, credit)
     else:
         inputs = await adapter.get_sales_report_inputs(current=period, prior=(period[0], period[0]))
         costs = await adapter.get_item_costs_read_only()
-        table = await run_in_threadpool(engine.profit_table, definition, access, inputs, costs, brands)
+        table = await run_in_threadpool(engine.profit_table, definition, access, inputs, costs, brands, credit)
     # Sales are already turned into the home currency, document by document.
     return table, {"currency": await currency(), "start": period[0].isoformat(), "end": period[1].isoformat()}
 

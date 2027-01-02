@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import date, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, Optional
 
 from fastapi import HTTPException
@@ -11,6 +12,7 @@ from fastapi import HTTPException
 from app.connectors.errors import QuickBooksNotConnected
 from app.auth.rbac import ROLE_PERMISSIONS
 from app.intelligence.net_sales import detailed_sales
+from app.intelligence.rep_credit import every_row
 from app.intelligence.sales_ops.common import as_date, dec
 from app.intelligence.sales_ops.facts import (
     SalesLine, account_index, build_sales_lines, scope_to_rep,
@@ -79,7 +81,7 @@ def db_rows(call, what: str) -> list[dict]:
 async def subtract_returns(adapter, lines: list[SalesLine], start: date, end: date) -> list[SalesLine]:
     """``lines`` plus one negative line for every product credited in the period.
 
-    A credit belongs to the rep who has that customer. When a customer's sales
+    A credit belongs to the rep who made the sale. When a customer's sales
     were made by several reps, the credit goes to the rep of the latest sale of
     that product (or of anything, if that product was never sold to them).
     """
@@ -146,8 +148,9 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date, *,
             log.warning("Sales-ops source document invalid")
             raise HTTPException(503, "A QuickBooks document could not be read; nothing was calculated") from exc
     accounts = account_index(db_rows(
-        lambda: db.table("accounts").select("qb_customer_id,assigned_rep_id,territory,state,name")
-        .eq("company_id", company_id).execute(), "Account assignments"))
+        lambda: SimpleNamespace(data=every_row(
+            db, company_id, "accounts", "qb_customer_id,assigned_rep_id,territory,state,name", "qb_customer_id")),
+        "Account assignments"))
     users = db_rows(lambda: db.table("users").select("id,full_name,email")
                     .eq("company_id", company_id).execute(), "Team members")
     rep_names = {str(u["id"]): str(u.get("full_name") or u.get("email") or "Rep") for u in users}
@@ -174,7 +177,7 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date, *,
         brand_overrides=overrides, rep_names=rep_names,
     )
     if is_rep_scoped(user):
-        lines = scope_to_rep(lines, str(user.get("sub") or ""))
+        lines = scope_to_rep(lines, str(user.get("sub") or ""), rep_names)
     elif not full_view(user):
         raise HTTPException(403, "Your role cannot see sales by account")
     quality["cost_source"] = cost_source

@@ -40,6 +40,8 @@ class FakeDb:
 @pytest.fixture
 def track(monkeypatch):
     def start(db, limit="200"):
+        # Records still being saved for the test before would otherwise land in this test's database.
+        usage._pool().submit(lambda: None).result(5)
         settings = SimpleNamespace(ai_usage_tracking_enabled=True, ai_monthly_limit_usd=Decimal(limit),
                                    anthropic_api_key="test-x")
         monkeypatch.setattr(usage, "get_settings", lambda: settings)

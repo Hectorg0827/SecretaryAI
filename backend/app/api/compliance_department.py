@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from app.api.compliance_integrity import observed_rows, source_error
 from app.api.deps import get_db
 from app.auth.rbac import require_permission
-from app.intelligence.compliance.department import excise, rulebook, workflows
+from app.intelligence.compliance.department import excise, market_access, rulebook, workflows
 from app.intelligence.compliance.department.rulebook import Rule, RulebookError
 from app.intelligence.wholesale_distribution.logistics.lot_traceability import (
     LotStoreUnavailable, SupabaseLotStore,
@@ -578,7 +578,8 @@ async def list_packets(user: dict = Depends(READ), db=Depends(get_db)):
     company_id, _ = _identity(user)
     rows = _rows(T_PACKETS, db.table(T_PACKETS).select("*").eq("company_id", company_id))
     rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
-    return {"packets": [{k: v for k, v in r.items() if k != "company_id"} for r in rows]}
+    return {"packets": [{k: v for k, v in r.items() if k != "company_id"} for r in rows
+                        if not (r.get("payload") or {}).get("market_access")]}
 
 
 @router.get("/filings/packets/{packet_id}/history")
@@ -593,6 +594,8 @@ async def packet_status(packet_id: str, body: StatusBody, user: dict = Depends(W
                         db=Depends(get_db)):
     company_id, actor = _identity(user)
     row = _get_owned(db, T_PACKETS, packet_id, company_id)
+    if (row.get("payload") or {}).get("market_access"):
+        raise HTTPException(409, "Use the Market Access workflow for this application")
     try:
         workflows.check_transition(workflows.PACKET_TRANSITIONS, row["status"], body.status)
     except workflows.WorkflowError as exc:
@@ -620,6 +623,155 @@ async def packet_status(packet_id: str, body: StatusBody, user: dict = Depends(W
            note=body.note, source_url=changes.get("certificate_url"),
            snapshot={"reference": body.external_reference} if body.external_reference else {})
     return {k: v for k, v in saved.items() if k != "company_id"}
+
+
+
+# ─── Interstate market access ────────────────────────────────────────────────
+
+class MarketApplicationBody(BaseModel):
+    request_id: uuid.UUID
+    home_state: str = Field(min_length=2, max_length=2)
+    destination_state: str = Field(min_length=2, max_length=2)
+    program: str = Field(max_length=60)
+    category: str = Field(max_length=20)
+    activity: str = Field(min_length=5, max_length=1000)
+
+
+class MarketStatusBody(BaseModel):
+    status: str = Field(max_length=40)
+    note: str = Field(default="", max_length=2000)
+    source_url: str = Field(default="", max_length=1000)
+    checklist: list[str] = Field(default_factory=list, max_length=10)
+    external_reference: str = Field(default="", max_length=200)
+    certificate_url: str = Field(default="", max_length=1000)
+    authorization_number: str = Field(default="", max_length=200)
+    issued_on: Optional[date] = None
+    expires_on: Optional[date] = None
+    no_expiry_attested: bool = False
+
+
+def _market_ready(db) -> None:
+    try:
+        result = db.rpc("compliance_market_access_ready").execute()
+        if result.data is not True:
+            raise ValueError("Market-access migration is not active")
+    except Exception as exc:
+        raise HTTPException(503, "Market-access audit storage not ready") from exc
+
+
+def _market_case(db, case_id: str, company_id: str) -> dict:
+    row = _get_owned(db, T_PACKETS, case_id, company_id)
+    if not (row.get("payload") or {}).get("market_access"):
+        raise HTTPException(404, "Application not found")
+    return row
+
+
+@router.get("/market-access/options")
+async def market_options(user: dict = Depends(READ)):
+    return {"states": market_access.STATES, "programs": market_access.PROGRAMS,
+            "categories": market_access.CATEGORIES, "research_sources": market_access.SOURCES,
+            "checklist": market_access.CHECKLIST}
+
+
+@router.get("/market-access/applications")
+async def market_applications(user: dict = Depends(READ), db=Depends(get_db)):
+    company_id, _ = _identity(user)
+    # Explicit pagination rather than treating the database row limit as the total.
+    out = []
+    for offset in range(0, 100000, 500):
+        rows = _rows(T_PACKETS, db.table(T_PACKETS).select("*").eq("company_id", company_id)
+                     .not_.is_("payload->market_access", "null").order("id").range(offset, offset + 499))
+        if any(r.get("company_id") != company_id or not (r.get("payload") or {}).get("market_access") for r in rows):
+            raise HTTPException(503, "Market-access evidence incomplete")
+        out.extend(market_access.public_case(r, _now().date()) for r in rows)
+        if len(rows) < 500:
+            break
+    else:
+        raise HTTPException(503, "Market-access results exceeded safe read limit")
+    return {"applications": sorted(out, key=lambda r: str(r.get("created_at") or ""), reverse=True)}
+
+
+@router.post("/market-access/applications", status_code=201)
+async def market_create(body: MarketApplicationBody, user: dict = Depends(WRITE), db=Depends(get_db)):
+    company_id, actor = _identity(user)
+    try:
+        scope = market_access.scope(body.home_state, body.destination_state, body.program, body.category, body.activity)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    _market_ready(db)
+    case_id = str(uuid.uuid5(uuid.UUID(company_id), f"market-access:{body.request_id}"))
+    existing = _rows(T_PACKETS, db.table(T_PACKETS).select("*").eq("id", case_id).eq("company_id", company_id))
+    if existing:
+        row = existing[0]
+        p = (row.get("payload") or {}).get("market_access") or {}
+        if any(p.get(k) != v for k, v in scope.items()):
+            raise HTTPException(409, "Request ID already used for a different application")
+        return market_access.public_case(row, _now().date())
+    payload = dict(scope, request_id=str(body.request_id), last_actor=actor, last_note="Application draft created")
+    saved = _insert(db, T_PACKETS, {"id": case_id, "company_id": company_id,
+                    "packet_type": "permit_application_prep", "jurisdiction_code": "US-" + scope["destination_state"],
+                    "status": "draft", "payload": {"market_access": payload}, "created_by": actor})
+    # Database trigger writes the append-only event in the same transaction.
+    return market_access.public_case(saved, _now().date())
+
+
+@router.get("/market-access/applications/{case_id}/history")
+async def market_history(case_id: str, user: dict = Depends(READ), db=Depends(get_db)):
+    company_id, _ = _identity(user)
+    _market_case(db, case_id, company_id)
+    return {"events": _history(db, company_id, "filing_packet", case_id)}
+
+
+@router.post("/market-access/applications/{case_id}/status")
+async def market_status(case_id: str, body: MarketStatusBody, user: dict = Depends(WRITE), db=Depends(get_db)):
+    company_id, actor = _identity(user)
+    row = _market_case(db, case_id, company_id)
+    _market_ready(db)
+    current = row["status"]
+    try:
+        workflows.check_transition(workflows.PACKET_TRANSITIONS, current, body.status)
+    except workflows.WorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if body.status in ("signed_off", "accepted", "rejected", "void") and user.get("role") not in ("owner", "manager"):
+        raise HTTPException(403, "Owner or manager approval required")
+    p = dict(row["payload"]["market_access"], last_actor=actor, last_note=body.note.strip())
+    changes: dict[str, Any] = {"status": body.status}
+    try:
+        if body.status == "ready_for_review":
+            p.update(market_access.review(body.source_url, body.checklist, body.note))
+        elif body.status == "signed_off":
+            if len(body.note.strip()) < 10 or not p.get("source_url") or set(p.get("checklist", [])) != set(market_access.CHECKLIST):
+                raise ValueError("Verify the reviewed scope and add a sign-off note")
+            changes.update(signed_by=actor, signed_at=_now().isoformat())
+            p["signed_off_by"] = actor
+        elif body.status == "submitted_externally":
+            if not body.external_reference.strip():
+                raise ValueError("Record the reference from the actual agency submission")
+            changes["submitted_reference"] = body.external_reference.strip()
+        elif body.status == "accepted":
+            p.update(market_access.acceptance(body.authorization_number, body.certificate_url,
+                        body.issued_on, body.expires_on, body.no_expiry_attested, _now().date()))
+            changes["certificate_url"] = body.certificate_url
+        elif body.status in ("rejected", "void", "draft"):
+            if len(body.note.strip()) < 10:
+                raise ValueError("Explain the decision or correction")
+            if body.status == "draft":
+                for key in ("source_url", "checklist", "review_note", "signed_off_by"):
+                    p.pop(key, None)
+                changes.update(signed_by=None, signed_at=None, submitted_reference=None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    changes["payload"] = {"market_access": p}
+    # Compare-and-set: concurrent review or submission cannot overwrite a newer decision.
+    try:
+        saved = observed_rows(db.table(T_PACKETS).update(changes).eq("id", case_id)
+                              .eq("company_id", company_id).eq("status", current)
+                              .eq("updated_at", row["updated_at"]).execute())
+    except Exception as exc:
+        raise source_error(T_PACKETS, exc) from exc
+    if len(saved) != 1 or saved[0].get("company_id") != company_id:
+        raise HTTPException(409, "Application changed or update was not confirmed; reload")
+    return market_access.public_case(saved[0], _now().date())
 
 
 # ─── Journey ─────────────────────────────────────────────────────────────────

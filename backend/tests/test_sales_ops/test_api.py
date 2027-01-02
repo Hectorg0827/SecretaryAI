@@ -275,6 +275,13 @@ def test_full_check_ok_then_approve_and_route(env):
     # back_office cannot approve shipping; a manager can.
     assert client.post(f"/api/sales-ops/orders/{oid}/status", json={"status": "approved"},
                        headers=auth("back_office")).status_code == 403
+    # A previously OK check cannot approve after regulatory evidence changes.
+    prior_rules = db.tables["compliance_rulebook_rules"]
+    db.tables["compliance_rulebook_rules"] = []
+    revoked = client.post(f"/api/sales-ops/orders/{oid}/status", headers=auth("manager"), json={"status":"approved"})
+    assert revoked.status_code == 409
+    db.tables["compliance_rulebook_rules"] = prior_rules
+    assert client.post(f"/api/sales-ops/orders/{oid}/check", headers=auth("back_office")).json()["status"] == "checked"
     ok = client.post(f"/api/sales-ops/orders/{oid}/status", headers=auth("manager"), json={
         "status": "approved", "delivery_date": TODAY.isoformat(), "delivery_zone": "Z1",
         "lat": "40.7", "lng": "-74.0"})

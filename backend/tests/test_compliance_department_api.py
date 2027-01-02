@@ -56,6 +56,7 @@ class Query:
             row = dict(self.payload)
             row.setdefault("id", str(uuid.uuid4()))
             row.setdefault("created_at", datetime.now(timezone.utc).isoformat())
+            row.setdefault("updated_at", row["created_at"])
             rows.append(row)
             self.db.writes.append((self.table, "insert", row))
             return SimpleNamespace(data=[dict(row)])
@@ -81,6 +82,10 @@ class Db:
 
     def table(self, name):
         return Query(self, name)
+
+    def rpc(self, name):
+        assert name == 'compliance_market_access_ready'
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=True))
 
     def seed_id(self, key, jurisdiction, category):
         return next(r["id"] for r in self.tables["compliance_rulebook_rules"]
@@ -302,3 +307,39 @@ def test_packet_deadline_rule_follows_packet_type(env):
     assert exc["due_rule_id"] == excise_rule and exc["due_on"] == "2026-12-14"
     permit = client.post("/d/filings/packets", json=dict(base, packet_type="permit_amendment_prep")).json()
     assert permit["due_rule_id"] is None and permit["due_on"] is None
+
+
+def test_market_access_control_lifecycle(env):
+    client, db, state = env
+    url = "/d/market-access/applications"
+    body = {"request_id": str(uuid.uuid4()), "home_state": "NY", "destination_state": "MA",
+            "program": "certificate_of_compliance", "category": "wine", "activity": "Supply licensed wholesalers"}
+    created = client.post(url, json=body)
+    assert created.status_code == 201, created.text
+    case = created.json()
+    assert case["clearance"] == "not_determined" and case["status"] == "draft"
+    assert client.post(url, json=body).json()["id"] == case["id"]
+    assert client.post(url, json=dict(body, category="beer")).status_code == 409
+    status = f"{url}/{case['id']}/status"
+    assert client.post(status, json={"status":"accepted"}).status_code == 409
+    assert client.post(f"/d/filings/packets/{case['id']}/status", json={"status":"ready_for_review"}).status_code == 409
+    assert client.post(status, json={"status":"ready_for_review"}).status_code == 422
+    options = client.get("/d/market-access/options").json()
+    ready = client.post(status, json={"status":"ready_for_review","source_url":"https://example.gov",
+                                     "checklist":list(options["checklist"]),"note":"Reviewed actual scope with agency"})
+    assert ready.status_code == 200, ready.text
+    state["user"] = {"sub": OWNER_B, "company_id": B, "role":"owner"}
+    assert client.post(status, json={"status":"signed_off","note":"Confirmed application scope"}).status_code == 404
+    state["user"] = {"sub":OWNER_A,"company_id":A,"role":"compliance"}
+    assert client.post(status, json={"status":"signed_off","note":"Confirmed application scope"}).status_code == 403
+    state["user"]["role"] = "owner"
+    signed = client.post(status, json={"status":"signed_off","note":"Confirmed application scope"})
+    assert signed.status_code == 200, signed.text
+    assert client.post(status, json={"status":"submitted_externally"}).status_code == 422
+    assert client.post(status, json={"status":"submitted_externally","external_reference":"TEST-001"}).status_code == 200
+    assert client.post(status, json={"status":"accepted","authorization_number":"TEST"}).status_code == 422
+    accepted = client.post(status, json={"status":"accepted","authorization_number":"TEST",
+             "certificate_url":"https://example.gov/receipt","issued_on":"2020-01-01","expires_on":"2030-01-01"})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["clearance"] == "not_determined"
+    # Real database trigger is validated separately during migration staging.

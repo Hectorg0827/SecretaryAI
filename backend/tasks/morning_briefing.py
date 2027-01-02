@@ -11,6 +11,8 @@ from celery_app import app
 from tasks.base import get_supabase, get_active_companies, build_adapter, task_lock, locked_task, automation_paused_for
 from app.scheduler.morning_briefing import generate_morning_briefing
 from app.scheduler.dashboard_snapshot import compute_dashboard_payload, store_snapshot
+from app.scheduler.briefing_figures import read_briefing_figures, sales_sentence
+from app.utils.company_date import company_today
 from app.scheduler.briefing_alerts import (
     alerts_to_text,
     build_briefing_alerts,
@@ -108,8 +110,17 @@ def send_morning_briefing_all(self, company_id: str | None = None):
             # Persist as the shared dashboard snapshot — all employees read this
             store_snapshot(db, company["id"], "dashboard_summary", dashboard_payload)
 
+            # This year against last year and who is overdue, for the email's charts.
+            figures = None
+            try:
+                figures = asyncio.run(read_briefing_figures(adapter, company_today(db, company["id"])))
+            except Exception:
+                log.warning("Briefing charts skipped for %s", company["id"])
             # Build text summary for the briefing email
-            data_summary = _payload_to_text(dashboard_payload, company["name"])
+            data_summary = _payload_to_text(dashboard_payload, company["name"], sales_sentence(figures))
+            if figures and figures["overdue"]:
+                # Said outright, so invoices are not mistaken for customers.
+                data_summary += f"\nThe overdue invoices belong to {figures['overdue']['customers']} customers."
 
             # Proactive alerts: merge duplicates and mark what is new since
             # the last briefing vs. still open. Nothing is hidden.
@@ -157,6 +168,8 @@ def send_morning_briefing_all(self, company_id: str | None = None):
                     preferred_language=company.get("preferred_language", "English"),
                     data_summary=data_summary,
                     recipient_email=(company.get("alert_email") or "") if email_on else "",
+                    figures=figures,
+                    inventory_alerts=dashboard_payload.get("inventory_alerts"),
                 )
             )
             # Only after the briefing was produced: remember what it reported.
@@ -198,7 +211,7 @@ def _send_briefing_text(db, company_id: str, alert_result) -> None:
         log.warning("Briefing text not sent for %s: %s", company_id, type(exc).__name__)
 
 
-def _payload_to_text(payload: dict, company_name: str) -> str:
+def _payload_to_text(payload: dict, company_name: str, sales_text: str | None = None) -> str:
     """Convert the dashboard payload into plain facts for the briefing writer."""
     accounts = payload.get("accounts")
     if not isinstance(accounts, dict):
@@ -210,7 +223,9 @@ def _payload_to_text(payload: dict, company_name: str) -> str:
             ("dormant", "Dormant"), ("unknown", "Not scored"))),
     ]
     sales = payload.get("sales_30d")
-    if isinstance(sales, (int, float)) and not isinstance(sales, bool):
+    if sales_text:
+        lines.append(sales_text)
+    elif isinstance(sales, (int, float)) and not isinstance(sales, bool):
         lines.append(f"Sales in the last 30 days, before tax and after returns: ${sales:,.2f}.")
     else:
         lines.append("Sales total unavailable; do not state one.")

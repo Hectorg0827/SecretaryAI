@@ -286,14 +286,13 @@ class TestMorningBriefing:
 
             mock_sg.return_value.send.assert_not_called()
 
-    def test_to_html_converts_markdown_headings(self):
-        """_to_html should convert # headings to <h2> and ## to <h3>."""
-        from app.scheduler.morning_briefing import _to_html
+    def test_email_shows_headings_and_items_without_markdown(self):
+        """Headings and list items are formatted; no markdown signs are left."""
+        from app.scheduler.morning_briefing import briefing_html
 
-        html = _to_html("# Good Morning\n## Key Metrics\n- Item one")
-        assert "<h2" in html
-        assert "<h3" in html
-        assert "<li>" in html
+        html = briefing_html("# Good Morning\n## Key Metrics\n- Item one")
+        assert ">Key Metrics</div>" in html and "##" not in html
+        assert ">Item one</td>" in html and "- Item" not in html
 
 
 # ─── Gmail Ping ────────────────────────────────────────────────────────────────

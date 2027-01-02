@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ProductPicker, StatePicker } from '../ui/Picker';
+import { Picker, StatePicker } from '../ui/Picker';
 import clsx from 'clsx';
 import { FileText, Tag, Shield, Plus, Upload, X } from 'lucide-react';
 import { StateLicense, BrandRegistration, FederalPermit, api } from '../../lib/api';
@@ -41,6 +41,10 @@ function ExpiryCell({ dateStr }: { dateStr: string }) {
   if (days <= 60) return <span className="text-amber-600">{dateStr} ({days}d)</span>;
   return <span className="text-slate-600">{dateStr}</span>;
 }
+
+/** A registration is stored against the product's compliance record, not its code. */
+const complianceProducts = () => api.get<{ products: { id: string; name: string; sku: string }[] }>('/api/compliance/products')
+  .then((r) => r.products.map((p) => ({ id: p.id, name: p.name || p.sku, detail: p.sku })));
 
 function EmptyState({ label }: { label: string }) {
   return (
@@ -277,7 +281,7 @@ function AddBrandRegistrationModal({ onClose, onSaved }: { onClose: () => void; 
         </div>
         <div>
           <label className={labelCls}>Product</label>
-          <ProductPicker className="w-full" value={form.product_id} onPick={(c) => setForm({ ...form, product_id: c?.id ?? '' })} />
+          <Picker label="Product" placeholder="Find a product" choices={complianceProducts} className="w-full" value={form.product_id} onPick={(c) => setForm({ ...form, product_id: c?.id ?? '' })} />
         </div>
         <div>
           <label className={labelCls}>Registration Number</label>

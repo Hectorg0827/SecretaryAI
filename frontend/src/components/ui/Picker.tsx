@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { tl, useT } from '../../lib/i18n';
-import { readList, search, withoutCode, type Choice, type CustomerChoice, type ListName } from '../../lib/pick';
+import { readList, productsIncomplete, search, withoutCode, type Choice, type CustomerChoice, type ListName } from '../../lib/pick';
 
 const SHOWN = 50;
 
@@ -95,7 +95,8 @@ export function Picker<T extends Choice>({ label, value, onPick, choices, valueN
       onClick={() => { load(); setOpen(true); }}
       onChange={(e) => {
         load(); setOpen(true); setActive(0);
-        if (e.target.value === '') { setTyped(null); setPicked(null); if (value) onPick(null); } else setTyped(e.target.value);
+        // What is being typed is not a choice yet, so the earlier one no longer counts.
+        setTyped(e.target.value || null); setPicked(null); if (value) onPick(null);
       }}
       onKeyDown={(e) => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -138,7 +139,7 @@ const readCustomers = from('customers'), readProducts = from('products'), readSu
 export function CustomerPicker(p: Ready<CustomerChoice>) {
   return <Picker choices={readCustomers} placeholder={tl('Find a customer', 'Buscar cliente')} {...p} label={p.label ?? tl('Customer', 'Cliente')} />;
 }
-const noCode = () => { const n = withoutCode(); return n ? tl(`Products without a code in QuickBooks, not shown: ${n}`, `Productos sin código en QuickBooks, no incluidos: ${n}`) : ''; };
+const noCode = () => { const n = withoutCode(); return productsIncomplete() ? tl('QuickBooks did not answer, so some products are missing.', 'QuickBooks no respondió, así que faltan productos.') : n ? tl(`Products without a code in QuickBooks, not shown: ${n}`, `Productos sin código en QuickBooks, no incluidos: ${n}`) : ''; };
 /** Sends the product code. A code that is not in the list can still be used as typed. */
 export function ProductPicker(p: Ready<CustomerChoice>) {
   return <Picker choices={readProducts} note={noCode} allowTyped placeholder={tl('Find a product', 'Buscar producto')} {...p} label={p.label ?? tl('Product', 'Producto')} />;

@@ -42,6 +42,15 @@ describe('search box', () => {
     expect(options()).toEqual([]); // the label around it does not open it again
   });
 
+  it('forgets the earlier choice as soon as something else is typed', async () => {
+    const got = vi.fn(); await mount(<Form onPick={got} />);
+    await pick(input(), 'cafe');
+    expect(got).toHaveBeenLastCalledWith('8');
+    await type('dyck');
+    expect(got).toHaveBeenLastCalledWith('');
+    expect(input().value).toBe('dyck');
+  });
+
   it('works with the keyboard alone', async () => {
     const got = vi.fn(); await mount(<Form onPick={got} />);
     await type('dyck');

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../lib/api';
@@ -616,6 +616,7 @@ function ServiceTab({ desk }: { desk: boolean }) {
 function AccountsTab() {
   const [dormant, setDormant] = useState<DormantAccount[]>([]);
   const [accountId, setAccountId] = useState('');
+  const asked = useRef('');
   const [detail, setDetail] = useState<AccountExplain | null>(null);
   const [email, setEmail] = useState('');
   const [message, setMessage] = useState<string | null>(null);
@@ -623,7 +624,8 @@ function AccountsTab() {
   useEffect(() => { salesOps.dormant().then((r) => setDormant(r.dormant)).catch((e) => setError(errText(e))); }, []);
   const explain = (id: string) => {
     setAccountId(id); setDetail(null); setError(null);
-    salesOps.explain(id).then(setDetail).catch((e) => setError(errText(e)));
+    asked.current = id; // a slow answer about an earlier customer is dropped
+    salesOps.explain(id).then((d) => { if (asked.current === id) setDetail(d); }).catch((e) => { if (asked.current === id) setError(errText(e)); });
   };
   return (
     <div className="space-y-4">
@@ -642,7 +644,7 @@ function AccountsTab() {
       </Panel>
       <div className="text-sm text-slate-700">See how a customer is doing
         <CustomerPicker value={accountId} valueName={detail?.explanation.account_name}
-          onPick={(c) => { setEmail(c?.email ?? ''); if (c) explain(c.id); else { setAccountId(''); setDetail(null); } }} />
+          onPick={(c) => { setEmail(c?.email ?? ''); if (c) explain(c.id); else { asked.current = ''; setAccountId(''); setDetail(null); } }} />
       </div>
       {detail && (
         <Panel title={detail.explanation.account_name}>

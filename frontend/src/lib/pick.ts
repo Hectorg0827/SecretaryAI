@@ -11,6 +11,10 @@ const missing = new Map<ListName, number>();
 /** Products QuickBooks holds without a code: they cannot be chosen, so say so. */
 export const withoutCode = () => missing.get('products') ?? 0;
 
+const partial = new Set<ListName>();
+/** QuickBooks did not answer, so only the products saved in Lion BI are shown. */
+export const productsIncomplete = () => partial.has('products');
+
 const KEEP_MS = 180_000;
 const lists = new Map<string, { at: number; list: Promise<CustomerChoice[]> }>();
 
@@ -21,9 +25,10 @@ export function readList(name: ListName): Promise<CustomerChoice[]> {
   const key = `${who}:${name}`;
   const kept = lists.get(key);
   if (who && kept && Date.now() - kept.at < KEEP_MS) return kept.list;
-  const list = api.get<{ items: Row[]; without_code?: number }>(`/api/pick/${name}`).then(({ items, without_code }) => {
+  const list = api.get<{ items: Row[]; without_code?: number; complete?: boolean }>(`/api/pick/${name}`).then(({ items, without_code, complete }) => {
     if (!Array.isArray(items)) throw new Error('The list came back incomplete');
     missing.set(name, without_code ?? 0);
+    if (complete === false) partial.add(name); else partial.delete(name);
     return items.map((r) => ({
       id: r.id, name: r.name, state: r.state ?? '', email: r.email ?? '',
       detail: name === 'customers' ? [[r.city, r.state].filter(Boolean).join(', '), r.rep].filter(Boolean).join(' · ')

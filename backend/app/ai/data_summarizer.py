@@ -306,6 +306,24 @@ def build_query_context(intent: str, data: dict, industry_module=None) -> str:
                 f"  [ALERT] {alert.get('priority', 'unknown')}: "
                 f"{alert.get('item_name', '')} ({alert.get('state_code', '')})"
             )
+        market = compliance.get("market_access")
+        if isinstance(market, dict):
+            if market.get("unavailable"):
+                lines.append("Interstate application records unavailable. Do not infer absence or authorization.")
+            else:
+                lines.append(f"Market access: {market.get('count', 'unknown')} recorded applications; "
+                             f"{market.get('renewal_attention', 'unknown')} renewal/expiry attention. "
+                             f"Status counts: {market.get('status_counts', {})}.")
+                for case in market.get("cases", [])[:20]:
+                    lines.append(f"  [APPLICATION] {case.get('home_state')} to {case.get('destination_state')}; "
+                                 f"{case.get('program')}; {case.get('category')}; status={case.get('status')}; "
+                                 f"renewal={case.get('renewal')}.")
+                if market.get("truncated"):
+                    lines.append("Only the first 20 prioritized cases are displayed; see Market Access for the rest.")
+                lines.append("Application status is internal case management only, including recorded acceptance. "
+                             "Do not claim any right to sell, ship or distribute. No filing is sent by Lion BI. "
+                             "For current forms and requirements, start with the TTB agency directory: "
+                             + str(market.get("agency_directory") or "see Compliance > Market Access"))
         rules = compliance.get("rules") or []
         if rules:
             lines.append("Rules that match the question. State a CONFIRMED rule as fact with its source link. For a NOT CONFIRMED rule, "

@@ -96,3 +96,22 @@ async def test_complete_registry_is_not_misrepresented_as_regulator_certificatio
     assert "not independently verified with regulators" in text
     assert "not proof of current license" in text
     assert "Synthetic permit" in text
+
+
+@pytest.mark.asyncio
+async def test_lola_market_access_is_recorded_not_authorized(monkeypatch):
+    from app.api import compliance_department
+    from app.intelligence.compliance.department.market_access import case_summary
+    _mock_sources(monkeypatch, setup=True)
+    application = {"status":"accepted","home_state":"NY","destination_state":"MA","program":"nonresident_vendor",
+                   "category":"wine","renewal":None}
+    monkeypatch.setattr(compliance_department, "market_applications",
+                        AsyncMock(return_value={"summary":case_summary([application])}))
+    data = await _verified_compliance_context(USER, object(), "What is our out-of-state vendor authorization status?")
+    text = build_query_context("compliance_check", data)
+    assert "NY to MA" in text and "status=accepted" in text
+    assert "Do not claim any right to sell" in text
+    assert "No filing is sent by Lion BI" in text
+    compliance_department.market_applications.side_effect = RuntimeError("source unavailable")
+    data = await _verified_compliance_context(USER, object(), "market access")
+    assert "records unavailable" in build_query_context("compliance_check", data)

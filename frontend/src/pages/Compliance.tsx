@@ -22,17 +22,20 @@ import { useAuth } from '../hooks/useAuth';
 import { clearViewCache, readViewCache, writeViewCache } from '../lib/viewCache';
 import { PricePostingReviewPanel } from '../components/compliance/PricePostingReviewPanel';
 import { RecallsPanel } from '../components/compliance/RecallsPanel';
-import { ComplianceDepartmentPanel } from '../components/compliance/ComplianceDepartmentPanel';
+import { MarketAccessPanel } from '../components/compliance/MarketAccessPanel';
+import { ComplianceIntelligenceCards } from '../components/compliance/ComplianceIntelligenceCards';
+import { ComplianceDepartmentPanel, type ComplianceDepartmentView } from '../components/compliance/ComplianceDepartmentPanel';
 
 // ─── Tab definitions ──────────────────────────────────────────────────────────
 
-type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting' | 'department' | 'recalls';
+type TabId = 'status' | 'alerts' | 'deadlines' | 'licenses' | 'check' | 'price-posting' | 'department' | 'recalls' | 'market-access';
 
 const TABS: { id: TabId; label: string; icon: LionUIIconKind }[] = [
-  { id: 'status',    label: 'Status',          icon: 'compliance' },
+  { id: 'status',    label: 'Overview',          icon: 'compliance' },
   { id: 'alerts',    label: 'Alerts',          icon: 'notification' },
   { id: 'deadlines', label: 'Deadlines',       icon: 'calendar' },
   { id: 'licenses',  label: 'Licenses',        icon: 'document' },
+  { id: 'market-access', label: 'Market Access', icon: 'document' },
   { id: 'check',     label: 'Check Shipment',  icon: 'search' },
   { id: 'price-posting', label: 'Price Posting', icon: 'document' },
   { id: 'department', label: 'Taxes, Rules & New Products', icon: 'calendar' },
@@ -101,6 +104,7 @@ export function Compliance() {
   // This tab reads pricing sources, which compliance staff may not open.
   const tabs = role === 'compliance' ? TABS.filter((tab) => tab.id !== 'price-posting') : TABS;
   const [activeTab, setActiveTab] = useState<TabId>('status');
+  const [departmentView, setDepartmentView] = useState<ComplianceDepartmentView>('confirm');
   const cached = readViewCache<CachedComplianceSnapshot>('compliance:snapshot:v2');
 
   // Data state
@@ -272,9 +276,9 @@ export function Compliance() {
             <LionUIIcon kind="compliance" size={20} className="text-indigo-600" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Compliance Manager</h1>
+            <h1 className="text-xl font-bold text-slate-900">Compliance Control Center</h1>
             <p className="text-sm text-slate-400 mt-0.5">
-              Licenses · COLA · Brand registrations · Pre-shipment checks · 50-state rules
+              Market access · licenses · products · obligations · shipment checks
             </p>
           </div>
 
@@ -406,6 +410,10 @@ export function Compliance() {
                       accent={status.deadlines_due_7_days > 0 ? 'text-amber-600' : undefined}
                     />
                   </div>
+                  <ComplianceIntelligenceCards
+                    onCatalog={() => setActiveTab('market-access')}
+                    onRules={() => { setDepartmentView('confirm'); setActiveTab('department'); }}
+                    onMarket={() => setActiveTab('market-access')} />
                   <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wider mb-2">
                     State-by-State Status
                   </h2>
@@ -445,6 +453,8 @@ export function Compliance() {
             />
           )}
 
+          {activeTab === 'market-access' && <MarketAccessPanel onProducts={() => setShowSetupWizard(true)} onCheck={() => setActiveTab('check')} />}
+
           {/* Check Shipment tab */}
           {activeTab === 'check' && <ShipmentChecker loading={false} />}
 
@@ -452,7 +462,7 @@ export function Compliance() {
           {activeTab === 'price-posting' && <PricePostingReviewPanel />}
 
           {/* Verified rulebook, calendar, product journey and excise drafts; never files */}
-          {activeTab === 'department' && <ComplianceDepartmentPanel />}
+          {activeTab === 'department' && <ComplianceDepartmentPanel initialView={departmentView} />}
 
           {activeTab === 'recalls' && <RecallsPanel />}
         </div>

@@ -9,27 +9,26 @@ afterEach(cleanup);
 
 const PATH = '/api/company-connections';
 const status = (over = {}) => ({
-  shopify: { connected: false, shop_domain: null }, fedex: { connected: false },
+  fedex: { connected: false },
   ups: { connected: false }, dhl: { connected: false }, ...over,
 });
 
-describe('store and carrier connections', () => {
-  it('sends the typed Shopify keys once and shows the result', async () => {
+describe('carrier connections', () => {
+  it('sends the typed keys once and shows the result', async () => {
     let connected = false;
-    mockApi({ [PATH]: () => status(connected ? { shopify: { connected: true, shop_domain: 'a.myshopify.com' } } : {}) });
+    mockApi({ [PATH]: () => status(connected ? { ups: { connected: true } } : {}) });
     const put = vi.spyOn(api, 'put').mockImplementation((async () => { connected = true; return {}; }) as typeof api.put);
     const node = await render(<BusinessConnections canManage />);
-    const row = node.querySelector('[data-testid="connection-shopify"]')!;
+    const row = node.querySelector('[data-testid="connection-ups"]')!;
     await click(button(row, 'Connect'));
-    await type(byLabel(row, 'Store address'), 'a.myshopify.com');
     await type(byLabel(row, 'Client ID'), 'cid');
     await type(byLabel(row, 'Client secret'), 'hush');
     expect((byLabel(row, 'Client secret') as HTMLInputElement).type).toBe('password');
     await click(button(row, 'Check and save'));
     await flush();
-    expect(put).toHaveBeenCalledWith(`${PATH}/shopify`, { shop_domain: 'a.myshopify.com', client_id: 'cid', client_secret: 'hush' });
-    expect(node.textContent).toContain('Shopify is connected.');
-    expect(row.textContent).toContain('a.myshopify.com');
+    expect(put).toHaveBeenCalledWith(`${PATH}/ups`, { client_id: 'cid', client_secret: 'hush' });
+    expect(node.textContent).toContain('UPS is connected.');
+    expect(node.textContent).not.toContain('Shopify');
     expect(node.innerHTML).not.toContain('hush');
   });
 

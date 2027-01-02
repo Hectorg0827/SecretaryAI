@@ -277,7 +277,7 @@ const shipTo = (c: CustomerChoice | null, before: string) => (c ? stateCode(c.st
 
 type EditLine = { sku: string; qty: string; unit_price: string };
 
-/** A person confirms an email/Shopify order's details; only then can it be checked. */
+/** A person confirms an emailed order's details; only then can it be checked. */
 export function ConfirmOrderForm({ order, onSubmit }: { order: QueueOrder; onSubmit: (body: unknown) => void }) {
   const [account, setAccount] = useState({ account_ref: order.account_ref, account_name: order.account_name, ship_state: order.ship_state });
   const [lines, setLines] = useState<EditLine[]>(
@@ -429,9 +429,7 @@ function OrdersTab({ desk, canApprove }: { desk: boolean; canApprove: boolean })
       <div className="flex flex-wrap gap-2 text-xs">
         {Object.entries(counts).map(([s, n]) => <span key={s} className="rounded-full bg-slate-100 px-2 py-0.5">{s}: {n}</span>)}
       </div>
-      {desk && (<Panel title="Add a phone or manual order" actions={(
-        <button className={btnLight} onClick={() => run(salesOps.importShopify())}>Import from Shopify</button>
-      )}>
+      {desk && (<Panel title="Add a phone or manual order">
         <form onSubmit={add} className="flex flex-wrap gap-2 text-sm">
           <CustomerPicker required value={form.account_ref} valueName={form.account_name}
             onPick={(c) => setForm({ ...form, account_ref: c?.id ?? '', account_name: c?.name ?? '', ship_state: shipTo(c, form.ship_state) })} />

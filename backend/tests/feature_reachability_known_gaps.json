@@ -1,4 +1,5 @@
 {
+  "/api/sales-ops/orders/import/shopify": "Taken off the screens on 2027-01-01: the owner does not use Shopify.",
   "/api/alerts/relevance": "Real screen gap, low priority: small history or detail view.",
   "/api/billing/invoices": "Real screen gap, low priority: small history or detail view.",
   "/api/chat/conversations/{id}": "Real screen gap, low priority: small history or detail view.",

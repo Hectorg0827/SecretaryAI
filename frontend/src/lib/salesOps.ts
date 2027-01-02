@@ -120,7 +120,6 @@ export const salesOps = {
     api.post<Payout>(`${base}/contests/${id}/payouts/${pid}/decision`, { decision }),
   orders: (status?: string) => api.get<{ orders: QueueOrder[]; counts: Record<string, number> }>(`${base}/orders${status ? `?${q({ status })}` : ''}`),
   addOrder: (body: unknown) => api.post<QueueOrder>(`${base}/orders`, body),
-  importShopify: () => api.post<{ imported: QueueOrder[]; duplicates: number }>(`${base}/orders/import/shopify`, {}),
   entry: () => api.get<OrderEntryData>(`${base}/order-entry`),
   saveEntrySettings: (body: EntrySettingsData) => api.put<unknown>(`${base}/order-entry/settings`, body),
   collectOrders: () => api.post<{ started: boolean; at: string }>(`${base}/order-entry/collect`, {}),

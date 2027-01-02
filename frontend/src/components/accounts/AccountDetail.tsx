@@ -147,7 +147,7 @@ export function AccountOrders({ accountId }: { accountId: string }) {
         </p>
       )}
       {orders.map((o) => (
-        <button key={o.id} type="button" disabled={!canDig || !o.invoice_date} aria-label={tl(`Open invoice of ${fmtDate(o.invoice_date)}, ${fmtMoney(o.total_amount)}`, `Abrir factura del ${fmtDate(o.invoice_date)}, ${fmtMoney(o.total_amount)}`)}
+        <button key={o.id} type="button" disabled={!canDig || !o.invoice_date || /^(void|cancel|delet|draft)/i.test(o.status ?? '')} aria-label={tl(`Open invoice of ${fmtDate(o.invoice_date)}, ${fmtMoney(o.total_amount)}`, `Abrir factura del ${fmtDate(o.invoice_date)}, ${fmtMoney(o.total_amount)}`)}
           onClick={() => o.invoice_date && open({ start: o.invoice_date, end: o.invoice_date, steps: [{ kind: 'account', key: accountId }, { kind: 'document', key: o.id }] })}
           className="flex w-full items-center justify-between rounded-lg border border-slate-100 p-3 text-left transition-colors enabled:hover:bg-slate-50">
           <div>

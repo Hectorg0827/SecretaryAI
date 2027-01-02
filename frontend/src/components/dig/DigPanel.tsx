@@ -89,7 +89,7 @@ function Body({ d, place, open }: { d: Detail; place: Place; open: (next: Partia
   for (const s of steps) if (['account', 'brand', 'item', 'rep'].includes(s.kind) && s.key) report.set(s.kind === 'account' ? 'customer' : s.kind === 'item' ? 'product' : s.kind, s.kind === 'rep' ? label(d, s) : s.key);
   return <>
     <p className="text-3xl font-semibold tabular-nums text-slate-900">{centsText(total, lang)}</p>
-    {d.invoices_invalid > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{tl(`Sales that could not be used and are not here: ${d.invoices_invalid}`, `Ventas que no se pudieron usar y no están aquí: ${d.invoices_invalid}`)}</p>}
+    {(d.invoices_invalid ?? 0) > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{tl(`Sales that could not be used and are not here: ${d.invoices_invalid}`, `Ventas que no se pudieron usar y no están aquí: ${d.invoices_invalid}`)}</p>}
     {doc ? <Papers d={d} doc={doc} lang={lang} open={(next) => open({ steps: next, by: undefined })} /> : <>
       {last?.kind === 'document' ? null : <div role="group" aria-label={tl('Show by', 'Ver por')} className="flex flex-wrap gap-1.5">
         {choices.map((k) => <button key={k} type="button" aria-pressed={by === k} onClick={() => open({ by: k })}

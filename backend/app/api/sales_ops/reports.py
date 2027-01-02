@@ -14,7 +14,7 @@ from app.intelligence.net_sales import EXCLUDED
 from app.intelligence.sales_ops import scorecards
 from app.intelligence.sales_ops.common import as_date, dec, field, qty_str
 
-from ._shared import check_period, is_rep_scoped, load_sales_lines, without_margin
+from ._shared import full_view, check_period, is_rep_scoped, load_sales_lines, without_margin
 
 router = APIRouter()
 
@@ -57,6 +57,9 @@ async def sales_by(
         result = {**result, "rows": without_margin(result["rows"])}
         quality = {k: v for k, v in quality.items() if "cost" not in k}
     return advisory_response({**result, "quality": quality}, source="connected_data")
+
+
+MAX_DETAIL_LINES = 200_000
 
 
 def _paper(row, kind: str) -> dict:
@@ -118,8 +121,11 @@ async def sales_detail(
         paper = papers.get(line.invoice_id) or {"kind": "invoice" if line.is_order else "credit"}
         document = at(documents, out["documents"], line.invoice_id, {
             "key": line.invoice_id, "date": line.day.isoformat(), "account": account, "rep": rep, **paper})
+        if len(out["lines"]) >= MAX_DETAIL_LINES:
+            raise HTTPException(422, "Too many sales to open at once. Choose a shorter period")
         out["lines"].append([document, item, int(line.revenue * 100), None if line.qty is None else qty_str(line.qty)])
     return advisory_response({
         "period": {"start": start.isoformat(), "end": end.isoformat()}, **out,
-        "scope": quality["scope"], "invoices_invalid": quality["invoices_invalid"],
+        # Counted over the whole company, so it is not for a rep to see.
+        "scope": quality["scope"], "invoices_invalid": quality["invoices_invalid"] if full_view(user) else None,
     }, source="connected_data")

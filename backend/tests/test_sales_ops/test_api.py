@@ -435,3 +435,17 @@ def test_detail_outage_wrong_dates_and_foreign_amounts(env):
     assert _detail(client, "owner", end=(TODAY + timedelta(days=9)).isoformat()).status_code == 422
     adapter.fail.add("sales")
     assert _detail(client, "owner").status_code == 503
+
+
+def test_detail_keeps_sales_with_no_customer_and_stops_before_it_is_too_big(env, monkeypatch):
+    from app.api.sales_ops import reports
+    client, _, adapter = env
+    adapter.receipts = [{"id": "9", "txn_date": TODAY.isoformat(), "customer_id": "", "total": "20",
+                         "line_items": [{"item_id": "i1", "amount": "20", "quantity": "2"}]}]
+    body = _detail(client, "owner").json()
+    at = next(i for i, d in enumerate(body["documents"]) if d["key"] == "receipt:9")
+    assert body["accounts"][body["documents"][at]["account"]]["key"] == "(blank)"
+    assert sum(cents for doc, _i, cents, _q in body["lines"] if doc == at) == 2000
+    assert body["invoices_invalid"] == 0 and _detail(client, "sales_rep").json()["invoices_invalid"] is None
+    monkeypatch.setattr(reports, "MAX_DETAIL_LINES", 1)
+    assert _detail(client, "owner").status_code == 422

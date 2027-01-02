@@ -63,15 +63,20 @@ export interface Detail {
   documents: Doc[];
   /** [document, item, whole cents, quantity as exact text] */
   lines: [number, number, number, string | null][];
-  scope: 'own_accounts' | 'all_accounts'; invoices_invalid: number;
+  scope: 'own_accounts' | 'all_accounts'; invoices_invalid: number | null;
 }
+
+const signedIn = () => { try { return localStorage.getItem('secretary_token'); } catch { return null; } };
 
 export async function readDetail(start: string, end: string, fresh = false): Promise<Detail> {
   const key = `dig:${start}:${end}`;
   const kept = fresh ? null : readViewCache<Detail>(key);
   if (kept) return kept;
+  const who = signedIn();
   const data = await api.get<Detail>(`/api/sales-ops/reports/detail?start=${start}&end=${end}`);
   if (!Array.isArray(data?.lines) || !Array.isArray(data.documents)) throw new Error('The sales came back incomplete');
+  // Someone else signed in while this was being read: it is not theirs to keep.
+  if (signedIn() !== who) throw new Error('The sign-in changed');
   writeViewCache(key, data);
   return data;
 }

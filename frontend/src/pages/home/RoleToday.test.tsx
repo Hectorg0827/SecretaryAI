@@ -98,19 +98,20 @@ const choose = async (id: string) => {
 describe('the owner picks another period', () => {
   it('changes sales and margin, and says which balances are only about today', async () => {
     await home('owner');
-    mocks.answers.sales = { ...month, sales: '300.00', last_year: '400.00', change_pct: '-25.0', goal: null, goal_status: 'observed' };
+    const [from, to] = rangeOf('last_quarter');
+    mocks.answers.sales = { ...month, start: from, end: to, sales: '300.00', last_year: '400.00', change_pct: '-25.0', goal: null, goal_status: 'observed' };
     mocks.get.mockClear();
     const text = await choose('last_quarter');
     expect(asked()).toEqual(['margin', 'sales']); // balances are not read again
-    const [from, to] = rangeOf('last_quarter');
     for (const [path] of mocks.get.mock.calls) if (String(path).startsWith('/api/home/')) expect(path).toContain(`start=${from}&end=${to}`);
     expect(text).toContain('Last quarter: $300 in sales, down 25% from a year earlier.');
     expect(text).toContain('Cash in bank (today)');
     expect(text).toContain('Past due to you (today)');
     expect(text).not.toContain('short of your goal');
-    expect(link('Sales')).toContain('/?see=');
+    const opens = (name: string) => readPlace(new URL(link(name)!, 'http://x').searchParams.get('see'));
+    expect(opens('Sales')).toMatchObject({ start: from, end: to, steps: [] });
     expect(link('Profit margin')).toBe('/finance/planning?tab=margins&period=last_quarter');
-    expect(link('Bayside')).toContain('account');
+    expect(opens('Bayside')).toMatchObject({ start: from, end: to, steps: [{ kind: 'account' }] });
   });
 
   it('shows the goal and the money due for a month that has not started, never a sales figure', async () => {

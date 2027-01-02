@@ -55,7 +55,7 @@ export function AlertsPanel({ alerts, loading }: AlertsPanelProps) {
         </div>
         <div className="text-center">
           <p className="text-sm font-medium text-slate-500">No compliance alerts</p>
-          <p className="text-xs mt-1 text-slate-400">All licenses and registrations are current</p>
+          <p className="text-xs mt-1 text-slate-400">No alerts returned from the recorded registry. This is not regulatory clearance.</p>
         </div>
       </div>
     );

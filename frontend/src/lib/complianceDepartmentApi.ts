@@ -170,7 +170,44 @@ export interface TradeCheck {
   findings: { jurisdiction_code: string; outcome: string; explanation: string; source_url: string | null }[];
 }
 
+export interface MarketOptions {
+  states: string[]; programs: string[]; categories: string[];
+  research_sources: Record<string, string>; checklist: Record<string, string>; agency_directory: string;
+}
+export interface MarketApplicationInput {
+  request_id: string; home_state: string; destination_state: string; program: string; category: string; activity: string;
+}
+export type MarketStatus = 'draft' | 'ready_for_review' | 'signed_off' | 'submitted_externally' | 'accepted' | 'rejected' | 'void';
+export interface MarketApplication extends Omit<MarketApplicationInput, 'request_id'> {
+  id: string; status: MarketStatus; created_at: string; submitted_reference?: string;
+  source_url?: string; checklist?: string[]; review_note?: string; authorization_number?: string;
+  certificate_url?: string; issued_on?: string; expires_on?: string; no_expiry_attested?: boolean;
+  renewal: { days_left: number; level: 'expired' | 'due_soon' | 'recorded' } | null;
+  filing_route?: { mode: string; agency: string; url: string; instructions?: string; steps: string[] };
+  clearance: 'not_determined';
+}
+export interface MarketSummary {
+  count: number; status_counts: Record<string, number>; renewal_attention: number; clearance: "not_determined";
+}
+export interface MarketDecision {
+  status: MarketStatus; note?: string; source_url?: string; checklist?: string[];
+  external_reference?: string; authorization_number?: string; certificate_url?: string;
+  issued_on?: string; expires_on?: string; no_expiry_attested?: boolean;
+}
+export interface CatalogReadiness {
+  count: number; matched: number;
+  products: { item_id: string; name: string; sku: string; status: 'matched' | 'missing_sku' | 'duplicate_sku' | 'missing_registry' }[];
+}
+
 export const complianceDepartmentApi = {
+  coverage: (state: string, category: string) => api.get<{ topics: { topic: string; status: string; source_url?: string; last_checked_at?: string }[]; notice: string }>(`${BASE}/controls/coverage?state=${encodeURIComponent(state)}&category=${encodeURIComponent(category)}`),
+  attention: () => api.get<{ items: { key: string; title: string; detail: string; urgent: boolean }[] }>(`${BASE}/controls/attention`),
+  marketOptions: () => api.get<MarketOptions>(`${BASE}/market-access/options`),
+  marketApplications: () => api.get<{ applications: MarketApplication[]; summary: MarketSummary }>(`${BASE}/market-access/applications`),
+  marketCreate: (body: MarketApplicationInput) => api.post<MarketApplication>(`${BASE}/market-access/applications`, body),
+  marketStatus: (id: string, body: MarketDecision) => api.post<MarketApplication>(`${BASE}/market-access/applications/${encodeURIComponent(id)}/status`, body),
+  marketHistory: (id: string) => api.get<{ events: RecallEvent[] }>(`${BASE}/market-access/applications/${encodeURIComponent(id)}/history`),
+  marketCatalog: () => api.get<CatalogReadiness>(`${BASE}/market-access/catalog`),
   official: () => api.get<{ rules: OfficialRule[]; read_on: string; confirmed: number; count: number }>(`${BASE}/official`),
   confirmOfficial: (keys: string[]) =>
     api.post<{ confirmed: number }>(`${BASE}/official/confirm`, { keys, checked_official_link: true }),

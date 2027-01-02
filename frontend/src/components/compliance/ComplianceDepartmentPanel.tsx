@@ -13,9 +13,9 @@ import { RulesToConfirm } from './RulesToConfirm';
 import { TaxReports } from './TaxReports';
 import { Tracker } from './Tracker';
 
-type View = 'confirm' | 'taxes' | 'new' | 'journey' | 'calendar' | 'gifts' | 'rulebook';
+export type ComplianceDepartmentView = 'confirm' | 'taxes' | 'new' | 'journey' | 'calendar' | 'gifts' | 'rulebook';
 
-const views = (): { id: View; label: string }[] => [
+const views = (): { id: ComplianceDepartmentView; label: string }[] => [
   { id: 'confirm', label: tl('Rules to confirm', 'Reglas por confirmar') },
   { id: 'taxes', label: tl('Tax reports', 'Reportes de impuestos') },
   { id: 'new', label: tl('New products', 'Productos nuevos') },
@@ -192,9 +192,9 @@ function CalendarView({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-export function ComplianceDepartmentPanel() {
+export function ComplianceDepartmentPanel({ initialView = 'confirm' }: { initialView?: ComplianceDepartmentView } = {}) {
   const { hasPermission } = useAuth();
-  const [view, setView] = useState<View>('confirm');
+  const [view, setView] = useState<ComplianceDepartmentView>(initialView);
   const canApprove = hasPermission('approve_actions');
   const canEdit = hasPermission('manage_compliance');
   return (

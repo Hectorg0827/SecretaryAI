@@ -552,3 +552,33 @@ async def settle(body: SettleInput, user: dict = Depends(desk_user(PRICING)), db
     guard(quickbooks_sync.settle_conflict, db, user["company_id"], body.sku, body.keep, item)
     store.audit(db, user["company_id"], "quickbooks_conflict_settled", user["sub"], {"sku": body.sku, "keep": body.keep})
     return {"settled": True}
+
+
+class TradeReviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: str = Field(min_length=2, max_length=2)
+    category: Literal["beer", "wine", "spirits", "non_alcoholic", "hemp_thc"]
+    kind: Literal["gift", "discount", "promotion"]
+    value_usd: str = Field(min_length=1, max_length=30)
+
+
+@router.post("/trade-review")
+def review_trade(body: TradeReviewInput, user: dict = Depends(desk_user(VIEWERS)), db=Depends(get_db)):
+    """No pricing write or promotion execution. Check state and federal separately."""
+    from app.intelligence.compliance.department import confirmed, market_access, rulebook, workflows
+    from datetime import datetime, timezone
+    state = body.state.upper()
+    if state not in market_access.STATES:
+        raise HTTPException(422, "Choose a valid state")
+    company = user["company_id"]
+    try:
+        rules = confirmed.read_own_rules(db, company)
+        def resolve(**kw):
+            return rulebook.resolve([r for r in rules if r.jurisdiction_code == kw["jurisdiction_code"]],
+                                    company_id=company, now=datetime.now(timezone.utc), **kw)
+        return workflows.check_trade_practice(kind=body.kind, value_usd=body.value_usd,
+                    jurisdictions=["US", "US-" + state], product_category=body.category, resolver=resolve)
+    except (workflows.WorkflowError, rulebook.RulebookError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, "Trade-practice evidence unavailable; review required") from exc

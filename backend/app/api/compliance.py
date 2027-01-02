@@ -354,9 +354,9 @@ def _serialize_digest(digest) -> dict:
 
 
 class CheckShipmentRequest(BaseModel):
-    product_id: str
-    state_code: str
-    quantity_cases: int = 1
+    product_id: str = Field(min_length=1, max_length=200)
+    state_code: str = Field(min_length=2, max_length=2, pattern="^[A-Za-z]{2}$")
+    quantity_cases: int = Field(default=1, ge=1, le=1000000)
 
 
 class AddProductRequest(BaseModel):
@@ -508,69 +508,60 @@ async def get_daily_digest(
 # ─── Shipment checks ──────────────────────────────────────────────────────────
 
 
-@router.post("/check-shipment")
-async def check_shipment(
-    request: CheckShipmentRequest,
-    user: dict = Depends(require_permission("manage_compliance")),
-    db=Depends(get_db),
-):
-    """
-    Pre-shipment compliance check for a single product/state.
-    Returns approved flag, issues, and fee breakdown.
-    """
-    module = _with_confirmed_rules(_get_compliance_module(user, db), user["company_id"], db)
-    # People type the product code; records are stored under an internal id.
+def _evaluate_shipment(module, request: CheckShipmentRequest) -> tuple[dict, dict]:
+    # Resolve both manual SKU and internal registry ID consistently. Ambiguous
+    # SKUs must not be guessed; pass a nonmatching identifier to the engine.
     code = request.product_id.strip()
-    product = module._registry.get_product(code) or next(
-        (p for p in module._registry.list_products() if p.sku.casefold() == code.casefold()), None)
-    result = module.check_shipment(
-        product_id=product.id if product else code,
-        state_code=request.state_code.strip().upper(),
-        quantity_cases=request.quantity_cases,
-    )
+    product = module._registry.get_product(code)
+    if product is None:
+        matches = [p for p in module._registry.list_products() if p.sku.casefold() == code.casefold()]
+        product = matches[0] if len(matches) == 1 else None
+    result = module.check_shipment(product_id=product.id if product else code,
+                                   state_code=request.state_code.upper(), quantity_cases=request.quantity_cases)
+    payload = _serialize_check_result(result)
+    # The checklist cannot authorize a shipment, including when a rule is
+    # missing. Keep this advisory and distinguish recorded checks from clearance.
+    payload["approved"] = bool(result.approved and payload["rules_confirmed"])
+    payload["authorized_to_ship"] = False
+    audit = {"product_id": product.id if product else None, "state_code": result.state_code,
+             "quantity_cases": request.quantity_cases, "approved": payload["approved"],
+             "issues_count": len(result.issues), "blockers_count": len(result.blockers),
+             "total_fees": result.total_compliance_cost}
+    return payload, audit
 
-    # Log audit trail
+
+def _record_shipment_checks(db, company_id: str, audits: list[dict]) -> None:
+    if not audits:
+        return
     try:
-        db.table("compliance_check_log").insert({
-            "company_id": user["company_id"],
-            "product_id": result.product_id,
-            "state_code": result.state_code,
-            "quantity_cases": request.quantity_cases,
-            "approved": result.approved,
-            "issues_count": len(result.issues),
-            "blockers_count": len(result.blockers),
-            "total_fees": result.total_compliance_cost,
-        }).execute()
+        records = observed_rows(db.table("compliance_check_log").insert(
+            [dict(a, company_id=company_id) for a in audits]).execute())
+        if len(records) != len(audits) or any(r.get("company_id") != company_id for r in records):
+            raise ValueError("Shipment audit receipt not confirmed")
     except Exception as exc:
-        log.debug("Could not write compliance_check_log: %s", exc)
+        raise source_error("compliance_check_log", exc) from exc
 
-    return _serialize_check_result(result)
+
+@router.post("/check-shipment")
+async def check_shipment(request: CheckShipmentRequest,
+    user: dict = Depends(require_permission("manage_compliance")), db=Depends(get_db)):
+    module = _with_confirmed_rules(_get_compliance_module(user, db), user["company_id"], db)
+    payload, audit = _evaluate_shipment(module, request)
+    _record_shipment_checks(db, user["company_id"], [audit])
+    return payload
 
 
 @router.post("/check-shipment-batch")
-async def check_shipment_batch(
-    shipments: List[CheckShipmentRequest],
-    user: dict = Depends(require_permission("manage_compliance")),
-    db=Depends(get_db),
-):
-    """
-    Pre-shipment compliance check for multiple shipments at once.
-    """
-    if len(shipments) > 200:
-        raise HTTPException(status_code=422, detail="Batch size cannot exceed 200 shipments")
+async def check_shipment_batch(shipments: List[CheckShipmentRequest],
+    user: dict = Depends(require_permission("manage_compliance")), db=Depends(get_db)):
+    if not 1 <= len(shipments) <= 200:
+        raise HTTPException(status_code=422, detail="Batch must contain 1–200 shipments")
     module = _with_confirmed_rules(_get_compliance_module(user, db), user["company_id"], db)
-    raw_shipments = [
-        {"product_id": s.product_id, "state_code": s.state_code, "quantity_cases": s.quantity_cases}
-        for s in shipments
-    ]
-    results = module.check_shipment_batch(raw_shipments)
-    serialized = [_serialize_check_result(r) for r in results]
-    return {
-        "count": len(serialized),
-        "approved_count": sum(1 for r in results if r.approved),
-        "blocked_count": sum(1 for r in results if not r.approved),
-        "results": serialized,
-    }
+    evaluated = [_evaluate_shipment(module, request) for request in shipments]
+    _record_shipment_checks(db, user["company_id"], [audit for _, audit in evaluated])
+    results = [payload for payload, _ in evaluated]
+    return {"count": len(results), "approved_count": sum(r["approved"] for r in results),
+            "blocked_count": sum(not r["approved"] for r in results), "results": results}
 
 
 # ─── State rules ──────────────────────────────────────────────────────────────

@@ -7,13 +7,13 @@ import { Button, Pill } from './fieldUi';
 import './visit-workspace.css';
 
 type Product = { id: string; sku: string; name: string; package?: string | null; image?: string | null;
-  units_per_case?: number | null; case_price: string | number | null; distributor_on_hand: string | number | null };
+  units_per_case?: number | null; case_price: string | number | null; distributor_on_hand: string | number | null; compliance?: { status: "ok" | "problem" | "unknown" } };
 type History = { sku: string; name: string; previous: number | null; last: string; ytd: number | null; invoice: string };
 type Snapshot = { latest: { id: string; at: string; total: number }; intervals: number; weekly_units: number | null; days_remaining: number | null };
 type Motion = Record<string, Snapshot>;
 type Count = { shelf: string; backroom: string; display: string; received: string; adjustment: string; verified: boolean };
 type Stock = { item_id: string; requested_cases: number; on_hand: string | null; potential_backorder: string | null };
-type Review = { sent: boolean; duplicate?: boolean; match: OrderMatch; stock: Stock[]; warnings: string[]; route?: "queue"|"email"|"quickbooks" };
+type Review = { sent: boolean; duplicate?: boolean; match: OrderMatch; stock: Stock[]; warnings: string[]; email_held?: boolean; route?: "queue"|"email"|"quickbooks" };
 /** Saved text the server recognizes, so it is never translated. */
 const ORDER_ONLY = `Order-only visit; no inventory counted.`;
 const blank = (): Count => ({ shelf: '', backroom: '', display: '', received: '', adjustment: '', verified: false });
@@ -147,7 +147,7 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved, follo
       const result = await api.post<Review>(`${root}/order/${key}`, {id:orderId,lines:requested,requested_date:date||null,send});
       setReview(result);
       setPhase(result.sent ? 'sent':'review'); setQuery('');
-      if (result.sent) setMessage(result.route==='email' ? tl('Order request saved; email prepared for authorized approval. Not sent yet.', 'Pedido guardado; el correo quedó listo para aprobación. Todavía no se envía.') : result.route==='quickbooks' ? tl('Order request saved for authorized QuickBooks estimate entry. No stock reserved or invoice created.', 'Pedido guardado para entrar como estimado en QuickBooks. No se reservó inventario ni se creó factura.') : tl('Full order request sent to Sales Desk. No stock reserved or invoice created.', 'Pedido completo enviado a la oficina. No se reservó inventario ni se creó factura.'));
+      if (result.sent) setMessage(result.email_held ? tl('Order request saved; email held for compliance review.', 'Pedido guardado; correo retenido para revisión de cumplimiento.') : result.route==='email' ? tl('Order request saved; email prepared for authorized approval. Not sent yet.', 'Pedido guardado; el correo quedó listo para aprobación. Todavía no se envía.') : result.route==='quickbooks' ? tl('Order request saved for authorized QuickBooks estimate entry. No stock reserved or invoice created.', 'Pedido guardado para entrar como estimado en QuickBooks. No se reservó inventario ni se creó factura.') : tl('Full order request sent to Sales Desk. No stock reserved or invoice created.', 'Pedido completo enviado a la oficina. No se reservó inventario ni se creó factura.'));
     } catch(e) { setFailure(errorText(e)+tl(' Your request is still here.', ' Su pedido sigue aquí.')); }
     finally { setBusy(false); }
   }
@@ -212,7 +212,7 @@ export function VisitWorkspace({ accountId, accountName, history, onSaved, follo
           return <div role="listitem" key={p.id} className={`visit-grid visit-grid-${phase==='inventory'?'count':'order'} visit-product-row ${selected===p.id?'is-selected':''}`}>
             <button type="button" className="visit-product-name" aria-pressed={selected===p.id} onClick={()=>setSelected(p.id)}>
               <span className="visit-thumb">{p.image?<img src={p.image} alt="" loading="lazy"/>:<Package size={20} aria-hidden="true"/>}</span>
-              <span><strong>{p.name}</strong><small>{[p.sku||p.id,p.package].filter(Boolean).join(' · ')}</small></span>
+              <span><strong>{p.name}</strong><small>{[p.sku||p.id,p.package].filter(Boolean).join(' · ')}</small>{phase==='order' && p.compliance && <small className={p.compliance.status==='ok'?'text-emerald-700':'text-amber-700'}>{p.compliance.status==='ok'?tl('Recorded checks passed', 'Verificaciones registradas aprobadas'):p.compliance.status==='problem'?tl('Compliance hold', 'Retención de cumplimiento'):tl('Verify eligibility', 'Verificar elegibilidad')}</small>}</span>
             </button>
             {phase==='inventory'?<>
               <label><span className="visit-mobile-label">{tl('Shelf', 'Estante')}</span><Quantity label={tl(`Shelf units, ${p.name}`, `Unidades en estante, ${p.name}`)} value={c.shelf} disabled={saved||busy} onChange={v=>changeCount(p.id,{shelf:v})}/></label>

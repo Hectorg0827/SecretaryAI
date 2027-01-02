@@ -228,6 +228,13 @@ async def allocate_invoice_line_to_lots(
             invoice_line_ref=request.invoice_line_ref, occurred_on=request.invoice_date,
             source_system="user_confirmed", recorded_by=str(user.get("sub", "")),
             lot_code=request.lot_code)
+        from app.intelligence.compliance.department.operational_controls import open_recalls, recall_hit
+        try:
+            recalls = open_recalls(db, user["company_id"])
+        except Exception as exc:
+            raise HTTPException(503, "Recall evidence unavailable; allocation not cleared") from exc
+        if any(recall_hit(recalls, m.sku, m.lot_code) for m in result.movements):
+            raise HTTPException(409, "Active recall quarantine: review the affected lot before allocation")
         if not request.dry_run:
             store.append(result.movements)
     except LotBalanceConflict as exc:

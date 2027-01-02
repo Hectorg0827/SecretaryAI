@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { api } from '../../lib/api';
 import { errorText, pricingDesk, usd, type Proposal } from '../../lib/pricingDesk';
 import { btn, btnLight, Field, input, Notice, Panel, Tag } from './ui';
 
@@ -71,6 +72,7 @@ export function ApprovalsTab() {
   return (
     <div className="space-y-4">
       <Notice error={error} message={message} />
+      <TradeReview />
       <Panel title={`Waiting for approval (${waiting.length})`}>
         {data && waiting.length === 0 && <p className="text-sm text-slate-600">Nothing is waiting.</p>}
         <div className="space-y-3">{waiting.map((p) => (
@@ -98,4 +100,32 @@ export function ApprovalsTab() {
       )}
     </div>
   );
+}
+
+
+function TradeReview() {
+  const [state, setState] = useState('NY');
+  const [category, setCategory] = useState('spirits');
+  const [kind, setKind] = useState('discount');
+  const [amount, setAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{ overall: string; findings: { jurisdiction_code: string; explanation: string }[] } | null>(null);
+  const check = async () => {
+    setBusy(true); setResult(null); setError('');
+    try { setResult(await api.post<{ overall: string; findings: { jurisdiction_code: string; explanation: string }[] }>('/api/pricing-desk/trade-review', {state: state.toUpperCase(), category, kind, value_usd: amount})); }
+    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  return <Panel title="Trade practice review">
+    <p className="text-sm text-slate-600">Evaluate a proposed gift, discount or promotion against recorded federal and state rules before execution. This does not approve or launch an offer.</p>
+    <div className="mt-2 flex flex-wrap items-end gap-2">
+      <Field label="State"><input className={input + ' w-20 uppercase'} value={state} maxLength={2} disabled={busy} onChange={e=>{setState(e.target.value);setResult(null);}} /></Field>
+      <Field label="Category"><select className={input} value={category} disabled={busy} onChange={e=>{setCategory(e.target.value);setResult(null);}}>{['beer','wine','spirits','non_alcoholic','hemp_thc'].map(x=><option key={x} value={x}>{x.replace('_',' ')}</option>)}</select></Field>
+      <Field label="Practice"><select className={input} value={kind} disabled={busy} onChange={e=>{setKind(e.target.value);setResult(null);}}>{['discount','promotion','gift'].map(x=><option key={x}>{x}</option>)}</select></Field>
+      <Field label="Proposed value ($)"><input className={input + ' w-28'} inputMode="decimal" value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);setResult(null);}} /></Field>
+      <button className={btnLight} type="button" disabled={busy||state.length!==2||!/^\d+(\.\d{1,2})?$/.test(amount)} onClick={()=>void check()}>{busy?'Checking…':'Check practice'}</button>
+    </div>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {result && <div role="status" className="mt-2 text-sm space-y-1"><strong className={result.overall==='within_verified_limits'?'text-emerald-700':'text-amber-700'}>{result.overall.replaceAll('_',' ')}</strong>{result.findings.map(f=><p key={f.jurisdiction_code}>{f.jurisdiction_code}: {f.explanation}</p>)}<p>Human review of the complete transaction is still required.</p></div>}
+  </Panel>;
 }

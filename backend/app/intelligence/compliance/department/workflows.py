@@ -326,7 +326,10 @@ def build_calendar(*, today: date, days: int, journey_items: Iterable[dict],
             add({"date": reminder.isoformat(), "title": f"Start renewal: {item.get('title')}",
                  "kind": "renewal_reminder", "source_type": "journey_item",
                  "source_id": item.get("id"), "verified_deadline": False, "owner_entered": True})
+    from .market_access import calendar_entries
     for packet in packets:
+        for entry in calendar_entries(packet):
+            add(entry)
         if packet.get("status") in ("draft", "ready_for_review", "signed_off") and packet.get("due_on"):
             add({"date": str(packet["due_on"])[:10], "title": f"Filing packet: {packet.get('packet_type')}",
                  "kind": "filing", "source_type": "filing_packet", "source_id": packet.get("id"),

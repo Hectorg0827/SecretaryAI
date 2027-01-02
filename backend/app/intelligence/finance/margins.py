@@ -13,6 +13,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Iterable, Mapping
 
+from app.intelligence.rep_credit import RepCredit
 from app.intelligence.finance._money import (
     ZERO, check_currency, clean_text, field, money, pct, to_decimal,
 )
@@ -52,6 +53,7 @@ def build_margin_report(
     currency: str,
     source_system: str,
     source_observed_at: str,
+    credit: RepCredit | None = None,
 ) -> dict:
     if dimension not in DIMENSIONS:
         raise ValueError("Unknown margin dimension")
@@ -64,6 +66,9 @@ def build_margin_report(
     # Rep for a credit memo with no rep of its own: the customer's rep when every
     # in-period invoice for that customer carries the same single rep.
     reps_by_customer: dict[str, set[str]] = {}
+
+    def rep_of(customer_id: str, on_invoice: Any) -> str | None:
+        return (credit.name(customer_id, on_invoice) if credit else clean_text(on_invoice)) or None
 
     def group(key: str, label: str) -> dict:
         return groups.setdefault(key, {
@@ -119,11 +124,11 @@ def build_margin_report(
             continue
         inv_customer = str(field(inv, "customer_id") or "")
         reps_by_customer.setdefault(inv_customer, set()).add(
-            clean_text(field(inv, "sales_rep")) or clean_text(customers.get(inv_customer, {}).get("rep"))
+            rep_of(inv_customer, field(inv, "sales_rep")) or clean_text(customers.get(inv_customer, {}).get("rep"))
             or UNASSIGNED)
         for line in field(inv, "line_items") or []:
             add_line(sign=1, line=line, customer_id=inv_customer,
-                     rep=field(inv, "sales_rep"), invoice_id=inv_id)
+                     rep=rep_of(inv_customer, field(inv, "sales_rep")), invoice_id=inv_id)
 
     credit_total = ZERO
     for memo in credit_memos:
@@ -139,6 +144,8 @@ def build_margin_report(
                 memo_rep = next(iter(customer_reps))
             elif dimension == "rep" and memo.get("line_items"):
                 credits_rep_unattributed += 1
+        if credit:
+            memo_rep = rep_of(memo_customer, None if memo_rep == UNASSIGNED else memo_rep)
         for line in memo.get("line_items") or []:
             add_line(sign=-1, line=line, customer_id=memo_customer,
                      rep=memo_rep, invoice_id=memo_id)

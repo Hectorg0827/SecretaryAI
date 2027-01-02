@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import date, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, Optional
 
 from fastapi import HTTPException
@@ -11,6 +12,7 @@ from fastapi import HTTPException
 from app.connectors.errors import QuickBooksNotConnected
 from app.auth.rbac import ROLE_PERMISSIONS
 from app.intelligence.net_sales import detailed_sales
+from app.intelligence.rep_credit import every_row
 from app.intelligence.sales_ops.common import as_date, dec
 from app.intelligence.sales_ops.facts import (
     SalesLine, account_index, build_sales_lines, scope_to_rep,
@@ -146,8 +148,9 @@ async def load_sales_lines(adapter, db, user: dict, start: date, end: date, *,
             log.warning("Sales-ops source document invalid")
             raise HTTPException(503, "A QuickBooks document could not be read; nothing was calculated") from exc
     accounts = account_index(db_rows(
-        lambda: db.table("accounts").select("qb_customer_id,assigned_rep_id,territory,state,name")
-        .eq("company_id", company_id).execute(), "Account assignments"))
+        lambda: SimpleNamespace(data=every_row(
+            db, company_id, "accounts", "qb_customer_id,assigned_rep_id,territory,state,name", "qb_customer_id")),
+        "Account assignments"))
     users = db_rows(lambda: db.table("users").select("id,full_name,email")
                     .eq("company_id", company_id).execute(), "Team members")
     rep_names = {str(u["id"]): str(u.get("full_name") or u.get("email") or "Rep") for u in users}

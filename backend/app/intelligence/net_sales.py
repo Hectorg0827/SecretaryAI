@@ -152,16 +152,17 @@ def detailed_sales(invoices: Iterable[Any], receipts: Iterable[Any] = (),
     def side(sale: DetailedSale) -> tuple[str, bool]:
         return sale.customer_id, period_start is not None and sale.date < period_start
 
-    reps: dict[tuple[str, bool], set[str]] = {}
+    # "elena ruiz" and "Elena Ruiz" are one rep here.
+    reps: dict[tuple[str, bool], dict[str, str]] = {}
     for sale in found:
         if sale is not None:
-            reps.setdefault(side(sale), set()).add(sale.sales_rep)
+            reps.setdefault(side(sale), {}).setdefault(sale.sales_rep.casefold(), sale.sales_rep)
     for row in credits:
         credit = _detailed(row, "credit:", sign=-1, is_order=False)
         if credit is not None and not credit.sales_rep and credit.customer_id != NO_CUSTOMER_ID:
-            known = reps.get(side(credit), set())
+            known = reps.get(side(credit), {})
             if len(known) == 1:
-                credit = replace(credit, sales_rep=next(iter(known)))
+                credit = replace(credit, sales_rep=next(iter(known.values())))
         found.append(credit)
     return [sale for sale in found if sale is not None]
 

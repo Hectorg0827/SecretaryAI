@@ -354,9 +354,7 @@ async def compute_margins(adapter, db, company_id: str, *, dimension: str, start
             raise HTTPException(503, "Sales rep assignments could not be read; nothing was calculated") from exc
     customer_map = {
         str(row_value(c, "qb_id") or row_value(c, "id")): {
-            "name": row_value(c, "name"), "territory": row_value(c, "state"),
-            # Only when the invoice names nobody.
-            "rep": credit.name(str(row_value(c, "qb_id") or row_value(c, "id")), "") if credit else None,
+            "name": row_value(c, "name"), "territory": row_value(c, "state"), "rep": None,
         } for c in customers
     }
     foreign = [m for m in memos if m.get("currency") and m.get("currency") != currency]
@@ -364,7 +362,7 @@ async def compute_margins(adapter, db, company_id: str, *, dimension: str, start
     report = build_margin_report(
         invoices, memos, items=items, customers=customer_map, dimension=dimension,
         start=start, end=end, currency=currency, source_system=source_system,
-        source_observed_at=_now_iso(),
+        source_observed_at=_now_iso(), credit=credit,
     )
     if foreign:
         report["exceptions"].append("foreign_currency_credit_memos_excluded")

@@ -14,6 +14,7 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.deps import get_adapter, get_db
@@ -128,7 +129,7 @@ async def sales_report(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     company_id = user["company_id"]
     try:
-        credit = load_rep_credit(db, company_id)
+        credit = await run_in_threadpool(load_rep_credit, db, company_id)
     except Exception:
         log.warning("Rep assignments unavailable")
         raise HTTPException(503, "Sales rep assignments could not be read; no report was produced") from None

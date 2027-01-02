@@ -201,6 +201,8 @@ class _DB:
             def eq(self, *_):
                 return self
 
+            order = range = eq
+
             def upsert(self, row, **_):
                 db.upserts.append(row)
                 self.row = row

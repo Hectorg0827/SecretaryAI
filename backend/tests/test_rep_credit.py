@@ -43,6 +43,7 @@ def test_the_invoice_comes_first_then_the_customers_rep_then_nobody():
 def test_two_people_with_one_name_are_never_guessed():
     twins = RepCredit({"c1": "a"}, {"a": "Ana Diaz", "b": "ana diaz"})
     assert twins.of("c1", "Ana Diaz") == ("name:Ana Diaz", "Ana Diaz")
+    assert twins.of("c1", "") == ("user:a", "Ana Diaz (#a)")  # never one line for two people
 
 
 def test_sales_desk_sales_report_and_margins_give_each_rep_the_same_total():
@@ -60,10 +61,10 @@ def test_sales_desk_sales_report_and_margins_give_each_rep_the_same_total():
 
     margins = build_margin_report(
         SALES, [], items={"w": {"name": "Wine"}}, dimension="rep", start=START, end=END, currency="USD",
-        customers={c: {"name": c, "territory": None, "rep": CREDIT.name(c, "")} for c in ASSIGNED},
+        customers={c: {"name": c, "territory": None, "rep": None} for c in ASSIGNED}, credit=CREDIT,
         source_system="t", source_observed_at="t")
-    got = {r["label"].casefold(): Decimal(r["net_revenue"]) for r in margins["rows"]}
-    assert got["miguel"] == 40 and got["elena ruiz"] == 100
+    got = {r["label"]: Decimal(r["net_revenue"]) for r in margins["rows"]}
+    assert got["Miguel"] == 40 and got["Elena Ruiz"] == 100
 
 
 def test_credit_is_not_access():
@@ -84,12 +85,37 @@ def test_it_reads_only_this_company():
     class Query:
         def __init__(self, table): self.table = table
         def select(self, *_): return self
+        def order(self, _): return self
+        def range(self, a, b): self.span = (a, b + 1); return self
         def eq(self, *where): asked.append((self.table, *where)); return self
         def execute(self):
             rows = {"accounts": [{"qb_customer_id": "c1", "assigned_rep_id": "u1"}, {"qb_customer_id": None}],
                     "users": [{"id": "u1", "full_name": None, "email": "e@x.co"}]}
-            return type("R", (), {"data": rows[self.table]})()
+            return type("R", (), {"data": rows[self.table][slice(*self.span)]})()
 
     credit = load_rep_credit(type("DB", (), {"table": lambda self, t: Query(t)})(), "co")
     assert credit.of("c1", "") == ("user:u1", "e@x.co")
     assert asked == [("accounts", "company_id", "co"), ("users", "company_id", "co")]
+
+
+def test_a_credit_follows_the_seller_however_the_name_was_typed():
+    sales = [inv("1", "c1", "100.00", "elena ruiz"), inv("2", "c1", "50.00", "Elena Ruiz")]
+    back = {"qb_id": "9", "txn_date": "2026-12-06", "date": date(2026, 12, 6), "customer_id": "c1", "total": "10.00",
+            "tax": "0", "currency": "USD", "line_items": [{"item_id": "w", "amount": "10.00", "quantity": "1"}]}
+    credit = next(s for s in detailed_sales(sales, [], [back]) if not s.is_order)
+    assert CREDIT.name("c1", credit.sales_rep) == "Elena Ruiz"  # not Miguel, who has the customer now
+
+
+def test_every_page_of_a_large_company_is_read():
+    accounts = [{"qb_customer_id": str(n), "assigned_rep_id": "u1"} for n in range(2500)]
+
+    class Query:
+        def __init__(self, rows): self.rows = rows
+        def select(self, *_): return self
+        def eq(self, *_): return self
+        def order(self, _): return self
+        def range(self, a, b): self.rows = self.rows[a:min(b + 1, a + 1000)]; return self
+        def execute(self): return type("R", (), {"data": self.rows})()
+
+    db = type("DB", (), {"table": lambda self, t: Query(accounts if t == "accounts" else [{"id": "u1", "full_name": "Elena"}])})()
+    assert load_rep_credit(db, "co").name("2499", "") == "Elena"

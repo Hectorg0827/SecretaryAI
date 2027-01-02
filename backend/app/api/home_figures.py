@@ -27,7 +27,7 @@ from app.config import get_settings
 from app.connectors.errors import QuickBooksNotConnected
 from app.intelligence.day_plan import month_pace, payments
 from app.intelligence.home_figures import customer_figures, goal_pace, month_figures, month_goal
-from app.intelligence.net_sales import detailed_sales
+from app.intelligence.net_sales import EXCLUDED, detailed_sales, read_sales_documents
 from app.intelligence.sales_report import prior_period
 from app.leadership import goals as goal_store
 from app.utils.company_date import company_today
@@ -99,29 +99,50 @@ def viewer_today(today: date | None = Query(None)) -> date | None:
     return today
 
 
+def chosen_period(start: date | None = Query(None), end: date | None = Query(None)) -> tuple[date, date] | None:
+    """The period picked on Home; None means this month so far."""
+    if start is None and end is None:
+        return None
+    if start is None or end is None or end < start or (end - start).days + 1 > 366:
+        raise HTTPException(422, "Choose a period of at most one year")
+    return start, end
+
+
+def _past(period: tuple[date, date] | None, today: date) -> tuple[date, date]:
+    if period and period[1] > today:
+        raise HTTPException(422, "Sales can only be shown up to today")
+    return period or (today.replace(day=1), today)
+
+
 # ── sales ─────────────────────────────────────────────────────────────────────
 
 @router.get("/sales")
 async def company_sales(
     response: Response, today: date | None = Depends(viewer_today), last: bool = Query(False),
+    period: tuple[date, date] | None = Depends(chosen_period),
     user: dict = Depends(require_permission("view_financials")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
-    """This month's sales, the same dates last year, the goal and the biggest changes."""
+    """Sales of this month or a past period, the same dates last year and the biggest changes.
+
+    The goal is about now, so it comes only with this month.
+    """
     _private(response)
     company_id = user["company_id"]
     today = today or company_today(db, company_id)
+    start, end = _past(period, today)
     try:
         goal, goal_status = month_goal(goal_store.list_goals(db, company_id), today), "observed"
     except goal_store.GoalStoreUnavailable:
         goal, goal_status = None, "unavailable"
+    if period:
+        goal = None
 
     async def build() -> dict:
-        start = today.replace(day=1)
-        prior = prior_period(start, today)
+        prior = prior_period(start, end)
         first = min(start, goal["start"]) if goal else start
         try:
-            inputs = await adapter.get_sales_report_inputs(current=(first, today), prior=prior)
+            inputs = await adapter.get_sales_report_inputs(current=(first, end), prior=prior)
             current = detailed_sales(inputs["current_invoices"], inputs["current_receipts"], inputs["current_credits"])
             earlier = detailed_sales(inputs["prior_invoices"], inputs["prior_receipts"], inputs["prior_credits"])
         except QuickBooksNotConnected:
@@ -129,11 +150,11 @@ async def company_sales(
         except Exception as exc:
             log.warning("Home sales read failed")
             raise HTTPException(503, "Sales could not be read; nothing was calculated") from exc
-        return {**month_figures(current, earlier, start=start, end=today, prior=prior),
+        return {**month_figures(current, earlier, start=start, end=end, prior=prior),
                 "goal": goal_pace(goal, current, today=today) if goal else None}
 
     stamp = json.dumps(goal, default=str, sort_keys=True) if goal else ""
-    return {**await _cached("sales", company_id, stamp, today=today, last=last, build=build), "goal_status": goal_status}
+    return {**await _cached("sales", company_id, stamp, *(d.isoformat() for d in period or ()), today=today, last=last, build=build), "goal_status": goal_status}
 
 
 @router.get("/my-customers")
@@ -216,7 +237,8 @@ class _CurrencyNeeded(Exception):
 
 
 async def _finance(what: str, response: Response, user: dict, db, adapter, scopes: tuple[str, ...],
-                   build: Callable[[str, dict, date], Awaitable[dict]], last: bool) -> dict:
+                   build: Callable[[str, dict, date], Awaitable[dict]], last: bool,
+                   period: tuple[date, date] | None = None) -> dict:
     _private(response)
     planning.authorize(db, user, *scopes)
     settings = planning.load_settings(db, user["company_id"])
@@ -231,7 +253,7 @@ async def _finance(what: str, response: Response, user: dict, db, adapter, scope
             raise _CurrencyNeeded
         return {"state": "observed", "currency": currency, **await build(currency, settings, today)}
     try:
-        return await _cached(what, user["company_id"], stamp, today=today, last=last, build=answer)
+        return await _cached(what, user["company_id"], stamp, *(d.isoformat() for d in period or ()), today=today, last=last, build=answer)
     except _CurrencyNeeded:
         return {"state": "currency_needed", "read_at": datetime.now(timezone.utc).isoformat()}
 
@@ -321,13 +343,77 @@ async def cash(
 
 @router.get("/margin", dependencies=_FINANCE)
 async def margin(
-    response: Response, last: bool = Query(False), user: dict = Depends(require_permission("view_finance_workspace")),
+    response: Response, last: bool = Query(False), period: tuple[date, date] | None = Depends(chosen_period), user: dict = Depends(require_permission("view_finance_workspace")),
     adapter=Depends(get_adapter), db=Depends(get_db),
 ):
-    """This month's gross margin, and how much of sales has a known product cost."""
+    """Gross margin of this month or a past period, and how much of sales has a known product cost."""
     async def build(currency: str, _settings: dict, today: date) -> dict:
+        first, final = _past(period, today)
         totals = (await planning.compute_margins(
-            adapter, db, user["company_id"], dimension="brand", start=today.replace(day=1), end=today,
+            adapter, db, user["company_id"], dimension="brand", start=first, end=final,
             currency=currency))["totals"]
         return {"margin_pct": totals["gross_margin_pct"], "cost_coverage_pct": totals["cost_coverage_pct"]}
-    return await _finance("margin", response, user, db, adapter, ("ledger", "pricing"), build, last)
+    return await _finance("margin", response, user, db, adapter, ("ledger", "pricing"), build, last, period)
+
+
+@router.get("/ahead", dependencies=_FINANCE)
+async def ahead(
+    response: Response, period: tuple[date, date] | None = Depends(chosen_period),
+    last: bool = Query(False), user: dict = Depends(require_permission("view_financials")),
+    adapter=Depends(get_adapter), db=Depends(get_db),
+):
+    """A month that has not happened yet: its goal, last year's sales, and the money due in it.
+
+    Nothing here is a forecast of sales. Only open invoices and bills that
+    already exist are counted, on their due date.
+    """
+    if period is None or (period[1] - period[0]).days + 1 > 92:
+        raise HTTPException(422, "Choose a coming period of at most three months")
+    start, end = period
+    if start <= company_today(db, user["company_id"]):
+        raise HTTPException(422, "This view is for a period that has not started")
+    try:
+        goal, goal_status = month_goal(goal_store.list_goals(db, user["company_id"]), start), "observed"
+    except goal_store.GoalStoreUnavailable:
+        goal, goal_status = None, "unavailable"
+
+    async def build(currency: str, settings: dict, today: date) -> dict:
+        from app.connectors.unified_adapter import read_open_invoices
+        prior = prior_period(start, end)
+        try:
+            before = await read_sales_documents(adapter, *prior)
+            invoices = await read_open_invoices(adapter, today)
+        except QuickBooksNotConnected:
+            raise
+        except Exception as exc:
+            log.warning("Home coming month read failed")
+            raise HTTPException(503, "QuickBooks could not be read; nothing was calculated") from exc
+        coming, count, left_out = Decimal("0"), 0, 0
+        for invoice in invoices:
+            if str(_field(invoice, "status") or "").strip().casefold() in EXCLUDED:
+                continue
+            due, balance = _field(invoice, "due_date"), _field(invoice, "balance")
+            if balance is None or due is None or (_field(invoice, "currency") or currency) != currency:
+                left_out += 1
+                continue
+            balance = Decimal(str(balance))
+            if balance > 0 and start <= (due if isinstance(due, date) else date.fromisoformat(str(due)[:10])) <= end:
+                coming, count = coming + balance, count + 1
+        # The same calculation as "due this week", over these dates instead.
+        bills = planning.build_payables_report(
+            await planning.read_source(adapter.get_open_bills_read_only(), source_name="QuickBooks bills"), [],
+            as_of=start, due_soon_days=(end - start).days + 1, currency=currency,
+            source_system=planning._source_system(adapter), source_observed_at=planning._now_iso(),
+            vendor_categories=settings["vendor_categories"])
+        return {
+            "start": start.isoformat(), "end": end.isoformat(),
+            "last_year": _cents(sum((d.amount for d in before), Decimal("0"))),
+            "last_year_start": prior[0].isoformat(), "last_year_end": prior[1].isoformat(),
+            "customers_due": _cents(coming), "customers_due_count": count,
+            "bills_due": bills["due_this_week_total"], "bills_due_count": len(bills["due_this_week"]),
+            "left_out": left_out + len(bills["skipped"]) + len(bills["foreign_currency_excluded"]),
+        }
+    result = await _finance("ahead", response, user, db, adapter, ("ar", "ap"), build, last, period)
+    return {**result, "goal_status": goal_status, "goal": {
+        "title": goal["title"], "target": planning.money(Decimal(goal["target"])), "currency": goal["currency"],
+        "start": goal["start"].isoformat(), "end": goal["end"].isoformat()} if goal else None}

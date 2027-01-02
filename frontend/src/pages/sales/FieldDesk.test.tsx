@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Simulate } from 'react-dom/test-utils';
@@ -27,7 +28,7 @@ const show = async (desk: object = DESK) => {
   vi.spyOn(api, 'get').mockImplementation(async (url: string) => (url === '/api/field/desk' ? desk :
     url.includes('/catalog/') ? {products:[{id:'LF', sku:'LF', name:'La Fuerza', package:'750ml', image:'/products/lf.png', units_per_case:12, case_price:'50', distributor_on_hand:'0'}]} :
     url.includes('/movement/') ? {} : []) as never);
-  await act(async () => { root?.render(<FieldDesk />); });
+  await act(async () => { root?.render(<MemoryRouter><FieldDesk /></MemoryRouter>); });
   await flush();
 };
 const button = (text: string) => {
@@ -188,7 +189,7 @@ describe('field sales', () => {
 
   it('says why it could not load', async () => {
     vi.spyOn(api, 'get').mockRejectedValue(new Error('Some invoices could not be read, so nothing is shown'));
-    await act(async () => { root?.render(<FieldDesk />); });
+    await act(async () => { root?.render(<MemoryRouter><FieldDesk /></MemoryRouter>); });
     await flush();
     expect(el.querySelector('[role=alert]')?.textContent).toContain('Some invoices could not be read');
   });

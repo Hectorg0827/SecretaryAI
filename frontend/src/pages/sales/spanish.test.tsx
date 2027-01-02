@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 /** Field sales in Spanish: opens every view and looks for English left behind. */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -34,7 +35,7 @@ beforeEach(async () => {
       : url.includes('/movement/') ? { LF: { latest: { id: 'v', at: '2026-12-20T10:00:00Z', total: 5 }, intervals: 1, weekly_units: 3, days_remaining: 4 } }
         : url.includes('/visit/') ? [{ id: 'v', created_at: '2026-12-20T10:00:00Z', data: { notes: 'Hola', follow_up: 'Llamar', counts: [{ sku: 'LF', shelf_units: 1 }] } }]
           : url.includes('/goals') ? { reps: [{ id: 'me', name: 'Ana', unit: 'cases', amount: 5 }] } : {}) as never);
-  await act(async () => { root.render(<FieldDesk />); });
+  await act(async () => { root.render(<MemoryRouter><FieldDesk /></MemoryRouter>); });
   await flush();
 });
 afterEach(async () => { await act(async () => root.unmount()); el.remove(); useLanguageStore.setState({ lang: 'en' }); vi.restoreAllMocks(); });

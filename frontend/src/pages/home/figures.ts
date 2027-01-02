@@ -9,6 +9,7 @@ import { localIsoDate } from '../../lib/localDate';
 import { readDeviceCopy, writeDeviceCopy } from '../../lib/deviceCopy';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import type { Period } from '../../lib/period';
 import type { Role } from '../../hooks/useAuth';
 import { isQuickBooksNotConnected } from '../../lib/quickbooks';
 
@@ -56,9 +57,16 @@ export type Cash = Money<{
 }>;
 export type Margin = Money<{ margin_pct: string | null; cost_coverage_pct: string | null }>;
 
+/** A month that has not started: nothing in it is a forecast of sales. */
+export type Ahead = Money<{
+  start: string; end: string; last_year: string; last_year_start: string; last_year_end: string;
+  customers_due: string; customers_due_count: number; bills_due: string; bills_due_count: number; left_out: number;
+  goal: { title: string; target: string; currency: string; start: string; end: string } | null; goal_status: 'observed' | 'unavailable';
+}>;
+
 export interface Figures {
   sales: CompanySales; 'my-customers': MyCustomers; 'my-payments': MyPayments;
-  receivables: Receivables; payables: Payables; cash: Cash; margin: Margin;
+  receivables: Receivables; payables: Payables; cash: Cash; margin: Margin; ahead: Ahead;
 }
 export type FigureName = keyof Figures;
 /** `hidden`: the company's plan does not include it. */
@@ -80,6 +88,7 @@ const VALID: Record<FigureName, (d: any) => boolean> = {
   receivables: (d) => amount(d.past_due) && amount(d.over_60) && list(d.first) && amount(d.buckets?.days_1_30),
   payables: (d) => amount(d.due_this_week) && amount(d.late) && list(d.first),
   cash: (d) => amount(d.in_bank) && amount(d.lowest) && typeof d.lowest_week_start === 'string',
+  ahead: (d) => amount(d.last_year) && amount(d.customers_due) && amount(d.bills_due) && (d.goal === null || amount(d.goal?.target)),
   margin: (d) => d.margin_pct === null || amount(d.margin_pct),
 };
 export function isValid(name: FigureName, data: unknown): boolean {
@@ -152,6 +161,38 @@ export function useFigures(role: Role): { figures: FigureSet; reload: () => void
     }
     return () => { active = false; };
   }, [role, round]);
+  return { figures, reload: useCallback(() => setRound((n) => n + 1), []) };
+}
+
+/** The owner's Home for another period: sales and margin of a past one, or what is due in the coming month. */
+export function usePeriodFigures(on: boolean, { id, start, end }: Period): { figures: FigureSet; reload: () => void } {
+  const other = on && id !== 'mtd';
+  const [found, setFound] = useState<{ key: string; figures: FigureSet }>({ key: '', figures: {} });
+  const [round, setRound] = useState(0);
+  const key = `${id}:${start}:${end}:${round}`;
+  const names: FigureName[] = !other ? [] : id === 'next_month' ? ['ahead'] : ['sales', 'margin'];
+  useEffect(() => {
+    if (!other) return undefined;
+    let active = true;
+    const dates = `start=${start}&end=${end}`;
+    void (async () => {
+      for (const name of id === 'next_month' ? ['ahead'] as const : ['sales', 'margin'] as const) {
+        let next: Figure<unknown>;
+        try {
+          const data = await api.get<unknown>(`/api/home/${name}?${dates}${name === 'sales' ? `&today=${localToday()}` : ''}`);
+          next = isValid(name, data) ? { status: 'ready', data } : { status: 'error' };
+        } catch (error) {
+          next = { status: isQuickBooksNotConnected(error) ? 'no_quickbooks'
+            : (error as { code?: unknown } | null)?.code === 'plan_upgrade_required' ? 'hidden' : 'error' };
+        }
+        if (!active) return;
+        setFound((old) => ({ key, figures: { ...(old.key === key ? old.figures : {}), [name]: next } as FigureSet }));
+      }
+    })();
+    return () => { active = false; };
+  }, [other, id, start, end, key]);
+  // An answer about other dates is never shown under these ones.
+  const figures = Object.fromEntries(names.map((name) => [name, (found.key === key && found.figures[name]) || { status: 'loading' }])) as FigureSet;
   return { figures, reload: useCallback(() => setRound((n) => n + 1), []) };
 }
 

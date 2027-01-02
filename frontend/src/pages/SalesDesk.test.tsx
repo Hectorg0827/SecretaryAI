@@ -67,6 +67,11 @@ describe('SalesDesk', () => {
     signIn('sales_rep');
     vi.spyOn(api, 'get').mockResolvedValue({ scorecards: [], rows: [], total_revenue: '0.00', basis: {} });
     const el = await mount(<SalesDesk />, '/sales-desk?tab=scorecards&period=mtd');
+    const period = el.querySelector<HTMLSelectElement>('[aria-label="Period"]')!;
+    expect(period.value).toBe('mtd');
+    expect(vi.mocked(api.get).mock.calls.some(([path]) => /scorecards\?start=\d{4}-\d{2}-01&end=/.test(String(path)))).toBe(true);
+    // Dates can still be typed.
+    await act(async () => { period.value = 'custom'; Simulate.change(period); });
     expect(el.querySelector<HTMLInputElement>('[aria-label="From"]')?.value).toMatch(/^\d{4}-\d{2}-01$/);
   });
 
